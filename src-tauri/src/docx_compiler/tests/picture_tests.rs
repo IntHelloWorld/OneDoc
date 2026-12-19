@@ -335,3 +335,32 @@ fn picture_layout_resolves_host_style_and_uses_its_mark_for_literal_text() {
     assert!(literal.contains(r#"w:ascii="Test Face""#));
     assert!(literal.contains(r#"<w:sz w:val="23""#));
 }
+
+#[test]
+fn picture_layout_generates_fresh_vml_with_exact_crops_and_no_external_source() {
+    let style = preset_modern_report();
+    let mut old = anchor();
+    old.legacy_vml = Some(true);
+    old.width_emu = 1_270_635;
+    let mut inline = old.clone();
+    inline.text = None;
+    inline.anchor = None;
+    let blocks = vec![
+        picture("inline", Some(inline)),
+        picture("wrap", Some(old.clone())),
+    ];
+    let doc = make_doc(&style, blocks);
+    let bytes = compile_docx_bytes(&doc, &style).unwrap();
+    let xml = read_docx_part(&bytes, "word/document.xml");
+    assert_eq!(xml.matches("<v:imagedata r:id=").count(), 2);
+    assert_eq!(xml.matches("<w10:wrap").count(), 1);
+    assert_eq!(xml.matches("width:100.05pt").count(), 2);
+    assert!(xml.contains("margin-left:-3.228346pt"));
+    assert!(xml.contains(r#"croptop="310f""#));
+    assert!(xml.contains(r#"bilevel="t""#));
+    assert!(xml.contains(r#"o:allowoverlap="f""#));
+    assert!(xml.contains(r#"alt="A &amp; &lt;B&gt;""#));
+    assert!(!xml.contains("w:object") && !xml.contains(" src="));
+    old.anchor.as_mut().unwrap().wrap = crate::models::PictureWrap::None;
+    assert!(old.validate().is_err());
+}

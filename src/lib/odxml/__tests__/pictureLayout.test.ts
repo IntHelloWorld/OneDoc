@@ -196,3 +196,12 @@ describe("picture edits", () => {
     expect(doc.blocks[0]).toStrictEqual(image);
   });
 });
+
+it("keeps the legacy VML choice explicit and rejects incompatible anchors", () => {
+  const old = parse(figure(`${extent} ${position} data-legacy-vml="true"`));
+  expect(old.normalizedXml).toContain('data-legacy-vml="true"');
+  expect(parse(figure(`${extent} data-legacy-vml="false"`)).normalizedXml).toContain('data-legacy-vml="false"');
+  for (const anchor of [position.replace("column", "page"), position.replace("topAndBottom", "none")]) {
+    expect(parse(figure(`${extent} ${anchor} data-legacy-vml="true"`)).error).toBeTruthy();
+  }
+});

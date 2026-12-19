@@ -27,6 +27,7 @@ mod template_bake;
 mod template_bake_parts;
 mod template_bake_styles;
 mod toc_origin;
+mod vml_picture;
 
 use crate::models::{DocDocument, FieldCacheHints, StyleProfile};
 pub(crate) use body_emitter::{BlockEmissionSpan, EmissionLedger};

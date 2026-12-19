@@ -142,6 +142,12 @@ pub struct PictureLayout {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
+    pub legacy_vml: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     pub paragraph_layout_ref: Option<String>,
     /// Literal text following the anchor in its host paragraph.
     #[serde(
@@ -209,6 +215,13 @@ impl PictureLayout {
             }
             if anchor.z_index > i32::MAX as u32 {
                 return Err("图片层级应为 0 至 2147483647".into());
+            }
+            if self.legacy_vml == Some(true)
+                && (anchor.horizontal != PictureHorizontal::Column
+                    || anchor.vertical != PictureVertical::Paragraph
+                    || anchor.wrap != PictureWrap::TopAndBottom)
+            {
+                return Err("旧版图片仅支持相对栏与段落的上下环绕".into());
             }
             if anchor.behind_text == Some(true) && anchor.wrap != PictureWrap::None {
                 return Err("衬于文字下方的图片必须禁用环绕".into());

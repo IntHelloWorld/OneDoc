@@ -15,6 +15,7 @@ const LAYOUT_KEYS: &[&str] = &[
     "data-bilevel",
     "data-picture-fill",
     "data-picture-snap",
+    "data-legacy-vml",
     "data-paragraph-layout-ref",
 ];
 
@@ -111,6 +112,7 @@ pub(super) fn parse_layout(attrs: &Attributes) -> Result<Option<Box<PictureLayou
         fill: attrs.get("data-picture-fill").cloned(),
         anchor,
         snap_to_grid: optional(attrs, "data-picture-snap")?,
+        legacy_vml: optional(attrs, "data-legacy-vml")?,
         paragraph_layout_ref: attrs.get("data-paragraph-layout-ref").cloned(),
         text: attrs.get("data-anchor-text").cloned(),
     };
@@ -149,6 +151,7 @@ pub(super) fn write_layout(out: &mut String, layout: &PictureLayout) {
         attr(out, "data-behind-text", anchor.behind_text);
     }
     attr(out, "data-picture-snap", layout.snap_to_grid);
+    attr(out, "data-legacy-vml", layout.legacy_vml);
     attr(
         out,
         "data-paragraph-layout-ref",

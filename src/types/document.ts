@@ -82,6 +82,7 @@ export interface PictureLayout {
   bilevel?: boolean;
   fill?: string;
   anchor?: PictureAnchor;
+  legacyVml?: boolean;
   snapToGrid?: boolean;
   paragraphLayoutRef?: string;
   /** Literal text following the anchor in its host paragraph. */

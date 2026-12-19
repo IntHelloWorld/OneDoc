@@ -165,10 +165,11 @@ Choose a `layout` on a top-level `figure` to set the exact rendered picture size
 | `data-crop-left`, `data-crop-top`, `data-crop-right`, `data-crop-bottom` | Optional `crop` with at least one edge. Each value counts 65,536ths of the source extent. Each opposing sum must be below 65,536. |
 | `data-grayscale`, `data-bilevel`, `data-picture-fill`, `data-picture-snap` | Optional `grayscale`, `bilevel`, `fill` (`#RRGGBB`) and `snapToGrid`. |
 | `data-x-emu`, `data-y-emu`, `data-relative-x`, `data-relative-y`, `data-wrap`, `data-z-index` | Together define `anchor`. Signed `xEmu` and `yEmu` have absolute values up to 20,116,800. `horizontal` uses `column`, `margin` or `page` and `vertical` uses `paragraph`, `margin` or `page`. `wrap` accepts `none` or `topAndBottom`. `zIndex` ranges from 0 to 2,147,483,647. |
+| `data-legacy-vml` | Optional `legacyVml` selects Word VML rendering for an inline picture or an anchor relative to the column and paragraph with `topAndBottom` wrapping. |
 | `data-allow-overlap`, `data-behind-text` | Optional `anchor.allowOverlap` and `anchor.behindText`. Behind-text placement requires `none` wrapping. |
 | `data-paragraph-layout-ref`, `data-anchor-text` | `paragraphLayoutRef` resolves like a paragraph reference. Optional literal `text` needs an anchor and 1 to 32,768 Unicode scalars on one line. Keep caption text separate. |
 
-The ODXML editor exposes these settings. The image editor retains them when replacing the raster. Markdown cannot represent them. A missing reference requires repair before saving or export. Existing image-source and asset limits still apply. See [Word picture placement](./STYLE_AND_OOXML.md#editable-picture-placement).
+The ODXML editor exposes these settings. The image editor retains them during metadata edits. Replace the raster in ODXML. Precise DOCX or PDF export requires a resolvable PNG or JPEG. Markdown cannot represent them. A missing reference requires repair before saving or export. Existing image-source and asset limits still apply. See [Word picture placement](./STYLE_AND_OOXML.md#editable-picture-placement).
 
 ## 4. Image Security Whitelist & Boundaries
 

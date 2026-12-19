@@ -32,6 +32,7 @@ const names = {
   fill: "data-picture-fill",
   ...anchorNames,
   snapToGrid: "data-picture-snap",
+  legacyVml: "data-legacy-vml",
   paragraphLayoutRef: "data-paragraph-layout-ref",
   text: "data-anchor-text",
 } as const satisfies Record<keyof (Omit<PictureLayout, "crop" | "anchor"> & PictureCrop & PictureAnchor), string>;
@@ -69,7 +70,7 @@ function assertCrop(crop: unknown): void {
   }
 }
 
-function assertAnchor(anchor: unknown): void {
+function assertAnchor(anchor: unknown): asserts anchor is PictureAnchor {
   checkRecord(anchor, anchorFields);
   const { xEmu, yEmu, horizontal, vertical, wrap, zIndex, behindText, allowOverlap } = anchor;
   if (!integer(xEmu, -MAX_EMU, MAX_EMU) || !integer(yEmu, -MAX_EMU, MAX_EMU)) {
@@ -99,9 +100,15 @@ function assertLayout(layout: unknown): asserts layout is PictureLayout {
   }
   if (layout.crop !== undefined) assertCrop(layout.crop);
   if (layout.anchor !== undefined) assertAnchor(layout.anchor);
-  for (const field of ["grayscale", "bilevel", "snapToGrid"]) {
+  if (layout.legacyVml === true && layout.anchor && (
+    layout.anchor.horizontal !== "column" || layout.anchor.vertical !== "paragraph" ||
+    layout.anchor.wrap !== "topAndBottom"
+  )) {
+    throw new PictureLayoutError("旧版图片仅支持相对栏与段落的上下环绕");
+  }
+  for (const field of ["grayscale", "bilevel", "snapToGrid", "legacyVml"]) {
     if (layout[field] !== undefined && typeof layout[field] !== "boolean") {
-      throw new PictureLayoutError("图片灰度、黑白和对齐网格选项须为 true 或 false");
+      throw new PictureLayoutError("图片灰度、黑白、旧版排版和对齐网格选项须为 true 或 false");
     }
   }
   if (layout.fill !== undefined && (typeof layout.fill !== "string" || !/^#[0-9a-fA-F]{6}$/.test(layout.fill))) {
@@ -132,7 +139,7 @@ function decodeValue(field: keyof typeof names, raw: string): string | number | 
       return /^[0-9]+$/.test(raw) ? Number(raw) : raw;
     case "xEmu": case "yEmu":
       return /^-?[0-9]+$/.test(raw) ? Number(raw) : raw;
-    case "allowOverlap": case "behindText": case "grayscale": case "bilevel": case "snapToGrid":
+    case "allowOverlap": case "behindText": case "grayscale": case "bilevel": case "snapToGrid": case "legacyVml":
       return raw === "true" || raw === "false" ? raw === "true" : raw;
     default:
       return raw;

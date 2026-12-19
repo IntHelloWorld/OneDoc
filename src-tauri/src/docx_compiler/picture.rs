@@ -221,6 +221,12 @@ pub(super) fn write_prepared_image_xml(
         )?;
         end_el(w, "w:rPr")?;
     }
+    if let Some(old) = layout.filter(|l| l.legacy_vml == Some(true)) {
+        super::vml_picture::write_picture(w, old, rid, &img.descr, img.doc_pr_id)?;
+        end_el(w, "w:r")?;
+        w.get_mut().write_all(text_run).map_err(|e| e.to_string())?;
+        return end_el(w, "w:p");
+    }
     if layout.is_some() {
         start_el(w, "w:drawing", &[("xmlns:wp", WP_NS), ("xmlns:r", R_NS)])?;
     } else {

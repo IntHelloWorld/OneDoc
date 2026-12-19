@@ -291,3 +291,15 @@ fn picture_layout_survives_asset_rewrite_and_repair_never_overwrites_good_bytes(
     assert!(broken.document.blocks.is_empty());
     assert_eq!(broken.doc_xml, malformed);
 }
+
+#[test]
+fn picture_layout_vml_choice_round_trips_and_rejects_unsupported_wrapping() {
+    let xml = CANONICAL.replace(
+        "data-picture-snap=\"false\"",
+        r#"data-picture-snap="false" data-legacy-vml="true""#,
+    );
+    let blocks = parse(&xml).unwrap();
+    assert!(blocks_to_od_xml(&blocks).contains(&xml));
+    assert!(parse(&xml.replace("topAndBottom", "none")).is_err());
+    assert!(parse(&xml.replace("column", "page")).is_err());
+}
