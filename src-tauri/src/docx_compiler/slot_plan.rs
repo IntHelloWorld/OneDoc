@@ -4,7 +4,7 @@ use super::ooxml_patch::{
 };
 use super::sections::SectionHeaderFooterRefs;
 use crate::common::xml::{attr_val, local_name_bytes};
-use crate::models::{StyleProfile, TemplateSlotFlowMode, TemplateSlotKind};
+use crate::models::{StudioZoneSelection, StyleProfile, TemplateSlotFlowMode, TemplateSlotKind};
 use crate::ooxml::spec::{CT_FOOTER, CT_HEADER, REL_FOOTER, REL_HEADER, W_NS};
 use crate::template_pkg::{SanitizedDotxShell, SanitizedRel};
 use quick_xml::events::Event;
@@ -25,21 +25,61 @@ pub(super) struct SlotAssemblyPlan {
 #[derive(PartialEq, Eq)]
 enum SectionTail {
     NoBreak,
-    AtBreak,
+    AtBreak { inline: bool },
     FixedContent,
 }
 
-fn split_top_level_elements(fragment: &str) -> Result<(Vec<String>, SectionTail), String> {
+struct FixedZone {
+    elements: Vec<String>,
+    tail: SectionTail,
+    leading_paragraph: Option<usize>,
+}
+
+impl FixedZone {
+    fn closes_selected_section(
+        &self,
+        shell: &SanitizedDotxShell,
+        selection: Option<&StudioZoneSelection>,
+    ) -> bool {
+        let Some(StudioZoneSelection::UserTopLevelRange {
+            excluded_ranges, ..
+        }) = selection
+        else {
+            return false;
+        };
+        // Either case can introduce a generated closing paragraph. Only an
+        // original fixed carrier establishes an existing section boundary.
+        if shell.slot_had_inline_sect_pr || !excluded_ranges.is_empty() {
+            return false;
+        }
+        let Some(index) = self.leading_paragraph else {
+            return false;
+        };
+        let paragraph = &self.elements[index];
+        find_direct_inline_sect_pr_span(paragraph)
+            .is_some_and(|(start, end)| &paragraph[start..end] == shell.slot_sect_pr_xml.as_str())
+    }
+}
+
+fn split_top_level_elements(fragment: &str) -> Result<FixedZone, String> {
+    enum Ancestor {
+        Paragraph,
+        Properties,
+        Other,
+    }
     let mut reader = Reader::from_str(fragment);
     let mut buf = Vec::new();
-    let mut depth = 0usize;
+    let mut ancestors = Vec::new();
     let mut cur_start: Option<usize> = None;
     let mut cur_is_sect = false;
     let mut out = Vec::new();
     let mut tail = SectionTail::NoBreak;
     let mut nested_story_depth = None;
+    let mut leading_paragraph = None;
+    let mut before_content = true;
 
     loop {
+        let depth = ancestors.len();
         let pos_before = reader.buffer_position() as usize;
         let ev = reader
             .read_event_into(&mut buf)
@@ -50,12 +90,33 @@ fn split_top_level_elements(fragment: &str) -> Result<(Vec<String>, SectionTail)
         // Count actual blocks in order, excluding table cells and text boxes.
         match &ev {
             Event::Start(e) | Event::Empty(e) if nested_story_depth.is_none() => {
-                match local_name_bytes(e.name().as_ref()) {
+                let name = e.name();
+                let local = local_name_bytes(name.as_ref());
+                // Identify the original carrier before wrapping any loose sectPr
+                // in a synthetic paragraph. Range markers do not take up a line.
+                if depth == 0
+                    && before_content
+                    && !matches!(
+                        local,
+                        b"bookmarkStart" | b"bookmarkEnd" | b"proofErr" | b"permStart" | b"permEnd"
+                    )
+                {
+                    leading_paragraph = (local == b"p").then_some(out.len());
+                    before_content = false;
+                }
+                match local {
                     b"tc" | b"txbxContent" if matches!(ev, Event::Start(_)) => {
                         nested_story_depth = Some(depth + 1);
                     }
-                    b"sectPr" => tail = SectionTail::AtBreak,
-                    b"p" | b"tbl" if tail == SectionTail::AtBreak => {
+                    b"sectPr" => {
+                        tail = SectionTail::AtBreak {
+                            inline: matches!(
+                                ancestors.as_slice(),
+                                [.., Ancestor::Paragraph, Ancestor::Properties]
+                            ),
+                        }
+                    }
+                    b"p" | b"tbl" if matches!(tail, SectionTail::AtBreak { .. }) => {
                         tail = SectionTail::FixedContent;
                     }
                     _ => {}
@@ -72,7 +133,11 @@ fn split_top_level_elements(fragment: &str) -> Result<(Vec<String>, SectionTail)
                     cur_start = Some(pos_before);
                     cur_is_sect = local_name_bytes(e.name().as_ref()) == b"sectPr";
                 }
-                depth += 1;
+                ancestors.push(match local_name_bytes(e.name().as_ref()) {
+                    b"p" => Ancestor::Paragraph,
+                    b"pPr" => Ancestor::Properties,
+                    _ => Ancestor::Other,
+                });
             }
             Event::Empty(ref e) => {
                 if depth == 0 {
@@ -97,13 +162,17 @@ fn split_top_level_elements(fragment: &str) -> Result<(Vec<String>, SectionTail)
                     }
                     cur_is_sect = false;
                 }
-                depth = depth.saturating_sub(1);
+                ancestors.pop();
             }
             _ => {}
         }
         buf.clear();
     }
-    Ok((out, tail))
+    Ok(FixedZone {
+        elements: out,
+        tail,
+        leading_paragraph,
+    })
 }
 
 fn find_direct_inline_sect_pr_span(el_xml: &str) -> Option<(usize, usize)> {
@@ -418,27 +487,38 @@ where
         &mut BTreeMap<String, String>,
     ) -> Result<SectionHeaderFooterRefs, String>,
 {
-    let (prefix_elements, prefix_tail) = split_top_level_elements(prefix_xml)?;
-    let (mut suffix_elements, _) = split_top_level_elements(suffix_xml)?;
+    let prefix = split_top_level_elements(prefix_xml)?;
+    let suffix = split_top_level_elements(suffix_xml)?;
 
     // A manual range can follow fixed pages in the same native section.
     // A page break changes flow, but does not end that section's linked stories.
     let independent_page =
         shell.slot_meta.prefix_flow == Some(TemplateSlotFlowMode::IndependentPage);
-    let (need_hf_anti_bleed, force_pg_start_1) = match prefix_tail {
+    let managed = shell.managed_slot_meta();
+    let (need_hf_anti_bleed, force_pg_start_1) = match prefix.tail {
         _ if !shell.slot_meta.has_prefix => (false, false),
         SectionTail::NoBreak => (independent_page, independent_page),
-        _ if shell.managed_slot_meta().kind != TemplateSlotKind::UserSelectedRange => {
+        _ if managed.kind != TemplateSlotKind::UserSelectedRange => {
             // Automatic slots retain the direct-paragraph boundary rule.
             let isolate = independent_page
-                || prefix_elements
+                || prefix
+                    .elements
                     .iter()
                     .any(|el| find_direct_inline_sect_pr_span(el).is_some());
             (isolate, independent_page)
         }
-        SectionTail::AtBreak => (true, independent_page),
+        // A complete existing section can start on an independent page and
+        // still inherit its stories and counter from the preceding section.
+        SectionTail::AtBreak { inline: true }
+            if suffix.closes_selected_section(shell, managed.source_selection.as_ref()) =>
+        {
+            (false, false)
+        }
+        SectionTail::AtBreak { .. } => (true, independent_page),
         SectionTail::FixedContent => (false, false),
     };
+    let prefix_elements = prefix.elements;
+    let mut suffix_elements = suffix.elements;
 
     let base_slot_sect_pr = if !shell.slot_sect_pr_xml.trim().is_empty() {
         shell.slot_sect_pr_xml.as_str()

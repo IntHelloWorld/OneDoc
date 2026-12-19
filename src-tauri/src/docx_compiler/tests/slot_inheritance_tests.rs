@@ -6,7 +6,9 @@ use super::slot_assembly_tests::{
 use crate::docx_compiler::{
     compile_docx_with_sanitized_shell_and_options, NativeShellCompileOptions,
 };
-use crate::models::{DocBlock, DotxMetadata, TemplateSlotFlowMode, TemplateSlotKind};
+use crate::models::{
+    BodyChildRange, DocBlock, DotxMetadata, TemplateSlotFlowMode, TemplateSlotKind,
+};
 use crate::ooxml::spec::{
     CT_FOOTER, CT_HEADER, PKG_RELS_NS, REL_FOOTER, REL_HEADER, REL_NUMBERING, REL_SETTINGS,
     REL_STYLES, W_NS,
@@ -297,4 +299,112 @@ fn edited_shell_cannot_reuse_stale_user_selection_to_bypass_isolation() {
     let (_, section) = xml.rsplit_once("<w:sectPr>").unwrap();
     assert!(section.contains(r#"<w:pgNumType w:start="1"/>"#));
     assert_eq!(section.matches("r:id=\"rIdOd").count(), 6);
+}
+
+const CLOSING: &str =
+    r#"<w:p><w:pPr><w:sectPr><w:titlePg/><w:docGrid w:linePitch="312"/></w:sectPr></w:pPr></w:p>"#;
+const NARRATIVE: &str = "<w:p><w:r><w:t>Original</w:t></w:r></w:p>";
+
+fn middle_section(contents: &str, selection: SlotExtractionRequest) -> SanitizedDotxShell {
+    let body = format!(
+        r#"<w:p><w:pPr><w:sectPr>
+<w:headerReference w:type="default" r:id="rId4"/>
+<w:footerReference w:type="default" r:id="rId5"/>
+<w:footerReference w:type="first" r:id="rId5"/>
+<w:footerReference w:type="even" r:id="rId5"/>
+<w:pgNumType w:start="7"/><w:titlePg/></w:sectPr></w:pPr><w:r><w:t>Front</w:t></w:r></w:p>
+{contents}{CLOSING}<w:p><w:r><w:t>Back</w:t></w:r></w:p>
+<w:sectPr><w:pgNumType w:start="2"/></w:sectPr>"#
+    );
+    shell_with_body(&body, selection)
+}
+
+#[test]
+fn bounded_manual_section_preserves_inherited_stories_and_page_sequence() {
+    let before = r#"<w:bookmarkStart w:id="12" w:name="Before"/><w:bookmarkEnd w:id="12"/>"#;
+    let after = r#"<w:bookmarkStart w:id="13" w:name="After"/><w:bookmarkEnd w:id="13"/>"#;
+    for (left, right, start) in [("", "", 1), (before, after, 3)] {
+        let content = format!("{left}{NARRATIVE}{NARRATIVE}{right}");
+        let source = middle_section(
+            &content,
+            SlotExtractionRequest::user_range(start, start + 2),
+        );
+        for shell in [&source, &reopen(&source)] {
+            assert!(!shell.slot_had_inline_sect_pr);
+            let bytes = compile(shell, None);
+            let xml = read_docx_part(&bytes, "word/document.xml");
+            assert_eq!(xml.matches("<w:sectPr").count(), 3);
+            assert!(xml.contains("New text") && !xml.contains("Original"));
+            assert!(xml.contains(&format!("{right}{CLOSING}")), "{xml}");
+            assert!(xml.contains(r#"<w:pgNumType w:start="7"/>"#));
+            assert!(xml.contains(r#"<w:pgNumType w:start="2"/>"#));
+            assert_eq!(xml.matches("<w:pgNumType").count(), 2);
+            assert_eq!(xml.matches(r#"<w:footerReference"#).count(), 3);
+            assert!(read_docx_part(&bytes, "word/footer1.xml").contains(r#"w:instr="PAGE""#));
+            let rels = read_docx_part(&bytes, "word/_rels/document.xml.rels");
+            assert!(!rels.contains("odHeader") && !rels.contains("odFooter"));
+        }
+    }
+}
+
+#[test]
+fn bounded_manual_section_honors_explicit_header_and_number_restart() {
+    let shell = reopen(&middle_section(
+        NARRATIVE,
+        SlotExtractionRequest::user_range(1, 2),
+    ));
+    let section = DocBlock::SectionBreak {
+        id: "configured".to_string(),
+        break_type: None,
+        orientation: None,
+        page_number_style: Some("lowerRoman".to_string()),
+        page_number_start: Some(14),
+        different_first_page: None,
+        header_text: Some("Requested".to_string()),
+        footer_text: None,
+        label: None,
+    };
+    let bytes = compile(&shell, Some(section));
+    let xml = read_docx_part(&bytes, "word/document.xml");
+    assert!(
+        xml.contains(r#"<w:pgNumType w:fmt="lowerRoman" w:start="14"/>"#),
+        "{xml}"
+    );
+    assert!(read_docx_part(&bytes, "word/odHeader1.xml").contains("Requested"));
+    assert_eq!(xml.matches("<w:sectPr").count(), 3);
+    assert!(xml.contains(r#"<w:pgNumType w:start="2"/>"#));
+}
+
+#[test]
+fn only_the_adjacent_retained_paragraph_can_close_a_manual_section() {
+    let automatic = r#"<w:sdt><w:sdtPr><w:tag w:val="od:body"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>{{body}}</w:t></w:r></w:p></w:sdtContent></w:sdt>"#;
+    let excluded = SlotExtractionRequest::UserTopLevelRange {
+        start_child_idx: 1,
+        end_child_idx_exclusive: 2,
+        excluded_ranges: vec![BodyChildRange {
+            start_child_idx: 2,
+            end_child_idx_exclusive: 3,
+        }],
+    };
+    let selection = SlotExtractionRequest::user_range(1, 2);
+    let mut drifted = reopen(&middle_section(NARRATIVE, selection.clone()));
+    drifted.prefix_xml = drifted.prefix_xml.replace("Front", "Edited");
+    assert_eq!(drifted.managed_slot_meta().kind, TemplateSlotKind::BodyTag);
+    let intervening = format!("{NARRATIVE}<w:p/>");
+    let synthetic = reopen(&middle_section(CLOSING, selection.clone()));
+    assert!(synthetic.slot_had_inline_sect_pr);
+    for shell in [
+        drifted,
+        synthetic,
+        reopen(&middle_section(
+            automatic,
+            SlotExtractionRequest::AutoStrict,
+        )),
+        reopen(&middle_section(&intervening, selection)),
+        reopen(&middle_section(&intervening, excluded)),
+    ] {
+        let xml = read_docx_part(&compile(&shell, None), "word/document.xml");
+        assert!(xml.contains(r#"<w:pgNumType w:start="1"/>"#), "{xml}");
+        assert!(xml.contains(r#"r:id="rIdOd"#), "{xml}");
+    }
 }
