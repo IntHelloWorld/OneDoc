@@ -48,7 +48,7 @@ An `.od` file is a standard ZIP archive (`OD_FORMAT = "onedoc-document"`, `OD_SC
 
 ---
 
-Template Studio keeps the unassigned body, temporary reference, source child indices, bookmark links, source formatting observations, suspended field edits, field revisions and undo history in its editing session. They add no fields to `manifest.json` or ODXML. A saved template or embedded snapshot retains its explicit role mappings and fixed field definitions.
+Template Studio keeps the unassigned body, temporary reference, source text, bookmark links, source formatting observations, suspended field edits, field revisions and undo history in its editing session. They add no fields to `manifest.json` or ODXML. A saved template or embedded snapshot retains its explicit role mappings and fixed field definitions. Managed shell metadata may also keep the numeric boundaries of an authored range and its exclusions. These describe the original selection and never select content automatically in another document.
 
 ## 2. All 13 `DocBlock` Variants & ODXML Mapping
 

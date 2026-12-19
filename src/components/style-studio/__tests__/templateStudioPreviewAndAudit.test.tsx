@@ -507,6 +507,7 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
         isNewDraft={false}
         canUpgradeCurrentDoc={true}
         activeOdPath="C:\\ws\\report.od"
+        savePostAction="save_and_create_od"
         defaultApplyToLibrary={true}
         defaultUpgradeCurrentDoc={false}
         onCommitSave={commitSpy}
@@ -532,7 +533,7 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     fireEvent.click(docCb);
     expect(docCb.checked).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "确认保存" }));
+    fireEvent.click(screen.getByRole("button", { name: "仅保存模板" }));
     await waitFor(() => {
       expect(
         screen.getByRole("button", { name: "拆分派生正文样式并保存" })
@@ -545,9 +546,35 @@ describe("E08-T05 Template Studio Preview, Leak Audit & Mode B", () => {
     await waitFor(() => {
       expect(onSuccess).toHaveBeenCalledTimes(1);
     });
+    expect(commitSpy.mock.calls.map(call => call[1])).toEqual(["save_only", "save_only"]);
     expect(commitSpy.mock.calls[1][0].sharedStyleConflictStrategy).toBe(
       "split_derived"
     );
+  });
+
+  it.each(["copy", "document"])("uses the embedded shell for a %s despite same-ID library drift", async mode => {
+    const installed = makeSampleEntry({ templateRevision: "new", shellHash: "installed", snippets: [] });
+    const embedded = makeSampleEntry({ roleMap: { body: "Embedded" } });
+    const commit = vi.fn().mockResolvedValue({ result: null, error: "stop" });
+    useAppStore.setState({
+      activeFileKind: "od", activeFilePath: "C:\\ws\\a.od", activeNativeTemplate: embedded,
+      dotxTemplates: [installed], templateSnapshot: embedded.profile, effectiveStyle: embedded.profile,
+      commitStudioTemplateSave: commit,
+    });
+    useAppStore.getState().openTemplateStudio({ mode: "tune_active_doc", templateId: embedded.id });
+    render(<TemplateStudioOverlay />);
+    fireEvent.click(screen.getByTestId("studio-save-template-changes-btn"));
+    const toggle = (name: string) =>
+      fireEvent.click(screen.getByText(name).closest("label")!.querySelector("input")!);
+    if (mode === "copy") toggle("另存为全新模板（不覆盖模板库中原有版本）");
+    else toggle("更新本机模板库");
+    fireEvent.click(screen.getByRole("button", { name: "确认保存" }));
+    await waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+    expect(commit.mock.calls[0][0]).toMatchObject({
+      sourceNativeShellHash: embedded.shellHash, sourceNativeTemplateId: embedded.id,
+      roleMap: embedded.roleMap, snippets: embedded.snippets, applyToLibrary: mode === "copy",
+    });
+    expect(commit.mock.calls[0][0].expectedRevision).toBe(mode === "copy" ? undefined : embedded.templateRevision);
   });
 
   it("shows CAS refresh action on [TEMPLATE_CAS_CONFLICT] and syncs dotxTemplates over stale activeNativeTemplate", async () => {

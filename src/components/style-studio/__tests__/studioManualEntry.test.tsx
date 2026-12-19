@@ -610,7 +610,7 @@ describe("Manual Studio entry and double-numbering safety", () => {
     await act(async () => result.current.resolvePendingDeliveryGate("suppress"));
     expect(result.current.doubleNumberingState.status).toBe("resolved");
     expect(result.current.effectiveHeadingNumberingMode).toBe("suppress");
-    expect(result.current.modeBModalOpen).toBe(true);
+    expect(result.current.saveDialog).toBe("save");
   });
 
   it("stages a saved-template decision until commit and leaves the library unchanged on cancel", async () => {
@@ -622,8 +622,8 @@ describe("Manual Studio entry and double-numbering safety", () => {
     const { result } = renderHook(() => useStyleStudioDraft());
     act(() => result.current.requestSubmitAction("save_template"));
     await act(async () => result.current.resolvePendingDeliveryGate("suppress"));
-    expect(result.current.modeBModalOpen).toBe(true);
-    act(() => result.current.setModeBModalOpen(false));
+    expect(result.current.saveDialog).toBe("save");
+    act(() => result.current.setSaveDialog(undefined));
     expect(result.current.effectiveHeadingNumberingMode).toBe("suppress");
     expect(tauriMocks.updateDotxHeadingNumberingMode).not.toHaveBeenCalled();
     expect(tauriMocks.saveStudioTemplate).not.toHaveBeenCalled();

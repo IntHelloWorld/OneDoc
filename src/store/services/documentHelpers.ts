@@ -11,8 +11,22 @@ import { normalizeDocumentFields } from "../../lib/templateFields";
 import type { DocDocument } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import type { FileKind } from "../../types/workspace";
+import type { AppState } from "../types";
 
 export { MAX_UNDO_STEPS } from "./historyManager";
+
+export function sameStudioSession(before: AppState, latest: AppState) {
+  return before.styleStudioOpen === latest.styleStudioOpen &&
+    before.templateStudioContext === latest.templateStudioContext;
+}
+
+export function sameStudioTarget(before: AppState, latest: AppState) {
+  return sameStudioSession(before, latest) &&
+    before.document.id === latest.document.id &&
+    before.activeFilePath === latest.activeFilePath &&
+    before.activeFileKind === latest.activeFileKind &&
+    before.editRevision === latest.editRevision;
+}
 
 let nextDocIdSeq = 0;
 

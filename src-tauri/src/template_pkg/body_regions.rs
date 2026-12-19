@@ -585,7 +585,7 @@ pub fn extract_body_regions_with_stories(
         })
         .collect();
 
-    let (slot_start, slot_end, kind, is_excluded) = match mode {
+    let (slot_start, slot_end, kind, is_excluded, source_selection) = match mode {
         SlotExtractionRequest::StyleOnly => unreachable!(),
         SlotExtractionRequest::UserTopLevelRange {
             start_child_idx,
@@ -630,6 +630,11 @@ pub fn extract_body_regions_with_stories(
                 end_child_idx_exclusive,
                 TemplateSlotKind::UserSelectedRange,
                 excluded,
+                Some(StudioZoneSelection::UserTopLevelRange {
+                    start_child_idx,
+                    end_child_idx_exclusive,
+                    excluded_ranges,
+                }),
             )
         }
         SlotExtractionRequest::AutoCompat | SlotExtractionRequest::AutoStrict => {
@@ -640,7 +645,7 @@ pub fn extract_body_regions_with_stories(
                 ));
             }
             if let Some(&(idx, kind)) = slot_hits.first() {
-                (idx, idx + 1, kind, vec![false; infos.len()])
+                (idx, idx + 1, kind, vec![false; infos.len()], None)
             } else {
                 let any_non_empty = infos.iter().any(|c| c.has_non_empty_content);
                 if mode == SlotExtractionRequest::AutoStrict && any_non_empty {
@@ -738,6 +743,7 @@ pub fn extract_body_regions_with_stories(
         slot_had_inline_sect_pr: slot_ends_with_inline_sect_pr,
         slot_meta: TemplateSlotMeta {
             kind,
+            source_selection,
             prefix_flow: detect_prefix_flow(
                 &infos,
                 slot_start,

@@ -430,7 +430,10 @@ export function createStyleLibraryActions(
           ? { pendingDoubleNumbering: entry }
           : {}),
       });
-      get().showToast("success", `已导入模板「${entry.name}」到本机模板库`);
+      const importedCopy = entry.warnings.some(warning => warning.includes("[ODTPL_IMPORTED_COPY]"));
+      get().showToast("success", importedCopy
+        ? `模板标识已存在，已将「${entry.name}」作为副本导入，原模板保持不变。`
+        : `已导入模板「${entry.name}」到本机模板库`);
       return entry;
     } catch (e) {
       get().showToast("error", `导入模板失败: ${String(e)}`);
@@ -438,15 +441,27 @@ export function createStyleLibraryActions(
     }
   },
 
-  deleteDotxTemplateItem: async (templateId) => {
+  deleteDotxTemplateItem: async ({ templateId, expectedRevision }) => {
+    const matchesRevision = () => get().dotxTemplates.some(
+      entry => entry.id === templateId && entry.templateRevision === expectedRevision
+    );
+    if (!expectedRevision?.trim() || !matchesRevision()) {
+      get().showToast("error", "模板版本缺失或已变化，请刷新后重新确认删除。");
+      return false;
+    }
     if (isTauriRuntime()) {
       try {
-        await deleteDotxTemplate(templateId);
+        if (!await deleteDotxTemplate({ templateId, expectedRevision })) {
+          get().showToast("error", "未删除模板，请刷新模板库后重试。");
+          return false;
+        }
       } catch (e) {
         get().showToast("error", `删除模板失败: ${String(e)}`);
-        return;
+        return false;
       }
     }
+    // Another import or refresh may have installed a newer row under the same id.
+    if (!matchesRevision()) return false;
     const state = get();
     const nextDotx = state.dotxTemplates.filter((d) => d.id !== templateId);
     const clearBanner = state.templateUpgradeBanner?.templateId === templateId;
@@ -460,6 +475,7 @@ export function createStyleLibraryActions(
         ? "已从本机模板库删除该模板（当前文档仍保留内嵌样式快照，排版与导出不受影响）"
         : "已从本机模板库删除该模板"
     );
+    return true;
   },
 
   resolveDoubleNumberingChoice: async (templateId, mode) => {

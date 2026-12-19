@@ -4,6 +4,7 @@ import {
   isNonSemanticDocument,
 } from "../../lib/docUtils";
 import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
+import { pathsEqual } from "../../lib/pathUtils";
 import {
   applyStyleOverrides,
   detectTemplateUpgradeConflicts,
@@ -45,7 +46,7 @@ import type {
   WorkspaceRuntimeContext,
 } from "../types";
 import { scheduleAutoSaveIfNeeded } from "./autoSaveController";
-import { deriveDocumentRepresentations } from "./documentHelpers";
+import { deriveDocumentRepresentations, sameStudioTarget } from "./documentHelpers";
 import {
   IDENTITY_OVERRIDE_POINTERS,
   buildSyntheticLeakAuditReport,
@@ -72,10 +73,19 @@ export type TemplateEditActions = Pick<
   | "insertTemplateSnippet"
 >;
 
+function canPublishEntry(before: AppState, latest: AppState, entry: DotxTemplateEntry) {
+  const previous = before.dotxTemplates.find(d => d.id === entry.id);
+  const current = latest.dotxTemplates.find(d => d.id === entry.id);
+  const matches = (other: DotxTemplateEntry | undefined) =>
+    current === other || (current && other && current.templateRevision === other.templateRevision &&
+      current.shellHash === other.shellHash);
+  return matches(previous) || matches(entry);
+}
+
 export function createTemplateEditActions(
   set: StoreSet,
   get: StoreGet,
-  _ctx: WorkspaceRuntimeContext
+  ctx: WorkspaceRuntimeContext
 ): TemplateEditActions {
   return {
     setSaveAsTemplateModalOpen: (open) => set({ saveAsTemplateModalOpen: open }),
@@ -134,18 +144,22 @@ export function createTemplateEditActions(
         get().showToast("info", "请在 Tauri 桌面端中重新读取编辑副本");
         return null;
       }
-      const session = get().activeEditCopySession;
+      const before = get();
+      const switchSeq = ctx.openSwitchSeq;
+      const session = before.activeEditCopySession;
       if (!session) {
         get().showToast("info", "当前没有进行中的模板编辑副本会话");
         return null;
       }
       try {
-        const currentFields = get().document.fields;
         const diff: TemplateReloadDiff = await reloadDotxEditCopy(
           session.sessionId,
-          currentFields
+          before.document.fields
         );
-        if (get().activeEditCopySession?.sessionId !== session.sessionId) {
+        const latest = get();
+        if (ctx.openSwitchSeq !== switchSeq || !sameStudioTarget(before, latest) ||
+            latest.activeEditCopySession !== session ||
+            latest.pendingTemplateReloadDiff !== before.pendingTemplateReloadDiff) {
           return null;
         }
         set({ pendingTemplateReloadDiff: diff });
@@ -159,10 +173,9 @@ export function createTemplateEditActions(
     confirmDotxUpgradeDiff: async (resolutions) => {
       const stateBefore = get();
       const diff = stateBefore.pendingTemplateReloadDiff;
-      if (!diff) return null;
-
-      const beforeDocId = stateBefore.document.id;
-      const beforePath = stateBefore.activeFilePath;
+      const session = stateBefore.activeEditCopySession;
+      if (!diff || session?.sessionId !== diff.sessionId || session.templateId !== diff.templateId) return null;
+      const switchSeq = ctx.openSwitchSeq;
 
       try {
         const upgraded: DotxTemplateEntry = await commitDotxUpgrade(
@@ -173,18 +186,23 @@ export function createTemplateEditActions(
         );
 
         const latest = get();
+        if (!canPublishEntry(stateBefore, latest, upgraded)) {
+          latest.showToast("info", "模板库版本已再次变更，请刷新后核对升级结果。");
+          return null;
+        }
         const nextDotxTemplates = [
           ...latest.dotxTemplates.filter((d) => d.id !== upgraded.id),
           upgraded,
         ].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
 
-        const sameDocStillBound =
-          latest.document.id === beforeDocId &&
-          latest.activeFilePath === beforePath &&
-          (latest.templateSnapshot.id === upgraded.id ||
-            latest.activeNativeTemplate?.id === upgraded.id);
+        if (ctx.openSwitchSeq !== switchSeq || !sameStudioTarget(stateBefore, latest) ||
+            latest.activeEditCopySession !== session || latest.pendingTemplateReloadDiff !== diff) {
+          set({ dotxTemplates: nextDotxTemplates, styleVersion: latest.styleVersion + 1 });
+          latest.showToast("info", "本机模板库已升级，当前文档或编辑会话已变化，未应用到编辑器。");
+          return null;
+        }
 
-        if (!sameDocStillBound) {
+        if (latest.templateSnapshot.id !== upgraded.id && latest.activeNativeTemplate?.id !== upgraded.id) {
           set({
             dotxTemplates: nextDotxTemplates,
             activeEditCopySession: null,
@@ -478,6 +496,13 @@ export function createTemplateEditActions(
         }
       }
 
+      const before = get();
+      const switchSeq = ctx.openSwitchSeq;
+      if (request.upgradeCurrentDocument &&
+          (before.activeFileKind !== "od" || !pathsEqual(before.activeFilePath, request.activeOdPath))) {
+        return { result: null, error: "目标文档已切换，请重新确认要升级的文档。" };
+      }
+
       let res: StudioTemplateSaveResult;
       if (isTauriRuntime()) {
         try {
@@ -502,6 +527,12 @@ export function createTemplateEditActions(
       }
 
       const latest = get();
+      // A successful native write may outlive its originating Studio or document.
+      // Only the library update can follow the caller into another session.
+      const sameTarget = switchSeq === ctx.openSwitchSeq && sameStudioTarget(before, latest);
+      if (res.appliedToLibrary && !canPublishEntry(before, latest, res.entry)) {
+        return { result: null, error: "模板库版本已再次变更，请刷新后核对保存结果。" };
+      }
       const nextDotxTemplates = res.appliedToLibrary
         ? [
             ...latest.dotxTemplates.filter((d) => d.id !== res.entry.id),
@@ -521,7 +552,7 @@ export function createTemplateEditActions(
             }
           : {};
 
-      if (res.upgradedCurrentDocument) {
+      if (res.upgradedCurrentDocument && sameTarget) {
         const nextSnap = cloneStyleProfile(normalizeProfileSchema(res.entry.profile));
         const nextOverrides = filterDocumentOverrides(
           request.nextDocOverrides ?? {}
@@ -609,6 +640,13 @@ export function createTemplateEditActions(
         set(resolvedPatch);
       }
 
+      if (!sameTarget) {
+        const error = res.upgradedCurrentDocument
+          ? "原文档已在磁盘升级，当前文档或工作室已变化，未应用到编辑器。请核对原文档。"
+          : "模板已保存到本机模板库，当前文档或工作室已变化，未继续切换。";
+        latest.showToast("info", error);
+        return { result: null, error };
+      }
       return { result: res };
     },
 

@@ -50,7 +50,11 @@ type PendingEditTarget =
   | { kind: "custom"; entry: DotxTemplateEntry }
   | { kind: "builtin"; profile: StyleProfile };
 
-export function TemplateLibraryManagerModal({
+export function TemplateLibraryManagerModal(props: TemplateLibraryManagerModalProps) {
+  return props.open ? <LibraryManagerBody {...props} /> : null;
+}
+
+function LibraryManagerBody({
   open,
   onClose,
   customTemplates,
@@ -71,9 +75,11 @@ export function TemplateLibraryManagerModal({
   onReloadUpgradeDiff,
 }: TemplateLibraryManagerModalProps) {
   const [query, setQuery] = useState("");
-  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [pendingWrite, setPendingWrite] = useState<{
+    kind: "rename" | "delete";
+    entry: DotxTemplateEntry;
+  } | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [pendingEditTarget, setPendingEditTarget] =
     useState<PendingEditTarget | null>(null);
 
@@ -133,25 +139,25 @@ export function TemplateLibraryManagerModal({
   };
 
   const handleStartRename = (entry: DotxTemplateEntry) => {
-    setConfirmDeleteId(null);
-    setRenamingId(entry.id);
+    setPendingWrite({ kind: "rename", entry });
     setRenameDraft(entry.name || entry.profile.name);
   };
 
   const handleCommitRename = async (entry: DotxTemplateEntry) => {
+    if (busyAction) return;
     const trimmed = renameDraft.trim();
     const currentName = entry.name || entry.profile.name;
     if (!trimmed || trimmed === currentName) {
-      setRenamingId(null);
+      setPendingWrite(null);
       return;
     }
     await onRenameCustomTemplate(entry, trimmed);
-    setRenamingId(null);
+    setPendingWrite(null);
   };
 
   const handleConfirmDelete = async (entry: DotxTemplateEntry) => {
     await onDeleteCustomTemplate(entry);
-    setConfirmDeleteId(null);
+    setPendingWrite(null);
   };
 
   const pendingTargetName = pendingEditTarget
@@ -271,8 +277,11 @@ export function TemplateLibraryManagerModal({
                   const isNative = isNativeShellTemplateEntry(entry);
                   const hasUpgradeSession =
                     activeEditCopySession?.templateId === entry.id;
-                  const isRenaming = renamingId === entry.id;
-                  const isConfirmingDelete = confirmDeleteId === entry.id;
+                  const dirty = isDirtyDraft && activeTemplateId === entry.id;
+                  const pending = pendingWrite?.entry.id === entry.id ? pendingWrite : null;
+                  const stale = pending && pending.entry.templateRevision !== entry.templateRevision;
+                  const isRenaming = !dirty && !stale && pending?.kind === "rename";
+                  const confirmedEntry = !dirty && !stale && pending?.kind === "delete" ? pending.entry : null;
 
                   return (
                     <div
@@ -286,6 +295,7 @@ export function TemplateLibraryManagerModal({
                             <input
                               type="text"
                               value={renameDraft}
+                              disabled={busyAction}
                               aria-label="输入新模板名称"
                               data-testid={`studio-library-rename-input-${entry.id}`}
                               onChange={(e) => setRenameDraft(e.target.value)}
@@ -293,7 +303,7 @@ export function TemplateLibraryManagerModal({
                                 if (e.key === "Enter") {
                                   void handleCommitRename(entry);
                                 } else if (e.key === "Escape") {
-                                  setRenamingId(null);
+                                  setPendingWrite(null);
                                 }
                               }}
                               className="h-7 px-2 rounded border border-blue-400 text-[12px] text-slate-800 focus:outline-none min-w-[180px]"
@@ -309,7 +319,7 @@ export function TemplateLibraryManagerModal({
                             </button>
                             <button
                               type="button"
-                              onClick={() => setRenamingId(null)}
+                              onClick={() => setPendingWrite(null)}
                               className="h-7 px-2 rounded border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50 cursor-pointer"
                             >
                               取消
@@ -338,6 +348,13 @@ export function TemplateLibraryManagerModal({
                             ) : null}
                           </div>
                         )}
+                        {dirty || stale ? (
+                          <p role="status" className="mt-1 text-[11px] text-amber-800">
+                            {dirty
+                              ? "当前草稿有未保存修改，保存或放弃后才能重命名或删除。复制和导出使用已保存版本。"
+                              : "模板版本已变化，请核对后重新操作。"}
+                          </p>
+                        ) : null}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1 shrink-0">
@@ -378,7 +395,7 @@ export function TemplateLibraryManagerModal({
 
                         <button
                           type="button"
-                          disabled={busyAction}
+                          disabled={busyAction || dirty}
                           onClick={() => handleStartRename(entry)}
                           data-testid={`studio-library-rename-${entry.id}`}
                           className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
@@ -398,12 +415,12 @@ export function TemplateLibraryManagerModal({
                           <span>导出 .odtpl</span>
                         </button>
 
-                        {isConfirmingDelete ? (
+                        {confirmedEntry ? (
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
                               disabled={busyAction}
-                              onClick={() => void handleConfirmDelete(entry)}
+                              onClick={() => void handleConfirmDelete(confirmedEntry)}
                               data-testid={`studio-library-delete-confirm-${entry.id}`}
                               className="h-7 px-2 rounded-md bg-rose-600 text-[11px] font-medium text-white hover:bg-rose-700 cursor-pointer"
                             >
@@ -411,7 +428,7 @@ export function TemplateLibraryManagerModal({
                             </button>
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(null)}
+                              onClick={() => setPendingWrite(null)}
                               className="h-7 px-2 rounded-md border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50 cursor-pointer"
                             >
                               取消
@@ -420,11 +437,9 @@ export function TemplateLibraryManagerModal({
                         ) : (
                           <button
                             type="button"
-                            disabled={busyAction}
-                            onClick={() => {
-                              setRenamingId(null);
-                              setConfirmDeleteId(entry.id);
-                            }}
+                            disabled={busyAction || dirty || !entry.templateRevision?.trim()}
+                            title={!entry.templateRevision?.trim() ? "缺少模板版本，请重新加载模板库。" : undefined}
+                            onClick={() => setPendingWrite({ kind: "delete", entry })}
                             data-testid={`studio-library-delete-${entry.id}`}
                             className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-rose-600 hover:bg-rose-50 hover:border-rose-200 cursor-pointer"
                           >

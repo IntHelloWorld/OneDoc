@@ -60,6 +60,7 @@ vi.mock("../../pdf/PdfJsSurface", async () => {
 
 const tauriMocks = vi.hoisted(() => ({
   inspectDocxBodyStructure: vi.fn(),
+  inspectFixedZoneTextView: vi.fn(),
   alignAttachedExemplar: vi.fn(),
   openStudioDraftSession: vi.fn(),
   renderStudioDraftPdf: vi.fn(),
@@ -95,6 +96,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => {
     ...actual,
     isTauriRuntime: () => testState.isTauri,
     inspectDocxBodyStructure: tauriMocks.inspectDocxBodyStructure,
+    inspectFixedZoneTextView: tauriMocks.inspectFixedZoneTextView,
     inspectStudioSourceFormat: vi.fn((await import("./helpers/studioChildren")).inspectSourceFixture),
     alignAttachedExemplar: tauriMocks.alignAttachedExemplar,
     openStudioDraftSession: tauriMocks.openStudioDraftSession,
@@ -125,115 +127,14 @@ vi.mock("../../../lib/tauri", async (importOriginal) => {
 });
 
 import {
-  BUILTIN_STYLE_PRESETS,
-  cloneStyleProfile,
-} from "../../../presets/stylePresets";
+  makeAuditReport, makeOdSaveResult, makeSavedEntry, makeSessionInfo, makeStructureReport,
+} from "./helpers/studioZoningFixtures";
 import { useAppStore } from "../../../store/useAppStore";
-import type {
-  DotxTemplateEntry,
-  StyleProfile,
-  TemplateLeakAuditReport,
-} from "../../../types/style";
-import type {
-  DocxBodyStructureReport,
-  StudioDraftSessionInfo,
-} from "../../../types/studioCompare";
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { UnsavedChangesModal } from "../../UnsavedChangesModal";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
-
-function makeStructureReport(): DocxBodyStructureReport {
-  return {
-    totalTopLevelChildren: 5,
-    children: studioChildren(["红头与标题", "目录", "第1章 绪论", "正文", "附注"], { 1: { containsToc: true } }),
-    existingSlotChildIndices: [],
-    groups: [
-      { groupId: "g-cover", kind: "cover", title: "红头与标题", previewText: "关于印发专项工作通知", range: { startChildIdx: 0, endChildIdxExclusive: 1 }, childCount: 1, anchorBlockId: "odp1", containsToc: false, hasSectionBreak: false, hasPageBreak: false },
-      { groupId: "g-toc", kind: "toc", title: "目录", previewText: "目录 TOC", range: { startChildIdx: 1, endChildIdxExclusive: 2 }, childCount: 1, anchorBlockId: "odp2", containsToc: true, hasSectionBreak: false, hasPageBreak: false },
-      { groupId: "g-body", kind: "heading_section", title: "第1章 绪论", previewText: "第1章 绪论及实施范围", range: { startChildIdx: 2, endChildIdxExclusive: 5 }, childCount: 3, anchorBlockId: "odp3", headingLevel: 1, containsToc: false, hasSectionBreak: false, hasPageBreak: false },
-    ],
-    cutBoundaries: [
-      { cutIdx: 0, allowed: true, anchorBlockId: "odp1" },
-      { cutIdx: 1, allowed: true, anchorBlockId: "odp2" },
-      { cutIdx: 2, allowed: true, anchorBlockId: "odp3" },
-      { cutIdx: 3, allowed: true, anchorBlockId: "odp4" },
-      { cutIdx: 4, allowed: false, anchorBlockId: "odp5", disabledReason: "Inside table" },
-      { cutIdx: 5, allowed: true },
-    ],
-    tocNotices: [{ code: "StaleToc", message: "检测到 Word 原文包含目录域 (TOC)，建议纳入正文区并重建 <od-toc/>。", range: { startChildIdx: 1, endChildIdxExclusive: 2 }, anchorBlockId: "odp2" }],
-    fieldsSummary: { totalCount: 2, placeholderKeys: ["client"], docpropertyKeys: ["dept"], corePropertyKeys: [], fields: [] },
-    warnings: [],
-  };
-}
-
-function makeSavedEntry(id = "tpl-zoning-1", name = "政务标准模板"): DotxTemplateEntry {
-  const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
-  profile.id = id;
-  profile.name = name;
-  return {
-    id,
-    name,
-    description: "智能分区提取模板",
-    category: "gov",
-    shellHash: "hash-zoning-v1",
-    templateRevision: "rev-zoning-1",
-    sourceKind: "external_dotx",
-    profile,
-    roleMap: { body: "Normal", h1: "Heading1" },
-    fonts: ["仿宋"],
-    warnings: [],
-    slotMeta: { kind: "userSelectedRange", prefixFlow: "inlineFlow", suffixFlow: "inlineFlow", hasPrefix: true, hasSuffix: false, slotSectionIndex: 0 },
-    fields: [],
-  };
-}
-
-function makeSessionInfo(): StudioDraftSessionInfo {
-  const profile = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
-  return {
-    fieldRevision: 0, sessionId: "studio-sess-1",
-    sourceFilePath: "C:\\ws\\source.docx",
-    sourceRenderPath: "C:\\sessions\\studio-1\\normalized-source.docx",
-    sourceDocKey: "src:studio-1",
-    draftDocKey: "od:studio-draft-1",
-    sourceKind: "docx",
-    dotxNormalizedInMemory: false,
-    convertedFromLegacy: false,
-    profile,
-    roleMap: { body: "Normal", h1: "Heading1" },
-    slotMeta: { kind: "userSelectedRange", prefixFlow: "inlineFlow", suffixFlow: "inlineFlow", hasPrefix: true, hasSuffix: false, slotSectionIndex: 0 },
-    importedDoc: {
-      id: "studio-draft-doc",
-      title: "政务标准模板",
-      styleProfileId: profile.id,
-      updatedAt: "2026-01-01T00:00:00Z",
-      blocks: [
-        { type: "title", id: "t1", text: "关于印发专项工作通知" },
-        { type: "heading", id: "h1", level: 1, text: "第1章 绪论" },
-        { type: "paragraph", id: "p1", runs: [{ text: "正文内容" }] },
-      ],
-    },
-    conversionDiagnostics: [],
-    anchorMappings: [
-      { sourceAnchorId: "odp2", draftBlockId: "odp2", blockType: "toc", label: "目录", sourceTopLevelIndex: 1, isPrefixFixed: true },
-      { sourceAnchorId: "odp3", draftBlockId: "h1", blockType: "heading", label: "第1章 绪论", sourceTopLevelIndex: 2, isPrefixFixed: false },
-    ],
-    warnings: [],
-  };
-}
-
-function makeAuditReport(): TemplateLeakAuditReport {
-  return { fixedZoneTexts: [], embeddedImages: [], outlineHeadings: [], customProperties: [], sanitizationNotices: [], headerFooterLock: { locked: false, lockedParts: [], reasons: [] } };
-}
-
-function makeOdSaveResult(path: string, doc: import("../../../types/document").DocDocument, tpl: StyleProfile) {
-  return {
-    path,
-    manifest: { format: "onedoc-document", schemaVersion: 1, docId: doc.id, title: doc.title, templateId: tpl.id, templateName: tpl.name, templateHash: "hash-zoning-v1", updatedAt: "2026-01-01T00:00:00Z" },
-    docXml: "<od-doc/>", document: doc, assets: {}, assetsWritten: 0, assetsRemoved: 0, warnings: [],
-  };
-}
 
 describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () => {
   beforeEach(() => {
@@ -248,6 +149,10 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     testState.layoutMapByKey.set("od:studio-draft-1", studioLayout([["h1", 1, 0.55]]));
 
     tauriMocks.inspectDocxBodyStructure.mockResolvedValue(makeStructureReport());
+    tauriMocks.inspectFixedZoneTextView.mockImplementation(async req => ({
+      targetKind: "studio_session", sessionId: req.sessionId, fieldRevision: req.expectedFieldRevision,
+      fields: [], diagnostics: [], paragraphs: [], canEdit: true,
+    }));
     tauriMocks.openStudioDraftSession.mockImplementation(async req => req.templateId ? {
       sessionId: "saved-zoning", draftDocKey: "lib-preview", fieldRevision: 0,
       templateId: req.templateId, templateRevision: req.expectedRevision, shellHash: req.expectedShellHash,
@@ -673,7 +578,45 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     expect(useAppStore.getState().agentPanelOpen).toBe(true);
   });
 
-  it("supports Route A temporary re-zoning on edit_saved_template attach_exemplar while isolating tune_active_doc from zoning, and keeps updated zoneSelection across Mode A saves", async () => {
+  it("loads the installed inventory on the global tab without opening a Word source", async () => {
+    const entry = makeSavedEntry();
+    entry.fields = [{ key: "date", label: "Date", locations: ["suffixBody"], required: true, sourceKind: "placeholder" }];
+    tauriMocks.inspectFixedZoneTextView.mockResolvedValue({
+      targetKind: "studio_session", sessionId: "saved-zoning", fieldRevision: 0,
+      fields: entry.fields, diagnostics: [], paragraphs: [], canEdit: true,
+    });
+    useAppStore.setState({ dotxTemplates: [entry] });
+    useAppStore.getState().openTemplateStudio({ mode: "edit_library", templateId: entry.id, initialTab: "global" });
+    render(<TemplateStudioOverlay />);
+    await waitFor(() => expect(screen.getByTestId("studio-tab-fields").textContent).toContain("1"));
+    expect(tauriMocks.inspectDocxBodyStructure).not.toHaveBeenCalled();
+  });
+
+  it("copies an installed shell with its roles and session independently of an unrelated active document", async () => {
+    const entry = makeSavedEntry("tpl-copy-source", "Original");
+    useAppStore.setState({ dotxTemplates: [entry], activeFilePath: "C:\\ws\\unrelated.od", activeFileKind: "od" });
+    useAppStore.getState().openTemplateStudio({ mode: "edit_library", templateId: entry.id });
+    render(<TemplateStudioOverlay />);
+    await waitFor(() => expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledWith({
+      templateId: entry.id, expectedShellHash: entry.shellHash, expectedRevision: entry.templateRevision,
+    }));
+    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
+    fireEvent.click(screen.getByTestId("studio-more-duplicate-draft"));
+    const dialog = await screen.findByTestId("studio-mode-b-confirm-modal");
+    expect(within(dialog).getByDisplayValue("Original（副本）")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认保存" }));
+    await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1));
+    const [request] = tauriMocks.saveStudioTemplate.mock.calls[0];
+    expect(request).toMatchObject({
+      sessionId: "saved-zoning", expectedFieldRevision: 0, sourceNativeTemplateId: entry.id,
+      sourceNativeShellHash: entry.shellHash, roleMap: entry.roleMap, upgradeCurrentDocument: false,
+    });
+    for (const key of ["templateId", "expectedRevision", "activeOdPath", "sourceFilePath"]) {
+      expect(request).not.toHaveProperty(key);
+    }
+  });
+
+  it("detaches after saving, then accepts only explicit reattachment and reviewed shell changes", async () => {
     window.innerWidth = 1366;
     // 1. edit_library without sourceDocxPath attaches exemplar -> expands A|B + Route A zoning + alignment banner -> save sends sourceFilePath + zoneSelection
     const libEntry = makeSavedEntry("tpl-lib-only", "库内模板");
@@ -719,6 +662,9 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
       mode: "userTopLevelRange", startChildIdx: 2, endChildIdxExclusive: 5,
     });
     const modeB = await triggerTopBarSaveAndPassAudit("保存模板");
+    expect(within(modeB).getByText(/预览尚未更新/)).toBeTruthy();
+    expect((within(modeB).getByRole("button", { name: "仅保存模板" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(modeB).getByTestId("studio-replace-confirm"));
     fireEvent.click(within(modeB).getByRole("button", { name: "仅保存模板" }));
     await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1));
     expect(tauriMocks.saveStudioTemplate.mock.calls[0][0]).not.toHaveProperty("sourceFilePath");
@@ -731,8 +677,8 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
       endChildIdxExclusive: 5,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "退出参考范文对照" }));
-    expect(screen.queryByTestId("studio-dual-compare-pane")).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId("studio-dual-compare-pane")).toBeNull());
+    expect(screen.getByTestId("studio-attach-exemplar-btn")).toBeTruthy();
     cleanup();
     vi.clearAllMocks();
 
@@ -760,8 +706,14 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     fireEvent.click(within(m1).getByRole("button", { name: "仅保存模板" }));
     await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(1));
 
+    await waitFor(() => expect(screen.queryByTestId("studio-dual-compare-pane")).toBeNull());
+    expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalledTimes(1);
+    tauriMocks.pickStudioCompareSourceFile.mockResolvedValueOnce("C:\\ws\\source.docx");
+    fireEvent.click(await screen.findByTestId("studio-attach-exemplar-btn"));
+    await waitFor(() => expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalledTimes(2));
     fireEvent.change(await screen.findByTestId("studio-topbar-style-only-btn"), { target: { value: "style" } });
     const m2 = await triggerTopBarSaveAndPassAudit("保存模板");
+    fireEvent.click(within(m2).getByTestId("studio-replace-confirm"));
     fireEvent.click(within(m2).getByRole("button", { name: "保存模板并新建文档" }));
     await waitFor(() => expect(tauriMocks.saveStudioTemplate).toHaveBeenCalledTimes(2));
     expect(tauriMocks.saveStudioTemplate.mock.calls[1]?.[0]).toEqual(expect.objectContaining({

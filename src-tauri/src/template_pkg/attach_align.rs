@@ -307,6 +307,7 @@ pub fn align_saved_template_with_source(
         (matched_anchors as f64) / (total_anchors as f64)
     };
 
+    let saved_slot = saved_shell.managed_slot_meta();
     if aligned_shell.is_none() {
         review_items.push(AttachAlignReviewItem {
             kind: "zone_boundary_diff".to_string(),
@@ -314,7 +315,16 @@ pub fn align_saved_template_with_source(
             detail: "请手动指定正文范围后再核对固定区".to_string(),
             anchor_block_id: None,
         });
-    } else if saved_shell.slot_meta.kind == TemplateSlotKind::StyleOnly
+    } else if saved_slot.source_selection.is_some()
+        && saved_slot.source_selection != request.zone_selection
+    {
+        review_items.push(AttachAlignReviewItem {
+            kind: "zone_boundary_diff".to_string(),
+            label: "正文范围或排除项已改变".to_string(),
+            detail: "当前选择与保存模板时的正文范围或排除项不同，请核对后再保存".to_string(),
+            anchor_block_id: None,
+        });
+    } else if saved_slot.kind == TemplateSlotKind::StyleOnly
         && total_anchors == 0
         && aligned_shell.as_ref().is_some_and(|aligned_shell| {
             !aligned_shell.prefix_xml.is_empty()

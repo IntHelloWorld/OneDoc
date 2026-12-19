@@ -410,8 +410,11 @@ export function buildInitialStudioSnapshot(
     };
   }
 
+  const embedded = studioMode === "tune_active_doc" && s.activeNativeTemplate?.id === s.templateSnapshot.id
+    ? s.activeNativeTemplate : undefined;
   if (ctx?.templateId) {
-    const custom = findTemplateEntryInLibrary(ctx.templateId, s.dotxTemplates, s.activeNativeTemplate);
+    const custom = embedded?.id === ctx.templateId ? embedded
+      : findTemplateEntryInLibrary(ctx.templateId, s.dotxTemplates, s.activeNativeTemplate);
     if (custom) {
       const skeletonBlocks = custom.skeleton?.blocks ?? [];
       const snippets = custom.snippets ?? [];
@@ -471,11 +474,8 @@ export function buildInitialStudioSnapshot(
     }
   }
 
-  const matched =
-    s.dotxTemplates.find((d) => d.id === s.templateSnapshot.id) ??
-    (s.activeNativeTemplate?.id === s.templateSnapshot.id
-      ? s.activeNativeTemplate
-      : null);
+  const matched = embedded ??
+    findTemplateEntryInLibrary(s.templateSnapshot.id, s.dotxTemplates, s.activeNativeTemplate);
   const skeletonBlocks = matched?.skeleton?.blocks ?? [];
   const snippets = matched?.snippets ?? [];
   const isBuiltinSnapshot =

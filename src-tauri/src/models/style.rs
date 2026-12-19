@@ -251,6 +251,9 @@ pub enum TemplateSlotKind {
 #[serde(rename_all = "camelCase")]
 pub struct TemplateSlotMeta {
     pub kind: TemplateSlotKind,
+    /// Input ordinals only. Never apply these to a newly attached source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_selection: Option<super::StudioZoneSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix_flow: Option<TemplateSlotFlowMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

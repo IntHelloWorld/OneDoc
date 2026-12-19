@@ -1,4 +1,7 @@
-use super::cas_lock::compute_template_revision;
+use super::cas_lock::{
+    compute_template_revision, verify_disk_template_cas, with_template_write_lock,
+    TEMPLATE_CAS_CONFLICT_MSG,
+};
 use super::sanitizer::{sanitize_dotx_bytes, SanitizedDotxShell, SanitizedRel};
 use super::shell_hash::compute_shell_hash;
 use super::xml_doc_parts::format_open_tag;
@@ -499,6 +502,7 @@ pub fn build_builtin_dotx_from_parts_with_payload(
 
     let slot_meta = TemplateSlotMeta {
         kind: TemplateSlotKind::StyleOnly,
+        source_selection: None,
         prefix_flow: None,
         suffix_flow: None,
         has_prefix: false,
@@ -592,6 +596,24 @@ pub fn build_builtin_dotx_from_parts(
     double_numbering: Option<DoubleNumberingReport>,
 ) -> Result<Vec<u8>, String> {
     build_builtin_dotx_from_parts_with_payload(seed, source_kind, double_numbering, None, None)
+}
+
+impl SanitizedDotxShell {
+    // The physical slot in a saved package is a body tag. The original
+    // selection belongs to metadata, and only survives while the shell matches.
+    pub(crate) fn managed_slot_meta(&self) -> &TemplateSlotMeta {
+        if let Some(meta) = &self.existing_meta {
+            if let Some(slot) = &meta.slot_meta {
+                if self.slot_meta.kind == TemplateSlotKind::BodyTag
+                    && slot.kind == TemplateSlotKind::UserSelectedRange
+                    && meta.shell_hash == compute_shell_hash(self)
+                {
+                    return slot;
+                }
+            }
+        }
+        &self.slot_meta
+    }
 }
 
 fn dotx_entry_from_shell(
@@ -718,14 +740,24 @@ pub fn save_dotx_template(
     atomic_write(&target, bytes)
 }
 
-pub fn delete_dotx_template(templates_dir: &Path, template_id: &str) -> Result<bool, String> {
-    validate_template_id(template_id)?;
-    let target = templates_dir.join(format!("{template_id}.dotx"));
-    if !target.exists() {
-        return Ok(false);
-    }
-    fs::remove_file(&target).map_err(|e| format!("删除 .dotx 模板文件失败: {e}"))?;
-    Ok(true)
+pub fn delete_dotx_template(
+    templates_dir: &Path,
+    template_id: &str,
+    expected_revision: &str,
+) -> Result<bool, String> {
+    with_template_write_lock(template_id, || {
+        if expected_revision.trim().is_empty() {
+            return Err(TEMPLATE_CAS_CONFLICT_MSG.into());
+        }
+        let bytes = verify_disk_template_cas(templates_dir, template_id, Some(expected_revision))?
+            .ok_or(TEMPLATE_CAS_CONFLICT_MSG)?;
+        if read_dotx_entry_from_bytes(&bytes)?.id != template_id {
+            return Err(TEMPLATE_CAS_CONFLICT_MSG.into());
+        }
+        let target = templates_dir.join(format!("{template_id}.dotx"));
+        fs::remove_file(&target).map_err(|e| format!("删除 .dotx 模板文件失败: {e}"))?;
+        Ok(true)
+    })
 }
 
 /// Shared L1 helper resolving the active sanitized `.dotx` NativeShell archive bytes

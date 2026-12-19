@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
 import { computeTemplateUpgradeBanner } from "../services/styleHelpers";
 import type {
+  DeleteDotxTemplateRequest,
   DotxTemplateEntry,
   SaveAsTemplateRequest,
   StyleProfile,
@@ -78,6 +79,7 @@ vi.mock("../../lib/tauri", async (importOriginal) => {
         description: "Corp dotx",
         category: "custom",
         shellHash: "hash-v1",
+        templateRevision: "rev-v1",
         sourceKind: "external_dotx",
         profile: base,
         roleMap: { body: "Normal", h1: "Heading1" },
@@ -102,8 +104,8 @@ vi.mock("../../lib/tauri", async (importOriginal) => {
       mockBridge.dotxList = [entry];
       return entry;
     }),
-    deleteDotxTemplate: vi.fn(async (id: string) => {
-      mockBridge.dotxList = mockBridge.dotxList.filter((d) => d.id !== id);
+    deleteDotxTemplate: vi.fn(async ({ templateId }: DeleteDotxTemplateRequest) => {
+      mockBridge.dotxList = mockBridge.dotxList.filter((d) => d.id !== templateId);
       return true;
     }),
     updateDotxHeadingNumberingMode: vi.fn(
@@ -131,6 +133,7 @@ vi.mock("../../lib/tauri", async (importOriginal) => {
 });
 
 import { useAppStore } from "../useAppStore";
+import { deleteDotxTemplate } from "../../lib/tauri";
 
 const INITIAL_STATE = useAppStore.getState();
 
@@ -201,9 +204,42 @@ describe("useAppStore .dotx NativeShell binding, double-numbering, and shellHash
     });
 
     // Deleting .dotx from library leaves open doc snapshot unaffected
-    await useAppStore.getState().deleteDotxTemplateItem("tpl-corp-1");
+    const confirmed = { templateId: "tpl-corp-1", expectedRevision: "rev-v1" };
+    expect(await useAppStore.getState().deleteDotxTemplateItem(confirmed)).toBe(true);
+    expect(deleteDotxTemplate).toHaveBeenCalledWith(confirmed);
     expect(useAppStore.getState().dotxTemplates).toHaveLength(0);
     expect(useAppStore.getState().templateSnapshot.id).toBe("tpl-corp-1");
+  });
+
+  it("rejects missing or stale delete revisions before IPC and preserves the row on native failure", async () => {
+    const entry = makeEntry({ templateRevision: "rev-v1" });
+    const rows = [entry];
+    useAppStore.setState({ dotxTemplates: rows, activeNativeTemplate: entry });
+    const remove = useAppStore.getState().deleteDotxTemplateItem;
+    for (const expectedRevision of ["", " ", "older"]) {
+      expect(await remove({ templateId: entry.id, expectedRevision })).toBe(false);
+    }
+    expect(deleteDotxTemplate).not.toHaveBeenCalled();
+    const confirmed = { templateId: entry.id, expectedRevision: "rev-v1" };
+    vi.mocked(deleteDotxTemplate).mockRejectedValueOnce(new Error("[TEMPLATE_CAS_CONFLICT]"));
+    expect(await remove(confirmed)).toBe(false);
+    vi.mocked(deleteDotxTemplate).mockResolvedValueOnce(false);
+    expect(await remove(confirmed)).toBe(false);
+    expect(useAppStore.getState().dotxTemplates).toBe(rows);
+    expect(useAppStore.getState().activeNativeTemplate).toBe(entry);
+  });
+
+  it("ignores a late delete success when a new revision now occupies the same library id", async () => {
+    const old = makeEntry({ templateRevision: "rev-v1" });
+    const replacement = makeEntry({ templateRevision: "rev-v2" });
+    useAppStore.setState({ dotxTemplates: [old] });
+    vi.mocked(deleteDotxTemplate).mockResolvedValueOnce(true);
+    const completion = useAppStore.getState().deleteDotxTemplateItem({
+      templateId: old.id, expectedRevision: "rev-v1",
+    });
+    useAppStore.setState({ dotxTemplates: [replacement] });
+    expect(await completion).toBe(false);
+    expect(useAppStore.getState().dotxTemplates).toEqual([replacement]);
   });
 
   it("computeTemplateUpgradeBanner flags shellHash drift even when StyleProfile fingerprint is unchanged", () => {

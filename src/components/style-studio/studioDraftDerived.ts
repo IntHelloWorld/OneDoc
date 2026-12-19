@@ -134,7 +134,6 @@ export function resolveSavedTemplateSyncState(params: {
   activeSnapshotId: string;
   studioMode: TemplateStudioMode;
   entryIntent: StudioEntryIntent;
-  sourceDocxPath?: string;
 }): {
   savedProfile: StyleProfile;
   savedSkeleton: DocBlock[];
@@ -143,19 +142,14 @@ export function resolveSavedTemplateSyncState(params: {
   nextIntent: StudioEntryIntent;
   switchedId: string | null;
 } {
-  const { res, activeSnapshotId, studioMode, entryIntent, sourceDocxPath } = params;
+  const { res, activeSnapshotId, studioMode, entryIntent } = params;
   const entry = res.entry;
   const savedProfile = cloneStyleProfile(entry.profile);
   const savedSkeleton = entry.skeleton?.blocks ?? [];
   const savedSnippets = entry.snippets ?? [];
-  const stayInLibraryEdit =
-    studioMode === "create_from_word" ||
-    (!res.upgradedCurrentDocument && entry.id !== activeSnapshotId);
-  const nextIntent: StudioEntryIntent = stayInLibraryEdit
-    ? sourceDocxPath
-      ? "attach_exemplar"
-      : "edit_saved_template"
-    : entryIntent;
+  const stayInLibraryEdit = res.appliedToLibrary &&
+    (studioMode !== "tune_active_doc" || !res.upgradedCurrentDocument);
+  const nextIntent: StudioEntryIntent = stayInLibraryEdit ? "edit_saved_template" : entryIntent;
   return {
     savedProfile,
     savedSkeleton,

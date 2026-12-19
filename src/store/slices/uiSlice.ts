@@ -27,7 +27,8 @@ function normalizeStudioContext(
     return { mode: "tune_active_doc" };
   }
   if (context.mode) {
-    return context;
+    // Each opening owns a distinct identity, including a reused launch request.
+    return { ...context };
   }
   return {
     ...context,
@@ -134,6 +135,7 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
   setStyleStudioOpen: (styleStudioOpen) =>
     set((state) => ({
       styleStudioOpen,
+      pendingCreateFromTemplate: styleStudioOpen ? state.pendingCreateFromTemplate : null,
       templateStudioContext: styleStudioOpen
         ? state.templateStudioContext ?? { mode: "tune_active_doc" }
         : null,
@@ -141,11 +143,13 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
   openTemplateStudio: (context) =>
     set({
       styleStudioOpen: true,
+      pendingCreateFromTemplate: null,
       templateStudioContext: normalizeStudioContext(context),
     }),
   closeTemplateStudio: () =>
     set({
       styleStudioOpen: false,
+      pendingCreateFromTemplate: null,
       templateStudioContext: null,
     }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),

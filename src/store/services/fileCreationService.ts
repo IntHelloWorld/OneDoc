@@ -32,6 +32,7 @@ import { cancelAutoSaveTimer } from "./autoSaveController";
 import {
   createEmptyExternalDoc,
   createUniqueDocId,
+  sameStudioSession,
 } from "./documentHelpers";
 import { cancelOdRecoveryTimer } from "./odRecoveryStorage";
 import { storeEvents } from "./storeEvents";
@@ -60,6 +61,13 @@ export function createFileCreationActions(
         : `${cleanBase}${ext}`;
 
     const before = get();
+    const requestedTplId = opts?.templateId?.trim() || undefined;
+    const explicit = opts?.nativeEntry;
+    if (explicit && (kind !== "od" || !explicit.id.trim() || explicit.id !== explicit.profile.id ||
+        (requestedTplId && requestedTplId !== explicit.id))) {
+      before.showToast("error", "所选模板与样式标识不一致，请重新选择模板。");
+      return false;
+    }
     const ws = opts?.targetDir ?? before.workspacePath;
     const willWriteToDisk = Boolean(ws && isTauriRuntime());
     const requireCleanSource = opts?.requireCleanSource ?? true;
@@ -82,12 +90,13 @@ export function createFileCreationActions(
           ? latest.activeFilePath === null
           : pathsEqual(latest.activeFilePath, source.path);
       const sameRev = latest.editRevision === source.editRevision;
+      const sameSession = !explicit || sameStudioSession(before, latest);
       const cleanSatisfied =
         !requireCleanSource ||
         (!latest.isDirty &&
           !latest.odCorruptError &&
           !ctx.fileSaveCoordinator.hasPendingOrRunning(latest.activeFilePath));
-      if (!sameSeq || !sameDoc || !samePath || !sameRev || !cleanSatisfied) {
+      if (!sameSeq || !sameDoc || !samePath || !sameRev || !sameSession || !cleanSatisfied) {
         const hasUnsavedOrPending =
           latest.isDirty ||
           Boolean(latest.odCorruptError) ||
@@ -114,17 +123,16 @@ export function createFileCreationActions(
     };
 
     const allStyles = before.getAllStyles();
-    const requestedTplId = opts?.templateId?.trim() || undefined;
     const matchedNativeDotx =
-      opts?.nativeEntry ??
+      explicit ??
       (kind === "od" && requestedTplId
         ? before.dotxTemplates.find((d) => d.id === requestedTplId) ?? null
         : kind === "od" && !requestedTplId && before.activeNativeTemplate?.id === before.activeStyleId
         ? before.activeNativeTemplate
         : null);
     const baseStyle =
-      (requestedTplId ? allStyles.find((s) => s.id === requestedTplId) : undefined) ??
       matchedNativeDotx?.profile ??
+      (requestedTplId ? allStyles.find((s) => s.id === requestedTplId) : undefined) ??
       allStyles.find((s) => s.id === before.activeStyleId) ??
       before.templateSnapshot ??
       BUILTIN_STYLE_PRESETS[0];

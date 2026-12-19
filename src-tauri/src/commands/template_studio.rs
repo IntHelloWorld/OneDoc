@@ -454,6 +454,9 @@ fn save_studio_template_with_override_inner(
             };
 
             template_pkg::with_template_write_lock(&minted_id, || {
+                if template_pkg::load_dotx_bytes(templates_dir, &minted_id)?.is_some() {
+                    return Err(template_pkg::TEMPLATE_CAS_CONFLICT_MSG.into());
+                }
                 template_pkg::pin_dotx_snapshot(
                     templates_dir,
                     &entry.id,

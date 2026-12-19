@@ -11,6 +11,7 @@ import type { DocBlock } from "../../types/document";
 import type {
   DocStyleOverrides,
   DotxRoleMap,
+  DotxTemplateEntry,
   StudioTemplateSaveRequest,
   StudioTemplateSaveResult,
   StudioZoneSelection,
@@ -27,6 +28,11 @@ import { ModalDialog } from "../common/ModalDialog";
 
 export interface StudioModeBConfirmModalProps {
   open: boolean;
+  forceCopy?: boolean;
+  previewStale?: boolean;
+  replacementReview?: string;
+  useActiveDocumentSource?: boolean;
+  documentSource?: DotxTemplateEntry;
   templateId?: string;
   expectedRevision?: string;
   initialName: string;
@@ -71,6 +77,11 @@ export function StudioModeBConfirmModal(props: StudioModeBConfirmModalProps) {
 }
 
 function StudioModeBConfirmModalBody({
+  forceCopy = false,
+  previewStale,
+  replacementReview,
+  useActiveDocumentSource,
+  documentSource,
   templateId,
   expectedRevision,
   initialName,
@@ -102,20 +113,24 @@ function StudioModeBConfirmModalBody({
   onSaveSuccess,
   onClose,
 }: StudioModeBConfirmModalProps) {
-  const mustCreateNew = isBuiltinSource || isNewDraft || !templateId;
+  const mustCreateNew = forceCopy || isBuiltinSource || isNewDraft || !templateId;
   const [saveAsNew, setSaveAsNew] = useState(mustCreateNew);
   const [applyToLibrary, setApplyToLibrary] = useState(
     hasStructuralChanges || mustCreateNew || defaultApplyToLibrary
   );
   const [upgradeCurrentDocument, setUpgradeCurrentDocument] = useState(
-    canUpgradeCurrentDoc ? defaultUpgradeCurrentDoc : false
+    canUpgradeCurrentDoc && !forceCopy && defaultUpgradeCurrentDoc
   );
   const [targetName, setTargetName] = useState(() =>
-    isBuiltinSource && !isNewDraft ? `${initialName} (自定义)` : initialName
+    forceCopy ? `${initialName}（副本）` : isBuiltinSource && !isNewDraft ? `${initialName} (自定义)` : initialName
   );
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [reviewed, setReviewed] = useState(false);
+  const [retryAction, setRetryAction] = useState(savePostAction);
+  const requiresReview = Boolean(replacementReview && (!saveAsNew || upgradeCurrentDocument));
+  const blocked = submitting || (requiresReview && !reviewed);
   const lockApplyToLibrary =
     (hasStructuralChanges && !saveAsNew) || mustCreateNew || saveAsNew;
 
@@ -133,7 +148,7 @@ function StudioModeBConfirmModalBody({
     strategy: "reject" | "split_derived",
     explicitPostAction?: "save_only" | "save_and_create_od"
   ) => {
-    if (submitting) return;
+    if (blocked) return;
     if (!applyToLibrary && !upgradeCurrentDocument) return;
     const cleanName = targetName.trim();
     if (!cleanName) {
@@ -145,9 +160,15 @@ function StudioModeBConfirmModalBody({
     setErrorMsg(null);
     try {
       const headings = skeletonBlocks.filter((b) => b.type === "heading");
+      // A document snapshot and the installed template may share an ID but
+      // have different fixed text. Only an in-place library write targets disk.
+      const source = saveAsNew || !applyToLibrary ? documentSource : undefined;
+      const revision = source ? source.templateRevision : expectedRevision;
+      const nativeId = source ? source.id : sourceNativeTemplateId;
+      const shellHash = source ? source.shellHash : sourceNativeShellHash;
       const req: StudioTemplateSaveRequest = {
         ...(!saveAsNew && templateId ? { templateId } : {}),
-        ...(!saveAsNew && expectedRevision ? { expectedRevision } : {}),
+        ...(!saveAsNew && revision ? { expectedRevision: revision } : {}),
         name: cleanName,
         ...(description.trim() ? { description: description.trim() } : {}),
         category: saveAsNew ? "custom" : category || "custom",
@@ -164,9 +185,10 @@ function StudioModeBConfirmModalBody({
         sharedStyleConflictStrategy: strategy,
         applyToLibrary,
         upgradeCurrentDocument: canUpgradeCurrentDoc && upgradeCurrentDocument,
-        ...(activeOdPath ? { activeOdPath } : {}),
-        ...(sourceNativeTemplateId ? { sourceNativeTemplateId } : {}),
-        ...(sourceNativeShellHash ? { sourceNativeShellHash } : {}),
+        ...(activeOdPath && (useActiveDocumentSource || (canUpgradeCurrentDoc && upgradeCurrentDocument))
+          ? { activeOdPath } : {}),
+        ...(nativeId ? { sourceNativeTemplateId: nativeId } : {}),
+        ...(shellHash ? { sourceNativeShellHash: shellHash } : {}),
         ...(!studioSessionId && sourceFilePath?.trim() ? { sourceFilePath: sourceFilePath.trim() } : {}),
         ...(studioSessionId && applyToLibrary ? { sessionId: studioSessionId, expectedFieldRevision: fieldRevision } : {}),
         ...(zoneSelection ? { zoneSelection } : {}),
@@ -174,6 +196,7 @@ function StudioModeBConfirmModalBody({
       };
 
       const chosenPostAction = explicitPostAction ?? savePostAction;
+      setRetryAction(chosenPostAction);
       const outcome = await onCommitSave(req, chosenPostAction);
       if (outcome.result) {
         onSaveSuccess(outcome.result);
@@ -228,6 +251,22 @@ function StudioModeBConfirmModalBody({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs text-[#0F172A] bg-white">
+          {previewStale && (
+            <p role="status" className="rounded-lg bg-blue-50 px-3 py-2 text-blue-800">
+              预览尚未更新。将保存当前设置，取消后可先刷新预览。
+            </p>
+          )}
+          {requiresReview && (
+            <div className="space-y-2 rounded-lg bg-amber-50 p-3 text-amber-950">
+              <p>{replacementReview}</p>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input type="checkbox" checked={reviewed} disabled={submitting}
+                  data-testid="studio-replace-confirm"
+                  onChange={event => setReviewed(event.target.checked)} />
+                已核对差异，确认替换原版面和填写项
+              </label>
+            </div>
+          )}
           {isBuiltinSource && (
             <div className="p-3 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[#1E3A8A] text-[11.5px] leading-relaxed">
               内置预设模板保持只读，本次保存将另存为新模板并写入本机模板库。
@@ -336,8 +375,8 @@ function StudioModeBConfirmModalBody({
                 <div className="flex items-center justify-end">
                   <button
                     type="button"
-                    disabled={submitting}
-                    onClick={() => void executeSave("split_derived")}
+                    disabled={blocked}
+                    onClick={() => void executeSave("split_derived", retryAction)}
                     className={`${UI_BTN_COBALT_CLS} px-3 py-1.5`}
                   >
                     <Split className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -377,7 +416,7 @@ function StudioModeBConfirmModalBody({
               <button
                 type="button"
                 disabled={
-                  submitting ||
+                  blocked ||
                   (!applyToLibrary && !upgradeCurrentDocument) ||
                   !targetName.trim()
                 }
@@ -391,7 +430,7 @@ function StudioModeBConfirmModalBody({
               <button
                 type="button"
                 disabled={
-                  submitting ||
+                  blocked ||
                   !applyToLibrary ||
                   !targetName.trim()
                 }
@@ -415,7 +454,7 @@ function StudioModeBConfirmModalBody({
             <button
               type="button"
               disabled={
-                submitting ||
+                blocked ||
                 (!applyToLibrary && !upgradeCurrentDocument) ||
                 !targetName.trim()
               }

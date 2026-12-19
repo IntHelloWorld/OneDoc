@@ -29,7 +29,8 @@ where
             .lock()
             .map_err(|_| "模板写锁注册表已损坏".to_string())?;
         Arc::clone(
-            map.entry(valid_id.to_string())
+            // Windows paths differing only in ASCII case name the same file.
+            map.entry(valid_id.to_ascii_lowercase())
                 .or_insert_with(|| Arc::new(Mutex::new(()))),
         )
     };

@@ -8,14 +8,14 @@ import {
   type ManualPrefixDetectionResult,
 } from "../../lib/numbering";
 import { useAppStore } from "../../store/useAppStore";
-import type { DocBlock } from "../../types/document";
+import { closeStudioDraftSession, isTauriRuntime, openStudioDraftSession } from "../../lib/tauri";
+import type { StudioLibrarySessionInfo } from "../../types/studioCompare";
 import type {
   DotxTemplateEntry,
   StudioTemplateSaveRequest,
   StudioTemplateSaveResult,
   StyleProfile,
   TemplateLeakAuditReport,
-  TemplateSkeleton,
 } from "../../types/style";
 import {
   STRUCTURAL_LOCK_TOOLTIP,
@@ -27,14 +27,14 @@ import { buildDuplicatedDraftProfile } from "./studioDraftInit";
 export type PendingDeliveryGateAction =
   | { kind: "apply_doc"; label: string }
   | {
-      kind: "save_template";
+      kind: "save_template" | "copy_template";
       postSaveAction: "save_only" | "save_and_create_od";
       label: string;
     }
-  | { kind: "export_odtpl"; label: string }
   | {
       kind: "export_library_entry";
       entry: DotxTemplateEntry;
+      stageForDraft: boolean;
       label: string;
     };
 
@@ -44,10 +44,9 @@ export interface ExportOdtplTarget {
   headingNumberingMode?: NumberingMode;
   templateId: string;
   defaultName: string;
-  expectedRevision?: string;
-  expectedShellHash?: string;
-  profileOverride?: StyleProfile;
-  draftSkeleton?: TemplateSkeleton;
+  expectedRevision: string;
+  expectedShellHash: string;
+  profileOverride: StyleProfile;
 }
 
 export interface UseStyleStudioActionsParams {
@@ -79,13 +78,12 @@ export interface UseStyleStudioActionsParams {
   >;
   hasStructuralChanges: boolean;
   matchedDraftNativeTemplate: DotxTemplateEntry | null;
-  draftSkeletonBlocks: DocBlock[];
   doubleNumberingState?: ResolvedDoubleNumberingState;
   resolvedDoubleNumberingKeys?: Record<string, "native" | "suppress">;
   onStageNumberingChoice: (mode: NumberingMode) => void;
   headingNumberingMode?: NumberingMode;
   draftEpoch: RefObject<number>;
-  onOpenModeBConfirm: () => void;
+  onOpenModeBConfirm: (forceCopy: boolean) => void;
   onOpenExportLeakAudit: (
     target: ExportOdtplTarget,
     initialReport: TemplateLeakAuditReport
@@ -119,7 +117,6 @@ export function useStyleStudioActions({
   setPendingSubmitAction,
   hasStructuralChanges,
   matchedDraftNativeTemplate,
-  draftSkeletonBlocks,
   doubleNumberingState,
   resolvedDoubleNumberingKeys,
   onStageNumberingChoice,
@@ -206,13 +203,19 @@ export function useStyleStudioActions({
     }
   };
 
-  const handleDeleteDotxTemplate = async (templateId: string) => {
+  const handleDeleteDotxTemplate = async (entry: DotxTemplateEntry) => {
+    const { id: templateId, templateRevision: expectedRevision } = entry;
+    if (!expectedRevision?.trim()) {
+      showToast("error", "缺少模板版本，请重新加载模板库。");
+      return;
+    }
     const epoch = draftEpoch.current;
     setDeletingId(templateId);
     try {
-      await deleteDotxTemplateItem(templateId);
-      if (draftEpoch.current !== epoch) return;
-      const latestSnap = useAppStore.getState().templateSnapshot;
+      if (!await deleteDotxTemplateItem({ templateId, expectedRevision })) return;
+      const latest = useAppStore.getState();
+      if (draftEpoch.current !== epoch || latest.dotxTemplates.some(e => e.id === templateId)) return;
+      const latestSnap = latest.templateSnapshot;
       if (switchedTemplateId === templateId) {
         setSwitchedTemplateId(null);
       }
@@ -309,14 +312,14 @@ export function useStyleStudioActions({
   };
 
   const requestSubmitAction = (
-    action: "apply_doc" | "save_template",
+    action: "apply_doc" | "save_template" | "copy_template",
     postSaveAction: "save_only" | "save_and_create_od" = "save_only",
     confirmedMode?: NumberingMode
   ) => {
     if (validationError) {
       showToast(
         "error",
-        action === "save_template"
+        action !== "apply_doc"
           ? `模板样式校验失败：${validationError}`
           : `文档样式校验失败：${validationError}`
       );
@@ -334,9 +337,9 @@ export function useStyleStudioActions({
         action === "apply_doc"
           ? { kind: "apply_doc", label: "应用到当前文档" }
           : {
-              kind: "save_template",
+              kind: action,
               postSaveAction,
-              label: "保存模板",
+              label: action === "copy_template" ? "另存为新模板" : "保存模板",
             }
       );
       return;
@@ -354,7 +357,7 @@ export function useStyleStudioActions({
     // Local template saves execute silently without opening the export-only leak audit modal.
     setSavePostAction(postSaveAction);
     getSanitizedDraft();
-    onOpenModeBConfirm();
+    onOpenModeBConfirm(action === "copy_template");
   };
 
   const handleConfirmDialogDecision = (mode: "apply" | "skip") => {
@@ -366,7 +369,7 @@ export function useStyleStudioActions({
       setConfirmModalOpen(false);
       setPendingSubmitAction(null);
       getSanitizedDraft();
-      onOpenModeBConfirm();
+      onOpenModeBConfirm(false);
     }
   };
 
@@ -412,32 +415,15 @@ export function useStyleStudioActions({
     }
   };
 
-  const executeExportOdtpl = async (
-    target?: ExportOdtplTarget,
-    stripMetadata = false
-  ) => {
-    const resolved: ExportOdtplTarget = target ?? {
-      headingNumberingMode,
-      templateId: draft.id,
-      defaultName: draft.name,
-      ...(matchedDraftNativeTemplate?.templateRevision
-        ? { expectedRevision: matchedDraftNativeTemplate.templateRevision }
-        : {}),
-      profileOverride: getSanitizedDraft(),
-    };
-    return exportStudioOdtplTemplate({
-      templateId: resolved.templateId,
-      headingNumberingMode: resolved.headingNumberingMode,
-      defaultName: resolved.defaultName,
-      ...(resolved.expectedRevision
-        ? { expectedRevision: resolved.expectedRevision }
-        : {}),
-      ...(resolved.profileOverride
-        ? { profileOverride: resolved.profileOverride }
-        : {}),
+  const executeExportOdtpl = (target: ExportOdtplTarget, stripMetadata = false) =>
+    exportStudioOdtplTemplate({
+      templateId: target.templateId,
+      headingNumberingMode: target.headingNumberingMode,
+      defaultName: target.defaultName,
+      expectedRevision: target.expectedRevision,
+      profileOverride: target.profileOverride,
       stripMetadata,
     });
-  };
 
   const auditAndExportOdtplTarget = async (
     target: ExportOdtplTarget
@@ -448,24 +434,15 @@ export function useStyleStudioActions({
       const epoch = draftEpoch.current;
       const report = await auditStudioTemplateLeak({
         templateId: target.templateId,
-        ...(target.expectedShellHash
-          ? { expectedShellHash: target.expectedShellHash }
-          : {}),
-        ...(target.expectedRevision
-          ? { expectedRevision: target.expectedRevision }
-          : {}),
-        ...(target.draftSkeleton
-          ? { draftSkeleton: target.draftSkeleton }
-          : {}),
-        ...(target.profileOverride
-          ? { profileOverride: target.profileOverride }
-          : {}),
+        expectedShellHash: target.expectedShellHash,
+        expectedRevision: target.expectedRevision,
+        profileOverride: target.profileOverride,
         netPackage: true,
         headingNumberingMode: target.headingNumberingMode,
       });
       if (!report || draftEpoch.current !== epoch) return null;
       if (summarizeExportLeakRisks(report).totalRisks === 0) {
-        return executeExportOdtpl(target, false);
+        return await executeExportOdtpl(target);
       }
       onOpenExportLeakAudit(target, report);
       return null;
@@ -474,44 +451,17 @@ export function useStyleStudioActions({
     }
   };
 
-  const requestExportOdtpl = async (confirmedMode?: NumberingMode) => {
-    if (isNewDraft || isBuiltinDraft || !draft.id) {
+  // A package is always exported from the installed revision, even when the
+  // Studio has an unsaved range, a different profile or a document snapshot.
+  const requestExportOdtpl = async () => {
+    const entry = matchedDraftNativeTemplate;
+    if (isNewDraft || isBuiltinDraft || !entry ||
+        !useAppStore.getState().dotxTemplates.some(saved => saved.id === entry.id)) {
       showToast("info", "请先将模板保存至本机模板库后再导出 .odtpl 文件");
       return null;
     }
-    if (validationError) {
-      showToast("error", `模板样式校验失败：${validationError}`);
-      return null;
-    }
-    if (
-      !confirmedMode &&
-      doubleNumberingState?.status === "confirm_needed"
-    ) {
-      setPendingDeliveryGate({
-        kind: "export_odtpl",
-        label: "导出 .odtpl 模板包",
-      });
-      return null;
-    }
-    const effectiveDraft = getSanitizedDraft();
-    const headingBlocks = draftSkeletonBlocks.filter(
-      (b) => b.type === "heading"
-    );
-    return auditAndExportOdtplTarget({
-      templateId: effectiveDraft.id,
-      headingNumberingMode: confirmedMode ?? headingNumberingMode,
-      defaultName: effectiveDraft.name,
-      ...(matchedDraftNativeTemplate?.templateRevision
-        ? { expectedRevision: matchedDraftNativeTemplate.templateRevision }
-        : {}),
-      ...(matchedDraftNativeTemplate?.shellHash
-        ? { expectedShellHash: matchedDraftNativeTemplate.shellHash }
-        : {}),
-      ...(headingBlocks.length > 0
-        ? { draftSkeleton: { version: 1, blocks: headingBlocks } }
-        : {}),
-      profileOverride: effectiveDraft,
-    });
+    const stageForDraft = doubleNumberingState?.report === entry.doubleNumbering;
+    return handleExportLibraryEntryOdtpl(entry, undefined, stageForDraft);
   };
 
   const handleRenameLibraryTemplate = async (
@@ -519,6 +469,10 @@ export function useStyleStudioActions({
     nextName: string
   ) => {
     const epoch = draftEpoch.current;
+    if (!entry.templateRevision) {
+      showToast("error", "缺少模板版本，请重新加载模板库。");
+      return null;
+    }
     const trimmed = nextName.trim();
     if (!trimmed) return null;
     setSavingTemplate(true);
@@ -551,14 +505,32 @@ export function useStyleStudioActions({
   };
 
   const handleDuplicateLibraryTemplate = async (entry: DotxTemplateEntry) => {
+    const { id: templateId, templateRevision: expectedRevision, shellHash: expectedShellHash } = entry;
+    if (!expectedRevision || !expectedShellHash) {
+      showToast("error", "缺少模板版本，请重新加载模板库。");
+      return null;
+    }
     const dupProfile = buildDuplicatedDraftProfile(entry.profile);
     dupProfile.name = `${(entry.name || entry.profile.name).trim()} 副本`;
+    let session: StudioLibrarySessionInfo | undefined;
     setSavingTemplate(true);
     try {
+      // A separate read of the installed package excludes any open field draft.
+      // Save As checks its source revision again while holding the library lock.
+      if (isTauriRuntime()) {
+        session = await openStudioDraftSession({ templateId, expectedRevision, expectedShellHash });
+        if (session.templateId !== templateId || session.templateRevision !== expectedRevision ||
+            session.shellHash !== expectedShellHash) {
+          throw Error("模板版本已变化，请重新加载模板库。");
+        }
+      }
       const outcome = await commitStudioTemplateSave({
         name: dupProfile.name,
         category: entry.category || "custom",
         effectiveProfile: dupProfile,
+        sourceNativeTemplateId: templateId,
+        sourceNativeShellHash: expectedShellHash,
+        ...(session ? { sessionId: session.sessionId, expectedFieldRevision: session.fieldRevision } : {}),
         applyToLibrary: true,
         upgradeCurrentDocument: false,
         sharedStyleConflictStrategy: "split_derived",
@@ -569,11 +541,15 @@ export function useStyleStudioActions({
       if (outcome.result) {
         showToast("success", `已复制模板「${outcome.result.entry.name}」`);
       } else {
-        showToast("error", outcome.error || "复制模板失败");
+        showToast("error", outcome.error);
       }
       return outcome.result;
+    } catch (error) {
+      showToast("error", `复制模板失败：${String(error)}`);
+      return null;
     } finally {
       setSavingTemplate(false);
+      if (session) await closeStudioDraftSession(session.sessionId).catch(console.error);
     }
   };
 
@@ -603,8 +579,13 @@ export function useStyleStudioActions({
 
   const handleExportLibraryEntryOdtpl = async (
     entry: DotxTemplateEntry,
-    confirmedMode?: NumberingMode
+    confirmedMode?: NumberingMode,
+    stageForDraft = false
   ) => {
+    if (!entry.templateRevision || !entry.shellHash) {
+      showToast("error", "缺少模板版本，请重新加载模板库。");
+      return null;
+    }
     const remembered = resolvedDoubleNumberingKeys?.[`${entry.id}:${entry.shellHash}`];
     const entryResolved = remembered && remembered === entry.doubleNumbering?.recommendedChoice;
     const entryConfirmNeeded =
@@ -615,6 +596,7 @@ export function useStyleStudioActions({
       setPendingDeliveryGate({
         kind: "export_library_entry",
         entry,
+        stageForDraft,
         label: "导出 .odtpl 模板包",
       });
       return null;
@@ -623,11 +605,8 @@ export function useStyleStudioActions({
       templateId: entry.id,
       headingNumberingMode: confirmedMode,
       defaultName: entry.name || entry.profile.name,
-      ...(entry.templateRevision
-        ? { expectedRevision: entry.templateRevision }
-        : {}),
-      ...(entry.shellHash ? { expectedShellHash: entry.shellHash } : {}),
-      ...(entry.skeleton ? { draftSkeleton: entry.skeleton } : {}),
+      expectedRevision: entry.templateRevision,
+      expectedShellHash: entry.shellHash,
       profileOverride: entry.profile,
     });
   };
@@ -637,6 +616,9 @@ export function useStyleStudioActions({
     setPendingDeliveryGate(null);
     if (!pending) return;
     if (pending.kind === "export_library_entry") {
+      if (pending.stageForDraft && doubleNumberingState?.report === pending.entry.doubleNumbering) {
+        onStageNumberingChoice(mode);
+      }
       await handleExportLibraryEntryOdtpl(pending.entry, mode);
       return;
     }
@@ -645,10 +627,8 @@ export function useStyleStudioActions({
     onStageNumberingChoice(mode);
     if (pending.kind === "apply_doc") {
       requestSubmitAction("apply_doc", "save_only", mode);
-    } else if (pending.kind === "save_template") {
-      requestSubmitAction("save_template", pending.postSaveAction, mode);
     } else {
-      await requestExportOdtpl(mode);
+      requestSubmitAction(pending.kind, pending.postSaveAction, mode);
     }
   };
 

@@ -394,7 +394,7 @@ export function TemplateStudioTopBar({
                     className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5 text-slate-500" />
-                    <span>导出 .odtpl</span>
+                    <span>导出已保存版本 .odtpl</span>
                   </button>
                 </>
               ) : (
@@ -413,6 +413,8 @@ export function TemplateStudioTopBar({
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={primarySaveDisabled}
+                    title={validationError ?? undefined}
                     onClick={() => runMoreAction(onDuplicateDraft)}
                     data-testid="studio-more-duplicate-draft"
                     className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
@@ -456,7 +458,7 @@ export function TemplateStudioTopBar({
                       className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5 text-slate-500" />
-                      <span>导出 .odtpl</span>
+                      <span>导出已保存版本 .odtpl</span>
                     </button>
                   ) : null}
                   {isNativeMaster && onEditFixedZonesInWord ? (

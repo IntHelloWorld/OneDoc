@@ -8,6 +8,7 @@ import type {
   WorkspaceRuntimeContext,
 } from "../types";
 import { cancelAutoSaveTimer } from "./autoSaveController";
+import { sameStudioSession, sameStudioTarget } from "./documentHelpers";
 
 export type StudioDocCreateActions = Pick<
   AppState,
@@ -27,14 +28,18 @@ export function createStudioDocCreateActions(
   }): Promise<boolean> => {
     const { docBaseName, entry, openAgentPanel, requireCleanSource } = params;
 
-    if (isTauriRuntime() && !get().workspacePath) {
+    const source = get();
+    if (isTauriRuntime() && !source.workspacePath) {
+      const switchSeq = ctx.openSwitchSeq;
+      const sourceChanged = () => switchSeq !== ctx.openSwitchSeq || !sameStudioTarget(source, get());
       const picked = await pickWorkspaceFolder(null);
       if (!picked) {
         get().showToast("info", "已取消选择工作区，模板已保留在模板库中");
         return false;
       }
+      if (sourceChanged() || get().workspacePath) return false;
       await get().loadWorkspace(picked);
-      if (!get().workspacePath) {
+      if (sourceChanged() || !pathsEqual(get().workspacePath, picked)) {
         return false;
       }
     }
@@ -45,7 +50,7 @@ export function createStudioDocCreateActions(
       autoIncrementOnExists: true,
       requireCleanSource,
     });
-    if (!created) {
+    if (!created || !sameStudioSession(source, get())) {
       return false;
     }
 
@@ -123,6 +128,8 @@ export function createStudioDocCreateActions(
 
         if (
           switchSeq !== ctx.openSwitchSeq ||
+          !sameStudioSession(before, after) ||
+          after.pendingCreateFromTemplate !== pending ||
           !saved ||
           after.isDirty ||
           Boolean(after.odCorruptError) ||
@@ -130,10 +137,7 @@ export function createStudioDocCreateActions(
           hasPendingSave ||
           !committedLatest
         ) {
-          if (
-            after.pendingCreateFromTemplate?.entry.id === pending.entry.id &&
-            after.pendingCreateFromTemplate?.docBaseName === pending.docBaseName
-          ) {
+          if (after.pendingCreateFromTemplate === pending) {
             set({ pendingCreateFromTemplate: null });
           }
           return false;

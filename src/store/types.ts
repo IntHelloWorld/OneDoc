@@ -19,6 +19,7 @@ import type {
   RenderEnginePreference,
 } from "../types/document";
 import type {
+  DeleteDotxTemplateRequest,
   DocStyleOverrides,
   DotxTemplateEntry,
   DocxStyleAnalysis,
@@ -261,7 +262,7 @@ export interface AppState {
   saveStyleProfile: (profile: StyleProfile) => Promise<StyleProfile | null>;
   installEmbeddedTemplate: () => Promise<StyleProfile | null>;
   importDotxTemplateDialog: (explicitPath?: string) => Promise<DotxTemplateEntry | null>;
-  deleteDotxTemplateItem: (templateId: string) => Promise<void>;
+  deleteDotxTemplateItem: (request: DeleteDotxTemplateRequest) => Promise<boolean>;
   resolveDoubleNumberingChoice: (
     templateId: string,
     mode: "native" | "suppress"

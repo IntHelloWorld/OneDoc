@@ -324,7 +324,8 @@ function TemplateStudioOverlayBody() {
     };
   }, [shellSource, sourceZone?.mode, zoning.report, studio.headerFooterLock]);
   const fixedZoneFields = useStudioFixedZoneFields({
-    active:
+    // A saved shell has an inventory even before the fields tab is opened.
+    active: Boolean(librarySession) ||
       (studio.tab !== "global" &&
         (studio.entryIntent !== "browse_builtin" || isBuiltinCompare)) ||
       Boolean(studio.activeEditCopySession || studio.pendingTemplateReloadDiff),
@@ -376,7 +377,12 @@ function TemplateStudioOverlayBody() {
   const pendingSource = isExemplarMode && shellSource && (
     dualCompare.openingSession || dualCompare.session?.sourceFilePath !== shellSource
   );
-  const saveError = library.error ?? (library.waiting ? "请等待模板库草稿加载完成"
+  const replacingShell = Boolean(libraryEntry && sourceZone);
+  const alignmentError = replacingShell && sourceZone?.mode === "userTopLevelRange"
+    ? attachExemplar.alignError ?? (attachExemplar.aligning || !attachExemplar.alignReport
+      ? "请等待范文范围和填写项核对完成" : undefined)
+    : undefined;
+  const saveError = library.error ?? alignmentError ?? (library.waiting ? "请等待模板库草稿加载完成"
     : emptyExemplarActive ? "请先选择参考范文"
     : unassigned
     ? "请先在文档结构中选择正文范围"
@@ -596,7 +602,9 @@ function TemplateStudioOverlayBody() {
           onToggleStyleOnly={() => zoning.toggleStyleOnly()}
           onToggleInspector={() => setInspectorOpen((v) => !v)}
           onImportDotx={() => void studio.handleImportDotx()}
-          onDuplicateDraft={studio.handleCreateBlankCustom}
+          onDuplicateDraft={libraryEntry || (shellSource && !isBuiltinCompare)
+            ? () => studio.requestSubmitAction("copy_template")
+            : studio.handleCreateBlankCustom}
           onOpenLeakAuditInspect={studio.openLeakAuditInspect}
           onExportOdtpl={() => void studio.requestExportOdtpl()}
           onEditFixedZonesInWord={
@@ -752,6 +760,12 @@ function TemplateStudioOverlayBody() {
         fieldRevision={fixedZoneRevision}
         fieldEdits={Boolean(sessions.marks || (libraryEntry && sourceZone))}
         pendingDraft={history.dirty}
+        previewStale={dualCompareActive ? dualCompare.stale : !beforeAfterActive && preview.stale}
+        replacementReview={replacingShell && (sourceZone?.mode === "styleOnly" ||
+          attachExemplar.alignReport?.status !== "aligned")
+          ? sourceZone?.mode === "styleOnly" ? "仅保留样式，原固定版面和填写项将被移除。"
+            : attachExemplar.alignReport?.summary
+          : undefined}
         zoneSelection={sourceZone}
         extractionSourcePath={extractionSourcePath}
         previewOdPath={previewOdPath}

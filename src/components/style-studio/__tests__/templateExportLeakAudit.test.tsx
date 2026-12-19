@@ -5,6 +5,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -19,12 +20,14 @@ vi.mock("../../pdf/PdfJsSurface", () => ({
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../../presets/stylePresets";
 import * as tauriApi from "../../../lib/tauri";
 import { useAppStore } from "../../../store/useAppStore";
+import type { OpenStudioLibrarySessionRequest, StudioLibrarySessionInfo } from "../../../types/studioCompare";
 import type {
   DotxTemplateEntry,
   TemplateLeakAuditReport,
 } from "../../../types/style";
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
+import { useStyleStudioDraft } from "../useStyleStudioDraft";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
 
@@ -128,6 +131,146 @@ describe("E10-T05 silent local save and export-only .odtpl leak audit", () => {
     vi.restoreAllMocks();
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     useAppStore.setState(INITIAL_STORE_STATE);
+  });
+
+  it("uses the library revision throughout audit and export, without mixing in unsaved edits", async () => {
+    const entry = makeCustomEntry();
+    const audit = vi.spyOn(tauriApi, "auditDotxTemplateLeak").mockResolvedValue(makeRiskyReport(entry.id));
+    const write = vi.spyOn(tauriApi, "exportOdtplTemplate").mockResolvedValue("out.odtpl");
+    useAppStore.setState({ dotxTemplates: [entry] });
+    useAppStore.getState().openTemplateStudio({ mode: "edit_library", templateId: entry.id });
+    const { result } = renderHook(() => useStyleStudioDraft());
+    act(() => {
+      result.current.setDraft({ ...entry.profile, name: "未保存名称" });
+      result.current.setDraftSkeletonBlocks([{ id: "local", type: "heading", level: 1, text: "未保存标题" }]);
+    });
+    await act(async () => { await result.current.requestExportOdtpl(); });
+    const pinned = {
+      templateId: entry.id, expectedRevision: entry.templateRevision, profileOverride: entry.profile,
+    };
+    const audited = audit.mock.calls.find(([req]) => req.netPackage)?.[0];
+    expect(audited).toMatchObject({ ...pinned, expectedShellHash: entry.shellHash });
+    expect(audited).not.toHaveProperty("draftSkeleton");
+    expect(write).not.toHaveBeenCalled();
+    act(() => {
+      useAppStore.setState({ dotxTemplates: [{ ...entry, templateRevision: "newer" }] });
+    });
+    await act(async () => { await result.current.handleLeakAuditProceed({ stripMetadata: true }); });
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({ ...pinned, stripMetadata: true }));
+    expect(tauriApi.pickSaveOdtplPath).toHaveBeenCalledWith(entry.name);
+    expect(result.current.draft.name).toBe("未保存名称");
+    expect(result.current.isDirtyDraft).toBe(true);
+  });
+
+  it("keeps Save As a copy through the numbering choice and leaves the library untouched on cancel", async () => {
+    const entry = makeCustomEntry();
+    entry.doubleNumbering = {
+      hasNativeHeadingNumbering: true, severity: "confirmed", recommendedChoice: "native",
+      summary: "原生标题与自动编号冲突", affectedRoles: [],
+    };
+    const commit = vi.fn();
+    vi.spyOn(tauriApi, "auditDotxTemplateLeak").mockResolvedValue(makeCleanReport(entry.id));
+    useAppStore.setState({
+      dotxTemplates: [entry], resolvedDoubleNumberingKeys: {}, commitStudioTemplateSave: commit,
+    });
+    useAppStore.getState().openTemplateStudio({ mode: "edit_library", templateId: entry.id });
+    const { result } = renderHook(() => useStyleStudioDraft());
+    act(() => result.current.requestSubmitAction("copy_template"));
+    expect(result.current.pendingDeliveryGate?.kind).toBe("copy_template");
+    await act(async () => { await result.current.resolvePendingDeliveryGate("suppress"); });
+    expect(result.current.saveDialog).toBe("copy");
+    expect(result.current.effectiveHeadingNumberingMode).toBe("suppress");
+    act(() => result.current.setSaveDialog(undefined));
+    expect(commit).not.toHaveBeenCalled();
+    expect(useAppStore.getState().dotxTemplates[0]).toEqual(entry);
+  });
+
+  it("copies only a verified library session and closes the temporary source even on conflict", async () => {
+    const entry = makeCustomEntry();
+    const library: {
+      openStudioDraftSession: (req: OpenStudioLibrarySessionRequest) => Promise<StudioLibrarySessionInfo>;
+    } = tauriApi;
+    const session = {
+      templateId: entry.id, templateRevision: entry.templateRevision!, shellHash: entry.shellHash,
+      fieldRevision: 4, sessionId: "copy-session", draftDocKey: "copy-doc",
+    };
+    const open = vi.spyOn(library, "openStudioDraftSession").mockResolvedValue(session);
+    const close = vi.spyOn(tauriApi, "closeStudioDraftSession").mockResolvedValue(true);
+    const commit = vi.fn<typeof INITIAL_STORE_STATE.commitStudioTemplateSave>(
+      async () => ({ result: null, error: "[TEMPLATE_CAS_CONFLICT]" })
+    );
+    useAppStore.setState({ dotxTemplates: [entry], commitStudioTemplateSave: commit, showToast: vi.fn() });
+    useAppStore.getState().openTemplateStudio({ mode: "edit_library", templateId: entry.id });
+    vi.spyOn(tauriApi, "auditDotxTemplateLeak").mockResolvedValue(makeCleanReport(entry.id));
+    const { result } = renderHook(() => useStyleStudioDraft());
+    await act(async () => { await result.current.handleDuplicateLibraryTemplate(entry); });
+    expect(open).toHaveBeenCalledWith({
+      templateId: entry.id, expectedRevision: entry.templateRevision, expectedShellHash: entry.shellHash,
+    });
+    const [request] = commit.mock.calls[0];
+    expect(request).toMatchObject({
+      sourceNativeTemplateId: entry.id, sourceNativeShellHash: entry.shellHash,
+      sessionId: session.sessionId, expectedFieldRevision: session.fieldRevision,
+      applyToLibrary: true, upgradeCurrentDocument: false, roleMap: entry.roleMap,
+    });
+    expect(request).not.toHaveProperty("templateId");
+    expect(request).not.toHaveProperty("expectedRevision");
+    expect(close).toHaveBeenCalledWith(session.sessionId);
+    open.mockResolvedValue({ ...session, templateRevision: "wrong-revision" });
+    await act(async () => { await result.current.handleDuplicateLibraryTemplate(entry); });
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(result.current.savingTemplate).toBe(false);
+  });
+
+  it("guards dirty manager actions and cancels deletion when the library changes", async () => {
+    const entry = makeCustomEntry();
+    const other = makeCustomEntry("tpl-other", "另一个模板");
+    vi.spyOn(tauriApi, "auditDotxTemplateLeak").mockResolvedValue(makeCleanReport(entry.id));
+    const remove = vi.fn();
+    useAppStore.setState({ dotxTemplates: [entry, other], deleteDotxTemplateItem: remove });
+    useAppStore.getState().openTemplateStudio({ mode: "edit_library", templateId: entry.id });
+    render(<TemplateStudioOverlay />);
+    fireEvent.change(screen.getByDisplayValue(entry.name), { target: { value: "未保存名称" } });
+    fireEvent.click(screen.getByTestId("studio-template-switcher-btn"));
+    fireEvent.click(screen.getByTestId("studio-open-library-manager-btn"));
+    const button = (name: string) => screen.getByTestId("studio-library-" + name) as HTMLButtonElement;
+    expect(button("rename-" + entry.id).disabled).toBe(true);
+    expect(button("delete-" + entry.id).disabled).toBe(true);
+    expect(button("duplicate-" + entry.id).disabled).toBe(false);
+    expect(button("export-" + entry.id).disabled).toBe(false);
+    fireEvent.click(button("delete-" + other.id));
+    expect(button("delete-confirm-" + other.id)).toBeTruthy();
+    act(() => {
+      useAppStore.setState({ dotxTemplates: [entry, { ...other, templateRevision: "changed" }] });
+    });
+    expect(screen.queryByTestId("studio-library-delete-confirm-" + other.id)).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("keeps the same editor and draft when deletion lacks a revision or is rejected", async () => {
+    const entry = makeCustomEntry();
+    const rows = [entry];
+    vi.spyOn(tauriApi, "auditDotxTemplateLeak").mockResolvedValue(makeCleanReport(entry.id));
+    const remove = vi.spyOn(tauriApi, "deleteDotxTemplate").mockRejectedValue(new Error("stale"));
+    useAppStore.setState({ dotxTemplates: rows, showToast: vi.fn() });
+    useAppStore.getState().openTemplateStudio({ mode: "edit_library", templateId: entry.id });
+    const { result } = renderHook(() => useStyleStudioDraft());
+    const before = result.current;
+    await act(async () => {
+      await result.current.handleDeleteDotxTemplate({ ...entry, templateRevision: undefined });
+    });
+    expect(remove).not.toHaveBeenCalled();
+    await act(async () => { await result.current.handleDeleteDotxTemplate(entry); });
+    expect(remove).toHaveBeenCalledWith({
+      templateId: entry.id, expectedRevision: entry.templateRevision,
+    });
+    expect(result.current.isNewDraft).toBe(false);
+    expect(result.current.baseTemplate).toBe(before.baseTemplate);
+    expect(result.current.draft).toBe(before.draft);
+    expect(result.current.switchedTemplateId).toBe(before.switchedTemplateId);
+    expect(useAppStore.getState().dotxTemplates).toBe(rows);
+    expect(result.current.deletingId).toBeNull();
   });
 
   it("never opens TemplateLeakAuditModal on local template saves or apply_doc", async () => {

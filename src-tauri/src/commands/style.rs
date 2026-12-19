@@ -236,26 +236,55 @@ fn check_odtpl_leading_magic(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn pin_and_save_dotx_template(
+// Imports carry no edit revision. Only insert a missing entry or accept an
+// exact repeat. Check before pinning so even the hash cache stays untouched.
+fn install_import_if_vacant(
     templates_dir: &Path,
     entry: &DotxTemplateEntry,
     clean_bytes: &[u8],
-) -> Result<(), String> {
+) -> Result<bool, String> {
     template_pkg::with_template_write_lock(&entry.id, || {
+        if let Some(existing) = template_pkg::load_dotx_bytes(templates_dir, &entry.id)? {
+            return Ok(existing == clean_bytes);
+        }
         template_pkg::pin_dotx_snapshot(templates_dir, &entry.id, &entry.shell_hash, clean_bytes)?;
-        template_pkg::save_dotx_template(templates_dir, &entry.id, clean_bytes)
+        template_pkg::save_dotx_template(templates_dir, &entry.id, clean_bytes)?;
+        Ok(true)
     })
 }
 
-fn remap_builtin_id_in_shell(
-    shell: &mut template_pkg::SanitizedDotxShell,
-    meta: &mut crate::models::DotxMetadata,
-) {
+fn install_import(
+    templates_dir: &Path,
+    entry: DotxTemplateEntry,
+    clean_bytes: &[u8],
+) -> Result<DotxTemplateEntry, String> {
+    let builtin = style_store::is_builtin_style_id(&entry.id);
+    if !builtin && install_import_if_vacant(templates_dir, &entry, clean_bytes)? {
+        return Ok(entry);
+    }
+    // Release the original ID lock before acquiring the independent copy lock.
+    let mut shell = template_pkg::sanitize_dotx_bytes(clean_bytes)?;
+    let mut meta = shell.existing_meta.take().ok_or("模板缺少内部元数据")?;
     let minted_id = format!("tpl-{}", &Uuid::new_v4().simple().to_string()[..8]);
     meta.template_id = minted_id.clone();
     meta.profile.id = minted_id;
     shell.existing_item_id = None;
     meta.custom_xml_item_id = None;
+    if !builtin {
+        meta.profile.name.push_str("（导入副本）");
+    }
+    let bytes = template_pkg::write_sanitized_dotx_bytes(&shell, &meta)?;
+    let mut copy = template_pkg::read_dotx_entry_from_bytes(&bytes)?;
+    copy.warnings = entry.warnings;
+    if !builtin {
+        copy.warnings.push(
+            "[ODTPL_IMPORTED_COPY] 本机已有同一标识的其他版本，已保留原模板并另存为副本".into(),
+        );
+    }
+    if !install_import_if_vacant(templates_dir, &copy, &bytes)? {
+        return Err(template_pkg::TEMPLATE_CAS_CONFLICT_MSG.into());
+    }
+    Ok(copy)
 }
 
 fn import_managed_odtpl_file(
@@ -269,7 +298,10 @@ fn import_managed_odtpl_file(
     }
     let raw = fs::read(src).map_err(|e| format!("读取 .odtpl 模板文件失败: {e}"))?;
     check_odtpl_leading_magic(&raw)?;
-    let (mut shell, mut entry) = template_pkg::validate_managed_odtpl_bytes(&raw)?;
+    let (shell, mut entry) = template_pkg::validate_managed_odtpl_bytes(&raw)?;
+    if entry.id != entry.profile.id {
+        return Err("导入模板的标识与样式标识不一致".into());
+    }
     style_store::validate_style_profile(&entry.profile)?;
 
     if entry.shell_refreshed == Some(true) {
@@ -277,6 +309,18 @@ fn import_managed_odtpl_file(
             "[ODTPL_HASH_DRIFT] 检测到 .odtpl 模板内容与受管 shellHash 不一致（可能经历过外部修改），已拦截静默入库，请先审查差异或使用「从 Word 制作模板」重新导入"
                 .to_string(),
         );
+    }
+
+    // A freshly saved package may have its item ID only in itemProps. Check
+    // exact repeats before normalizing that ID into the managed metadata.
+    let custom_name = name_override.map(str::trim).filter(|s| !s.is_empty());
+    if !style_store::is_builtin_style_id(&entry.id)
+        && custom_name.is_none_or(|name| name == entry.name)
+        && template_pkg::with_template_write_lock(&entry.id, || {
+            Ok(template_pkg::load_dotx_bytes(templates_dir, &entry.id)?.as_ref() == Some(&raw))
+        })?
+    {
+        return Ok(entry);
     }
 
     let orig_warnings = std::mem::take(&mut entry.warnings);
@@ -287,19 +331,15 @@ fn import_managed_odtpl_file(
     if meta.shell_hash.is_empty() {
         meta.shell_hash = entry.shell_hash.clone();
     }
-    if let Some(custom_name) = name_override.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(custom_name) = custom_name {
         meta.profile.name = custom_name.to_string();
-    }
-    if style_store::is_builtin_style_id(&entry.id) {
-        remap_builtin_id_in_shell(&mut shell, &mut meta);
     }
     let clean_bytes = template_pkg::write_sanitized_dotx_bytes(&shell, &meta)?;
     let mut saved_entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
     if saved_entry.warnings.is_empty() && !orig_warnings.is_empty() {
         saved_entry.warnings = orig_warnings;
     }
-    pin_and_save_dotx_template(templates_dir, &saved_entry, &clean_bytes)?;
-    Ok(saved_entry)
+    install_import(templates_dir, saved_entry, &clean_bytes)
 }
 
 async fn import_dotx_template_inner(
@@ -371,7 +411,7 @@ async fn import_dotx_template_inner(
             .and_then(|s| s.to_str())
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("导入母版");
-        let (mut clean_bytes, mut entry) = docx_inspector::import_or_refresh_dotx_package(
+        let (clean_bytes, entry) = docx_inspector::import_or_refresh_dotx_package(
             &raw,
             &preset_gov_gbt9704(),
             name_hint,
@@ -380,18 +420,7 @@ async fn import_dotx_template_inner(
             name_override.as_deref(),
         )?;
         style_store::validate_style_profile(&entry.profile)?;
-        if style_store::is_builtin_style_id(&entry.id) {
-            let mut shell = template_pkg::sanitize_dotx_bytes(&clean_bytes)?;
-            let mut meta = shell
-                .existing_meta
-                .clone()
-                .ok_or_else(|| "模板缺少内部元数据".to_string())?;
-            remap_builtin_id_in_shell(&mut shell, &mut meta);
-            clean_bytes = template_pkg::write_sanitized_dotx_bytes(&shell, &meta)?;
-            entry = template_pkg::read_dotx_entry_from_bytes(&clean_bytes)?;
-        }
-        pin_and_save_dotx_template(&templates_dir_owned, &entry, &clean_bytes)?;
-        Ok(entry)
+        install_import(&templates_dir_owned, entry, &clean_bytes)
     })
     .await
     .map_err(|e| format!("导入 Word 模板任务失败: {e}"))?
@@ -413,12 +442,14 @@ pub async fn import_dotx_template(
 pub async fn delete_dotx_template(
     app: tauri::AppHandle,
     template_id: String,
+    expected_revision: String,
 ) -> Result<bool, String> {
+    if style_store::is_builtin_style_id(&template_id) {
+        return Err("[BUILTIN_READONLY] 内置模板不能删除".into());
+    }
     let templates_dir = app_templates_dir(&app)?;
     tokio::task::spawn_blocking(move || {
-        template_pkg::with_template_write_lock(&template_id, || {
-            template_pkg::delete_dotx_template(&templates_dir, &template_id)
-        })
+        template_pkg::delete_dotx_template(&templates_dir, &template_id, &expected_revision)
     })
     .await
     .map_err(|e| format!("删除 .dotx 母版任务失败: {e}"))?
@@ -517,6 +548,9 @@ pub async fn update_dotx_heading_numbering_mode(
     .map_err(|e| format!("更新母版标题编号策略失败: {e}"))?
 }
 
+#[cfg(test)]
+#[path = "style_delivery_tests.rs"]
+mod delivery_tests;
 #[cfg(test)]
 #[path = "style_tests.rs"]
 mod tests;

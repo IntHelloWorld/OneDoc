@@ -351,7 +351,7 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
         },
       })
     );
-    const deleteMock = vi.fn(async () => {});
+    const deleteMock = vi.fn(async () => true);
     const exportMock = vi.fn(async () => "C:\\out\\a.odtpl");
     const reloadMock = vi.fn(async () => null);
     const importMock = vi.fn(async () => null);
@@ -458,7 +458,9 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
     // Inline Delete confirm
     fireEvent.click(within(modal).getByTestId("studio-library-delete-tpl-a"));
     fireEvent.click(within(modal).getByTestId("studio-library-delete-confirm-tpl-a"));
-    await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("tpl-a"));
+    await waitFor(() => expect(deleteMock).toHaveBeenCalledWith({
+      templateId: "tpl-a", expectedRevision: customA.templateRevision,
+    }));
   });
 
   it("embeds collapsed StudioOutlineSkeletonSection in PageAndHeaderTab (hidden in tune_active_doc) and preserves snippets on save", async () => {

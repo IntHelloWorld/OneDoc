@@ -533,6 +533,7 @@ pub(super) fn style_only_regions(
         slot_had_inline_sect_pr: false,
         slot_meta: TemplateSlotMeta {
             kind: TemplateSlotKind::StyleOnly,
+            source_selection: None,
             prefix_flow: None,
             suffix_flow: None,
             has_prefix: false,

@@ -234,6 +234,8 @@ export type TemplateSlotKind =
 
 export interface TemplateSlotMeta {
   kind: TemplateSlotKind;
+  /** Original ordinals for comparison only. A new attachment always starts unassigned. */
+  sourceSelection?: Extract<StudioZoneSelection, { mode: "userTopLevelRange" }>;
   prefixFlow?: TemplateSlotFlowMode;
   suffixFlow?: TemplateSlotFlowMode;
   hasPrefix: boolean;
@@ -278,6 +280,11 @@ export interface TemplateSnippet {
   title: string;
   description?: string;
   blocks: DocBlock[];
+}
+
+export interface DeleteDotxTemplateRequest {
+  templateId: string;
+  expectedRevision: string;
 }
 
 export interface DotxTemplateEntry {

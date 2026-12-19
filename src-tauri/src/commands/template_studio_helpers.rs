@@ -213,6 +213,7 @@ pub(in crate::commands) fn bake_sanitized_shell_to_dotx(
     source_kind_override: Option<&str>,
     conflict_strategy: SharedStyleConflictStrategy,
 ) -> Result<(Vec<u8>, DotxTemplateEntry, TemplateBakeOutcome), String> {
+    let slot_meta = shell.managed_slot_meta().clone();
     if clear_existing_item_id {
         shell.existing_item_id = None;
         shell.doc_props_custom.template_id = None;
@@ -297,7 +298,7 @@ pub(in crate::commands) fn bake_sanitized_shell_to_dotx(
         role_map: bake_outcome.updated_role_map.clone(),
         fonts,
         double_numbering: next_dn,
-        slot_meta: Some(shell.slot_meta.clone()),
+        slot_meta: Some(slot_meta),
         fields: non_empty_vec(&shell.fields),
         diagnostics: non_empty_vec(&shell.diagnostics),
         custom_xml_item_id: item_id,

@@ -14,6 +14,8 @@ export interface StudioOverlayModalsProps {
   fieldRevision: number;
   fieldEdits: boolean;
   pendingDraft: boolean;
+  previewStale: boolean;
+  replacementReview?: string;
   zoneSelection?: StudioZoneSelection;
   extractionSourcePath: string | null;
   previewOdPath: string | null;
@@ -28,7 +30,7 @@ export interface StudioOverlayModalsProps {
 
 export function StudioOverlayModals({
   studio,
-  studioSessionId, fieldRevision, fieldEdits, pendingDraft,
+  studioSessionId, fieldRevision, fieldEdits, pendingDraft, previewStale, replacementReview,
   zoneSelection,
   extractionSourcePath,
   previewOdPath,
@@ -78,7 +80,7 @@ export function StudioOverlayModals({
         onRenameCustomTemplate={(entry, nextName) =>
           studio.handleRenameLibraryTemplate(entry, nextName).then(() => undefined)
         }
-        onDeleteCustomTemplate={(entry) => studio.handleDeleteDotxTemplate(entry.id)}
+        onDeleteCustomTemplate={studio.handleDeleteDotxTemplate}
         onImportTemplate={() => studio.handleImportDotx().then(() => undefined)}
         onExportOdtpl={(entry) =>
           studio.handleExportLibraryEntryOdtpl(entry).then(() => undefined)
@@ -100,7 +102,10 @@ export function StudioOverlayModals({
       />
 
       <StudioModeBConfirmModal
-        open={studio.modeBModalOpen}
+        open={Boolean(studio.saveDialog)}
+        forceCopy={studio.saveDialog === "copy"}
+        previewStale={previewStale}
+        replacementReview={replacementReview}
         templateId={!studio.isNewDraft && !studio.isBuiltinDraft ? studio.draft.id : undefined}
         expectedRevision={studio.matchedDraftNativeTemplate?.templateRevision}
         initialName={studio.draft.name}
@@ -116,6 +121,8 @@ export function StudioOverlayModals({
         isBuiltinSource={studio.isBuiltinDraft}
         isNewDraft={studio.isNewDraft}
         canUpgradeCurrentDoc={studio.canUpgradeCurrentDoc}
+        useActiveDocumentSource={studio.entryIntent === "tune_active_doc"}
+        documentSource={studio.entryIntent === "tune_active_doc" ? studio.previewTemplate ?? undefined : undefined}
         activeOdPath={
           studio.activeFileKind === "od" && studio.activeFilePath
             ? studio.activeFilePath
@@ -138,7 +145,7 @@ export function StudioOverlayModals({
         onCommitSave={studio.executeCommitStudioSave}
         onRefreshLibrary={studio.refreshDotxLibrary}
         onSaveSuccess={() => {}}
-        onClose={() => studio.setModeBModalOpen(false)}
+        onClose={() => studio.setSaveDialog(undefined)}
       />
 
       <StudioUnsavedExitDialog

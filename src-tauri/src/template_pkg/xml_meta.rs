@@ -310,6 +310,36 @@ fn find_item_props_path_from_rels(rels_xml: &str) -> Option<String> {
 
 const ONEDOC_TEMPLATE_NS_PREFIX: &str = "urn:onedoc:template:";
 
+// The source document is absent in a managed package. Its XML size limit is
+// still an absolute upper bound on the number of top-level children.
+fn validate_source_selection(slot: &TemplateSlotMeta) -> Result<(), String> {
+    use crate::models::{StudioZoneSelection, TemplateSlotKind};
+    let Some(selection) = &slot.source_selection else {
+        return Ok(());
+    };
+    let StudioZoneSelection::UserTopLevelRange {
+        start_child_idx: start,
+        end_child_idx_exclusive: end,
+        excluded_ranges,
+    } = selection
+    else {
+        return Err("模板来源选区只能记录手动正文范围".into());
+    };
+    let limit = super::MAX_TEMPLATE_SOURCE_ENTRY_BYTES as usize;
+    if slot.kind != TemplateSlotKind::UserSelectedRange
+        || start >= end
+        || *end > limit
+        || excluded_ranges.iter().any(|r| {
+            r.start_child_idx >= r.end_child_idx_exclusive
+                || r.end_child_idx_exclusive > limit
+                || (r.start_child_idx < *end && *start < r.end_child_idx_exclusive)
+        })
+    {
+        return Err("模板来源选区无效，请核对正文范围与排除项".into());
+    }
+    Ok(())
+}
+
 fn parse_onedoc_custom_xml_strict(xml: &str) -> Result<Option<DotxMetadata>, String> {
     let looks_like_onedoc =
         xml.contains("onedocTemplate") || xml.contains(ONEDOC_TEMPLATE_NS_PREFIX);
@@ -511,6 +541,9 @@ fn parse_onedoc_custom_xml_strict(xml: &str) -> Result<Option<DotxMetadata>, Str
                 .map_err(|e| format!("模板 slotMetaJson 解析失败: {e}"))?,
         )
     };
+    if let Some(slot) = &slot_meta {
+        validate_source_selection(slot)?;
+    }
     let fields: Option<Vec<TemplateFieldDef>> = if fields_json.is_empty() {
         None
     } else {

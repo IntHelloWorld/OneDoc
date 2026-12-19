@@ -42,11 +42,9 @@ function getMatchedNativeTemplate(get: StoreGet, styleId: string) {
 }
 
 function buildMissingRequiredFieldsExportWarning(
-  get: StoreGet,
-  styleId: string,
+  activeNative: AppState["activeNativeTemplate"],
   fields?: Record<string, string>
 ): string | null {
-  const activeNative = getMatchedNativeTemplate(get, styleId);
   const missing = collectMissingRequiredFields(activeNative?.fields, fields);
   if (missing.length === 0) return null;
   const preview = missing
@@ -58,8 +56,7 @@ function buildMissingRequiredFieldsExportWarning(
 }
 
 function buildNativeExportOpts(
-  get: StoreGet,
-  styleId: string
+  activeNative: AppState["activeNativeTemplate"]
 ):
   | {
       nativeTemplateId?: string;
@@ -67,8 +64,7 @@ function buildNativeExportOpts(
       headingNumberingMode?: string;
     }
   | undefined {
-  const activeNative = get().activeNativeTemplate;
-  if (!activeNative || activeNative.id !== styleId) return undefined;
+  if (!activeNative) return undefined;
   const hnChoice = activeNative.doubleNumbering?.recommendedChoice;
   return {
     nativeTemplateId: activeNative.id,
@@ -76,6 +72,18 @@ function buildNativeExportOpts(
     ...(hnChoice === "native" || hnChoice === "suppress"
       ? { headingNumberingMode: hnChoice }
       : {}),
+  };
+}
+
+// Capture one immutable editor revision before a native file picker yields.
+function captureExport(state: AppState) {
+  const { document, workspacePath, activeFileKind, activeFilePath, activeNativeTemplate } = state;
+  const style = state.effectiveStyle;
+  const native = activeNativeTemplate?.id === style.id ? activeNativeTemplate : null;
+  return {
+    document, style, workspacePath, native,
+    odPath: activeFileKind === "od" ? activeFilePath : null,
+    exportOpts: buildNativeExportOpts(native),
   };
 }
 
@@ -160,8 +168,7 @@ export function createLintAndExportSlice(
       get().showToast("info", "请在 Tauri 桌面端中执行原生 .docx 编译导出");
       return null;
     }
-    const { document, workspacePath, activeFileKind, activeFilePath } = get();
-    const style = get().getActiveStyle();
+    const { document, style, workspacePath, native, odPath, exportOpts } = captureExport(get());
 
     const candidate = resolveExportOutputPath(
       explicitPath,
@@ -174,8 +181,6 @@ export function createLintAndExportSlice(
 
     if (!outputPath) return null;
     try {
-      const odPath = activeFileKind === "od" ? activeFilePath : null;
-      const exportOpts = buildNativeExportOpts(get, style.id);
       const written = await exportDocx(
         document,
         style,
@@ -185,11 +190,7 @@ export function createLintAndExportSlice(
         ...(exportOpts ? [exportOpts] : [])
       );
       await get().refreshFileTree();
-      const missingNotice = buildMissingRequiredFieldsExportWarning(
-        get,
-        style.id,
-        document.fields
-      );
+      const missingNotice = buildMissingRequiredFieldsExportWarning(native, document.fields);
       if (missingNotice) {
         get().showToast(
           "info",
@@ -216,8 +217,7 @@ export function createLintAndExportSlice(
       get().showToast("info", res.message);
       return res;
     }
-    const { document, workspacePath, activeFileKind, activeFilePath } = get();
-    const style = get().getActiveStyle();
+    const { document, style, workspacePath, native, odPath, exportOpts } = captureExport(get());
 
     const candidate = resolveExportOutputPath(
       explicitPath,
@@ -230,8 +230,6 @@ export function createLintAndExportSlice(
 
     if (!outputPath) return null;
     try {
-      const odPath = activeFileKind === "od" ? activeFilePath : null;
-      const exportOpts = buildNativeExportOpts(get, style.id);
       const res = await exportPdf(
         document,
         style,
@@ -243,11 +241,7 @@ export function createLintAndExportSlice(
       );
       if (res.ok) {
         await get().refreshFileTree();
-        const missingNotice = buildMissingRequiredFieldsExportWarning(
-          get,
-          style.id,
-          document.fields
-        );
+        const missingNotice = buildMissingRequiredFieldsExportWarning(native, document.fields);
         if (missingNotice) {
           get().showToast(
             "info",
@@ -276,7 +270,8 @@ export function createLintAndExportSlice(
   },
 
   exportActiveRedlineDocx: async (explicitPath) => {
-    const diff = get().pendingDiff;
+    const state = get();
+    const diff = state.pendingDiff;
     if (!diff) {
       get().showToast("info", "当前没有待审核的修订对比 (Diff)");
       return null;
@@ -285,8 +280,7 @@ export function createLintAndExportSlice(
       get().showToast("info", "请在 Tauri 桌面端中导出带修订痕迹的 .docx 文档");
       return null;
     }
-    const { document, workspacePath, activeFileKind, activeFilePath } = get();
-    const style = get().getActiveStyle();
+    const { document, style, workspacePath, native, odPath, exportOpts } = captureExport(state);
 
     const candidate = resolveExportOutputPath(
       explicitPath,
@@ -310,8 +304,6 @@ export function createLintAndExportSlice(
         blocks: diff.proposedBlocks,
         ...(nextFields ? { fields: nextFields } : {}),
       };
-      const odPath = activeFileKind === "od" ? activeFilePath : null;
-      const exportOpts = buildNativeExportOpts(get, style.id);
       const written = await exportDocxRedline(
         baseDoc,
         proposedDoc,
@@ -322,11 +314,7 @@ export function createLintAndExportSlice(
         ...(exportOpts ? [exportOpts] : [])
       );
       await get().refreshFileTree();
-      const missingNotice = buildMissingRequiredFieldsExportWarning(
-        get,
-        style.id,
-        nextFields
-      );
+      const missingNotice = buildMissingRequiredFieldsExportWarning(native, nextFields);
       if (missingNotice) {
         get().showToast(
           "info",

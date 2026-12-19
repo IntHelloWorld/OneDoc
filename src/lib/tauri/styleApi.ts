@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  DeleteDotxTemplateRequest,
   DocxStyleAnalysis,
   DotxTemplateEntry,
   ExtractedStyleResult,
@@ -60,9 +61,9 @@ export async function importDotxTemplate(
 }
 
 export async function deleteDotxTemplate(
-  templateId: string
+  { templateId, expectedRevision }: DeleteDotxTemplateRequest
 ): Promise<boolean> {
-  return invoke<boolean>("delete_dotx_template", { templateId });
+  return invoke<boolean>("delete_dotx_template", { templateId, expectedRevision });
 }
 
 export async function installEmbeddedDotxFromOd(
