@@ -14,15 +14,16 @@ Pair the change with targeted regression tests and the owning specification. Run
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Reproduce the specific T10 observation on a minimal example.
-- **Decisions** — Require zero changed pixels for the full case before accepting T10.
+- **Claimant / Session** — `Codex / TOC origin`
+- **Claimed At** — `2026-12-19T11:31:25+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `32e1b00` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the temporary branch.
+- **Last Green Command** — `npm run verify` on branch and main. Word report, extended target, letter and course regression checked.
+- **Blocker** — None.
+- **Next First Action** — Preserve printed pages while restoring the native linked contents in T16.
+- **Decisions** — Use a private origin bookmark in measurement only. Missing or inconsistent restart anchors cannot count as convergence.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the measured academic acceptance gaps in E13-T10.
+- `2026-12-19` — Landed `32e1b00 [fix] measure printed contents pages from the native section restart`. The four writable entries print 4 on a five-page report. A heading added on page six prints 5. No measurement bookmark in the final export. Independent review passed. Evidence in `.agent-acceptance/2026-12-19-E13-T15/`.

@@ -15,7 +15,7 @@
 | `E13-T08` | `保存净版模板，脱离原件新建文档并导出` | `[feat]` | `DONE` | `E13-T06`, `E13-T07` | `cce6e5b [feat] deliver clean Studio templates and pin independent document exports` | [T08](./active/E13-manual-style-studio/T08-feat-template-delivery.md) |
 | `E13-T09` | `红头公文制模验收，验证直接格式与版记` | `[spike]` | `DONE` | `E13-T08` | `Spike / Go for T10` | [T09](./active/E13-manual-style-studio/T09-spike-redhead.md) |
 | `E13-T14` | `保留正文所在原分节的页眉页脚继承与页码` | `[fix]` | `DONE` | `E13-T09` | `24a25e4 [fix] preserve inherited Word stories within a manually selected section` | [T14](./active/E13-manual-style-studio/T14-fix-native-story-inheritance.md) |
-| `E13-T15` | `按原分节起点计算目录页码` | `[fix]` | `TODO` | `E13-T09` | - | [T15](./active/E13-manual-style-studio/T15-fix-toc-page-origin.md) |
+| `E13-T15` | `按原分节起点计算目录页码` | `[fix]` | `DONE` | `E13-T09` | `32e1b00 [fix] measure printed contents pages from the native section restart` | [T15](./active/E13-manual-style-studio/T15-fix-toc-page-origin.md) |
 | `E13-T16` | `保留目录格式、固定标题和可跳转的页码引用` | `[feat]` | `TODO` | `E13-T09` | - | [T16](./active/E13-manual-style-studio/T16-feat-linked-native-toc.md) |
 | `E13-T17` | `保留原生标题编号的悬挂缩进与段落间距` | `[fix]` | `TODO` | `E13-T09` | - | [T17](./active/E13-manual-style-studio/T17-fix-numbered-heading-layout.md) |
 | `E13-T18` | `评估固定区矢量图与行内公式的安全呈现方式` | `[spike]` | `DONE` | `E13-T09` | `Spike / Go for T19 and T20` | [T18](./active/E13-manual-style-studio/T18-spike-safe-artwork.md) |
