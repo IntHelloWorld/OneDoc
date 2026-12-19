@@ -50,6 +50,6 @@
 | `E13-T51` | `为段落标记设置独立粗细并给分页符指定版式` | `[feat]` | `DONE` | `E13-T47` | `5b99cdd [feat] style paragraph marks and standalone page breaks independently` | [T51](./active/E13-manual-style-studio/T51-feat-paragraph-break-marks.md) |
 | `E13-T12` | `标书与申报书制模验收，验证长文档与跨节排版` | `[spike]` | `DONE` | `E13-T11`, `E13-T48`, `E13-T49`, `E13-T50`, `E13-T51` | `Spike / Go for T13` | [T12](./active/E13-manual-style-studio/T12-spike-tender-proposal.md) |
 | `E13-T52` | `预览更新时等待还原位置的可见页绘制完成` | `[fix]` | `DONE` | `E13-T12` | `9938090 [fix] keep the current PDF visible until the restored viewport has painted` | [T52](./active/E13-manual-style-studio/T52-fix-painted-viewport.md) |
-| `E13-T13` | `跨层回归与六份 DOCX 的 Word 一致性复验` | `[test]` | `IN_REVIEW` | `E13-T12`, `E13-T52` | `4fa2b4a` / Tier 2 | [T13](./active/E13-manual-style-studio/T13-test-workflow-regression.md) |
+| `E13-T13` | `跨层回归与六份 DOCX 的 Word 一致性复验` | `[test]` | `DONE` | `E13-T12`, `E13-T52` | `4fa2b4a [test] exercise manual template authoring and detached Word delivery` | [T13](./active/E13-manual-style-studio/T13-test-workflow-regression.md) |
 | `E05` | **`按需补齐文档表达能力`** · `根据 E13 实测缺口拆分编号、表格、图文等任务，近似预览独立评估` | Epic | `PLANNING` | `E02-T01`, `E02-T06`, `E03`, `E04`, `E08` | - | [EPIC.md](./active/E05-rich-content-and-fallback/EPIC.md) |
 | `E12` | **`多正文区全栈升级`** · `真实制模需要多个独立可写区时再展开，先评审专项 ADR` | Epic | `PLANNING` | `E11` | - | [EPIC.md](./active/E12-multi-body-regions-fullstack/EPIC.md) |
