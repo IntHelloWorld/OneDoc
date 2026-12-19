@@ -98,6 +98,7 @@ fn test_compile_docx_produces_valid_ooxml_parts() {
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
             DocBlock::PageBreak {
@@ -238,6 +239,7 @@ fn test_multi_section_cover_roman_arabic_and_landscape_table() {
                 col_widths: Some(vec![1.0, 2.0, 3.0]),
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
         ],

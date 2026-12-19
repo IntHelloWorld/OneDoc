@@ -1,9 +1,8 @@
 use super::doc_parser::parse_document_xml;
 use super::double_numbering::{detect_double_heading_numbering_with_samples, HeadingSamples};
 use super::image_import::{
-    classify_image, clean_delta_align, clean_delta_runs, expand_table_row,
-    is_unnumbered_heading_title, unsupported_ext_kind, BlockIdAlloc, ImageClassification,
-    LoadedImage,
+    classify_image, clean_delta_align, clean_delta_runs, is_unnumbered_heading_title,
+    unsupported_ext_kind, BlockIdAlloc, ImageClassification, LoadedImage,
 };
 use super::numbering_parse::{parse_numbering_xml, split_numbering_prefix, ParsedNumberingDef};
 use super::outline::{ParsedBodyElement, ParsedParagraph};
@@ -35,7 +34,8 @@ pub(super) struct ImportedDocxTrace {
     pub doc_xml: String,
     pub elem_count: usize,
     pub block_to_elem: Vec<(String, &'static str, Option<String>, usize)>,
-    pub merged_table_elems: HashSet<usize>,
+    pub grid_table_elems: Vec<usize>,
+    pub unsupported_table_elems: Vec<(usize, String)>,
     pub uneven_table_elems: HashSet<usize>,
     pub elem_to_block_id: HashMap<usize, String>,
     pub image_fallbacks: Vec<ImageFallbackTrace>,
@@ -278,6 +278,7 @@ pub(super) fn import_docx_with_trace(
             _ => None,
         })
         .collect();
+    let is_studio = matches!(roles, ImportRoles::Studio { .. });
     let (inference, role_overrides, bindings, double_numbering) = match roles {
         ImportRoles::Convert(overrides) => {
             (infer_roles(&paragraphs), overrides, HashMap::new(), None)
@@ -323,7 +324,8 @@ pub(super) fn import_docx_with_trace(
     let mut seen_title = false;
     let mut pending_table_caption: Option<(String, Vec<TextRun>, Option<String>)> = None;
     let mut elem_to_block_id: HashMap<usize, String> = HashMap::new();
-    let mut merged_table_elems: HashSet<usize> = HashSet::new();
+    let mut grid_table_elems = Vec::new();
+    let mut unsupported_table_elems = Vec::new();
     let mut uneven_table_elems: HashSet<usize> = HashSet::new();
     let mut image_fallbacks: Vec<ImageFallbackTrace> = Vec::new();
     let mut toc_entry_count = 0usize;
@@ -334,54 +336,44 @@ pub(super) fn import_docx_with_trace(
         match elem {
             ParsedBodyElement::Table(tbl) => {
                 elem_is_table.insert(el_idx);
-                if tbl.has_merged_cells {
-                    merged_table_elems.insert(el_idx);
-                }
-                let raw_row_lengths: Vec<usize> = tbl.rows.iter().map(|r| r.cells.len()).collect();
-                let mut rows: Vec<Vec<String>> = tbl
+                let imported = match super::table_import::import_table(tbl) {
+                    Ok(table) => table,
+                    Err(reason) if is_studio => {
+                        // This is a source review, before the user chooses fixed zones.
+                        // Never substitute a partial grid for the original native table.
+                        unsupported_table_elems.push((el_idx, reason));
+                        if let Some((_, runs, align)) = pending_table_caption.take() {
+                            let id = id_alloc.next("p");
+                            elem_to_block_id.insert(el_idx - 1, id.clone());
+                            blocks.push(DocBlock::Paragraph {
+                                id,
+                                runs,
+                                indent: Some(false),
+                                align,
+                            });
+                        }
+                        continue;
+                    }
+                    Err(reason) => {
+                        return Err(format!(
+                            "第 {} 个表格无法导入：{reason}",
+                            elem_is_table.len()
+                        ))
+                    }
+                };
+                if imported.grid.is_some() {
+                    grid_table_elems.push(el_idx);
+                } else if tbl
                     .rows
                     .iter()
-                    .map(expand_table_row)
-                    .filter(|r| !r.is_empty())
-                    .collect();
-                let expanded_uneven = rows
-                    .first()
-                    .is_some_and(|hdr| rows.iter().any(|r| r.len() != hdr.len()))
-                    || raw_row_lengths
-                        .first()
-                        .is_some_and(|first| raw_row_lengths.iter().any(|n| n != first));
-                if expanded_uneven {
+                    .any(|row| row.cells.len() != imported.headers.len())
+                {
                     uneven_table_elems.insert(el_idx);
                 }
-                if !rows.is_empty() {
-                    let headers = rows.remove(0);
-                    let target_cols = headers.len().max(1);
-                    if !headers.is_empty() {
-                        elem_text_preview.insert(el_idx, headers.join(" | "));
-                    }
-                    // Normalize every body row to header column count so merged cells never misalign columns
-                    for row in &mut rows {
-                        if row.len() < target_cols {
-                            row.resize(target_cols, String::new());
-                        } else if row.len() > target_cols {
-                            row.truncate(target_cols);
-                        }
-                    }
-                    let bid = id_alloc.next("t");
-                    elem_to_block_id.insert(el_idx, bid.clone());
-                    blocks.push(DocBlock::Table {
-                        id: bid,
-                        caption: pending_table_caption.take().map(|(text, _, _)| text),
-                        headers,
-                        rows,
-                        col_widths: None,
-                        col_aligns: None,
-                        header_runs: None,
-                        row_runs: None,
-                    });
-                } else {
-                    pending_table_caption = None;
-                }
+                let bid = id_alloc.next("t");
+                elem_to_block_id.insert(el_idx, bid.clone());
+                let caption = pending_table_caption.take().map(|(text, _, _)| text);
+                blocks.push(imported.into_block(bid, caption));
             }
             ParsedBodyElement::Paragraph(p) => {
                 if !p.text.trim().is_empty() {
@@ -711,7 +703,8 @@ pub(super) fn import_docx_with_trace(
         doc_xml,
         elem_count: parsed_doc.elements.len(),
         block_to_elem,
-        merged_table_elems,
+        grid_table_elems,
+        unsupported_table_elems,
         uneven_table_elems,
         elem_to_block_id,
         image_fallbacks,

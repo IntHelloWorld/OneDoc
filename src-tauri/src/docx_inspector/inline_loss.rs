@@ -114,7 +114,7 @@ pub(super) struct InlineLosses {
     pub(super) pending_native: bool,
     pub(super) pending_legacy: bool,
     pub(super) story_math: bool,
-    pub(super) math_anchors: std::collections::HashMap<usize, usize>,
+    pub(super) known_anchors: std::collections::HashMap<usize, usize>,
 }
 
 impl InlineLosses {
@@ -148,6 +148,12 @@ impl InlineLosses {
         Ok(())
     }
 
+    pub(super) fn record_anchor(&mut self, index: usize) {
+        if let Some(odp) = self.current_odp {
+            self.known_anchors.insert(index, odp);
+        }
+    }
+
     // A TOC field can begin after an equation and exclude its whole host
     // from the editable body. Only credit runs in the completed paragraph.
     pub(super) fn finish_paragraph(&mut self, index: usize, element: Option<&ParsedBodyElement>) {
@@ -160,9 +166,7 @@ impl InlineLosses {
             if legacy {
                 self.record(Kind::ConvertedEquation);
             }
-            if let Some(odp) = self.current_odp {
-                self.math_anchors.insert(index, odp);
-            }
+            self.record_anchor(index);
         } else {
             if native {
                 self.omitted_math();

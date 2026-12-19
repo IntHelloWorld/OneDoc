@@ -97,6 +97,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
         ],

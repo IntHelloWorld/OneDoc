@@ -286,6 +286,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
                 col_widths: Some(vec![1.0, 2.0]),
                 col_aligns: Some(vec!["left".to_string(), "right".to_string()]),
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
         ],
@@ -543,6 +544,7 @@ fn test_g2_three_table_styles_ooxml_golden_comparison() {
             col_widths: Some(vec![1.0, 3.0]),
             col_aligns: Some(vec!["left".to_string(), "right".to_string()]),
             header_runs: None,
+            grid: None,
             row_runs: None,
         }],
     };
@@ -629,6 +631,7 @@ fn test_g2_table_inline_markdown_and_explicit_runs_precedence() {
                 }],
                 vec![], // Empty Vec falls back to parsing headers[1] Markdown
             ]),
+            grid: None,
             row_runs: Some(vec![vec![
                 vec![], // Empty Vec falls back to parsing rows[0][0] Markdown
                 vec![TextRun {

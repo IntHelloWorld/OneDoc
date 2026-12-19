@@ -225,6 +225,7 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
         ],
@@ -289,6 +290,7 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
             col_widths: None,
             col_aligns: None,
             header_runs: None,
+            grid: None,
             row_runs: None,
         },
         DocBlock::Title {

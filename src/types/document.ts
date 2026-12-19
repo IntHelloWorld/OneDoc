@@ -17,6 +17,29 @@ export interface TextRun {
   color?: string;
 }
 
+/** Sparse exceptions to the dense table text and run matrices, in row-major order. */
+export interface TableGrid {
+  rows?: TableGridRow[];
+  cells?: TableGridCell[];
+}
+
+export interface TableGridRow {
+  /** Logical row, zero-based and including the header when present. */
+  row: number;
+  before?: number;
+  after?: number;
+}
+
+export interface TableGridCell {
+  /** Top-left origin. All omitted and covered slots hold "" and, if rich, []. */
+  row: number;
+  col: number;
+  colSpan?: number;
+  rowSpan?: number;
+  /** Each LF in this cell separates two physical paragraphs. */
+  paragraphs?: true;
+}
+
 export type DocBlock =
   | { type: "title"; id: string; text: string }
   | { type: "subtitle"; id: string; text: string }
@@ -57,6 +80,7 @@ export type DocBlock =
       colAligns?: ("left" | "center" | "right")[];
       headerRuns?: TextRun[][];
       rowRuns?: TextRun[][][];
+      grid?: TableGrid;
     }
   | {
       type: "image";

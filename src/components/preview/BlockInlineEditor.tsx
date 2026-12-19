@@ -11,6 +11,7 @@ import type { DocBlock, TextRun } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { resolveHeadingLayout, type Heading } from "../../lib/style/headingLayouts";
 import { equationRows, InlineEquationEditor } from "./InlineEquationEditor";
+import { TableGridEditor } from "./TableGridEditor";
 import {
   getInitialImageEditDraft,
   getInitialTextEditDraft,
@@ -107,6 +108,17 @@ export function BlockInlineEditor({
     }
     onCommit(block.id, { textDraft: editDraft, imageDraft });
   };
+
+  if (block.type === "table" && block.grid) {
+    return (
+      <TableGridEditor
+        block={block}
+        style={style}
+        onCancel={onCancel}
+        onSave={(table) => onCommit(block.id, { tableEdit: { original: block, table } })}
+      />
+    );
+  }
 
   if (block.type === "image") {
     return (

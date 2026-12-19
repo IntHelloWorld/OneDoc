@@ -2,7 +2,7 @@ use super::body_emitter::{push_raw_element, BodyElement, EmissionMode};
 use super::style_builder::{
     write_ppr_from_spec, write_profile_run, write_styleref_ppr, write_styleref_run, RoleFormatting,
 };
-use crate::models::{StyleProfile, TextRun};
+use crate::models::{split_cell_paragraphs, StyleProfile, TableGrid, TableSlot, TextRun};
 use crate::ooxml::color::{clean_hex, has_visible_color};
 use crate::ooxml::spec::pt_to_twips;
 use crate::ooxml::xml_writer::{end_el, start_el, write_empty};
@@ -194,8 +194,12 @@ pub(super) fn emit_table_block(
     col_aligns: Option<&[String]>,
     header_runs: Option<&[Vec<TextRun>]>,
     row_runs: Option<&[Vec<Vec<TextRun>>]>,
+    grid: Option<&TableGrid>,
     mode_emit: &EmissionMode,
 ) -> Result<(), String> {
+    let layout = grid
+        .map(|grid| grid.expand(headers, rows, header_runs, row_runs))
+        .transpose()?;
     let style_ref = mode_emit.style_ref_ctx();
     let mapped_tbl_style = style_ref.and_then(|c| c.role_map.table.as_deref());
     let body_size_pt = style.typography.body.size_pt;
@@ -359,32 +363,86 @@ pub(super) fn emit_table_block(
         }
         end_el(w, "w:tblGrid")?;
 
-        // Header row
-        let has_header =
-            !headers.is_empty() || header_runs.map(|hr| !hr.is_empty()).unwrap_or(false);
-        if has_header {
+        let has_header = !headers.is_empty() || header_runs.is_some_and(|hr| !hr.is_empty());
+        let row_count = rows.len().max(row_runs.map_or(0, |rr| rr.len()));
+        for index in 0..(row_count + usize::from(has_header)) {
+            let body_index = index.checked_sub(usize::from(has_header));
+            let header = body_index.is_none();
+            let (texts, rich, spec) = match body_index {
+                None => (headers, header_runs, &style.typography.table_header),
+                Some(i) => (
+                    rows.get(i).map_or(&[][..], Vec::as_slice),
+                    row_runs.and_then(|rr| rr.get(i)).map(Vec::as_slice),
+                    &style.typography.table_cell,
+                ),
+            };
+            let row = layout.as_ref().map(|rows| &rows[index]);
             start_el(w, "w:tr", &[])?;
             start_el(w, "w:trPr", &[])?;
             write_empty(w, "w:cantSplit", &[])?;
-            if tbl_spec.repeat_header {
+            if let Some(row) = row {
+                if row.before > 0 {
+                    write_empty(w, "w:gridBefore", &[("w:val", &row.before.to_string())])?;
+                }
+                if row.after > 0 {
+                    write_empty(w, "w:gridAfter", &[("w:val", &row.after.to_string())])?;
+                }
+                if row.before > 0 {
+                    let width = col_twips[..row.before].iter().sum::<i64>();
+                    write_empty(
+                        w,
+                        "w:wBefore",
+                        &[("w:w", &width.to_string()), ("w:type", "dxa")],
+                    )?;
+                }
+                if row.after > 0 {
+                    let width = col_twips[col_count - row.after..].iter().sum::<i64>();
+                    write_empty(
+                        w,
+                        "w:wAfter",
+                        &[("w:w", &width.to_string()), ("w:type", "dxa")],
+                    )?;
+                }
+            }
+            if header && tbl_spec.repeat_header {
                 write_empty(w, "w:tblHeader", &[])?;
             }
             end_el(w, "w:trPr")?;
 
-            let header_spec = &style.typography.table_header;
-            let has_header_fill = mode != "three_line" && has_visible_color(&tbl_spec.header_bg);
-            for (c, cw) in col_twips.iter().enumerate() {
-                let cw_str = cw.to_string();
+            let header_fill =
+                header && mode != "three_line" && has_visible_color(&tbl_spec.header_bg);
+            let zebra = mode == "zebra"
+                && body_index.is_some_and(|i| i % 2 == 1)
+                && has_visible_color(&tbl_spec.zebra_bg);
+            for c in 0..col_count {
+                let (width, merge, paragraphs) = match row.map(|r| r.slots[c]) {
+                    None => (1, None, false),
+                    Some(TableSlot::Origin {
+                        col_span,
+                        row_span,
+                        paragraphs,
+                    }) => (col_span, (row_span > 1).then_some("restart"), paragraphs),
+                    Some(TableSlot::Continuation { col_span }) => {
+                        (col_span, Some("continue"), false)
+                    }
+                    Some(TableSlot::Covered | TableSlot::Omitted) => continue,
+                };
+                let cw = col_twips[c..c + width].iter().sum::<i64>();
                 let col_align = col_aligns
                     .and_then(|a| a.get(c))
-                    .map(|s| s.as_str())
+                    .map(String::as_str)
                     .filter(|s| !s.trim().is_empty());
-
                 start_el(w, "w:tc", &[])?;
                 start_el(w, "w:tcPr", &[])?;
-                write_empty(w, "w:tcW", &[("w:w", &cw_str), ("w:type", "dxa")])?;
+                write_empty(w, "w:tcW", &[("w:w", &cw.to_string()), ("w:type", "dxa")])?;
+                if width > 1 {
+                    write_empty(w, "w:gridSpan", &[("w:val", &width.to_string())])?;
+                }
+                if let Some(kind) = merge {
+                    write_empty(w, "w:vMerge", &[("w:val", kind)])?;
+                }
                 if mapped_tbl_style.is_none() {
-                    if mode == "three_line" {
+                    if header && mode == "three_line" {
                         start_el(w, "w:tcBorders", &[])?;
                         write_empty(
                             w,
@@ -398,8 +456,12 @@ pub(super) fn emit_table_block(
                         )?;
                         end_el(w, "w:tcBorders")?;
                     }
-                    if has_header_fill {
-                        let fill = clean_hex(&tbl_spec.header_bg, "1E3A8A");
+                    if header_fill || zebra {
+                        let fill = if header_fill {
+                            clean_hex(&tbl_spec.header_bg, "1E3A8A")
+                        } else {
+                            clean_hex(&tbl_spec.zebra_bg, "F8FAFC")
+                        };
                         write_empty(
                             w,
                             "w:shd",
@@ -410,100 +472,43 @@ pub(super) fn emit_table_block(
                 write_empty(w, "w:vAlign", &[("w:val", "center")])?;
                 end_el(w, "w:tcPr")?;
 
-                start_el(w, "w:p", &[])?;
-                if mapped_tbl_style.is_some() {
-                    write_styleref_ppr(w, None, false, None, col_align, body_size_pt)?;
-                } else {
-                    write_ppr_from_spec(w, header_spec, None, Some(false), col_align)?;
-                }
-                let runs: Vec<TextRun> = header_runs
-                    .and_then(|hr| hr.get(c))
+                // Structured cells are literal. Only legacy text-only tables allow
+                // Markdown shortcuts in the compiler.
+                let runs = match rich
+                    .and_then(|cells| cells.get(c))
                     .filter(|r| !r.is_empty())
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        let cell_text = headers.get(c).map(|s| s.as_str()).unwrap_or("");
-                        parse_inline_markdown_runs(cell_text)
-                    });
-                for mut run in runs {
+                {
+                    Some(runs) => runs.clone(),
+                    None if row.is_some() => vec![TextRun::plain(&texts[c])],
+                    None => parse_inline_markdown_runs(texts.get(c).map_or("", String::as_str)),
+                };
+                let parts = if paragraphs {
+                    split_cell_paragraphs(&runs)
+                } else {
+                    vec![runs]
+                };
+                for part in parts {
+                    start_el(w, "w:p", &[])?;
                     if mapped_tbl_style.is_some() {
-                        write_styleref_run(w, &run, (header_spec.size_pt - 1.0).max(8.5))?;
+                        write_styleref_ppr(w, None, false, None, col_align, body_size_pt)?;
                     } else {
-                        if has_header_fill
-                            && has_visible_color(&tbl_spec.header_text_color)
-                            && run.color.is_none()
-                        {
-                            run.color = Some(tbl_spec.header_text_color.clone());
+                        write_ppr_from_spec(w, spec, None, Some(false), col_align)?;
+                    }
+                    for mut run in part {
+                        if mapped_tbl_style.is_some() {
+                            write_styleref_run(w, &run, (spec.size_pt - 1.0).max(8.5))?;
+                        } else {
+                            if header_fill
+                                && has_visible_color(&tbl_spec.header_text_color)
+                                && run.color.is_none()
+                            {
+                                run.color = Some(tbl_spec.header_text_color.clone());
+                            }
+                            write_profile_run(w, spec, &run, style_ref.is_some())?;
                         }
-                        write_profile_run(w, header_spec, &run, style_ref.is_some())?;
                     }
+                    end_el(w, "w:p")?;
                 }
-                end_el(w, "w:p")?;
-                end_el(w, "w:tc")?;
-            }
-            end_el(w, "w:tr")?;
-        }
-
-        // Body rows
-        let row_count = rows.len().max(row_runs.map(|rr| rr.len()).unwrap_or(0));
-        let cell_spec = &style.typography.table_cell;
-        for row_idx in 0..row_count {
-            start_el(w, "w:tr", &[])?;
-            start_el(w, "w:trPr", &[])?;
-            write_empty(w, "w:cantSplit", &[])?;
-            end_el(w, "w:trPr")?;
-
-            let apply_zebra = mapped_tbl_style.is_none()
-                && mode == "zebra"
-                && row_idx % 2 == 1
-                && has_visible_color(&tbl_spec.zebra_bg);
-            for (c, cw) in col_twips.iter().enumerate() {
-                let cw_str = cw.to_string();
-                let col_align = col_aligns
-                    .and_then(|a| a.get(c))
-                    .map(|s| s.as_str())
-                    .filter(|s| !s.trim().is_empty());
-
-                start_el(w, "w:tc", &[])?;
-                start_el(w, "w:tcPr", &[])?;
-                write_empty(w, "w:tcW", &[("w:w", &cw_str), ("w:type", "dxa")])?;
-                if apply_zebra {
-                    let fill = clean_hex(&tbl_spec.zebra_bg, "F8FAFC");
-                    write_empty(
-                        w,
-                        "w:shd",
-                        &[("w:val", "clear"), ("w:color", "auto"), ("w:fill", &fill)],
-                    )?;
-                }
-                write_empty(w, "w:vAlign", &[("w:val", "center")])?;
-                end_el(w, "w:tcPr")?;
-
-                start_el(w, "w:p", &[])?;
-                if mapped_tbl_style.is_some() {
-                    write_styleref_ppr(w, None, false, None, col_align, body_size_pt)?;
-                } else {
-                    write_ppr_from_spec(w, cell_spec, None, Some(false), col_align)?;
-                }
-                let runs: Vec<TextRun> = row_runs
-                    .and_then(|rr| rr.get(row_idx))
-                    .and_then(|r| r.get(c))
-                    .filter(|r| !r.is_empty())
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        let cell_text = rows
-                            .get(row_idx)
-                            .and_then(|r| r.get(c))
-                            .map(|s| s.as_str())
-                            .unwrap_or("");
-                        parse_inline_markdown_runs(cell_text)
-                    });
-                for run in runs {
-                    if mapped_tbl_style.is_some() {
-                        write_styleref_run(w, &run, (cell_spec.size_pt - 1.0).max(8.5))?;
-                    } else {
-                        write_profile_run(w, cell_spec, &run, style_ref.is_some())?;
-                    }
-                }
-                end_el(w, "w:p")?;
                 end_el(w, "w:tc")?;
             }
             end_el(w, "w:tr")?;

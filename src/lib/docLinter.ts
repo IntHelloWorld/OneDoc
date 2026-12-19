@@ -8,6 +8,7 @@ import type {
 import type { DotxTemplateEntry, StyleProfile } from "../types/style";
 import { withHeadingPrefix } from "./headingRuns";
 import { assertNever } from "./assertNever";
+import { resolveTableGrid, TableGridError } from "./tableGrid";
 import {
   checkHeadingNumberingCompliance,
   renumberDocumentHeadings,
@@ -206,27 +207,46 @@ export function lintDocument(
         }
       }
 
-      const targetCols =
-        b.headers.length > 0
-          ? b.headers.length
-          : Math.max(0, ...b.rows.map((r) => r.length));
-      if (targetCols > 0) {
-        const rowMismatch = b.rows.some((r) => r.length !== targetCols);
-        const widthMismatch =
-          b.colWidths !== undefined && b.colWidths.length !== targetCols;
-        const alignMismatch =
-          b.colAligns !== undefined && b.colAligns.length !== targetCols;
-        const missingHeaders = b.headers.length === 0;
-        if (rowMismatch || widthMismatch || alignMismatch || missingHeaders) {
+      // A header is optional in a logical grid. Inserting one or padding
+      // visible cells would change all span coordinates.
+      if (b.grid !== undefined) {
+        try {
+          resolveTableGrid(b);
+        } catch (error) {
+          if (!(error instanceof TableGridError)) throw error;
           issues.push({
             id: `table-column-mismatch-${b.id}`,
             severity: "error",
             rule: "table-column-mismatch",
             blockId: b.id,
-            autoFixable: true,
-            message: `表格“${cap || b.id}”存在列数不一致（表头 ${b.headers.length} 列，部分行或列配置不匹配）`,
-            suggestion: "自动补齐缺失单元格并对齐列数",
+            autoFixable: false,
+            message: error.message,
+            suggestion: "请检查表格跨格、错列和单元格内容",
           });
+        }
+      } else {
+        const targetCols =
+          b.headers.length > 0
+            ? b.headers.length
+            : Math.max(0, ...b.rows.map((r) => r.length));
+        if (targetCols > 0) {
+          const rowMismatch = b.rows.some((r) => r.length !== targetCols);
+          const widthMismatch =
+            b.colWidths !== undefined && b.colWidths.length !== targetCols;
+          const alignMismatch =
+            b.colAligns !== undefined && b.colAligns.length !== targetCols;
+          const missingHeaders = b.headers.length === 0;
+          if (rowMismatch || widthMismatch || alignMismatch || missingHeaders) {
+            issues.push({
+              id: `table-column-mismatch-${b.id}`,
+              severity: "error",
+              rule: "table-column-mismatch",
+              blockId: b.id,
+              autoFixable: true,
+              message: `表格“${cap || b.id}”存在列数不一致（表头 ${b.headers.length} 列，部分行或列配置不匹配）`,
+              suggestion: "自动补齐缺失单元格并对齐列数",
+            });
+          }
         }
       }
     }
@@ -552,7 +572,7 @@ export function autoFixLintIssues(
       }
 
       const colIssueId = `table-column-mismatch-${b.id}`;
-      if (targetSet.has(colIssueId)) {
+      if (b.grid === undefined && targetSet.has(colIssueId)) {
         const maxCols = Math.max(
           b.headers.length,
           ...b.rows.map((r) => r.length)

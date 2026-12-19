@@ -175,10 +175,58 @@ fn superscript_move_between_identical_header_and_body_text_is_tracked() {
         col_aligns: None,
         col_widths: None,
         header_runs: header.then(|| vec![vec![digit.clone()]]),
+        grid: None,
         row_runs: (!header).then(|| vec![vec![vec![digit.clone()]]]),
     };
     assert!(export(&out, vec![table(true)], vec![table(false)])
         .unwrap_err()
         .contains("上标"));
     assert!(!out.exists());
+}
+
+#[test]
+fn table_grid_tracks_each_paragraph_but_never_applies_edits_to_a_different_cell() {
+    let dir = TempTestDir::new("redline_grid");
+    let out = dir.path().join("result.docx");
+    let table = |text: &str| {
+        serde_json::from_value::<DocBlock>(serde_json::json!({
+        "type":"table","id":"grid","headers":[], "rows":[["stay\n".to_string()+text,""],["",""]],
+        "grid":{"cells":[{"row":0,"col":0,"colSpan":2,"rowSpan":2,"paragraphs":true}]}
+    })).unwrap()
+    };
+    let before = vec![
+        table("old"),
+        paragraph("tail", vec![TextRun::plain("tail")]),
+    ];
+    let after = vec![
+        table("new\nextra"),
+        paragraph("tail", vec![TextRun::plain("tail")]),
+    ];
+    export(&out, before, after).unwrap();
+    let bytes = fs::read(&out).unwrap();
+    let mut zip = ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut xml = String::new();
+    zip.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert_valid_xml(&xml, "grid redline");
+    let (cells, tail) = xml.split_once("</w:tbl>").unwrap();
+    assert_eq!(cells.matches("<w:vMerge ").count(), 2);
+    for value in ["stay", "old", "new", "extra", "<w:ins ", "<w:del "] {
+        assert!(cells.contains(value), "{value}: {cells}");
+    }
+    assert!(tail.contains("tail"));
+    let mut other = table("old");
+    if let DocBlock::Table {
+        grid: Some(ref mut g),
+        ..
+    } = other
+    {
+        g.cells[0].row_span = None;
+    }
+    assert!(export(&out, vec![table("old")], vec![other])
+        .unwrap_err()
+        .contains("表格网格"));
+    assert_eq!(fs::read(&out).unwrap(), bytes);
 }

@@ -1,5 +1,4 @@
 use super::numbering_parse::is_zh_num_char;
-use super::outline::ParsedTableRow;
 use crate::models::TextRun;
 use crate::ooxml::color::is_near_black_color;
 use std::collections::HashMap;
@@ -235,15 +234,4 @@ pub(super) fn clean_delta_runs(runs: &[TextRun], role_default_color: &str) -> Ve
         cleaned.push(r);
     }
     cleaned
-}
-
-pub(super) fn expand_table_row(row: &ParsedTableRow) -> Vec<String> {
-    let mut out = Vec::new();
-    for cell in &row.cells {
-        out.push(cell.text.clone());
-        for _ in 1..cell.grid_span.max(1) {
-            out.push(String::new());
-        }
-    }
-    out
 }

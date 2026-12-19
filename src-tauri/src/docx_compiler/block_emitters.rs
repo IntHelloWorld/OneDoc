@@ -251,6 +251,7 @@ pub(super) fn emit_block(
             col_aligns,
             header_runs,
             row_runs,
+            grid,
             ..
         } => emit_table_block(
             elements,
@@ -263,6 +264,7 @@ pub(super) fn emit_block(
             col_aligns.as_deref(),
             header_runs.as_deref(),
             row_runs.as_deref(),
+            grid.as_deref(),
             mode,
         ),
         DocBlock::Divider {

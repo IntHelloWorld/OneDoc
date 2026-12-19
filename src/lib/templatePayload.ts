@@ -9,6 +9,7 @@ import type {
 } from "../types/style";
 import { assertNever } from "./assertNever";
 import { normalizeBlocksAgainstProfile } from "./odxml/normalizer";
+import { resolveTableGrid, TableGridError } from "./tableGrid";
 
 export const SUPPORTED_SKELETON_VERSION = 1;
 export const MAX_TEMPLATE_SNIPPETS = 64;
@@ -87,11 +88,18 @@ export function validateBlocksForTemplatePayload(
       case "list":
       case "quote":
       case "code_block":
-      case "table":
       case "toc":
       case "section_break":
       case "divider":
       case "page_break":
+        break;
+      case "table":
+        try {
+          resolveTableGrid(block);
+        } catch (error) {
+          if (!(error instanceof TableGridError)) throw error;
+          return `${error.message}（${contextLabel}）`;
+        }
         break;
       case "image":
         return `${IMAGE_BLOCK_TEMPLATE_ERR}（${contextLabel}）`;
@@ -136,6 +144,13 @@ function cloneBlockWithId(block: DocBlock, id: string): DocBlock {
         id,
         headers: [...block.headers],
         rows: block.rows.map((row) => [...row]),
+        ...(block.grid && {
+          grid: {
+            ...block.grid,
+            ...(block.grid.rows && { rows: block.grid.rows.map((row) => ({ ...row })) }),
+            ...(block.grid.cells && { cells: block.grid.cells.map((cell) => ({ ...cell })) }),
+          },
+        }),
         ...(block.colWidths ? { colWidths: [...block.colWidths] } : {}),
         ...(block.colAligns ? { colAligns: [...block.colAligns] } : {}),
         ...(block.headerRuns

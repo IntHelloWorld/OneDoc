@@ -22,6 +22,7 @@ mod style_analysis;
 mod style_profile;
 mod style_resolve;
 mod styles_xml;
+mod table_import;
 mod table_infer;
 mod theme;
 

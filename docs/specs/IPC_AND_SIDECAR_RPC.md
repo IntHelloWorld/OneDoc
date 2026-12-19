@@ -131,6 +131,8 @@ A heading can carry `runs` alongside its plain `text`. Omit the field for plain 
 
 For a raised `TextRun`, send `superscript: true`. Removing the property restores the baseline. The decoder rejects explicit false, null, other types and use on an equation.
 
+A table may carry an explicit [grid](./OD_FORMAT_AND_ODXML.md). Its optional omissions and span descriptors must agree with the dense text and rich matrices. The decoder rejects a null grid, hidden text and invalid geometry. Studio conversion diagnostics distinguish `TABLE_GRID_IMPORTED` and `UNSUPPORTED_TABLE_GRID` by the original table anchor.
+
 1. **Zero-`null` IPC wire contract:**
    - Every cross-boundary Rust DTO `Option<T>` field MUST carry `#[serde(skip_serializing_if = "Option::is_none")]` (deserializers on `DocBlock` accept both `camelCase` and `snake_case` aliases), keeping Rust serialized JSON aligned with TypeScript `?:` optional properties with zero explicit JSON `null` values.
    - 10 G1 Golden fixtures in `src-tauri/tests/fixtures/ipc/*.json` (`doc_document`, `style_profile`, `od_package_payload`, `docx_style_analysis`, `pdf_export_result`, `font_check_result`, `workspace_search_hit`, `pi_sidecar_status`, `workspace_watch_status`, `recovery_draft`) are checked symmetrically by [ipc_contract.rs](../../src-tauri/tests/ipc_contract.rs) and [ipcContract.golden.test.ts](../../tests/contracts/ipcContract.golden.test.ts) for round-trip parity and recursive zero-`null` enforcement.

@@ -185,7 +185,6 @@ fn scan_top_level_body_children(doc_xml: &str) -> Vec<TopLevelBodyScanItem> {
 
 fn match_elem_to_top_level(
     scan_items: &[TopLevelBodyScanItem],
-    elem_is_table: bool,
     elem_preview: Option<&str>,
     cursor: &mut usize,
 ) -> Option<usize> {
@@ -197,18 +196,11 @@ fn match_elem_to_top_level(
         .take(max_lookahead)
         .skip(*cursor)
     {
-        if cand.is_table != elem_is_table {
+        if cand.is_table {
             continue;
         }
         let matches = if norm_elem.is_empty() || cand.text_preview.is_empty() {
             true
-        } else if elem_is_table {
-            let first_cell = norm_elem
-                .split('|')
-                .next()
-                .map(str::trim)
-                .unwrap_or(&norm_elem);
-            first_cell.is_empty() || cand.text_preview.contains(first_cell)
         } else {
             cand.text_preview.contains(&norm_elem)
                 || norm_elem.contains(&cand.text_preview)
@@ -241,51 +233,49 @@ pub fn inspect_docx_conversion_losses(
     let mut elem_to_odp: HashMap<usize, usize> = HashMap::new();
     let mut scan_cursor = 0usize;
     for el_idx in 0..trace.elem_count {
-        // Linear equation syntax can differ from the concatenated source m:t
-        // text. Prefer the observed paragraph position over preview matching.
-        if let Some(&odp) = trace.inline_losses.math_anchors.get(&el_idx) {
+        // Merged cells and linear equations can differ from the source text
+        // preview. Use their exact top-level source positions.
+        if let Some(&odp) = trace.inline_losses.known_anchors.get(&el_idx) {
             elem_to_odp.insert(el_idx, odp);
             scan_cursor = scan_cursor.max(odp + 1);
             continue;
         }
-        let is_table = trace.elem_is_table.contains(&el_idx);
+        if trace.elem_is_table.contains(&el_idx) {
+            continue; // Tables inside a wrapper have no direct source bookmark.
+        }
         let preview = trace.elem_text_preview.get(&el_idx).map(String::as_str);
-        if let Some(odp_idx) =
-            match_elem_to_top_level(&scan_items, is_table, preview, &mut scan_cursor)
-        {
+        if let Some(odp_idx) = match_elem_to_top_level(&scan_items, preview, &mut scan_cursor) {
             elem_to_odp.insert(el_idx, odp_idx);
         }
     }
 
     let mut diagnostics: Vec<StudioConversionDiagnostic> = Vec::new();
-    let mut merged_sorted: Vec<usize> = trace.merged_table_elems.iter().copied().collect();
-    merged_sorted.sort_unstable();
-    for el_idx in merged_sorted {
-        let block_id = trace.elem_to_block_id.get(&el_idx).cloned();
-        let source_bookmark = elem_to_odp.get(&el_idx).map(|idx| format!("odp{idx}"));
-        let uneven = trace.uneven_table_elems.contains(&el_idx);
+    for (el_idx, reason) in trace.unsupported_table_elems {
         diagnostics.push(StudioConversionDiagnostic {
-            code: if uneven {
-                "UNEVEN_MERGED_TABLE".to_string()
-            } else {
-                "MERGED_TABLE_CELLS".to_string()
-            },
-            severity: "warning".to_string(),
-            category: "table_merge".to_string(),
-            message:
-                "检测到正文表格含合并单元格或跨行列结构，导入为规范 AST 表格时已按规整列展开对齐"
-                    .to_string(),
-            block_id,
-            source_bookmark,
-            detail: uneven.then(|| "原表各行单元格列数存在差异".to_string()),
+            code: "UNSUPPORTED_TABLE_GRID".into(),
+            severity: "warning".into(),
+            category: "table_merge".into(),
+            message: format!(
+                "此表格未导入可编辑正文，请将它保留在固定区或先修改源表格。原因：{reason}"
+            ),
+            block_id: None,
+            source_bookmark: elem_to_odp.get(&el_idx).map(|idx| format!("odp{idx}")),
+            detail: None,
+        });
+    }
+    for el_idx in trace.grid_table_elems {
+        diagnostics.push(StudioConversionDiagnostic {
+            code: "TABLE_GRID_IMPORTED".into(),
+            severity: "info".into(),
+            category: "table_merge".into(),
+            message: "已保留表格网格与单元格段落，请核对导出后的边框、底色和尺寸。".into(),
+            block_id: trace.elem_to_block_id.get(&el_idx).cloned(),
+            source_bookmark: elem_to_odp.get(&el_idx).map(|idx| format!("odp{idx}")),
+            detail: None,
         });
     }
 
-    let mut uneven_only: Vec<usize> = trace
-        .uneven_table_elems
-        .difference(&trace.merged_table_elems)
-        .copied()
-        .collect();
+    let mut uneven_only: Vec<usize> = trace.uneven_table_elems.into_iter().collect();
     uneven_only.sort_unstable();
     for el_idx in uneven_only {
         diagnostics.push(StudioConversionDiagnostic {
@@ -346,7 +336,7 @@ pub fn inspect_docx_conversion_losses(
                 code: "NESTED_TABLE_SIMPLIFIED".to_string(),
                 severity: "warning".to_string(),
                 category: "unsupported_construct".to_string(),
-                message: "检测到表内嵌套子表，已扁平化导入外层表格结构".to_string(),
+                message: "检测到表内嵌套子表，可编辑正文无法保留嵌套表格结构".to_string(),
                 block_id: None,
                 source_bookmark: Some(format!("odp{}", item.odp_idx)),
                 detail: None,

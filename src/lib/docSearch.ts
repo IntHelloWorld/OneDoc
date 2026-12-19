@@ -1,6 +1,7 @@
 import type { DocBlock, DocDocument, TextRun } from "../types/document";
 import { withHeadingRuns } from "./headingRuns";
 import { assertNever } from "./assertNever";
+import { editTableGrid, replaceTableCellRanges } from "./tableGrid";
 
 export type MatchField =
   | "title"
@@ -267,6 +268,17 @@ export function applySingleMatchReplace(
         if (match.field === "table_caption" && b.caption !== undefined) {
           return { ...b, caption: spliceText(b.caption) };
         }
+        if (b.grid !== undefined) {
+          const row = match.field === "table_header" && b.headers.length > 0
+            ? 0
+            : match.field === "table_cell" && match.itemIndex !== undefined && match.itemIndex >= 0
+              ? match.itemIndex + Number(b.headers.length > 0)
+              : undefined;
+          return editTableGrid(b, (cell, _text, runs) => {
+            if (cell.row !== row || cell.col !== match.colIndex) return;
+            return replaceTableCellRanges(runs, [match], replacement);
+          });
+        }
         if (match.field === "table_header" && match.colIndex !== undefined) {
           const ci = match.colIndex;
           const nextHeaderRuns = b.headerRuns
@@ -412,6 +424,15 @@ export function replaceAllInDocumentBlocks(
       case "code_block":
         return { ...b, code: rep(b.code) };
       case "table":
+        if (b.grid !== undefined) {
+          const table = editTableGrid(b, (_cell, text, runs) => {
+            const ranges = findAllRanges(text, find, caseSensitive);
+            if (!ranges.length) return;
+            totalCount += ranges.length;
+            return replaceTableCellRanges(runs, ranges, replace);
+          });
+          return b.caption === undefined ? table : { ...table, caption: rep(b.caption) };
+        }
         return {
           ...b,
           ...(b.caption !== undefined ? { caption: rep(b.caption) } : {}),

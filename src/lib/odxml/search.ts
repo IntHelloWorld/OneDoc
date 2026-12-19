@@ -2,6 +2,7 @@ import type { DocBlock } from "../../types/document";
 import type { HeadingNumbering } from "../../types/style";
 import { assertNever } from "../assertNever";
 import { computeHeadingDisplay } from "../numbering/index";
+import { resolveTableGrid } from "../tableGrid";
 import { buildVirtualOutlineFromAst } from "./outlineSlice";
 
 export function extractSearchSnippet(
@@ -217,6 +218,9 @@ export function searchCurrentDocument(params: {
         break;
       }
       case "table": {
+        const grid = resolveTableGrid(block);
+        const rowTextAt = (values: string[], index: number) =>
+          (grid ? values.filter((_, col) => grid.cells[index][col]) : values).join(" | ");
         let rowOffset = 1;
         if (block.caption !== undefined && block.caption !== "") {
           const m = findMatch(block.caption);
@@ -235,7 +239,7 @@ export function searchCurrentDocument(params: {
           rowOffset += 1;
         }
         if (block.headers.length > 0) {
-          const headerLineText = block.headers.join(" | ");
+          const headerLineText = rowTextAt(block.headers, 0);
           const m = findMatch(headerLineText);
           if (
             m &&
@@ -253,7 +257,7 @@ export function searchCurrentDocument(params: {
         }
         rowOffset += 1; // <tbody>
         for (let r = 0; r < block.rows.length; r++) {
-          const rowText = block.rows[r].join(" | ");
+          const rowText = rowTextAt(block.rows[r], r + Number(block.headers.length > 0));
           const m = findMatch(rowText);
           if (
             m &&

@@ -4,3 +4,4 @@ mod heading_layout_tests;
 mod helpers;
 mod odxml_tests;
 mod security_and_limits_tests;
+mod table_grid_tests;

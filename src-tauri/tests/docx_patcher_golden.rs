@@ -92,6 +92,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
             // Table 2 (row deleted)
@@ -106,6 +107,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
             DocBlock::Paragraph {
@@ -171,6 +173,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
             DocBlock::Table {
@@ -181,6 +184,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
             DocBlock::Image {

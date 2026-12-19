@@ -89,6 +89,7 @@ fn test_g3_class1_gbt9704_official_document() {
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
         ],

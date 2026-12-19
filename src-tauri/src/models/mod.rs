@@ -7,6 +7,7 @@ mod ipc;
 mod source_format;
 mod studio_compare;
 mod style;
+mod table_grid;
 pub mod template_studio;
 
 pub use document::*;
@@ -18,6 +19,7 @@ pub use ipc::*;
 pub use source_format::*;
 pub use studio_compare::*;
 pub use style::*;
+pub use table_grid::*;
 pub use template_studio::*;
 
 #[cfg(test)]

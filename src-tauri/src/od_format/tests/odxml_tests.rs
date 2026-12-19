@@ -93,6 +93,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
             code: "let x = a < b && c > d; // ]]> edge".to_string(),
         },
         DocBlock::Table {
+            grid: None,
             id: "tbl1".to_string(),
             caption: Some("表1 能力矩阵".to_string()),
             headers: vec!["模块".to_string(), "说明".to_string()],

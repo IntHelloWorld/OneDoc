@@ -46,6 +46,7 @@ fn test_round_trip_style_extraction_and_ast_import() {
                 col_aligns: None,
                 header_runs: None,
                 row_runs: None,
+                grid: None,
             },
         ],
     };
@@ -289,7 +290,7 @@ fn test_image_budget_isolation_emf_svg_placeholders_merged_table_and_unnumbered_
     assert_eq!(imgs[3].1, "");
     assert!(imgs[3].2.unwrap_or("").contains("SVG"));
 
-    // 3. Merged table normalized to 3 columns (gridSpan=2 expanded, short vMerge row padded)
+    // 3. The short final row omits the final column. The dense table retains all text.
     let tbl = imported
         .blocks
         .iter()

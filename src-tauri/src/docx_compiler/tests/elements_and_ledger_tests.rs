@@ -286,6 +286,7 @@ fn test_table_weighted_col_widths_aligns_and_rich_runs() {
                 vec![TextRun::plain("内容")],
                 vec![TextRun::plain("金额")],
             ]),
+            grid: None,
             row_runs: None,
         }],
     };
@@ -526,6 +527,7 @@ fn test_e02_t02_emission_ledger_covers_all_13_blocks_and_special_spans() {
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
             // 17: Table without caption -> 2 elements (<w:tbl> + spacer <w:p>)
@@ -537,6 +539,7 @@ fn test_e02_t02_emission_ledger_covers_all_13_blocks_and_special_spans() {
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
         ],

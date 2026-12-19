@@ -215,9 +215,16 @@ impl ParsedParagraph {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VerticalMerge {
+    Restart,
+    Continue,
+}
+
+#[derive(Clone, Debug, Default)]
 pub(super) struct ParsedTableCell {
-    pub(super) text: String,
+    pub(super) paragraphs: Vec<Vec<TextRun>>,
+    pub(super) vertical_merge: Option<VerticalMerge>,
     pub(super) shd_fill: Option<String>,
     pub(super) borders: ParsedBorders,
     pub(super) cell_mar: ParsedCellMargins,
@@ -225,16 +232,18 @@ pub(super) struct ParsedTableCell {
     pub(super) align: Option<String>,
     pub(super) line_spacing_rule: Option<String>,
     pub(super) line_spacing_value: Option<f64>,
-    pub(super) grid_span: usize,
+    pub(super) grid_span: Option<usize>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct ParsedTableRow {
+    pub(super) before: Option<usize>,
+    pub(super) after: Option<usize>,
     pub(super) is_tbl_header: bool,
     pub(super) cells: Vec<ParsedTableCell>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct ParsedTable {
     pub(super) tbl_style_id: Option<String>,
     pub(super) tbl_look_first_row: bool,
@@ -243,7 +252,9 @@ pub(super) struct ParsedTable {
     pub(super) borders: ParsedBorders,
     pub(super) cell_mar: ParsedCellMargins,
     pub(super) rows: Vec<ParsedTableRow>,
-    pub(super) has_merged_cells: bool,
+    pub(super) grid_columns: Vec<Option<f64>>,
+    pub(super) grid_error: Option<String>,
+    pub(super) unsupported_grid_content: bool,
 }
 
 pub(super) enum ParsedBodyElement {

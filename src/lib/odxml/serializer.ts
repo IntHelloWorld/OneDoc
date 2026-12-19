@@ -5,6 +5,7 @@ import { assertHeadingRuns } from "../headingRuns";
 import { InlineMathError, parseInlineMath } from "../inlineMath";
 import { isSafeImageSrc } from "../imagePolicy";
 import { isSafeColorValue } from "../style/color";
+import { resolveTableGrid, splitCellParagraphs } from "../tableGrid";
 import { compareCodePoint, normalizeDocumentFields } from "../templateFields";
 import { assertSuperscript } from "./inlineRuns";
 import {
@@ -221,8 +222,10 @@ function serializeBlock(
     }
 
     case "table": {
+      const layout = resolveTableGrid(block);
       const attrs = attrsToString([
         idPair(block.id),
+        ["data-grid", block.grid && !block.grid.rows && !block.grid.cells ? "true" : undefined],
         [
           "data-col-widths",
           block.colWidths && block.colWidths.length > 0
@@ -244,47 +247,55 @@ function serializeBlock(
         block.headers.length,
         block.headerRuns?.length ?? 0
       );
-      if (headerCols > 0) {
-        const thParts: string[] = [];
-        for (let c = 0; c < headerCols; c++) {
-          const runs = block.headerRuns?.[c];
-          const inner =
-            runs && runs.length > 0
-              ? serializeRuns(
-                  runs,
-                  profile?.typography.tableHeader.color,
-                  stripDefaults
-                )
-              : serializeInlineTextWithBreaks(block.headers[c] ?? "");
-          thParts.push(`<th>${inner}</th>`);
+      const serializeRow = (
+        index: number,
+        tag: "th" | "td",
+        values: string[],
+        rich: TextRun[][] | undefined
+      ): string => {
+        const row = layout?.rows[index];
+        const rowAttrs = row ? attrsToString([
+          ["data-grid-before", row.before?.toString()],
+          ["data-grid-after", row.after?.toString()],
+        ]) : "";
+        const defaultColor = tag === "th"
+          ? profile?.typography.tableHeader.color
+          : profile?.typography.tableCell.color;
+        const cols = Math.max(values.length, rich?.length ?? 0, headerCols);
+        const parts: string[] = [];
+        for (let col = 0; col < cols; col++) {
+          const origin = layout?.cells[index][col];
+          if (layout && !origin) continue;
+          const cellAttrs = origin ? attrsToString([
+            ["colspan", origin.colSpan?.toString()],
+            ["rowspan", origin.rowSpan?.toString()],
+          ]) : "";
+          const runs = rich?.[col];
+          let inner: string;
+          if (origin?.paragraphs) {
+            inner = splitCellParagraphs(runs ?? [{ text: values[col] }])
+              .map((p) => `<p>${serializeRuns(p, defaultColor, stripDefaults)}</p>`)
+              .join("");
+          } else {
+            inner = runs?.length
+              ? serializeRuns(runs, defaultColor, stripDefaults)
+              : serializeInlineTextWithBreaks(values[col] ?? "");
+          }
+          parts.push(`<${tag}${cellAttrs}>${inner}</${tag}>`);
         }
+        return `      <tr${rowAttrs}>${parts.join("")}</tr>`;
+      };
+
+      if (headerCols > 0) {
         lines.push(`    <thead>`);
-        lines.push(`      <tr>${thParts.join("")}</tr>`);
+        lines.push(serializeRow(0, "th", block.headers, block.headerRuns));
         lines.push(`    </thead>`);
       }
-      const rowCount = Math.max(
-        block.rows.length,
-        block.rowRuns?.length ?? 0
-      );
+      const rowCount = Math.max(block.rows.length, block.rowRuns?.length ?? 0);
       lines.push(`    <tbody>`);
       for (let r = 0; r < rowCount; r++) {
-        const row = block.rows[r] ?? [];
-        const rowRuns = block.rowRuns?.[r];
-        const cols = Math.max(row.length, rowRuns?.length ?? 0, headerCols);
-        const tdParts: string[] = [];
-        for (let c = 0; c < cols; c++) {
-          const runs = rowRuns?.[c];
-          const inner =
-            runs && runs.length > 0
-              ? serializeRuns(
-                  runs,
-                  profile?.typography.tableCell.color,
-                  stripDefaults
-                )
-              : serializeInlineTextWithBreaks(row[c] ?? "");
-          tdParts.push(`<td>${inner}</td>`);
-        }
-        lines.push(`      <tr>${tdParts.join("")}</tr>`);
+        const index = headerCols ? r + 1 : r;
+        lines.push(serializeRow(index, "td", block.rows[r] ?? [], block.rowRuns?.[r]));
       }
       lines.push(`    </tbody>`);
       lines.push(`  </table>`);

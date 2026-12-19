@@ -77,6 +77,8 @@ The [heading text contract](../specs/OD_FORMAT_AND_ODXML.md) is shared by the ed
 
 Paragraphs, list items, table cells and heading titles share the optional superscript mark. The model retains text and formatting independently so search and numbering see the original characters.
 
+The optional [table grid](../specs/OD_FORMAT_AND_ODXML.md) shares one text model across ODXML, preview, templates and export. Only the origin of each span owns content. The physical Word representation also includes any vertical continuation cells.
+
 ### 2.1 Rust 5-Layer Acyclic Core (`src-tauri/src/` — All 18 Top-Level Modules)
 
 [lib.rs](../../src-tauri/src/lib.rs) (151 lines) serves purely as the desktop launcher: it declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, `WorkspaceWatcherManager`, and `TemplateEditSessionManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).

@@ -6,3 +6,4 @@ mod helpers;
 mod source_format_tests;
 mod style_inference_tests;
 mod table_and_hf_tests;
+mod table_grid_tests;

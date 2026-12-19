@@ -118,6 +118,26 @@ export interface XmlParseResult {
 
 const VOID_HTML_TAGS = new Set(["br", "hr", "img"]);
 
+function validGridAttributeLocation(
+  stack: XmlElementNode[],
+  tag: string,
+  onCell: boolean
+): boolean {
+  let parent = stack.length - 1;
+  if (onCell) {
+    if ((tag !== "td" && tag !== "th") || stack[parent]?.tag !== "tr") return false;
+    parent--;
+  } else if (tag !== "tr") {
+    return false;
+  }
+  if (stack[parent]?.tag === "thead" || stack[parent]?.tag === "tbody") parent--;
+  if (stack[parent]?.tag !== "table") return false;
+  for (let i = 1; i < parent; i++) {
+    if (!["div", "section", "body"].includes(stack[i].tag)) return false;
+  }
+  return true;
+}
+
 // Generic ODXML recovers malformed entities as literal text. A mistyped numeric
 // reference in an equation must not silently change the expression.
 function invalidMathReference(text: string): boolean {
@@ -389,6 +409,24 @@ export function parseXmlTree(
           error: `第 ${attrLine} 行 layoutRef 仅可在顶层标题使用一次，值须为 1–64 位英文字母、数字、短横线或下划线`,
           errorLine: attrLine,
         };
+      }
+      if (attrName === "data-grid" && (
+        tagName !== "table" || stack.length !== 1 || stack[0].tag !== "od-doc" ||
+        !hasValue || attrVal !== "true" || attrs.has(attrName)
+      )) {
+        return { error: `第 ${attrLine} 行 data-grid 仅可在顶层表格使用一次，且值须为 true`, errorLine: attrLine };
+      }
+      const span = attrName === "colspan" || attrName === "rowspan";
+      if (span || attrName === "data-grid-before" || attrName === "data-grid-after") {
+        if (
+          attrs.has(attrName) || !validGridAttributeLocation(stack, tagName, span) ||
+          !/^[1-9][0-9]{0,3}$/.test(attrVal) || (span && attrVal === "1")
+        ) {
+          return {
+            error: `第 ${attrLine} 行表格网格属性 ${attrName} 的位置或数值无效，或属性重复`,
+            errorLine: attrLine,
+          };
+        }
       }
       attrs.set(attrName, attrVal);
     }

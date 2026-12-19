@@ -1,4 +1,5 @@
-use super::xml_parser_state::{sanitize_img_src, InlineRunBuilder, TableParseState};
+use super::xml_parser_state::{sanitize_img_src, InlineRunBuilder};
+use super::xml_parser_table::TableParseState;
 use crate::common::text::{has_rich_runs, runs_plain_text};
 use crate::models::{DocBlock, TextRun};
 use std::collections::HashMap;
@@ -47,7 +48,7 @@ pub(super) enum ActiveBlock {
         in_code: bool,
         code: String,
     },
-    Table(TableParseState),
+    Table(Box<TableParseState>),
     Figure {
         id: String,
         align: Option<String>,
@@ -60,8 +61,8 @@ pub(super) enum ActiveBlock {
 }
 
 impl ActiveBlock {
-    pub(super) fn finalize(self) -> DocBlock {
-        match self {
+    pub(super) fn finalize(self) -> Result<DocBlock, String> {
+        Ok(match self {
             ActiveBlock::Title { id, text } => DocBlock::Title { id, text },
             ActiveBlock::Subtitle { id, text } => DocBlock::Subtitle { id, text },
             ActiveBlock::Heading {
@@ -113,7 +114,7 @@ impl ActiveBlock {
             ActiveBlock::CodeBlock {
                 id, language, code, ..
             } => DocBlock::CodeBlock { id, language, code },
-            ActiveBlock::Table(table) => table.finalize(),
+            ActiveBlock::Table(table) => return table.finalize(),
             ActiveBlock::Figure {
                 id,
                 align,
@@ -134,7 +135,7 @@ impl ActiveBlock {
                 width_mm,
                 align,
             },
-        }
+        })
     }
 
     pub(super) fn handle_start(
@@ -143,7 +144,7 @@ impl ActiveBlock {
         attrs: &HashMap<String, String>,
         warnings: &mut Vec<String>,
         depth: usize,
-    ) {
+    ) -> Result<(), String> {
         match self {
             ActiveBlock::Heading {
                 in_num,
@@ -189,7 +190,7 @@ impl ActiveBlock {
                     *in_code = true;
                 }
             }
-            ActiveBlock::Table(table) => table.handle_start(tag, attrs, warnings),
+            ActiveBlock::Table(table) => table.handle_start(tag, attrs, warnings)?,
             ActiveBlock::Figure {
                 src,
                 alt,
@@ -213,6 +214,7 @@ impl ActiveBlock {
             },
             ActiveBlock::Title { .. } | ActiveBlock::Subtitle { .. } => {}
         }
+        Ok(())
     }
 
     pub(super) fn handle_empty(
@@ -221,13 +223,13 @@ impl ActiveBlock {
         attrs: &HashMap<String, String>,
         warnings: &mut Vec<String>,
         depth: usize,
-    ) {
+    ) -> Result<(), String> {
         match self {
             ActiveBlock::Heading { num_prefix, .. } => {
                 if depth == 3 && tag == "num" && num_prefix.is_none() {
                     *num_prefix = Some(String::new());
                 } else if tag == "br" {
-                    self.handle_text("\n");
+                    self.handle_text("\n")?;
                 }
             }
             ActiveBlock::Paragraph { inline, .. } => {
@@ -252,7 +254,7 @@ impl ActiveBlock {
                     text.push('\n');
                 }
             }
-            ActiveBlock::Table(table) => table.handle_empty(tag),
+            ActiveBlock::Table(table) => table.handle_empty(tag, attrs, warnings)?,
             ActiveBlock::Figure { src, alt, .. } => {
                 if tag == "img" {
                     if let Some(s) = attrs.get("src") {
@@ -267,9 +269,10 @@ impl ActiveBlock {
             | ActiveBlock::Subtitle { .. }
             | ActiveBlock::CodeBlock { .. } => {}
         }
+        Ok(())
     }
 
-    pub(super) fn handle_text(&mut self, txt: &str) {
+    pub(super) fn handle_text(&mut self, txt: &str) -> Result<(), String> {
         match self {
             ActiveBlock::Title { text, .. } | ActiveBlock::Subtitle { text, .. } => {
                 text.push_str(txt);
@@ -297,7 +300,7 @@ impl ActiveBlock {
                     code.push_str(txt);
                 }
             }
-            ActiveBlock::Table(table) => table.handle_text(txt),
+            ActiveBlock::Table(table) => table.handle_text(txt)?,
             ActiveBlock::Figure {
                 in_figcaption,
                 caption_buf,
@@ -308,20 +311,22 @@ impl ActiveBlock {
                 }
             }
         }
+        Ok(())
     }
 
-    pub(super) fn handle_cdata(&mut self, txt: &str) {
+    pub(super) fn handle_cdata(&mut self, txt: &str) -> Result<(), String> {
         match self {
             ActiveBlock::CodeBlock { code, .. } => code.push_str(txt),
             ActiveBlock::Heading { .. }
             | ActiveBlock::Paragraph { .. }
-            | ActiveBlock::Quote { .. } => self.handle_text(txt),
+            | ActiveBlock::Quote { .. } => self.handle_text(txt)?,
+            ActiveBlock::Table(table) => table.handle_text(txt)?,
             ActiveBlock::Title { .. }
             | ActiveBlock::Subtitle { .. }
             | ActiveBlock::List { .. }
-            | ActiveBlock::Table(_)
             | ActiveBlock::Figure { .. } => {}
         }
+        Ok(())
     }
 
     /// Returns `true` when the closing tag closes this active block.

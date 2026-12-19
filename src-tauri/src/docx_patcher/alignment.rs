@@ -303,6 +303,57 @@ fn marked_block(block: &DocBlock, marked: fn(&TextRun) -> bool) -> Option<Marked
     }
 }
 
+// A cell-by-cell revision requires identical physical addresses. Plain-text
+// alignment cannot see geometry, column properties, or formatting-only edits.
+fn check_grid_change(old: &DocBlock, new: &DocBlock, modified: bool) -> Result<(), String> {
+    let (
+        DocBlock::Table {
+            grid: g1,
+            headers: h1,
+            rows: r1,
+            caption: c1,
+            col_widths: w1,
+            col_aligns: a1,
+            header_runs: hr1,
+            row_runs: rr1,
+            ..
+        },
+        DocBlock::Table {
+            grid: g2,
+            headers: h2,
+            rows: r2,
+            caption: c2,
+            col_widths: w2,
+            col_aligns: a2,
+            header_runs: hr2,
+            row_runs: rr2,
+            ..
+        },
+    ) = (old, new)
+    else {
+        return Ok(());
+    };
+    if g1.is_none() && g2.is_none() {
+        return Ok(());
+    }
+    if g1 != g2
+        || h1.len() != h2.len()
+        || r1.len() != r2.len()
+        || r1.first().map(Vec::len) != r2.first().map(Vec::len)
+        || w1 != w2
+        || a1 != a2
+        || ((!modified) && (h1 != h2 || r1 != r2 || c1 != c2))
+        || hr1 != hr2
+        || rr1 != rr2
+    {
+        return Err(
+            "无法导出红线修订：表格网格或富文本变动无法按原单元格对齐。请改用普通 DOCX 导出。"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 /// Only unchanged spans are copied verbatim. All other redline paths can
 /// rebuild text with only the first run properties, losing Office Math or heading styles.
 pub(super) fn validate_tracked_run_edits(
@@ -319,6 +370,9 @@ pub(super) fn validate_tracked_run_edits(
             AlignedBlock::Added(pi) => (None, Some(&proposed[pi]), "修订版", pi),
         };
         let modified = matches!(entry, AlignedBlock::Modified(..));
+        if let (Some(old), Some(new)) = (before, after) {
+            check_grid_change(old, new, modified)?;
+        }
         fn title_runs(block: &DocBlock) -> Option<&[TextRun]> {
             if let DocBlock::Heading { runs, .. } = block {
                 return runs.as_deref();

@@ -279,6 +279,7 @@ pub fn golden_doc_document() -> DocDocument {
                     }],
                     vec![TextRun::plain("数值")],
                 ]),
+                grid: None,
                 row_runs: Some(vec![vec![
                     vec![TextRun::plain("一致性")],
                     vec![TextRun {

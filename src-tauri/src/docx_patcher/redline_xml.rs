@@ -295,20 +295,39 @@ pub(super) fn diff_table_xml(
             let b_tc = &b_tr[b_cells[c].0..b_cells[c].1];
             let p_tc = &p_tr[p_cells[c].0..p_cells[c].1];
             if let (Ok(bp), Ok(pp)) = (scan_paragraph_spans(b_tc), scan_paragraph_spans(p_tc)) {
-                if let (Some(&(b_start, b_end)), Some(&(p_start, p_end))) = (bp.first(), pp.first())
-                {
-                    out.push_str(&b_tc[..b_start]);
-                    out.push_str(&diff_para_xml(
-                        &b_tc[b_start..b_end],
-                        &p_tc[p_start..p_end],
+                let mut at = 0;
+                for (&(b_start, b_end), &(p_start, p_end)) in bp.iter().zip(&pp) {
+                    out.push_str(&b_tc[at..b_start]);
+                    let before = &b_tc[b_start..b_end];
+                    let after = &p_tc[p_start..p_end];
+                    if before == after {
+                        out.push_str(before);
+                    } else {
+                        out.push_str(&diff_para_xml(before, after, author, date, next_id));
+                    }
+                    at = b_end;
+                }
+                for &(start, end) in bp.iter().skip(pp.len()) {
+                    out.push_str(&b_tc[at..start]);
+                    out.push_str(&mark_para_xml_as_track(
+                        &b_tc[start..end],
+                        true,
                         author,
                         date,
                         next_id,
                     ));
-                    out.push_str(&b_tc[b_end..]);
-                } else {
-                    out.push_str(b_tc);
+                    at = end;
                 }
+                for &(start, end) in pp.iter().skip(bp.len()) {
+                    out.push_str(&mark_para_xml_as_track(
+                        &p_tc[start..end],
+                        false,
+                        author,
+                        date,
+                        next_id,
+                    ));
+                }
+                out.push_str(&b_tc[at..]);
             } else {
                 out.push_str(b_tc);
             }

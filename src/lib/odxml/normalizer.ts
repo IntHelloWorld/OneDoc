@@ -6,6 +6,7 @@ import type {
 import type { StyleProfile } from "../../types/style";
 import { assertNever } from "../assertNever";
 import { assertHeadingRuns, withHeadingPrefix, withHeadingRuns } from "../headingRuns";
+import { resolveTableGrid } from "../tableGrid";
 import {
   computeHeadingNumbers,
   isHeadingLevelManaged,
@@ -199,8 +200,11 @@ export function normalizeBlocksAgainstProfile(
         }
 
         case "table": {
+          // Validate before normalization can discard redundant rich matrices.
+          resolveTableGrid(block);
           let headerChanged = false;
           let nextHeaderRuns = block.headerRuns?.map((cellRuns) => {
+            if (block.grid && !cellRuns.length) return cellRuns;
             const cleaned = stripRedundantColorsFromRuns(
               cellRuns,
               profile.typography.tableHeader.color,
@@ -225,6 +229,7 @@ export function normalizeBlocksAgainstProfile(
           let rowsChanged = false;
           let nextRowRuns = block.rowRuns?.map((row) =>
             row.map((cellRuns) => {
+              if (block.grid && !cellRuns.length) return cellRuns;
               const cleaned = stripRedundantColorsFromRuns(
                 cellRuns,
                 profile.typography.tableCell.color,
@@ -318,13 +323,13 @@ const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
   blockquote: new Set(["id", "data-variant", "data-title"]),
   pre: new Set(["id", "data-lang"]),
   code: new Set([]),
-  table: new Set(["id", "data-col-widths", "data-col-aligns"]),
+  table: new Set(["id", "data-grid", "data-col-widths", "data-col-aligns"]),
   caption: new Set([]),
   thead: new Set([]),
   tbody: new Set([]),
-  tr: new Set([]),
-  th: new Set([]),
-  td: new Set([]),
+  tr: new Set(["data-grid-before", "data-grid-after"]),
+  th: new Set(["colspan", "rowspan"]),
+  td: new Set(["colspan", "rowspan"]),
   figure: new Set(["id", "data-align", "data-width-mm"]),
   img: new Set(["id", "src", "alt"]),
   figcaption: new Set([]),

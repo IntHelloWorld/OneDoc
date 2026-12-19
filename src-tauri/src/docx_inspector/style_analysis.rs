@@ -266,23 +266,15 @@ pub fn analyze_docx_styles(
     let merged_table_count = tables
         .iter()
         .filter(|t| {
-            if t.has_merged_cells {
-                return true;
-            }
-            let first_cols = t
-                .rows
-                .first()
-                .map(|r| r.cells.iter().map(|c| c.grid_span.max(1)).sum::<usize>())
-                .unwrap_or(0);
-            t.rows.iter().skip(1).any(|r| {
-                let cols: usize = r.cells.iter().map(|c| c.grid_span.max(1)).sum();
-                cols != first_cols
-            })
+            t.uses_grid()
+                || t.rows
+                    .windows(2)
+                    .any(|rows| rows[0].cells.len() != rows[1].cells.len())
         })
         .count();
     if merged_table_count > 0 {
         warnings.push(format!(
-            "文档包含 {} 个含合并单元格或列数不齐的表格，当前数据模型暂不支持合并单元格，导入时将按表头列数自动补齐/截断",
+            "文档包含 {} 个有合并单元格、多段落或列数差异的表格，请核对导入后的网格、文字和排版",
             merged_table_count
         ));
     }

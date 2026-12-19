@@ -154,6 +154,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                     }],
                     vec![],
                 ]),
+                grid: None,
                 row_runs: Some(vec![vec![
                     vec![TextRun {
                         math: None,
@@ -277,6 +278,7 @@ fn test_g5_render_document_html_zebra_table_solid_divider_and_unsafe_image_guard
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
             DocBlock::Image {
@@ -502,4 +504,29 @@ fn heading_layout_html_uses_named_twips_in_points() {
     assert!(
         html.contains("margin-top:0pt;margin-bottom:7.05pt;margin-left:-1pt;text-indent:-1.45pt;")
     );
+}
+
+#[test]
+fn html_table_grid_keeps_cross_row_headers_and_real_paragraphs() {
+    let style = sample_gbt9704_style();
+    let table: DocBlock = serde_json::from_value(serde_json::json!({
+        "type":"table","id":"t1","headers":["A","","B"],"rows":[["","","X\n\nY"],["","<tail>",""]],
+        "grid":{"rows":[{"row":2,"before":1}],"cells":[
+            {"row":0,"col":0,"colSpan":2,"rowSpan":2},{"row":1,"col":2,"paragraphs":true},{"row":2,"col":1,"colSpan":2}
+        ]}
+    })).unwrap();
+    let doc = sample_pdf_doc(
+        "html-table",
+        "Example",
+        &style,
+        "2026-11-27T00:00:00Z",
+        vec![table],
+    );
+    let html = render_document_html(&doc, &style, None);
+    assert!(html.contains("<tbody><tr><th colspan=\"2\" rowspan=\"2\""));
+    assert!(!html.contains("<thead>"));
+    assert!(html.contains("<td aria-hidden=\"true\""));
+    assert_eq!(html.matches("<p style=\"margin:0\">").count(), 3);
+    assert!(html.contains("<br/></p>"));
+    assert!(html.contains("&lt;tail&gt;"));
 }

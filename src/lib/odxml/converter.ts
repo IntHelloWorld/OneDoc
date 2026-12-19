@@ -9,9 +9,9 @@ import {
   convertHeadingElement,
   convertImageElement,
   convertSectionBreakElement,
-  convertTableElement,
   extractInlineRuns,
 } from "./blockConverters";
+import { convertTableElement, TableXmlError } from "./tableConverter";
 import { BlockIdAllocator, checkElementAttributes } from "./normalizer";
 import { blocksToOdXml } from "./serializer";
 import { normalizeDocumentFields } from "../templateFields";
@@ -518,7 +518,13 @@ export function parseOdXmlInternal(
       : undefined;
 
   const topElements = flattenTopLevelElements(nonFieldsChildren, warnings);
-  const items = convertTopLevelElementsToBlocks(topElements, opts, warnings);
+  let items: ParsedBlockWithLines[];
+  try {
+    items = convertTopLevelElementsToBlocks(topElements, opts, warnings);
+  } catch (error) {
+    if (!(error instanceof TableXmlError)) throw error;
+    return { items: [], warnings, error: error.message, errorLine: error.line };
+  }
   return {
     items,
     ...(fields ? { fields } : {}),

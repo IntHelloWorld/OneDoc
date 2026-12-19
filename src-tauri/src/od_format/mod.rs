@@ -3,6 +3,7 @@ mod container;
 mod xml_parser;
 mod xml_parser_active;
 mod xml_parser_state;
+mod xml_parser_table;
 mod xml_writer;
 
 pub use crate::common::image::{

@@ -1,7 +1,6 @@
 use crate::common::image::{classify_safe_img_src, ImageSrcKind};
-use crate::common::text::{has_rich_runs, runs_plain_text};
 use crate::common::xml::is_safe_color_value;
-use crate::models::{DocBlock, TextRun};
+use crate::models::TextRun;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::collections::{HashMap, HashSet};
@@ -215,6 +214,7 @@ pub(super) fn read_attrs(
     tag: &str,
     warnings: &mut Vec<String>,
     depth: usize,
+    in_table: bool,
 ) -> Result<HashMap<String, String>, String> {
     let mut map = HashMap::new();
     for attr in e.attributes() {
@@ -224,6 +224,33 @@ pub(super) fn read_attrs(
             .unescape_value()
             .map(|c| c.into_owned())
             .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).to_string());
+        if let Some(grid_key) = ["data-grid-before", "data-grid-after", "colspan", "rowspan"]
+            .into_iter()
+            .find(|k| key.eq_ignore_ascii_case(k))
+        {
+            let valid = if grid_key.starts_with("data-") {
+                tag == "tr"
+            } else {
+                matches!(tag, "td" | "th")
+            };
+            if !in_table || !valid {
+                return Err(format!("表格属性 {key} 不能用于 <{tag}>"));
+            }
+            if map.insert(grid_key.to_string(), val).is_some() {
+                return Err(format!("表格属性 {key} 重复"));
+            }
+            continue;
+        }
+        if key.eq_ignore_ascii_case("data-grid") {
+            if depth != 2
+                || tag != "table"
+                || val != "true"
+                || map.insert("data-grid".into(), val).is_some()
+            {
+                return Err("data-grid 仅可在顶层表格使用一次，且值须为 true".into());
+            }
+            continue;
+        }
         if key.eq_ignore_ascii_case("layoutRef") {
             if depth != 2 || !matches!(tag, "h1" | "h2" | "h3" | "h4") {
                 return Err("layoutRef 仅可用于正文顶层标题".into());
@@ -352,174 +379,6 @@ impl BlockIdAllocator {
             if !self.reserved_ids.contains(&cand) && self.assigned_ids.insert(cand.clone()) {
                 return cand;
             }
-        }
-    }
-}
-
-pub(super) struct TableParseState {
-    pub(super) id: String,
-    caption: Option<String>,
-    in_caption: bool,
-    caption_buf: String,
-    col_widths: Option<Vec<f64>>,
-    col_aligns: Option<Vec<String>>,
-    in_thead: bool,
-    in_tbody: bool,
-    in_tr: bool,
-    row_has_th: bool,
-    cur_cell_kind: Option<bool>, // Some(true) = th, Some(false) = td
-    inline: InlineRunBuilder,
-    cur_row_cells: Vec<Vec<TextRun>>,
-    header_cells: Vec<Vec<TextRun>>,
-    body_rows: Vec<Vec<Vec<TextRun>>>,
-}
-
-impl TableParseState {
-    pub(super) fn new(
-        id: String,
-        col_widths: Option<Vec<f64>>,
-        col_aligns: Option<Vec<String>>,
-    ) -> Self {
-        Self {
-            id,
-            caption: None,
-            in_caption: false,
-            caption_buf: String::new(),
-            col_widths,
-            col_aligns,
-            in_thead: false,
-            in_tbody: false,
-            in_tr: false,
-            row_has_th: false,
-            cur_cell_kind: None,
-            inline: InlineRunBuilder::default(),
-            cur_row_cells: Vec::new(),
-            header_cells: Vec::new(),
-            body_rows: Vec::new(),
-        }
-    }
-
-    pub(super) fn handle_start(
-        &mut self,
-        tag: &str,
-        attrs: &HashMap<String, String>,
-        warnings: &mut Vec<String>,
-    ) {
-        match tag {
-            "caption" => {
-                self.in_caption = true;
-                self.caption_buf.clear();
-            }
-            "thead" => self.in_thead = true,
-            "tbody" => self.in_tbody = true,
-            "tr" => {
-                self.in_tr = true;
-                self.row_has_th = false;
-                self.cur_row_cells.clear();
-            }
-            "th" if self.in_tr => {
-                self.row_has_th = true;
-                self.cur_cell_kind = Some(true);
-                self.inline.reset();
-            }
-            "td" if self.in_tr => {
-                self.cur_cell_kind = Some(false);
-                self.inline.reset();
-            }
-            _ if self.cur_cell_kind.is_some() => self.inline.enter_inline(tag, attrs, warnings),
-            _ => {}
-        }
-    }
-
-    pub(super) fn handle_empty(&mut self, tag: &str) {
-        if self.in_tr && (tag == "th" || tag == "td") {
-            if tag == "th" {
-                self.row_has_th = true;
-            }
-            self.cur_row_cells.push(Vec::new());
-        } else if self.cur_cell_kind.is_some() && tag == "br" {
-            self.inline.push_text("\n");
-        }
-    }
-
-    pub(super) fn handle_text(&mut self, txt: &str) {
-        if self.in_caption {
-            self.caption_buf.push_str(txt);
-        } else if self.cur_cell_kind.is_some() {
-            self.inline.push_text(txt);
-        }
-    }
-
-    pub(super) fn handle_end(&mut self, tag: &str) -> bool {
-        match tag {
-            "caption" => {
-                self.in_caption = false;
-                self.caption = Some(std::mem::take(&mut self.caption_buf));
-                false
-            }
-            "th" | "td" => {
-                self.cur_cell_kind = None;
-                self.cur_row_cells.push(self.inline.take_runs());
-                false
-            }
-            "tr" => {
-                self.in_tr = false;
-                let row = std::mem::take(&mut self.cur_row_cells);
-                if self.in_thead || (self.row_has_th && self.header_cells.is_empty()) {
-                    self.header_cells = row;
-                } else {
-                    self.body_rows.push(row);
-                }
-                self.row_has_th = false;
-                false
-            }
-            "thead" => {
-                self.in_thead = false;
-                false
-            }
-            "tbody" => {
-                self.in_tbody = false;
-                false
-            }
-            "table" => true,
-            _ if self.cur_cell_kind.is_some() => {
-                self.inline.leave_inline(tag);
-                false
-            }
-            _ => false,
-        }
-    }
-
-    pub(super) fn finalize(self) -> DocBlock {
-        let headers: Vec<String> = self
-            .header_cells
-            .iter()
-            .map(|r| runs_plain_text(r))
-            .collect();
-        let header_runs = self
-            .header_cells
-            .iter()
-            .any(|r| has_rich_runs(r))
-            .then_some(self.header_cells);
-        let rows: Vec<Vec<String>> = self
-            .body_rows
-            .iter()
-            .map(|row| row.iter().map(|c| runs_plain_text(c)).collect())
-            .collect();
-        let row_runs = self
-            .body_rows
-            .iter()
-            .any(|row| row.iter().any(|c| has_rich_runs(c)))
-            .then_some(self.body_rows);
-        DocBlock::Table {
-            id: self.id,
-            caption: self.caption.filter(|s| !s.trim().is_empty()),
-            headers,
-            rows,
-            col_widths: self.col_widths,
-            col_aligns: self.col_aligns,
-            header_runs,
-            row_runs,
         }
     }
 }

@@ -3,7 +3,7 @@ use crate::common::xml::{
     escape_cdata_content, escape_xml_attr, escape_xml_text, escape_xml_text_with_br,
     format_clean_f64, is_safe_color_value,
 };
-use crate::models::{DocBlock, TextRun};
+use crate::models::{split_cell_paragraphs, DocBlock, ExpandedTableRow, TableSlot, TextRun};
 use std::collections::BTreeMap;
 
 fn serialize_runs_xml(runs: &[TextRun]) -> String {
@@ -54,6 +54,57 @@ fn serialize_runs_xml(runs: &[TextRun]) -> String {
     out
 }
 
+fn write_grid_row(
+    out: &mut String,
+    row: &ExpandedTableRow,
+    tag: &str,
+    text: &[String],
+    rich: Option<&[Vec<TextRun>]>,
+) {
+    out.push_str("      <tr");
+    if row.before > 0 {
+        out.push_str(&format!(" data-grid-before=\"{}\"", row.before));
+    }
+    if row.after > 0 {
+        out.push_str(&format!(" data-grid-after=\"{}\"", row.after));
+    }
+    out.push('>');
+    for (col, slot) in row.slots.iter().enumerate() {
+        let TableSlot::Origin {
+            col_span,
+            row_span,
+            paragraphs,
+        } = *slot
+        else {
+            continue;
+        };
+        out.push_str(&format!("<{tag}"));
+        if col_span > 1 {
+            out.push_str(&format!(" colspan=\"{col_span}\""));
+        }
+        if row_span > 1 {
+            out.push_str(&format!(" rowspan=\"{row_span}\""));
+        }
+        out.push('>');
+        match (paragraphs, rich) {
+            (true, Some(cells)) => {
+                for runs in split_cell_paragraphs(&cells[col]) {
+                    out.push_str(&format!("<p>{}</p>", serialize_runs_xml(&runs)));
+                }
+            }
+            (true, None) => {
+                for value in text[col].split('\n') {
+                    out.push_str(&format!("<p>{}</p>", escape_xml_text(value)));
+                }
+            }
+            (false, Some(cells)) => out.push_str(&serialize_runs_xml(&cells[col])),
+            (false, None) => out.push_str(&escape_xml_text_with_br(&text[col])),
+        }
+        out.push_str(&format!("</{tag}>"));
+    }
+    out.push_str("</tr>\n");
+}
+
 pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
     document_to_od_xml(blocks, None)
 }
@@ -62,7 +113,7 @@ pub fn document_to_od_xml(
     blocks: &[DocBlock],
     fields: Option<&BTreeMap<String, String>>,
 ) -> String {
-    try_document_to_od_xml(blocks, fields).expect("invalid internal heading runs")
+    try_document_to_od_xml(blocks, fields).expect("invalid internal document")
 }
 
 pub(super) fn try_document_to_od_xml(
@@ -204,9 +255,16 @@ pub(super) fn try_document_to_od_xml(
                 col_aligns,
                 header_runs,
                 row_runs,
+                grid,
                 ..
             } => {
                 out.push_str("  <table");
+                if grid
+                    .as_ref()
+                    .is_some_and(|g| g.rows.is_empty() && g.cells.is_empty())
+                {
+                    out.push_str(" data-grid=\"true\"");
+                }
                 if let Some(widths) = col_widths.as_ref().filter(|w| !w.is_empty()) {
                     let s: Vec<String> = widths.iter().map(|w| format_clean_f64(*w)).collect();
                     out.push_str(&format!(
@@ -228,6 +286,29 @@ pub(super) fn try_document_to_od_xml(
                     ));
                 }
 
+                if let Some(grid) = grid {
+                    let layout =
+                        grid.expand(headers, rows, header_runs.as_deref(), row_runs.as_deref())?;
+                    let has_header = !headers.is_empty();
+                    if has_header {
+                        out.push_str("    <thead>\n");
+                        write_grid_row(&mut out, &layout[0], "th", headers, header_runs.as_deref());
+                        out.push_str("    </thead>\n");
+                    }
+                    out.push_str("    <tbody>\n");
+                    for (index, text) in rows.iter().enumerate() {
+                        let rich = row_runs.as_ref().map(|matrix| matrix[index].as_slice());
+                        write_grid_row(
+                            &mut out,
+                            &layout[index + usize::from(has_header)],
+                            "td",
+                            text,
+                            rich,
+                        );
+                    }
+                    out.push_str("    </tbody>\n  </table>\n");
+                    continue;
+                }
                 let header_cols = headers
                     .len()
                     .max(header_runs.as_ref().map(|h| h.len()).unwrap_or(0));

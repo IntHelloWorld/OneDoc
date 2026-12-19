@@ -87,6 +87,7 @@ pub(super) fn parse_document_xml(
                         ))
                 {
                     use super::inline_loss::Kind;
+                    table_parser.unsupported_content();
                     depth -= usize::from(is_start);
                     let outcome = if is_start {
                         equations.read(
@@ -110,6 +111,7 @@ pub(super) fn parse_document_xml(
                 }
 
                 if office_math::is_math(&reader, e, &local) {
+                    table_parser.unsupported_content();
                     // The equation reader consumes the closing tag too. Its
                     // descendants must never enter the plain-text handlers.
                     depth -= usize::from(is_start);
@@ -230,13 +232,24 @@ pub(super) fn parse_document_xml(
                     buf.clear();
                     continue;
                 }
-                if let Ok(txt) = e.unescape() {
-                    if table_parser.tbl_depth > 0 {
-                        table_parser.handle_text(&txt);
-                    } else {
-                        para_parser.handle_text(&txt);
-                    }
+                if table_parser.tbl_depth > 0 {
+                    let text = e
+                        .unescape()
+                        .map_err(|err| format!("表格文字转义无效：{err}"))?;
+                    table_parser.handle_text(&text);
+                } else if let Ok(txt) = e.unescape() {
+                    para_parser.handle_text(&txt);
                 }
+            }
+            Ok(Event::CData(ref e))
+                if table_parser.tbl_depth > 0
+                    && del_depth == 0
+                    && txbx_depth == 0
+                    && fallback_depth == 0 =>
+            {
+                let text = std::str::from_utf8(e.as_ref())
+                    .map_err(|err| format!("表格文字无效：{err}"))?;
+                table_parser.handle_text(text);
             }
             Ok(Event::End(ref e)) => {
                 depth -= 1;
@@ -282,7 +295,11 @@ pub(super) fn parse_document_xml(
                 }
 
                 if table_parser.tbl_depth > 0 {
+                    let index = elements.len();
                     table_parser.handle_end(&local, &mut elements);
+                    if depth == 2 && elements.len() > index {
+                        inline_losses.record_anchor(index);
+                    }
                     buf.clear();
                     continue;
                 }

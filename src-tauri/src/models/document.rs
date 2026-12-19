@@ -1,4 +1,4 @@
-use super::{parse_inline_math, MathKind};
+use super::{parse_inline_math, MathKind, TableGrid};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -221,6 +221,12 @@ pub enum DocBlock {
             deserialize_with = "table_rows"
         )]
         row_runs: Option<Vec<Vec<Vec<TextRun>>>>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "super::table_grid::present"
+        )]
+        grid: Option<Box<TableGrid>>,
     },
     Divider {
         id: String,
@@ -323,6 +329,9 @@ impl<'de> Deserialize<'de> for DocBlock {
         let block = Self::deserialize(deserializer)?;
         block
             .check_heading_runs()
+            .map_err(serde::de::Error::custom)?;
+        block
+            .validate_table_grid()
             .map_err(serde::de::Error::custom)?;
         Ok(block)
     }

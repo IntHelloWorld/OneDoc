@@ -70,7 +70,7 @@ Template Studio keeps the unassigned body, temporary reference, source text, boo
 | `list` | `List` | `<ul>` / `<ol>` (`id?`) + child `<li>` | `l` | `id`, `ordered: boolean`, `items: TextRun[][]` |
 | `quote` | `Quote` | `<blockquote>` (`id?`, `data-variant?`, `data-title?`) | `q` | `id`, `title?`, `text` (newlines encoded as `<br/>`), `variant?` (`note\|warning\|tip`) |
 | `code_block` | `CodeBlock` | `<pre data-lang?><code><![CDATA[...]]></code></pre>` | `c` | `id`, `language?`, `code` (`]]>` split into `]]]]><![CDATA[>`) |
-| `table` | `Table` | `<table>` (`id?`, `data-col-widths?`, `data-col-aligns?`) + `<caption>?` / `<thead>` / `<tbody>` | `t` | `id`, `caption?`, `headers`, `rows`, `colWidths?`, `colAligns?`, `headerRuns?`, `rowRuns?` |
+| `table` | `Table` | `<table>` (`id?`, `data-grid?`, `data-col-widths?`, `data-col-aligns?`) + `<caption>?` / `<thead>` / `<tbody>` | `t` | `id`, `caption?`, `headers`, `rows`, `colWidths?`, `colAligns?`, `headerRuns?`, `rowRuns?`, `grid?` |
 | `image` | `Image` | `<figure data-align? data-width-mm?><img src="..." alt? /><figcaption?>` | `img` | `id`, `src`, `alt?`, `caption?`, `widthMm?`, `align?` (`left\|center\|right`) |
 | `toc` | `Toc` | `<od-toc title? max-level? />` | `toc` | `id`, `title?`, `maxLevel?` (`1..4`) |
 | `section_break` | `SectionBreak` | `<od-section-break break-type? orientation? page-number-style? page-number-start? different-first-page? header-text? footer-text? label? />` | `sb` | `id`, `breakType?` (`nextPage\|continuous\|evenPage\|oddPage`), `orientation?` (`portrait\|landscape`), `pageNumberStyle?` (`decimal\|lowerRoman\|upperRoman\|none`), `pageNumberStart?`, `differentFirstPage?`, `headerText?`, `footerText?`, `label?` |
@@ -88,6 +88,15 @@ Template Studio keeps the unassigned body, temporary reference, source text, boo
 - Raised text such as `m<sup>2</sup>` uses `superscript: true` on the digit. Omit the property for normal text. A superscript may contain other text marks. Equations and raised text cannot nest within each other. Ordinary digits and spaces retain their original characters.
 - **Canonical nesting order (outer to inner):** `<b>` → `<i>` → `<u>` → `<sup>` → `<code>` → `<span color="...">`. Parsers accept aliases `<strong>` (equivalent to `<b>`) and `<em>` (equivalent to `<i>`), merge adjacent ordinary runs with identical attributes, and serialize `\n` inside text as `<br/>`.
 - **Entities & illegal control chars:** Writers strip illegal XML control characters before serialization (retaining `0x09`, `0x0A`, `0x0D`, and valid Unicode scalar ranges). Readers leniently escape unescaped `&` outside CDATA as `&amp;` and normalize `&nbsp;` to U+00A0 (`&#160;`).
+
+#### Editable table grids
+
+A table with spans, row offsets or multiple cell paragraphs owns a `grid`. Write only cell origins in ODXML. For example, `<table><tr><td rowspan="2">Group</td><td>A</td></tr><tr><td><p>B</p><p>C</p></td></tr></table>` has two columns. Its last row has one new cell and a continuation of the group label. Overlapping spans, missing slots and nonrectangular grids are errors.
+
+- Use `colspan` and `rowspan` for spans of at least two. Use positive `data-grid-before` and `data-grid-after` counts on `tr` for omitted edge columns. An empty row must be covered by previous spans. Only the first row can be a header. Keep a plain grid editable with `<table data-grid="true">` when no structural markers remain. Its wire form has `grid: {}`. Omitting the grid retains ordinary table behavior, including ragged rows and legacy Markdown in plain cells.
+- The sparse `grid.rows` array uses `row` and optional `before` and `after`. The sparse `grid.cells` array uses `row`, `col` and one or more of `rowSpan`, `colSpan` and `paragraphs: true`. Omit unused arrays. Coordinates are zero-based and include the header. Each array is strictly sorted in row-major order. The dense text and optional rich matrices have one slot per logical column. Covered or omitted positions contain `""` and, if present, `[]`. Only origins contain text. The rich runs concatenate to the plain value.
+- Multiple direct `<p>` elements map to LF-separated text with `paragraphs: true`. Empty paragraphs survive. Use `<br/>` for line breaks in an ordinary cell. Mixing line breaks with physical paragraphs is ambiguous and rejected. Equations are excluded from all cells.
+- Each explicit grid allows at most 64 columns, 4,096 rows, 65,536 logical slots and 65,536 physical paragraphs including vertical continuations. Validate before expanding runs into separate paragraphs or allocating the rectangular matrix. Ordinary tables keep their existing shape rules.
 
 ### 2.2 ID-Less Disk Format & Two-Pass ID Assignment
 - On-disk `doc.xml` and Agent `od_read`/`od_edit`/`od_write` payloads omit runtime `id` attributes by default.

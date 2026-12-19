@@ -1,8 +1,7 @@
-import { memo, type CSSProperties } from "react";
+import { memo } from "react";
 import { SeparatorHorizontal } from "lucide-react";
 import { assertNever } from "../../lib/assertNever";
 import { headingRunsForDisplay } from "../../lib/headingRuns";
-import { parseLegacyCellRuns } from "../../lib/markdown/inlineRuns";
 import {
   buildFontFamily,
   getHeadingDisplayPrefix,
@@ -16,6 +15,7 @@ import { headingLayoutCss } from "../../lib/style/cssMapper";
 import { resolveHeadingLayout } from "../../lib/style/headingLayouts";
 import { renderHeadingRuns, renderHighlightedText, renderRuns } from "./InlineRenderers";
 import { LocalImageView } from "./LocalImageView";
+import { TableContent } from "./TableContent";
 import {
   pageNumberStyleLabel,
   type HeadingBlock,
@@ -173,186 +173,8 @@ function BlockContentImpl({
         </pre>
       );
 
-    case "table": {
-      const mode = style.table.style;
-      const borderColor = style.table.borderColor || "#CBD5E1";
-      const padV = `${Math.max(3, style.table.cellPaddingPt)}pt`;
-      const padH = `${Math.max(6, style.table.cellPaddingPt * 1.4)}pt`;
-
-      const colCount = Math.max(
-        block.headers.length,
-        ...block.rows.map((r) => r.length),
-        block.colWidths?.length ?? 0,
-        1
-      );
-      const hasWeights = Boolean(block.colWidths && block.colWidths.length > 0);
-      const weights = hasWeights
-        ? Array.from({ length: colCount }, (_, ci) => {
-            const raw = block.colWidths?.[ci] ?? 1;
-            return Number.isFinite(raw) && raw > 0 ? raw : 1;
-          })
-        : [];
-      const weightSum = weights.reduce((a, b) => a + b, 0);
-
-      const tableStyle: CSSProperties = {
-        width: "100%",
-        borderCollapse: "collapse",
-        tableLayout: hasWeights && weightSum > 0 ? "fixed" : undefined,
-        marginTop: "6pt",
-        marginBottom: "10pt",
-        borderTop:
-          mode === "three_line"
-            ? `1.5pt solid ${borderColor}`
-            : `0.75pt solid ${borderColor}`,
-        borderBottom:
-          mode === "three_line"
-            ? `1.5pt solid ${borderColor}`
-            : `0.75pt solid ${borderColor}`,
-        borderLeft: mode === "grid" ? `0.75pt solid ${borderColor}` : "none",
-        borderRight: mode === "grid" ? `0.75pt solid ${borderColor}` : "none",
-      };
-
-      const headerBg =
-        mode === "three_line" ||
-        !style.table.headerBg ||
-        style.table.headerBg === "transparent"
-          ? "transparent"
-          : style.table.headerBg;
-
-      const headerColor =
-        mode === "three_line" || headerBg === "transparent"
-          ? style.typography.tableHeader.color
-          : style.table.headerTextColor || "#FFFFFF";
-
-      return (
-        <div className="my-2">
-          {block.caption && (
-            <div style={specToCss(style.typography.caption, false)}>
-              {renderHighlightedText(block.caption, highlight)}
-            </div>
-          )}
-          <table style={tableStyle}>
-            {hasWeights && weightSum > 0 && (
-              <colgroup>
-                {weights.map((w, ci) => (
-                  <col
-                    key={ci}
-                    style={{ width: `${((w / weightSum) * 100).toFixed(2)}%` }}
-                  />
-                ))}
-              </colgroup>
-            )}
-            {block.headers.length > 0 && (
-              <thead>
-                <tr
-                  style={{
-                    backgroundColor: headerBg,
-                    borderBottom: `0.75pt solid ${borderColor}`,
-                  }}
-                >
-                  {block.headers.map((h, ci) => {
-                    const runs =
-                      block.headerRuns?.[ci] && block.headerRuns[ci].length > 0
-                        ? block.headerRuns[ci]
-                        : parseLegacyCellRuns(h);
-                    const align =
-                      block.colAligns?.[ci] ??
-                      (style.typography.tableHeader
-                        .align as CSSProperties["textAlign"]);
-                    return (
-                      <th
-                        key={ci}
-                        style={{
-                          fontFamily: buildFontFamily(
-                            style.typography.tableHeader
-                          ),
-                          fontSize: `${style.typography.tableHeader.sizePt}pt`,
-                          fontWeight: style.typography.tableHeader.bold
-                            ? 700
-                            : 400,
-                          color: headerColor,
-                          textAlign: align,
-                          padding: `${padV} ${padH}`,
-                          borderLeft:
-                            mode === "grid"
-                              ? `0.75pt solid ${borderColor}`
-                              : "none",
-                          borderRight:
-                            mode === "grid"
-                              ? `0.75pt solid ${borderColor}`
-                              : "none",
-                        }}
-                      >
-                        {renderRuns(runs, highlight)}
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-            )}
-            <tbody>
-              {block.rows.map((row, ri) => {
-                const zebraBg =
-                  mode === "zebra" &&
-                  ri % 2 === 1 &&
-                  style.table.zebraBg &&
-                  style.table.zebraBg !== "transparent"
-                    ? style.table.zebraBg
-                    : "transparent";
-                return (
-                  <tr
-                    key={ri}
-                    style={{
-                      backgroundColor: zebraBg,
-                      borderBottom:
-                        mode === "three_line"
-                          ? "none"
-                          : `0.5pt solid ${borderColor}`,
-                    }}
-                  >
-                    {row.map((cell, ci) => {
-                      const runs =
-                        block.rowRuns?.[ri]?.[ci] &&
-                        block.rowRuns[ri][ci].length > 0
-                          ? block.rowRuns[ri][ci]
-                          : parseLegacyCellRuns(cell);
-                      const align =
-                        block.colAligns?.[ci] ??
-                        (style.typography.tableCell
-                          .align as CSSProperties["textAlign"]);
-                      return (
-                        <td
-                          key={ci}
-                          style={{
-                            fontFamily: buildFontFamily(
-                              style.typography.tableCell
-                            ),
-                            fontSize: `${style.typography.tableCell.sizePt}pt`,
-                            color: style.typography.tableCell.color,
-                            textAlign: align,
-                            padding: `${padV} ${padH}`,
-                            borderLeft:
-                              mode === "grid"
-                                ? `0.75pt solid ${borderColor}`
-                                : "none",
-                            borderRight:
-                              mode === "grid"
-                                ? `0.75pt solid ${borderColor}`
-                                : "none",
-                          }}
-                        >
-                          {renderRuns(runs, highlight)}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      );
-    }
+    case "table":
+      return <TableContent block={block} style={style} highlight={highlight} />;
 
     case "image":
       return (

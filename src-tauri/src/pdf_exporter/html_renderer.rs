@@ -1,6 +1,9 @@
 use crate::common::image::{asset_bytes_to_data_uri, classify_safe_img_src, ImageSrcKind};
 use crate::common::xml::{escape_html, is_safe_color_value};
-use crate::models::{DocBlock, DocDocument, StyleProfile, TextRun, TextStyleSpec};
+use crate::models::{
+    split_cell_paragraphs, DocBlock, DocDocument, ExpandedTableRow, StyleProfile, TableSlot,
+    TextRun, TextStyleSpec,
+};
 use std::collections::HashMap;
 
 fn sanitize_css_align(raw: &str, default: &'static str) -> &'static str {
@@ -85,6 +88,67 @@ fn render_runs_html(runs: &[TextRun]) -> String {
         out.push_str(&s);
     }
     out
+}
+
+fn append_table_cell(
+    body: &mut String,
+    row: Option<&ExpandedTableRow>,
+    col: usize,
+    tag: &str,
+    style: &str,
+    text: &str,
+    runs: Option<&[TextRun]>,
+) {
+    let mut attrs = String::new();
+    let mut paragraphs = false;
+    if let Some(layout) = row {
+        match layout.slots[col] {
+            TableSlot::Origin {
+                col_span,
+                row_span,
+                paragraphs: split,
+            } => {
+                paragraphs = split;
+                if col_span > 1 {
+                    attrs.push_str(&format!(" colspan=\"{col_span}\""));
+                }
+                if row_span > 1 {
+                    attrs.push_str(&format!(" rowspan=\"{row_span}\""));
+                }
+            }
+            TableSlot::Omitted => {
+                body.push_str("<td aria-hidden=\"true\" style=\"border:none;padding:0\"></td>");
+                return;
+            }
+            TableSlot::Continuation { .. } | TableSlot::Covered => return,
+        }
+    }
+    let html = if paragraphs {
+        let plain;
+        let cell = match runs {
+            Some(r) => r,
+            None => {
+                plain = [TextRun::plain(text)];
+                &plain
+            }
+        };
+        split_cell_paragraphs(cell)
+            .iter()
+            .map(|part| {
+                let html = if part.is_empty() {
+                    "<br/>".to_owned()
+                } else {
+                    render_runs_html(part)
+                };
+                format!("<p style=\"margin:0\">{html}</p>")
+            })
+            .collect()
+    } else if let Some(cell) = runs.filter(|r| !r.is_empty()) {
+        render_runs_html(cell)
+    } else {
+        escape_html(text).replace('\n', "<br/>")
+    };
+    body.push_str(&format!("<{tag}{attrs} style=\"{style}\">{html}</{tag}>"));
 }
 
 pub fn render_document_html(
@@ -237,8 +301,20 @@ pub fn render_document_html_with_assets(
                 rows,
                 header_runs,
                 row_runs,
+                grid,
                 ..
             } => {
+                let layout = grid.as_ref().map(|grid| {
+                    grid.expand(headers, rows, header_runs.as_deref(), row_runs.as_deref())
+                        .expect("invalid internal table grid")
+                });
+                let shares_body = !headers.is_empty()
+                    && layout.as_ref().is_some_and(|g| {
+                        g[0].slots.iter().any(
+                            |slot| matches!(slot, TableSlot::Origin{row_span,..} if *row_span>1),
+                        )
+                    });
+
                 if let Some(cap) = caption.as_deref().filter(|s| !s.trim().is_empty()) {
                     body.push_str(&format!(
                         "<div style=\"{}\">{}</div>\n",
@@ -272,31 +348,45 @@ pub fn render_document_html_with_assets(
                 } else {
                     format!("border:1px solid {border_color};")
                 };
-                body.push_str("<thead><tr>");
-                for (ci, h) in headers.iter().enumerate() {
-                    let cell_html = header_runs
-                        .as_ref()
-                        .and_then(|arr| arr.get(ci))
-                        .map(|r| render_runs_html(r))
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| escape_html(h));
-                    body.push_str(&format!(
-                        "<th style=\"{}{}{}padding:{}pt;text-indent:0;\">{}</th>",
-                        spec_css(&style.typography.table_header, Some(false), None),
-                        bg,
-                        th_border,
-                        pad,
-                        cell_html
-                    ));
+                if !headers.is_empty() {
+                    body.push_str(if shares_body {
+                        "<tbody><tr>"
+                    } else {
+                        "<thead><tr>"
+                    });
+                    let header_css = format!(
+                        "{}{bg}{th_border}padding:{pad}pt;text-indent:0;",
+                        spec_css(&style.typography.table_header, Some(false), None)
+                    );
+                    for (ci, h) in headers.iter().enumerate() {
+                        append_table_cell(
+                            &mut body,
+                            layout.as_ref().map(|g| &g[0]),
+                            ci,
+                            "th",
+                            &header_css,
+                            h,
+                            header_runs
+                                .as_ref()
+                                .and_then(|cells| cells.get(ci))
+                                .map(Vec::as_slice),
+                        );
+                    }
+                    body.push_str(if shares_body {
+                        "</tr>\n"
+                    } else {
+                        "</tr></thead>\n"
+                    });
                 }
-                body.push_str("</tr></thead>\n");
+                if !shares_body {
+                    body.push_str("<tbody>");
+                }
 
                 let td_border = if is_three_line {
                     String::new()
                 } else {
                     format!("border:1px solid {border_color};")
                 };
-                body.push_str("<tbody>");
                 for (ri, row) in rows.iter().enumerate() {
                     let zebra = if style.table.style == "zebra"
                         && ri % 2 == 1
@@ -307,21 +397,27 @@ pub fn render_document_html_with_assets(
                         String::new()
                     };
                     body.push_str(&format!("<tr style=\"{zebra}\">"));
+                    let cell_css = format!(
+                        "{}{td_border}padding:{pad}pt;text-indent:0;",
+                        spec_css(&style.typography.table_cell, Some(false), None)
+                    );
+                    let layout_row = layout
+                        .as_ref()
+                        .map(|g| &g[ri + usize::from(!headers.is_empty())]);
                     for (ci, cell) in row.iter().enumerate() {
-                        let cell_html = row_runs
-                            .as_ref()
-                            .and_then(|rr| rr.get(ri))
-                            .and_then(|r| r.get(ci))
-                            .map(|runs| render_runs_html(runs))
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| escape_html(cell));
-                        body.push_str(&format!(
-                            "<td style=\"{}{}padding:{}pt;text-indent:0;\">{}</td>",
-                            spec_css(&style.typography.table_cell, Some(false), None),
-                            td_border,
-                            pad,
-                            cell_html
-                        ));
+                        append_table_cell(
+                            &mut body,
+                            layout_row,
+                            ci,
+                            "td",
+                            &cell_css,
+                            cell,
+                            row_runs
+                                .as_ref()
+                                .and_then(|rr| rr.get(ri))
+                                .and_then(|r| r.get(ci))
+                                .map(Vec::as_slice),
+                        );
                     }
                     body.push_str("</tr>\n");
                 }

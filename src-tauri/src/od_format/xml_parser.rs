@@ -1,8 +1,9 @@
 use super::xml_parser_active::ActiveBlock;
 use super::xml_parser_state::{
     prescan_declared_block_ids, read_attrs, sanitize_loose_ampersands, BlockIdAllocator,
-    InlineRunBuilder, TableParseState,
+    InlineRunBuilder,
 };
+use super::xml_parser_table::TableParseState;
 use crate::models::DocBlock;
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -236,9 +237,12 @@ fn open_top_level_block(
                     Some(items)
                 }
             });
-            Some(ActiveBlock::Table(TableParseState::new(
-                id, col_widths, col_aligns,
-            )))
+            Some(ActiveBlock::Table(Box::new(TableParseState::new(
+                id,
+                col_widths,
+                col_aligns,
+                attrs.contains_key("data-grid"),
+            ))))
         }
         "figure" => {
             let id = ids.alloc(attrs.get("id").map(String::as_str), "img", warnings);
@@ -370,7 +374,13 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                 }
                 depth += 1;
                 let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                let attrs = read_attrs(e, &tag, &mut warnings, depth)?;
+                let attrs = read_attrs(
+                    e,
+                    &tag,
+                    &mut warnings,
+                    depth,
+                    matches!(active, Some(ActiveBlock::Table(_))),
+                )?;
 
                 if !seen_root {
                     if tag == "od-doc" {
@@ -408,7 +418,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                         warnings.push(format!("<od-fields> 内仅允许 <od-field>，已忽略 <{tag}>"));
                     }
                 } else if let Some(ref mut blk) = active {
-                    blk.handle_start(&tag, &attrs, &mut warnings, depth);
+                    blk.handle_start(&tag, &attrs, &mut warnings, depth)?;
                 } else if tag == "od-fields" {
                     active_fields = Some(ActiveFieldsSection {
                         active_field: None,
@@ -424,7 +434,13 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     return Err("行内公式不能为空".into());
                 }
                 let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                let attrs = read_attrs(e, &tag, &mut warnings, depth + 1)?;
+                let attrs = read_attrs(
+                    e,
+                    &tag,
+                    &mut warnings,
+                    depth + 1,
+                    matches!(active, Some(ActiveBlock::Table(_))),
+                )?;
 
                 if !seen_root {
                     if tag == "od-doc" {
@@ -456,7 +472,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                         warnings.push(format!("<od-fields> 内仅允许 <od-field>，已忽略 <{tag}/>"));
                     }
                 } else if let Some(ref mut blk) = active {
-                    blk.handle_empty(&tag, &attrs, &mut warnings, depth + 1);
+                    blk.handle_empty(&tag, &attrs, &mut warnings, depth + 1)?;
                 } else if tag == "od-fields" {
                     // Self-closing <od-fields/> is valid and represents zero fields.
                 } else if let Some(void_block) =
@@ -467,7 +483,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     let heading =
                         open_top_level_block(&tag, &attrs, &mut ids, &mut blocks, &mut warnings)
                             .expect("recognized heading tag");
-                    blocks.push(heading.finalize());
+                    blocks.push(heading.finalize()?);
                 } else if tag == "p" {
                     let id = ids.alloc(attrs.get("id").map(String::as_str), "p", &mut warnings);
                     blocks.push(DocBlock::Paragraph {
@@ -497,7 +513,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                         }
                     }
                 } else if let Some(ref mut blk) = active {
-                    blk.handle_text(&txt);
+                    blk.handle_text(&txt)?;
                 }
             }
             Ok(Event::CData(ref e)) => {
@@ -513,7 +529,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                         }
                     }
                 } else if let Some(ref mut blk) = active {
-                    blk.handle_cdata(&txt);
+                    blk.handle_cdata(&txt)?;
                 }
             }
             Ok(Event::End(ref e)) => {
@@ -540,7 +556,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
 
                     if should_close_active {
                         if let Some(blk) = active.take() {
-                            blocks.push(blk.finalize());
+                            blocks.push(blk.finalize()?);
                         }
                     } else if active.is_none() && tag == "od-doc" {
                         closed_root = true;

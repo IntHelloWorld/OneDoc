@@ -98,6 +98,8 @@ Inline heading tags format the title separately from `<num>`. The manual-prefix 
 
 Use `<sup>` for raised text in an ordinary inline sequence. For example, `m<sup>2</sup>` contains two editable characters. Use the equation syntax for a mathematical expression. Keep the two elements separate.
 
+Edit a structured table through its [ODXML origins](./OD_FORMAT_AND_ODXML.md). Omit cells covered by another span. Retain `data-grid="true"` if removing the final structural marker would otherwise change literal text into Markdown. A valid grid may be headerless. The linter does not pad or reshape grids automatically.
+
 Both `od_write` and `od_edit` check the complete normalized proposal against the current effective style before applying a first draft or publishing a diff. Each `layoutRef` must identify a layout defined for the heading's level. A missing or mismatched layout returns `isError: true` with the current `docRevision` and leaves the document, fields, title, history and any previous proposal intact. To inherit the template's formatting, omit `layoutRef`.
 
 ---
@@ -120,7 +122,7 @@ $$\text{score} = \max\bigl(0,\;\min(100,\;100 - 15 \times \text{errors} - 6 \tim
 | `empty-block` | Empty `title`/`subtitle`/`heading` (`warning`), empty `paragraph` (`info`), empty `list`/`quote`/`code_block` (`warning`), `table` with empty headers & rows (`error`), or `image` with empty `src` (`error`) | `error` / `warning` / `info` | No | Requires author or Agent content completion or removal |
 | `heading-level-skip` | Leading section heading with `level > 1`, or adjacent headings jumping levels (`level > prevLevel + 1`) | `warning` | No | Advises adjusting heading levels or adding intermediate sections |
 | `caption-sequence` | Missing table/figure caption (`info`), or sequence mismatch against 1-based order (`表N` / `Table N`, `图N` / `Figure N` / `Fig. N`, `warning`) | `info` / `warning` | **Yes** | Inserts default caption (`表N 数据表` / `图N <alt or 插图>`) or renumbers sequentially while preserving trailing text |
-| `table-column-mismatch` | Missing table headers, or mismatch across row widths, `colWidths`, or `colAligns` | `error` | **Yes** | Pads `headers` (`列K`), `rows` (`""`), `headerRuns`/`rowRuns`, `colWidths` (`1`), and `colAligns` (`"left"`) to max column width |
+| `table-column-mismatch` | Invalid grid, or missing headers or inconsistent widths in an ordinary table | `error` | **Ordinary tables only** | Pads `headers` (`列K`), `rows` (`""`), `headerRuns`/`rowRuns`, `colWidths` (`1`), and `colAligns` (`"left"`) to max column width |
 | `heading-manual-prefix` | Residual manual prefix or stale `numPrefix` while `style.numbering.enabled === true` (via `checkHeadingNumberingCompliance`) | `warning` / `info` | **Yes** | Strips prefix via `stripAutoNumberingPrefix(..., { allowGenericSafe: true })` and clears `numPrefix` |
 | `heading-numbering-mismatch` | Stale/mismatched heading prefix while `!style.numbering.enabled` (via `checkHeadingNumberingCompliance`) | `warning` / `info` | **Yes** | Recomputes prefixes deterministically via shared `renumberDocumentHeadings` state machine |
 | `stale-cross-reference` | Paragraph, quote, list, or table references a non-existent section number (ignores external citations adjacent to `《...》`) | `warning` | No | Flags target block & matched reference text for update |

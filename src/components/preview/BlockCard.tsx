@@ -66,7 +66,7 @@ function BlockCardImpl({
   onJumpToHeading,
 }: BlockCardProps) {
   const isOdDocument = fileKind === "od";
-  const canInlineEdit = isEditableBlock(block);
+  const canInlineEdit = isEditableBlock(block) && (block.type !== "table" || isOdDocument);
   const layout = block.type === "heading" ? resolveHeadingLayout(block, style.headingLayouts) : undefined;
   const headingExcluded =
     block.type === "heading"

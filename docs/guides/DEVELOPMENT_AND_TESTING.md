@@ -68,6 +68,8 @@ For mixed-format headings, exercise the inline editor, save and reopen the docum
 
 For raised text, select repeated digits separately, remove a mark, undo, save and reopen. Compare the first raised glyph and the following normal glyph with their Word baselines. Include an unmarked control and check that a text edit retains unrelated marks.
 
+For structured tables, test a header that spans into the body, a combined horizontal and vertical merge, both omitted edges and blank paragraphs. Edit an origin, undo and reopen. Compare the exported physical cells, paragraph order, significant spaces, column grid and merge chains in Word. Separately verify legacy ragged tables, untouched fixed tables and tracked export of a change after the first cell paragraph.
+
 Use [compare-word.mjs](../../scripts/compare-word.mjs) from the repository root on a Windows acceptance machine. Rendering requires Microsoft Word, Windows PowerShell 5.1 and Poppler's `pdftoppm` on the path. The portable tests under `tests/scripts/` run without those tools or any private inputs.
 
 The default inventory is `.agent-test-resources/word-templates/cases/manifest.json`. To select a different inventory use `--manifest <root>/cases/manifest.json`. Each entry in the `required` array has a unique `id`, a `path` relative to that root, a byte count `bytes` and a hexadecimal `sha256`. A full run requires exactly six distinct DOCX inputs. A focused run can use a single-entry inventory. Both modes accept only DOCX files. Keep the entire inventory and its files outside version control.

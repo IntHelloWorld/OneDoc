@@ -189,6 +189,7 @@ fn build_all_13_blocks_doc() -> DocDocument {
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
             DocBlock::Table {
@@ -199,6 +200,7 @@ fn build_all_13_blocks_doc() -> DocDocument {
                 col_widths: None,
                 col_aligns: None,
                 header_runs: None,
+                grid: None,
                 row_runs: None,
             },
             DocBlock::Divider {

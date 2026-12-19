@@ -8,8 +8,7 @@ use super::style_resolve::{
 };
 use super::styles_xml::{ParsedStyleProps, ParsedStylesSheet};
 use super::theme::{
-    ParsedBorderEdge, ParsedBorders, ParsedCellMargins, ParsedTableConditionalStyle,
-    ParsedTableStyleDefaults, ThemeInfo,
+    ParsedBorderEdge, ParsedTableConditionalStyle, ParsedTableStyleDefaults, ThemeInfo,
 };
 use crate::models::{StyleProfile, TextStyleSpec};
 use crate::ooxml::color::is_white_hex;
@@ -173,20 +172,6 @@ fn table_style_has_explicit_design(def: &ParsedTableStyleDefaults) -> bool {
         })
 }
 
-fn empty_synthetic_cell() -> ParsedTableCell {
-    ParsedTableCell {
-        text: String::new(),
-        shd_fill: None,
-        borders: ParsedBorders::default(),
-        cell_mar: ParsedCellMargins::default(),
-        run_samples: Vec::new(),
-        align: None,
-        line_spacing_rule: None,
-        line_spacing_value: None,
-        grid_span: 1,
-    }
-}
-
 fn infer_table_style_from_stylesheet(
     styles: &ParsedStylesSheet,
     theme: &ThemeInfo,
@@ -226,18 +211,16 @@ fn infer_table_style_from_stylesheet(
     };
 
     let empty_row = || ParsedTableRow {
-        is_tbl_header: false,
-        cells: vec![empty_synthetic_cell()],
+        cells: vec![ParsedTableCell::default()],
+        ..Default::default()
     };
     let synthetic_tbl = ParsedTable {
         tbl_style_id: Some(chosen.style_id.clone()),
         tbl_look_first_row: true,
         tbl_look_last_row: true,
         tbl_look_h_band: true,
-        borders: ParsedBorders::default(),
-        cell_mar: ParsedCellMargins::default(),
         rows: vec![empty_row(), empty_row()],
-        has_merged_cells: false,
+        ..Default::default()
     };
     let empty_base = ParsedStyleProps::default();
     let metrics = analyze_single_table(&synthetic_tbl, styles, &empty_base, table_normal.as_ref());

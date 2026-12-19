@@ -56,6 +56,7 @@ export function isEditableBlock(b: DocBlock): boolean {
     b.type === "subtitle" ||
     b.type === "heading" ||
     b.type === "paragraph" ||
+    (b.type === "table" && b.grid !== undefined) ||
     (b.type === "list" && b.items.some((item) => item.some((r) => r.math))) ||
     b.type === "quote" ||
     b.type === "image"
@@ -216,6 +217,10 @@ export function isHeadingExcludedFromNumbering(
 }
 
 export type InlineEditPayload =
+  | { tableEdit: {
+      original: Extract<DocBlock, { type: "table" }>;
+      table: Extract<DocBlock, { type: "table" }>;
+    } }
   | {
       textDraft: string;
       imageDraft: ImageEditDraft;
@@ -277,6 +282,12 @@ export function applyInlineEditToDocument(
   let nextTitle = doc.title;
   const nextBlocks = doc.blocks.map((item) => {
     if (item.id !== blockId) return item;
+    if ("tableEdit" in payload) {
+      if (item !== payload.tableEdit.original || item.id !== payload.tableEdit.table.id) {
+        throw new Error("Table edit no longer matches its block");
+      }
+      return payload.tableEdit.table;
+    }
     if ("runRows" in payload) {
       if (item.type === "paragraph" && payload.runRows.length === 1) {
         return { ...item, runs: payload.runRows[0] };
