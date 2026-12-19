@@ -354,6 +354,16 @@ fn picture_layout_generates_fresh_vml_with_exact_crops_and_no_external_source() 
     let xml = read_docx_part(&bytes, "word/document.xml");
     assert_eq!(xml.matches("<v:imagedata r:id=").count(), 2);
     assert_eq!(xml.matches("<w10:wrap").count(), 1);
+    assert_eq!(
+        xml.matches(r#"<o:lock v:ext="edit" aspectratio="t""#)
+            .count(),
+        2
+    );
+    let ids = crate::docx_compiler::ooxml_patch::scan_shell_max_ids(&[
+        &xml,
+        r#"<v:shapetype id="OneDocPictureType30"/><v:shape id="OneDocPicture35"/>"#,
+    ]);
+    assert_eq!(ids.safe_next_object_id(), 36);
     assert_eq!(xml.matches("width:100.05pt").count(), 2);
     assert!(xml.contains("margin-left:-3.228346pt"));
     assert!(xml.contains(r#"croptop="310f""#));

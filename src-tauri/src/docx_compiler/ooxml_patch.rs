@@ -112,6 +112,21 @@ fn record_id_event(
     stack: &[String],
 ) {
     match local {
+        "shape" | "shapetype" => {
+            if let Some(name) = attr_val(e, "id") {
+                let prefix = if local == "shape" {
+                    "OneDocPicture"
+                } else {
+                    "OneDocPictureType"
+                };
+                if let Some(id) = name
+                    .strip_prefix(prefix)
+                    .and_then(|n| n.parse::<u32>().ok())
+                {
+                    scan.max_doc_pr_id = scan.max_doc_pr_id.max(u64::from(id));
+                }
+            }
+        }
         "docPr" => {
             if let Some(id) = attr_val(e, "id").and_then(|s| parse_nonneg_id(&s)) {
                 scan.max_doc_pr_id = scan.max_doc_pr_id.max(id);

@@ -42,7 +42,7 @@ pub(super) fn write_picture(
     )?;
     let kind = format!("OneDocPictureType{id}");
     let shape = format!("OneDocPicture{id}");
-    write_empty(
+    start_el(
         w,
         "v:shapetype",
         &[
@@ -55,6 +55,10 @@ pub(super) fn write_picture(
             ("stroked", "f"),
         ],
     )?;
+    // This lock makes Word apply the legacy picture scale to the original
+    // raster. It does not replace either of the two authored dimensions.
+    write_empty(w, "o:lock", &[("v:ext", "edit"), ("aspectratio", "t")])?;
+    end_el(w, "v:shapetype")?;
     let kind_ref = format!("#{kind}");
     let size = format!(
         "width:{};height:{}",
