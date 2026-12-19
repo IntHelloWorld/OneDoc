@@ -14,7 +14,12 @@
 | `E13-T07` | `配置段落、表格与页眉页脚填写项，支持重划和撤销` | `[feat]` | `DONE` | `E13-T04` | `b778866 [feat] stage reversible template fields in isolated Word and library drafts` | [T07](./active/E13-manual-style-studio/T07-feat-field-editor.md) |
 | `E13-T08` | `保存净版模板，脱离原件新建文档并导出` | `[feat]` | `DONE` | `E13-T06`, `E13-T07` | `cce6e5b [feat] deliver clean Studio templates and pin independent document exports` | [T08](./active/E13-manual-style-studio/T08-feat-template-delivery.md) |
 | `E13-T09` | `红头公文制模验收，验证直接格式与版记` | `[spike]` | `DONE` | `E13-T08` | `Spike / Go for T10` | [T09](./active/E13-manual-style-studio/T09-spike-redhead.md) |
-| `E13-T10` | `三份论文制模验收，验证封面、目录与图文` | `[spike]` | `TODO` | `E13-T09` | - | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
+| `E13-T14` | `保留正文所在原分节的页眉页脚继承与页码` | `[fix]` | `TODO` | `E13-T09` | - | [T14](./active/E13-manual-style-studio/T14-fix-native-story-inheritance.md) |
+| `E13-T15` | `按原分节起点计算目录页码` | `[fix]` | `TODO` | `E13-T09` | - | [T15](./active/E13-manual-style-studio/T15-fix-toc-page-origin.md) |
+| `E13-T16` | `保留目录格式、固定标题和可跳转的页码引用` | `[feat]` | `TODO` | `E13-T09` | - | [T16](./active/E13-manual-style-studio/T16-feat-linked-native-toc.md) |
+| `E13-T17` | `保留原生标题编号的悬挂缩进与段落间距` | `[fix]` | `TODO` | `E13-T09` | - | [T17](./active/E13-manual-style-studio/T17-fix-numbered-heading-layout.md) |
+| `E13-T18` | `评估固定区矢量图与行内公式的安全呈现方式` | `[spike]` | `TODO` | `E13-T09` | - | [T18](./active/E13-manual-style-studio/T18-spike-safe-artwork.md) |
+| `E13-T10` | `三份论文制模验收，验证封面、目录与图文` | `[spike]` | `BLOCKED` | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18` | `Word fidelity / T14–T18` | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
 | `E13-T11` | `技术报告与复杂表单验收，验证合并单元格、底纹和图形` | `[spike]` | `TODO` | `E13-T10` | - | [T11](./active/E13-manual-style-studio/T11-spike-forms.md) |
 | `E13-T12` | `标书与申报书制模验收，验证长文档与跨节排版` | `[spike]` | `TODO` | `E13-T11` | - | [T12](./active/E13-manual-style-studio/T12-spike-tender-proposal.md) |
 | `E13-T13` | `跨层回归与七份 DOCX 的 Word 一致性复验` | `[test]` | `TODO` | `E13-T12` | - | [T13](./active/E13-manual-style-studio/T13-test-workflow-regression.md) |

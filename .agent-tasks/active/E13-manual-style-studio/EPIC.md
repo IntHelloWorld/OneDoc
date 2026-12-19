@@ -17,7 +17,12 @@ An author can start with an ordinary DOCX, build a template in Style Studio, put
 | [E13-T07](./T07-feat-field-editor.md) | `E13-T04` | `[feat]` Mark and revise fields without changing the source |
 | [E13-T08](./T08-feat-template-delivery.md) | `E13-T06`, `E13-T07` | `[feat]` Reopen a clean template and export a real document without the exemplar |
 | [E13-T09](./T09-spike-redhead.md) | `E13-T08` | `[spike]` Validate the government letter through Studio |
-| [E13-T10](./T10-spike-academic.md) | `E13-T09` | `[spike]` Validate three academic layouts through Studio |
+| [E13-T14](./T14-fix-native-story-inheritance.md) | `E13-T09` | `[fix]` Preserve inherited stories when the writing range starts inside a native section |
+| [E13-T15](./T15-fix-toc-page-origin.md) | `E13-T09` | `[fix]` Calculate printed TOC pages from the actual section origin |
+| [E13-T16](./T16-feat-linked-native-toc.md) | `E13-T09` | `[feat]` Rebuild linked native contents across retained and editable headings |
+| [E13-T17](./T17-fix-numbered-heading-layout.md) | `E13-T09` | `[fix]` Preserve native numbered heading geometry |
+| [E13-T18](./T18-spike-safe-artwork.md) | `E13-T09` | `[spike]` Decide how to reproduce fixed artwork and inline equation appearances safely |
+| [E13-T10](./T10-spike-academic.md) | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18` | `[spike]` Validate three academic layouts through Studio |
 | [E13-T11](./T11-spike-forms.md) | `E13-T10` | `[spike]` Validate the technical report and its forms through Studio |
 | [E13-T12](./T12-spike-tender-proposal.md) | `E13-T11` | `[spike]` Validate the tender and research proposal through Studio |
 | [E13-T13](./T13-test-workflow-regression.md) | `E13-T12` | `[test]` Lock in workflow regressions and repeat all seven Word comparisons |

@@ -1,6 +1,6 @@
 # E13-T10 · [spike] Validate three academic layouts through Studio
 
-[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T09` · Non-PR investigation
+[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18` · Non-PR investigation
 
 ## Outcome and scope
 
@@ -22,20 +22,27 @@ This investigation has no product commit. Run `npm run verify` for Tier 0 and ex
 
 ## Findings and decision
 
-Record the tested revision, environment, observed result, first failure if any, Go/No-Go decision and follow-up task IDs here. Omit document contents, filenames, hashes and machine-specific paths.
+**No-Go for E13-T11 on `1499f2c`.** The three source references were independently stable in Microsoft Word 16.0.20813 at 144 dpi on Windows. Used distinct Studio and detached import profiles, real editor fields, semantic content and native save dialogs. Each template was created from its own source. No exclusions or manual package edits. The full automated gate passed.
+
+- **Academic report, equality failed and reuse failed.** The proposed split invalidated retained TOC links. Included the TOC, blank and page break with the six writable blocks. Retained the shaded cover title as one field, the second title and the cover table. Set native heading numbering on levels one through three. Both renders had five pages. Pages one and two matched. The first difference was 70 pixels at the page-three footer. The exporter inserted blank footers over inherited page numbers on pages three through five (T14). Page four lost a retained outline entry and live links, used different tabs and title formatting and printed wrong references (T15, T16). Four numbered heading bands moved on page five (T17). Total difference was 45,323 pixels. The second document changed one cover occurrence, added a heading and 46 paragraphs and grew to six pages. Its links, references and footers still failed.
+- **Course paper, equality and reuse passed.** Kept the bookmarked title and marked only 21 underlined spaces for the name. Replayed six writable blocks including three literal heading levels. The initial direct-spacing recipe differed on pages six and seven, starting at the second-level heading. Reauthored from source with 8 pt after body and level-two and level-three headings, leaving level one at 11 pt before and after. Repeated detached creation and replay. All eight pages and boxes matched with zero changed pixels. A different name, an additional heading and 46 paragraphs grew the second document to ten pages. The figure and table moved forward two pages, with the section stories, underline and independent original intact. Reopened the clean master. No product change for this case.
+- **Illustrated paper, equality and reuse blocked.** The 18-page reference was stable. A retained TOC at block 58 pointed into block 95. Studio correctly rejected the proposed split. Expanding the diagnostic range through the TOC crossed a section restart and included a chapter heading. The second author occurrence could be marked separately. The resulting package lost a fixed EMF drawing on the first page. The two ordinary body images, table and inline equation were inside the cleared range. The equation uses a WMF appearance inside an OLE object. The alternate stories and footer text boxes survived in the package. An abbreviated diagnostic export does not qualify as an equality or reuse run. Resolve link handling and the T18 safe artwork decision before retrying. No object activation or asset policy exception.
+
+T14 through T18 depend on the last satisfied prerequisite, T09. Repeat all affected journeys and the letter after shared changes. Keep T11 through T13 gated on T10.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Check the three writing contracts and freeze the Word field-update policy with a repeated source render.
-- **Decisions** — Every academic layout must pass independently. A stable reference is required even for dynamic fields.
+- **Claimant / Session** — `Codex / academic acceptance`
+- **Claimed At** — `2026-12-19T11:11:58+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `1499f2c` / main checkout
+- **Modified / Uncommitted** — None outside task records. Private evidence in `.agent-acceptance/2026-12-19-E13-T10/`.
+- **Last Green Command** — `npm run verify` on clean `1499f2c`. Course paper passed the repeated Word and reuse checks.
+- **Blocker** — The academic report loses inherited page fields, linked contents and numbered heading geometry. The illustrated layout needs a safe artwork decision. Complete T14 through T18 and any resulting implementation before retrying.
+- **Next First Action** — Start T14 with an inherited footer and a range inside an existing section. Retain the course paper spacing recipe for regression.
+- **Decisions** — Keep T10 open. The abbreviated illustrated diagnostic is not a substitute for the full Word and reuse tests.
 
 ## 进度日志（追加写）
 
 - `2026-12-13` — Scoped E13-T10 from design 08 and the manual authoring brief.
 - `2026-12-18` — Moved workflow regression to T13 and grouped the three academic acceptance cases.
+- `2026-12-19` — Validated three stable references. The course paper passed after manual spacing adjustment. Split the measured remaining gaps into T14 through T18. See private evidence at `.agent-acceptance/2026-12-19-E13-T10/`.
