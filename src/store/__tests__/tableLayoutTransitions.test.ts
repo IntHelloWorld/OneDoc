@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetMemoryStorage } from "../../../tests/setup/memoryStorage";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import type { DocBlock } from "../../types/document";
-import type { TableLayout } from "../../types/style";
+import type { TableLayout } from "../../types/layouts";
 
 const layout: TableLayout = { id: "small", name: "窄表", columnTwips: [200, 800] };
 const base = BUILTIN_STYLE_PRESETS[0];

@@ -1,0 +1,93 @@
+import type { RunTypography } from "./document";
+
+/** Omitted fields inherit. Chars use hundredths of a character, twips use 1/20 pt. */
+export interface ParagraphLayout {
+  id: string;
+  name: string;
+  beforeTwips?: number;
+  afterTwips?: number;
+  /** Use 240ths of a line for auto and twips for exact or minimum leading. */
+  line?: { rule: "auto" | "atLeast" | "exact"; value: number };
+  leftTwips?: number;
+  rightTwips?: number;
+  leftChars?: number;
+  rightChars?: number;
+  firstLineTwips?: number;
+  firstLineChars?: number;
+  hangingTwips?: number;
+  hangingChars?: number;
+  align?: "left" | "center" | "right" | "justify";
+  keepNext?: boolean;
+  keepLines?: boolean;
+  snapToGrid?: boolean;
+  widowControl?: boolean;
+  adjustRightInd?: boolean;
+  textAlignment?: "auto" | "baseline" | "center" | "top" | "bottom";
+  wordWrap?: boolean;
+  overflowPunct?: boolean;
+  autoSpaceDE?: boolean;
+  autoSpaceDN?: boolean;
+  fill?: string;
+  tabStopsTwips?: number[];
+  mark?: RunTypography;
+}
+
+/** Named, level-specific direct formatting. One twip is 1/20 pt. */
+export interface HeadingLayout {
+  id: string;
+  name: string;
+  level: 1 | 2 | 3 | 4;
+  paragraphLayoutRef?: string;
+  beforeTwips?: number;
+  afterTwips?: number;
+  leftTwips?: number;
+  hangingTwips?: number;
+}
+
+/** Authored lengths are twips. Border sizes are eighths of a point, with 0 for none. */
+type TableEdge = "top" | "right" | "bottom" | "left";
+export type TableMargins = Partial<Record<TableEdge, number>>;
+export interface TableBorder {
+  size: number;
+  color?: string;
+}
+export type TableBorders = Partial<Record<TableEdge | "insideH" | "insideV", TableBorder>>;
+
+export interface TableCellStyle {
+  margins?: TableMargins;
+  borders?: Pick<TableBorders, TableEdge>;
+  fill?: string;
+  paragraphFill?: string;
+  verticalAlign?: "top" | "center" | "bottom";
+  align?: "left" | "center" | "right" | "justify";
+  wordWrap?: boolean;
+  autoSpaceDE?: boolean;
+  autoSpaceDN?: boolean;
+  overflowPunct?: boolean;
+}
+
+export interface TableRowStyle {
+  heightTwips?: number;
+  heightRule?: "atLeast" | "exact" | "auto";
+  cantSplit?: boolean;
+  cell?: TableCellStyle;
+}
+
+/** Rule coordinates are zero-based, including the header row and skipped columns. */
+export interface TableRowRule { row: number; style: TableRowStyle }
+export interface TableCellRule { row: number; col: number; style: TableCellStyle }
+
+export interface TableLayout {
+  id: string;
+  name: string;
+  widthTwips?: number;
+  columnTwips?: number[];
+  fixed?: boolean;
+  repeatHeader?: boolean;
+  compactAfter?: boolean;
+  margins?: TableMargins;
+  borders?: TableBorders;
+  rowDefaults?: TableRowStyle;
+  rows?: TableRowRule[];
+  cells?: TableCellRule[];
+}

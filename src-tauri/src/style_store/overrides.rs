@@ -1,5 +1,6 @@
 use super::validation::validate_style_profile;
 use crate::models::StyleProfile;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub(super) fn decode_json_pointer(pointer: &str) -> Result<Vec<String>, String> {
@@ -30,7 +31,7 @@ pub(super) fn is_known_optional_style_pointer(tokens: &[String]) -> bool {
     match tokens.len() {
         1 => matches!(
             tokens[0].as_str(),
-            "schemaVersion" | "headingLayouts" | "tableLayouts"
+            "schemaVersion" | "headingLayouts" | "tableLayouts" | "paragraphLayouts"
         ),
         2 => {
             (tokens[0] == "page"
@@ -87,6 +88,36 @@ pub(super) fn is_known_optional_style_pointer(tokens: &[String]) -> bool {
     }
 }
 
+// Layouts are replaced as whole lists. Resolve all three lists together before
+// checking references, independent of ordinary style warnings on .od save.
+pub(crate) fn resolve_layout_overrides<'a>(
+    base: &'a StyleProfile,
+    overrides: &BTreeMap<String, serde_json::Value>,
+) -> Result<Cow<'a, StyleProfile>, String> {
+    let mut profile = Cow::Borrowed(base);
+    if let Some(value) = overrides.get("/headingLayouts") {
+        profile.to_mut().heading_layouts = Some(
+            serde_json::from_value(value.clone()).map_err(|e| format!("标题版式覆写无效：{e}"))?,
+        );
+    }
+    if let Some(value) = overrides.get("/tableLayouts") {
+        profile.to_mut().table_layouts = crate::models::parse_table_layout_override(value)?;
+    }
+    if let Some(value) = overrides.get("/paragraphLayouts") {
+        let layouts: Vec<_> =
+            serde_json::from_value(value.clone()).map_err(|e| format!("段落版式覆写无效：{e}"))?;
+        // [] clears the override target. Profiles represent absence by omission.
+        profile.to_mut().paragraph_layouts = (!layouts.is_empty()).then_some(layouts);
+    }
+    if matches!(profile, Cow::Owned(_)) {
+        // Never let a replacement hide malformed base definitions. A missing
+        // cross-reference, however, can be repaired by the replacement itself.
+        base.validate_layout_collections()?;
+    }
+    profile.validate_layouts()?;
+    Ok(profile)
+}
+
 pub fn apply_style_overrides(
     base: &StyleProfile,
     overrides: &BTreeMap<String, serde_json::Value>,
@@ -96,7 +127,9 @@ pub fn apply_style_overrides(
         return Ok((base.clone(), Vec::new()));
     }
 
-    let mut root = serde_json::to_value(base).map_err(|e| format!("序列化基准样式失败: {e}"))?;
+    let effective_layouts = resolve_layout_overrides(base, overrides)?;
+    let mut root = serde_json::to_value(effective_layouts.as_ref())
+        .map_err(|e| format!("序列化基准样式失败: {e}"))?;
     let mut warnings = Vec::new();
 
     for (pointer, val) in overrides {
@@ -108,19 +141,11 @@ pub fn apply_style_overrides(
             }
         };
 
-        if pointer == "/headingLayouts" && !val.is_array() {
-            return Err("标题版式覆写必须为数组".into());
-        }
-        if pointer == "/tableLayouts" {
-            let layouts = val.as_array().ok_or("表格版式覆写必须为数组")?;
-            // An empty replacement clears the last inherited layout. An
-            // effective profile always omits an empty collection.
-            if layouts.is_empty() {
-                root.as_object_mut()
-                    .expect("style profile object")
-                    .remove("tableLayouts");
-                continue;
-            }
+        if matches!(
+            pointer.as_str(),
+            "/headingLayouts" | "/tableLayouts" | "/paragraphLayouts"
+        ) {
+            continue;
         }
         let (parents, leaf) = tokens.split_at(tokens.len() - 1);
         let leaf_key = &leaf[0];

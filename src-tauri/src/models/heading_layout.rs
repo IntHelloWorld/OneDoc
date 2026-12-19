@@ -1,9 +1,9 @@
-use super::{DocBlock, StyleProfile};
+use super::StyleProfile;
 use serde::{de::Error, Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 
-const MAX_LAYOUTS: usize = 64;
-const MAX_TWIPS: u16 = 31_680;
+pub(super) const MAX_LAYOUTS: usize = 64;
+pub(super) const MAX_TWIPS: u16 = 31_680;
 
 /// Named paragraph deltas for one heading level. Omission means inheritance,
 /// including when another attribute on the same Word element is overridden.
@@ -13,6 +13,12 @@ pub struct HeadingLayout {
     pub id: String,
     pub name: String,
     pub level: u8,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_layout_ref"
+    )]
+    pub paragraph_layout_ref: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -71,6 +77,16 @@ pub(crate) fn validate_layout_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn validate_layout_name(name: &str) -> Result<(), String> {
+    if name != name.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        || !(1..=64).contains(&name.chars().count())
+        || name.chars().any(char::is_control)
+    {
+        return Err("版式名称需为 1 至 64 个字符，不能含控制字符或首尾空白".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_heading_layouts(layouts: &[HeadingLayout]) -> Result<(), String> {
     if layouts.len() > MAX_LAYOUTS {
         return Err(format!("标题版式最多允许 {MAX_LAYOUTS} 项"));
@@ -86,12 +102,7 @@ pub(crate) fn validate_heading_layouts(layouts: &[HeadingLayout]) -> Result<(), 
             return Err("标题版式级别应为 1 至 4".into());
         }
         let name = layout.name.as_str();
-        if name != name.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-            || !(1..=64).contains(&name.chars().count())
-            || name.chars().any(char::is_control)
-        {
-            return Err("标题版式名称需为 1 至 64 个字符，不能含控制字符或首尾空白".into());
-        }
+        validate_layout_name(name)?;
         if !names.insert((layout.level, name)) {
             return Err(format!("同级标题版式重名：{name}"));
         }
@@ -101,8 +112,8 @@ pub(crate) fn validate_heading_layouts(layouts: &[HeadingLayout]) -> Result<(), 
             layout.left_twips.map(i16::unsigned_abs),
             layout.hanging_twips,
         ];
-        if values.iter().all(Option::is_none) {
-            return Err(format!("标题版式「{name}」至少需设置一个段距或缩进"));
+        if layout.paragraph_layout_ref.is_none() && values.iter().all(Option::is_none) {
+            return Err(format!("标题版式「{name}」至少需设置段落版式、段距或缩进"));
         }
         if values.into_iter().flatten().any(|twips| twips > MAX_TWIPS) {
             return Err(format!("标题版式「{name}」的段距或缩进超出范围"));
@@ -128,23 +139,6 @@ pub(crate) fn resolve_heading_layout<'a>(
         ));
     }
     Ok(layout)
-}
-
-pub(crate) fn validate_heading_references(
-    layouts: &[HeadingLayout],
-    blocks: &[DocBlock],
-) -> Result<(), String> {
-    for block in blocks {
-        if let DocBlock::Heading {
-            level,
-            layout_ref: Some(id),
-            ..
-        } = block
-        {
-            resolve_heading_layout(layouts, *level, id)?;
-        }
-    }
-    Ok(())
 }
 
 impl StyleProfile {

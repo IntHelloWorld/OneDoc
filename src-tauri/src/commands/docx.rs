@@ -201,6 +201,7 @@ mod tests {
                 },
                 DocBlock::Paragraph {
                     id: "p1".to_string(),
+                    layout_ref: None,
                     runs: vec![TextRun {
                         math: None,
                         text: "这是异步解析验证正文段落内容。".to_string(),

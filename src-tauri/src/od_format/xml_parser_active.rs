@@ -24,6 +24,7 @@ pub(super) enum ActiveBlock {
     },
     Paragraph {
         id: String,
+        layout_ref: Option<String>,
         indent: Option<bool>,
         align: Option<String>,
         inline: InlineRunBuilder,
@@ -87,11 +88,13 @@ impl ActiveBlock {
             }
             ActiveBlock::Paragraph {
                 id,
+                layout_ref,
                 indent,
                 align,
                 mut inline,
             } => DocBlock::Paragraph {
                 id,
+                layout_ref,
                 runs: inline.take_runs(),
                 indent,
                 align,

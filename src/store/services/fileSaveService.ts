@@ -5,8 +5,8 @@ import {
   serializeBlocksWithLineMap,
 } from "../../lib/odxml";
 import { getBaseName, pathsEqual } from "../../lib/pathUtils";
-import { documentLayoutIssue } from "../../lib/style/tableLayouts";
 import { normalizeDocumentFields } from "../../lib/templateFields";
+import { documentLayoutIssue } from "../../lib/style/paragraphLayouts";
 import {
   isTauriRuntime,
   pickSaveOdPath,
@@ -98,6 +98,14 @@ export function createFileSaveActions(
         );
       }
       return false;
+    }
+
+    if (activeFileKind === "od") {
+      const issue = documentLayoutIssue(document.blocks, stateAtStart.effectiveStyle);
+      if (issue) {
+        if (!silent) get().showToast("error", `无法保存：${issue}`);
+        return false;
+      }
     }
 
     if (!isTauriRuntime()) {

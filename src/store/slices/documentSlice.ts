@@ -9,7 +9,7 @@ import {
   renumberDocumentHeadings,
 } from "../../lib/numbering";
 import { markdownToAst } from "../../lib/markdown";
-import { documentLayoutIssue } from "../../lib/style/tableLayouts";
+import { documentLayoutIssue, textFileLayoutIssue } from "../../lib/style/paragraphLayouts";
 import {
   normalizeBlocksAgainstProfile,
   odXmlToBlocks,
@@ -272,6 +272,11 @@ export function createDocumentSlice(
 
   updateDocument: (nextDoc, pushUndo = true) => {
     const state = get();
+    const issue = textFileLayoutIssue(state.activeFileKind, nextDoc.blocks);
+    if (issue) {
+      state.showToast("error", issue);
+      return;
+    }
     const prev = state.document;
     const activeStyle = state.getActiveStyle();
     const norm = normalizeBlocksAgainstProfile(nextDoc.blocks, activeStyle, {

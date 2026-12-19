@@ -1,5 +1,6 @@
 import type { DocBlock, TextRun } from "../types/document";
 import type {
+  DotxTemplateEntry,
   StyleProfile,
   TemplateFieldDef,
   TemplateFieldModification,
@@ -9,8 +10,8 @@ import type {
 } from "../types/style";
 import { assertNever } from "./assertNever";
 import { normalizeBlocksAgainstProfile } from "./odxml/normalizer";
+import { documentLayoutIssue } from "./style/paragraphLayouts";
 import { resolveTableGrid, TableGridError } from "./tableGrid";
-import { documentLayoutIssue } from "./style/tableLayouts";
 
 export const SUPPORTED_SKELETON_VERSION = 1;
 export const MAX_TEMPLATE_SNIPPETS = 64;
@@ -109,7 +110,8 @@ export function validateBlocksForTemplatePayload(
         return assertNever(block, "validateBlocksForTemplatePayload");
     }
   }
-  return profile ? documentLayoutIssue(blocks, profile) : null;
+  const layoutIssue = profile && documentLayoutIssue(blocks, profile);
+  return layoutIssue ? `${contextLabel}：${layoutIssue}` : null;
 }
 
 export function validateTemplateSnippets(
@@ -120,6 +122,27 @@ export function validateTemplateSnippets(
     if (issue) return issue;
   }
   return null;
+}
+
+/** Validate replacements and the references of any omitted content retained during a save. */
+export function templateContentIssue(
+  profile: StyleProfile | undefined,
+  changes: {
+    skeleton?: Pick<TemplateSkeleton, "blocks">;
+    clearSkeleton?: boolean;
+    snippets?: TemplateSnippet[];
+    clearSnippets?: boolean;
+  },
+  existing?: DotxTemplateEntry
+): string | null {
+  if (changes.skeleton) {
+    const issue = validateSkeletonHeadingBlocks(changes.skeleton.blocks);
+    if (issue) return issue;
+  }
+  const skeleton = changes.skeleton ?? (changes.clearSkeleton ? undefined : existing?.skeleton);
+  const snippets = changes.snippets ?? (changes.clearSnippets ? undefined : existing?.snippets);
+  const issue = profile ? documentLayoutIssue(skeleton?.blocks ?? [], profile) : null;
+  return issue ?? validateTemplateSnippets(snippets, profile);
 }
 
 function cloneRuns(runs: TextRun[]) {

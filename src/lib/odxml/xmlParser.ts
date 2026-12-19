@@ -416,11 +416,11 @@ export function parseXmlTree(
         attrVal = "true";
       }
       if (attrName === "layoutref" || attrName === "data-layout-ref") {
-        const heading = attrName === "layoutref";
-        const validTag = heading ? /^h[1-4]$/.test(tagName) : tagName === "table";
+        const textBlock = attrName === "layoutref";
+        const validTag = textBlock ? /^(?:h[1-4]|p)$/.test(tagName) : tagName === "table";
         if (!validTag || stack.length !== 1 || stack[0].tag !== "od-doc" ||
             !hasValue || !isLayoutId(attrVal) || attrs.has(attrName)) {
-          const target = heading ? "layoutRef 仅可在顶层标题" : "data-layout-ref 仅可在顶层表格";
+          const target = textBlock ? "layoutRef 仅可在顶层标题或段落" : "data-layout-ref 仅可在顶层表格";
           return {
             error: `第 ${attrLine} 行 ${target}使用一次，值须为 1–64 位英文字母、数字、短横线或下划线`,
             errorLine: attrLine,

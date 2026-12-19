@@ -60,6 +60,8 @@ In a native paragraph or heading, `InlineRunTools` opens `InlineTypographyEditor
 
 `TableLayoutsEditor` in the numbering and table panel stages a private form in a stacked `ModalDialog`. Loading a checked JSON object changes only the form. Save updates the profile once. The editor uses one-based positions, while JSON uses zero-based indexes. Existing IDs are stable. Protect references from the active document or from the template skeleton and retained snippets. The grid editor applies a named layout explicitly. Preview treats exact row heights as minimums and renders a merged cell as one box with its final bottom edge. Use Word to check separately shaded continuations and precise heights.
 
+In the body typography panel, `ParagraphLayoutsEditor` stages one definition or a validated collection. The original profile changes only on save. It protects both direct paragraph and derived heading references, including retained snippets. `HeadingLayoutsEditor` selects a base and keeps its own spacing overrides independent. The editor renders an empty paragraph with a selectable line. HTML approximates minimum leading, tabs, pagination and document grids. Word output remains the reference.
+
 | Directory / Root File | Role & Boundaries | Key Modules |
 | :--- | :--- | :--- |
 | [common/](../../src/components/common/) | **Zero business logic, zero Store imports** | `BrandIcons.tsx`, `ModalDialog.tsx`, `FormControls.tsx`, `ColorPickerField.tsx`, `PaneResizeHandle.tsx`, `PreviewZoomControl.tsx`, `StyleRoleMappingForm.tsx`, `useAnchoredPopover.ts`, `ReadOnlyExternalNotice.tsx`, `ToastViewport.tsx` |

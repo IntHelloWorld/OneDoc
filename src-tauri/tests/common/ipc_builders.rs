@@ -69,6 +69,7 @@ pub fn golden_style_profile() -> StyleProfile {
     StyleProfile {
         heading_layouts: None,
         table_layouts: None,
+        paragraph_layouts: None,
         id: "gov-gbt9704".to_string(),
         name: "党政机关公文 (GB/T 9704)".to_string(),
         description: "国标公文排版规范".to_string(),
@@ -225,6 +226,7 @@ pub fn golden_doc_document() -> DocDocument {
             },
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![
                     TextRun::plain("普通文本与"),
                     TextRun {

@@ -4,7 +4,7 @@ import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePre
 import { blocksToOdXml } from "../../lib/odxml";
 import { computeStyleFingerprint } from "../../lib/style";
 import type { DocDocument, OdPackagePayload } from "../../types/document";
-import type { HeadingLayout, TableLayout } from "../../types/style";
+import type { HeadingLayout, ParagraphLayout, TableLayout } from "../../types/layouts";
 import {
   EMPTY_OD_ASSETS,
   pruneUnreferencedOdAssets,
@@ -304,6 +304,49 @@ describe("PR-4d-3: HistoryManager (800ms coalescing), lazy serialization, and od
     expect(state().updateOdDocXml(xml.replace('data-layout-ref="absent"', 'data-grid="true"'))).toBe(true);
     expect(await state().saveActiveFile()).toBe(true);
     expect(diskOd.get(path)?.docXml).toContain("<td>Retain</td>");
+  });
+
+  it("reopens detached paragraph layouts, marks, blank lines and derived headings through ODXML", async () => {
+    const { useAppStore } = await import("../useAppStore");
+    const base = cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]);
+    const layouts: ParagraphLayout[] = [{
+      id: "gap", name: "空行", beforeTwips: 0, snapToGrid: false, line: { rule: "exact", value: 345 },
+      mark: { sizeHalfPt: 19, eastAsia: "宋体", snapToGrid: false },
+    }];
+    const headingLayouts: HeadingLayout[] = [{ id: "label", name: "标签", level: 2, paragraphLayoutRef: "gap" }];
+    const path = "C:/ws/paragraph.od";
+    const document: DocDocument = {
+      ...makeDoc("paragraph-layout-doc", ""), styleProfileId: base.id,
+      blocks: [
+        { type: "heading", id: "h1", level: 2, layoutRef: "label", text: "标签" },
+        { type: "paragraph", id: "a", layoutRef: "gap", indent: false, align: "right", runs: [{ text: "" }] },
+        { type: "paragraph", id: "b", runs: [{ text: "" }] },
+      ],
+    };
+    useAppStore.setState({
+      activeFileKind: "od", activeFilePath: path, activeFileName: "paragraph.od",
+      workspacePath: "C:/ws", isDirty: true, document, templateSnapshot: base,
+      activeStyleId: base.id, effectiveStyle: { ...base, paragraphLayouts: layouts, headingLayouts },
+      docOverrides: { "/paragraphLayouts": layouts, "/headingLayouts": headingLayouts },
+    });
+    expect(await useAppStore.getState().saveActiveFile()).toBe(true);
+    expect(diskOd.get(path)?.docXml).toContain('indent="false" layoutRef="gap"></p>');
+    useAppStore.setState({
+      activeFilePath: null, document: makeDoc("other", "其他"), docOverrides: {}, effectiveStyle: base,
+    });
+    await useAppStore.getState().openFileNode({
+      name: "paragraph.od", relativePath: "paragraph.od", path, isDir: false, kind: "od",
+    });
+    const reopened = useAppStore.getState();
+    expect(reopened.templateSnapshot).not.toHaveProperty("paragraphLayouts");
+    expect(reopened.effectiveStyle).toMatchObject({ paragraphLayouts: layouts, headingLayouts });
+    expect(reopened.document.blocks).toStrictEqual(document.blocks);
+
+    expect(reopened.updateOdDocXml(reopened.odDocXml.replace('layoutRef="gap"', 'layoutRef="missing"'))).toBe(true);
+    expect(await useAppStore.getState().saveActiveFile()).toBe(false);
+    expect(writeOdCalls).toHaveLength(1);
+    expect(useAppStore.getState().toast?.text).toContain("missing");
+    expect(useAppStore.getState().odDocXml).toContain('layoutRef="missing"');
   });
 
   it("store coalesces rapid updateRawText / updateOdDocXml edits within 800ms and lazily serializes by file kind", async () => {

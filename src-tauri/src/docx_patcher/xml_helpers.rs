@@ -121,6 +121,7 @@ pub(super) fn extract_plain_text_from_p_xml(p_xml: &str) -> String {
     let mut reader = Reader::from_str(p_xml);
     let mut text = String::new();
     let mut in_t = false;
+    let mut run_depth = 0usize;
     let mut del_depth = 0usize;
     let mut instr_depth = 0usize;
     let mut txbx_depth = 0usize;
@@ -130,7 +131,9 @@ pub(super) fn extract_plain_text_from_p_xml(p_xml: &str) -> String {
             Ok(Event::Start(ref e)) => {
                 let n = e.name();
                 let local = local_name(n.as_ref());
-                if local == b"del" {
+                if local == b"r" {
+                    run_depth += 1;
+                } else if local == b"del" {
                     del_depth += 1;
                 } else if local == b"instrText" {
                     instr_depth += 1;
@@ -143,6 +146,10 @@ pub(super) fn extract_plain_text_from_p_xml(p_xml: &str) -> String {
             Ok(Event::Empty(ref e)) => {
                 let n = e.name();
                 let local = local_name(n.as_ref());
+                // Paragraph tab stops and inline tab characters share the same name.
+                if run_depth == 0 || instr_depth != 0 {
+                    continue;
+                }
                 if local == b"br"
                     && del_depth == 0
                     && txbx_depth == 0
@@ -163,7 +170,9 @@ pub(super) fn extract_plain_text_from_p_xml(p_xml: &str) -> String {
             Ok(Event::End(ref e)) => {
                 let n = e.name();
                 let local = local_name(n.as_ref());
-                if local == b"t" {
+                if local == b"r" {
+                    run_depth = run_depth.saturating_sub(1);
+                } else if local == b"t" {
                     in_t = false;
                 } else if local == b"del" {
                     del_depth = del_depth.saturating_sub(1);

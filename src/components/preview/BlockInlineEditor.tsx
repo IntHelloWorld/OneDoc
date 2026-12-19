@@ -9,7 +9,7 @@ import {
 } from "../../lib/style";
 import type { DocBlock, TextRun } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
-import { resolveHeadingLayout, type Heading } from "../../lib/style/headingLayouts";
+import type { Heading } from "../../lib/style/headingLayouts";
 import { equationRows, InlineEquationEditor } from "./InlineEquationEditor";
 import { TableGridEditor } from "./TableGridEditor";
 import {
@@ -73,17 +73,61 @@ export function BlockInlineEditor({
     return () => input.removeEventListener("beforeinput", rememberSelection);
   }, [initialDraft]);
   const [level, setLevel] = useState<Heading["level"]>(block.type === "heading" ? block.level : 1);
-  const [layoutRef, setLayoutRef] = useState(block.type === "heading" ? block.layoutRef ?? "" : "");
-  const layouts = style.headingLayouts?.filter(item => item.level === level) ?? [];
-  const invalidLayout = isOdDocument && !!layoutRef && !resolveHeadingLayout({ level, layoutRef }, layouts);
+  const [layoutRef, setLayoutRef] = useState(
+    block.type === "heading" || block.type === "paragraph" ? block.layoutRef ?? "" : ""
+  );
+  const isParagraph = block.type === "paragraph";
+  const layouts = isParagraph ? style.paragraphLayouts ?? [] : style.headingLayouts?.filter(item => item.level === level) ?? [];
+  const invalidLayout = isOdDocument && !!layoutRef && !layouts.some(layout => layout.id === layoutRef);
+  const layoutPicker = isOdDocument && (isParagraph || block.type === "heading") && (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+      {!isParagraph && (
+        <label className="flex items-center gap-1.5">
+          标题级别
+          <select className="rounded-md border border-slate-200 bg-white p-1.5"
+            value={level} onChange={e => {
+              setLevel(Number(e.target.value) as Heading["level"]);
+              setLayoutRef("");
+            }}>
+            {[1, 2, 3, 4].map(n => <option key={n} value={n}>H{n}</option>)}
+          </select>
+        </label>
+      )}
+      <label className="flex min-w-0 items-center gap-1.5">
+        <span className="shrink-0">{isParagraph ? "段落版式" : "标题版式"}</span>
+        <select className="min-w-0 max-w-52 rounded-md border border-slate-200 bg-white p-1.5"
+          value={layoutRef} aria-invalid={invalidLayout} onChange={e => setLayoutRef(e.target.value)}>
+          <option value="">{isParagraph ? "继承正文格式" : `继承 H${level} 格式`}</option>
+          {invalidLayout && <option disabled value={layoutRef}>版式失效</option>}
+          {layouts.map(l => <option key={l.id} value={l.id}>
+            {l.name}{isParagraph && layouts.some(other => other.id !== l.id && other.name === l.name) && ` (${l.id})`}
+          </option>)}
+        </select>
+      </label>
+      {invalidLayout ? (
+        <span role="alert" className="text-amber-800">
+          {isParagraph ? "段落版式已删除，请重新选择。" : "版式已删除或与标题级别不符，请重新选择。"}
+        </span>
+      ) : !layouts.length && (
+        <span className="text-[11px] text-slate-500">可在样式工作室的「字体与段落」中添加版式。</span>
+      )}
+    </div>
+  );
+  const commitRows = (runRows: TextRun[][]) => onCommit(block.id, {
+    runRows,
+    ...(isOdDocument && isParagraph ? { paragraphLayoutRef: layoutRef } : {}),
+  });
 
   if (equations) {
     return (
       <InlineEquationEditor
         initial={equations}
         onCancel={onCancel}
-        onSave={(rows) => onCommit(block.id, { runRows: rows })}
-      />
+        disabled={invalidLayout}
+        onSave={commitRows}
+      >
+        {layoutPicker}
+      </InlineEquationEditor>
     );
   }
 
@@ -91,7 +135,7 @@ export function BlockInlineEditor({
     if (invalidLayout) return;
     if (typeof draft !== "string") {
       if (block.type === "paragraph") {
-        onCommit(block.id, { runRows: [draft] });
+        commitRows([draft]);
         return;
       }
       onCommit(block.id, {
@@ -218,34 +262,7 @@ export function BlockInlineEditor({
       onClick={(e) => e.stopPropagation()}
       className="no-print my-1.5 p-2.5 rounded-lg bg-white ai-luminous-rim space-y-2"
     >
-      {isOdDocument && block.type === "heading" && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-          <label className="flex items-center gap-1.5">
-            标题级别
-            <select className="rounded-md border border-slate-200 bg-white p-1.5"
-              value={level} onChange={e => {
-                setLevel(Number(e.target.value) as Heading["level"]);
-                setLayoutRef("");
-              }}>
-              {[1, 2, 3, 4].map(n => <option key={n} value={n}>H{n}</option>)}
-            </select>
-          </label>
-          <label className="flex min-w-0 items-center gap-1.5">
-            <span className="shrink-0">标题版式</span>
-            <select className="min-w-0 max-w-52 rounded-md border border-slate-200 bg-white p-1.5"
-              value={layoutRef} aria-invalid={invalidLayout} onChange={e => setLayoutRef(e.target.value)}>
-              <option value="">继承 H{level} 格式</option>
-              {invalidLayout && <option disabled value={layoutRef}>版式失效</option>}
-              {layouts.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </select>
-          </label>
-          {invalidLayout ? (
-            <span role="alert" className="text-amber-800">版式已删除或与标题级别不符，请重新选择。</span>
-          ) : !layouts.length && (
-            <span className="text-[11px] text-slate-500">可在样式工作室的「字体与段落」中添加版式。</span>
-          )}
-        </div>
-      )}
+      {layoutPicker}
       {block.type === "heading" && level === block.level &&
         style.numbering.enabled &&
         isHeadingLevelManaged(block.level, style.numbering) &&

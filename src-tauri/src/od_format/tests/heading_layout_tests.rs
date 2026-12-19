@@ -55,7 +55,7 @@ fn heading_layout_odxml_and_ipc_reject_bad_references() {
         r#"<h2 layoutRef="x" layoutRef="y">Title</h2>"#,
         r#"<h1 layoutRef="ok" layoutref="second"/>"#,
         r#"<h1 layoutRef="bad/path"/>"#,
-        r#"<p layoutRef="open_1"/>"#,
+        r#"<od-title layoutRef="open_1"/>"#,
         r#"<p><h1 layoutRef="open_1">Nested</h1></p>"#,
     ] {
         assert!(

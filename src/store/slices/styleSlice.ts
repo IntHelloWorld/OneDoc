@@ -8,7 +8,8 @@ import {
   findReferencesToChangedNumbers,
 } from "../../lib/numbering";
 import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
-import { documentLayoutIssue, validateTableLayouts } from "../../lib/style/tableLayouts";
+import { documentLayoutIssue, validateParagraphLayouts } from "../../lib/style/paragraphLayouts";
+import { validateTableLayouts } from "../../lib/style/tableLayouts";
 import {
   applyStyleOverrides,
   diffStyleToOverrides,
@@ -316,7 +317,8 @@ export function createStyleSlice(
   setActiveStyleId: (styleId) => get().switchDocumentTemplate(styleId),
 
   applyStyleToCurrentDoc: (editedProfile, headingNumberingMode) => {
-    const layoutError = validateTableLayouts(editedProfile.tableLayouts);
+    const layoutError = validateTableLayouts(editedProfile.tableLayouts)
+      ?? validateParagraphLayouts(editedProfile.paragraphLayouts);
     if (layoutError) {
       get().showToast("error", layoutError);
       return false;

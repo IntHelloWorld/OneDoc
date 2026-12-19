@@ -241,6 +241,7 @@ fn test_update_payload_and_save_document_as_dotx_template_strips_values() {
         description: None,
         blocks: vec![DocBlock::Paragraph {
             id: "p-1".to_string(),
+            layout_ref: None,
             runs: vec![TextRun::plain("特此报告。")],
             indent: None,
             align: None,
@@ -291,6 +292,7 @@ fn test_update_payload_and_save_document_as_dotx_template_strips_values() {
         style_profile_id: base_entry.id.clone(),
         blocks: vec![DocBlock::Paragraph {
             id: "cp1".to_string(),
+            layout_ref: None,
             runs: vec![TextRun::plain("绝密客户商业金额 999999 元")],
             indent: None,
             align: None,

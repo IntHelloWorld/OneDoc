@@ -169,6 +169,7 @@ pub(super) fn try_document_to_od_xml(
                 };
                 out.push_str(&format!("  <h{lvl}{num_attr}"));
                 if let Some(id) = layout_ref {
+                    crate::models::validate_layout_id(id)?;
                     out.push_str(&format!(" layoutRef=\"{}\"", escape_xml_attr(id)));
                 }
                 out.push('>');
@@ -184,6 +185,7 @@ pub(super) fn try_document_to_od_xml(
                 out.push_str(&format!("</h{}>\n", lvl));
             }
             DocBlock::Paragraph {
+                layout_ref,
                 runs,
                 indent,
                 align,
@@ -198,6 +200,10 @@ pub(super) fn try_document_to_od_xml(
                         " indent=\"{}\"",
                         if *ind { "true" } else { "false" }
                     ));
+                }
+                if let Some(id) = layout_ref {
+                    crate::models::validate_layout_id(id)?;
+                    out.push_str(&format!(" layoutRef=\"{}\"", escape_xml_attr(id)));
                 }
                 out.push('>');
                 out.push_str(&serialize_runs_xml(runs)?);

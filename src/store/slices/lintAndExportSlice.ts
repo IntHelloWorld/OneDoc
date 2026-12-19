@@ -8,7 +8,7 @@ import {
   normalizeDocumentFields,
 } from "../../lib/templateFields";
 import { findReferencesToChangedNumbers } from "../../lib/numbering";
-import { documentLayoutIssue } from "../../lib/style/tableLayouts";
+import { documentLayoutIssue } from "../../lib/style/paragraphLayouts";
 import {
   checkInstalledFonts,
   exportDocx,

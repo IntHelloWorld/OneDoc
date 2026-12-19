@@ -213,6 +213,7 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
         blocks: vec![
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("同意按计划实施。")],
                 indent: None,
                 align: None,
@@ -278,6 +279,7 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
     for bad_skel_block in [
         DocBlock::Paragraph {
             id: "p-bad".to_string(),
+            layout_ref: None,
             runs: vec![TextRun::plain("正文段落")],
             indent: None,
             align: None,
@@ -345,6 +347,7 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
         description: None,
         blocks: vec![DocBlock::Paragraph {
             id: "ph".to_string(),
+            layout_ref: None,
             runs: vec![TextRun::plain("x".repeat(270 * 1024))],
             indent: None,
             align: None,

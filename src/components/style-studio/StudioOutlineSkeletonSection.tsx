@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, FileText, Plus, Trash2 } from "lucide-react";
 import { withHeadingText } from "../../lib/headingRuns";
 import type { DocBlock } from "../../types/document";
-import type { HeadingLayout } from "../../types/style";
+import type { HeadingLayout } from "../../types/layouts";
 import { resolveHeadingLayout, withHeadingLayout } from "../../lib/style/headingLayouts";
 import {
   extractHeadingOnlySkeleton,

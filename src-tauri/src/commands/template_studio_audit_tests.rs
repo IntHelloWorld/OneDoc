@@ -40,6 +40,7 @@ fn mode_b_split_confirmation_and_leak_audit_work() {
         style_profile_id: base_entry.id.clone(),
         blocks: vec![DocBlock::Paragraph {
             id: "p1".to_string(),
+            layout_ref: None,
             runs: vec![TextRun::plain("内容")],
             indent: None,
             align: None,
@@ -185,6 +186,7 @@ fn mode_b_split_confirmation_and_leak_audit_work() {
             },
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("段落")],
                 indent: None,
                 align: None,

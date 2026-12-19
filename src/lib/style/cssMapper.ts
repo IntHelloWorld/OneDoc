@@ -1,7 +1,9 @@
 import type { CSSProperties } from "react";
 import type { DocBlock, RunTypography, TextRun } from "../../types/document";
-import type { HeadingLayout, HeadingNumbering, StyleProfile, TextStyleSpec } from "../../types/style";
+import type { HeadingLayout, ParagraphLayout } from "../../types/layouts";
+import type { HeadingNumbering, StyleProfile, TextStyleSpec } from "../../types/style";
 import type { ComputedHeadingDisplay } from "../numbering/planner";
+import { resolveParagraphLayout } from "./paragraphLayouts";
 
 export type HeadingDisplayMap =
   | Map<string, string>
@@ -141,8 +143,48 @@ export function getPageSheetStyle(style: StyleProfile): CSSProperties {
   };
 }
 
-export function headingLayoutCss(layout?: HeadingLayout): CSSProperties {
+/** Word gives character units priority when the same indent is also supplied in twips. */
+function indentCss(chars?: number, twips?: number, sign = 1) {
+  if (chars !== undefined) return `${sign * chars / 100}em`;
+  if (twips !== undefined) return `${sign * twips / 20}pt`;
+}
+
+/** Approximate only. Word resolves grid fitting, script metrics and irregular tab stops. */
+export function paragraphLayoutCss(layout?: ParagraphLayout, blank = false): CSSProperties {
   const css: CSSProperties = {};
+  if (blank) css.minHeight = "1lh";
+  if (!layout) return css;
+  if (layout.beforeTwips !== undefined) css.marginTop = `${layout.beforeTwips / 20}pt`;
+  if (layout.afterTwips !== undefined) css.marginBottom = `${layout.afterTwips / 20}pt`;
+  const left = indentCss(layout.leftChars, layout.leftTwips);
+  const right = indentCss(layout.rightChars, layout.rightTwips);
+  const indent = indentCss(layout.firstLineChars, layout.firstLineTwips)
+    ?? indentCss(layout.hangingChars, layout.hangingTwips, -1);
+  if (left !== undefined) css.marginLeft = left;
+  if (right !== undefined) css.marginRight = right;
+  if (indent !== undefined) css.textIndent = indent;
+  if (layout.align !== undefined) css.textAlign = layout.align;
+  if (layout.fill !== undefined) css.backgroundColor = layout.fill === "none" ? "transparent" : layout.fill;
+  if (layout.line) {
+    const { rule, value } = layout.line;
+    css.lineHeight = rule === "auto" ? String(value / 240)
+      : rule === "exact" ? `${value / 20}pt` : `max(1em, ${value / 20}pt)`;
+  }
+  if (layout.keepNext !== undefined) css.breakAfter = layout.keepNext ? "avoid" : "auto";
+  if (layout.keepLines !== undefined) css.breakInside = layout.keepLines ? "avoid" : "auto";
+  if (layout.widowControl !== undefined) css.widows = css.orphans = layout.widowControl ? 2 : 1;
+  if (layout.tabStopsTwips) {
+    css.whiteSpace = "pre-wrap";
+    const interval = layout.tabStopsTwips.find(pos => pos > 0);
+    if (interval !== undefined) css.tabSize = `${interval / 20}pt`;
+  }
+  // A paragraph mark can size an empty line. It never formats the visible text runs.
+  if (blank && layout.mark?.sizeHalfPt !== undefined) css.fontSize = `${layout.mark.sizeHalfPt / 2}pt`;
+  return css;
+}
+
+export function headingLayoutCss(layout?: HeadingLayout, paragraphLayouts?: readonly ParagraphLayout[]): CSSProperties {
+  const css = paragraphLayoutCss(resolveParagraphLayout(layout?.paragraphLayoutRef, paragraphLayouts));
   if (layout?.beforeTwips !== undefined) css.marginTop = `${layout.beforeTwips / 20}pt`;
   if (layout?.afterTwips !== undefined) css.marginBottom = `${layout.afterTwips / 20}pt`;
   if (layout?.leftTwips !== undefined) css.marginLeft = `${layout.leftTwips / 20}pt`;

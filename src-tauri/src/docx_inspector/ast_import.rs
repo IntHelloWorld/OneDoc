@@ -347,6 +347,7 @@ pub(super) fn import_docx_with_trace(
                             elem_to_block_id.insert(el_idx - 1, id.clone());
                             blocks.push(DocBlock::Paragraph {
                                 id,
+                                layout_ref: None,
                                 runs,
                                 indent: Some(false),
                                 align,
@@ -516,6 +517,7 @@ pub(super) fn import_docx_with_trace(
                         .or_insert_with(|| bid.clone());
                     blocks.push(DocBlock::Paragraph {
                         id: bid,
+                        layout_ref: None,
                         runs: cap_runs,
                         indent: Some(false),
                         align: cap_align,
@@ -527,6 +529,7 @@ pub(super) fn import_docx_with_trace(
                 if let Some((_, dangling_runs, dangling_align)) = pending_table_caption.take() {
                     blocks.push(DocBlock::Paragraph {
                         id: id_alloc.next("p"),
+                        layout_ref: None,
                         runs: dangling_runs,
                         indent: Some(false),
                         align: dangling_align,
@@ -641,6 +644,7 @@ pub(super) fn import_docx_with_trace(
                                 .or_insert_with(|| bid.clone());
                             blocks.push(DocBlock::Paragraph {
                                 id: bid,
+                                layout_ref: None,
                                 runs: cleaned_runs,
                                 indent: None,
                                 align: clean_delta_align(p.direct_align.as_deref(), target_align),
@@ -655,6 +659,7 @@ pub(super) fn import_docx_with_trace(
     if let Some((_, dangling_runs, dangling_align)) = pending_table_caption.take() {
         blocks.push(DocBlock::Paragraph {
             id: id_alloc.next("p"),
+            layout_ref: None,
             runs: dangling_runs,
             indent: Some(false),
             align: dangling_align,

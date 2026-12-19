@@ -80,6 +80,7 @@ fn make_doc(id: &str, style: &StyleProfile, text: &str) -> DocDocument {
         fields: None,
         blocks: vec![DocBlock::Paragraph {
             id: "p-main".to_string(),
+            layout_ref: None,
             runs: vec![TextRun {
                 math: None,
                 text: text.to_string(),
@@ -490,12 +491,14 @@ fn redline_editable_unchanged_added_deleted_modified_with_prefix_shift() {
             },
             DocBlock::Paragraph {
                 id: "p-del".to_string(),
+                layout_ref: None,
                 runs: vec![plain_run("Removed legacy obligation clause.")],
                 indent: None,
                 align: None,
             },
             DocBlock::Paragraph {
                 id: "p-mod".to_string(),
+                layout_ref: None,
                 runs: vec![plain_run("Original threshold value 10 days.")],
                 indent: None,
                 align: None,
@@ -528,12 +531,14 @@ fn redline_editable_unchanged_added_deleted_modified_with_prefix_shift() {
             },
             DocBlock::Paragraph {
                 id: "p-mod".to_string(),
+                layout_ref: None,
                 runs: vec![plain_run("Revised threshold value 25 days.")],
                 indent: None,
                 align: None,
             },
             DocBlock::Paragraph {
                 id: "p-add".to_string(),
+                layout_ref: None,
                 runs: vec![plain_run("Newly added compliance warranty.")],
                 indent: None,
                 align: None,

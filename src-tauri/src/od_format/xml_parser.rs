@@ -168,6 +168,7 @@ fn open_top_level_block(
             });
             Some(ActiveBlock::Paragraph {
                 id,
+                layout_ref: attrs.get("layoutRef").cloned(),
                 indent,
                 align,
                 inline: InlineRunBuilder::default(),
@@ -504,23 +505,11 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     parse_void_top_level_block(&tag, &attrs, &mut ids, &mut warnings)
                 {
                     blocks.push(void_block);
-                } else if matches!(tag.as_str(), "h1" | "h2" | "h3" | "h4") {
-                    let heading =
+                } else if matches!(tag.as_str(), "p" | "h1" | "h2" | "h3" | "h4") {
+                    let block =
                         open_top_level_block(&tag, &attrs, &mut ids, &mut blocks, &mut warnings)
-                            .expect("recognized heading tag");
-                    blocks.push(heading.finalize()?);
-                } else if tag == "p" {
-                    let id = ids.alloc(attrs.get("id").map(String::as_str), "p", &mut warnings);
-                    blocks.push(DocBlock::Paragraph {
-                        id,
-                        runs: Vec::new(),
-                        indent: attrs.get("indent").and_then(|v| match v.as_str() {
-                            "true" => Some(true),
-                            "false" => Some(false),
-                            _ => None,
-                        }),
-                        align: attrs.get("align").cloned().filter(|s| !s.trim().is_empty()),
-                    });
+                            .expect("recognized paragraph or heading tag");
+                    blocks.push(block.finalize()?);
                 }
             }
             Ok(Event::Text(ref e)) => {

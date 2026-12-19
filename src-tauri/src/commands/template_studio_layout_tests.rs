@@ -195,3 +195,103 @@ fn table_layout_survives_detached_snippets_and_prevents_an_invalid_upgrade() {
     );
     assert_eq!(fs::read(path).unwrap(), original_doc);
 }
+
+#[test]
+fn paragraph_layout_detached_odtpl_keeps_snippets_and_guards_library_before_upgrade() {
+    let dir = TempTestDir::new("studio_paragraph_layout");
+    let library = dir.path().join("templates");
+    fs::create_dir_all(&library).unwrap();
+    let mut draft = preset_modern_report();
+    draft.paragraph_layouts = Some(serde_json::from_value(json!([
+        {"id":"blank","name":"Blank","line":{"rule":"exact","value":405},"mark":{"ascii":"Arial","sizeHalfPt":21}},
+        {"id":"label","name":"Label","leftChars":0,"snapToGrid":false}
+    ])).unwrap());
+    draft.heading_layouts = Some(
+        serde_json::from_value(json!([
+            {"id":"chapter","name":"Chapter","level":1,"paragraphLayoutRef":"label"}
+        ]))
+        .unwrap(),
+    );
+    let snippets = vec![crate::models::TemplateSnippet {
+        id: "label".into(),
+        title: "Label".into(),
+        description: None,
+        blocks: od_format::od_xml_to_blocks(
+            r#"<od-doc><p layoutRef="blank"/><p layoutRef="label">Label</p></od-doc>"#,
+        )
+        .unwrap()
+        .0,
+    }];
+    let mut req = default_save_req(None, None, "Paragraphs", draft.clone());
+    req.snippets = Some(snippets.clone());
+    let installed = save_studio_template_inner(&library, req).unwrap().entry;
+    let package = dir.path().join("detached.odtpl");
+    export_odtpl_template_inner(
+        &library,
+        &installed.id,
+        package.to_str().unwrap(),
+        installed.template_revision.as_deref(),
+        None,
+        Some(true),
+        None,
+    )
+    .unwrap();
+    let bytes = fs::read(&package).unwrap();
+    let (_, entry) = template_pkg::validate_managed_odtpl_bytes(&bytes).unwrap();
+    assert_eq!(entry.profile.paragraph_layouts, draft.paragraph_layouts);
+    assert_eq!(entry.profile.heading_layouts, draft.heading_layouts);
+    assert_eq!(entry.snippets, Some(snippets.clone()));
+    let doc = DocDocument {
+        id: "doc".into(),
+        title: "Layout".into(),
+        style_profile_id: entry.id.clone(),
+        fields: None,
+        updated_at: "2026-12-19T00:00:00Z".into(),
+        blocks: snippets[0].blocks.clone(),
+    };
+    let path = dir.path().join("new.od");
+    od_format::write_od_file_with_template(
+        &path,
+        &doc,
+        &entry.profile,
+        &Default::default(),
+        &OdWriteOptions::default(),
+        OdTemplateDotxWrite::Embed(&bytes),
+    )
+    .unwrap();
+    let opened = od_format::read_od_file(&path).unwrap();
+    assert_eq!(opened.document.blocks, doc.blocks);
+    assert_eq!(
+        opened.native_template.unwrap().profile.paragraph_layouts,
+        draft.paragraph_layouts
+    );
+
+    let original = template_pkg::load_dotx_bytes(&library, &installed.id).unwrap();
+    let original_doc = fs::read(&path).unwrap();
+    let mut removed = installed.profile;
+    removed.paragraph_layouts.as_mut().unwrap().remove(0);
+    for upgrade in [false, true] {
+        // A library edit inherits the snippet. Clearing it still leaves a reference in the active .od.
+        let mut request = default_save_req(
+            Some(installed.id.clone()),
+            installed.template_revision.clone(),
+            "Edited",
+            removed.clone(),
+        );
+        if upgrade {
+            request.clear_snippets = Some(true);
+            request.upgrade_current_document = true;
+            request.active_od_path = Some(path.to_string_lossy().into_owned());
+        }
+        let error = save_studio_template_inner(&library, request).unwrap_err();
+        assert!(
+            error.contains("段落版式") && error.contains("blank"),
+            "{error}"
+        );
+        assert_eq!(
+            template_pkg::load_dotx_bytes(&library, &installed.id).unwrap(),
+            original
+        );
+        assert_eq!(fs::read(&path).unwrap(), original_doc);
+    }
+}

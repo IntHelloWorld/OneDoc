@@ -141,6 +141,7 @@ fn test_step_a_and_step_b_preserve_skeleton_snippets_and_compute_reload_diff() {
         description: None,
         blocks: vec![DocBlock::Paragraph {
             id: "snp1".to_string(),
+            layout_ref: None,
             runs: vec![TextRun::plain("特此说明。")],
             indent: None,
             align: None,

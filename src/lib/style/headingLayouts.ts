@@ -1,5 +1,5 @@
 import type { DocBlock } from "../../types/document";
-import type { HeadingLayout } from "../../types/style";
+import type { HeadingLayout } from "../../types/layouts";
 
 export type Heading = Extract<DocBlock, { type: "heading" }>;
 export const MAX_HEADING_LAYOUTS = 64;
@@ -18,7 +18,12 @@ export function isLayoutId(id: unknown): id is string {
   return typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id);
 }
 
-const ALLOWED = new Set(["id", "level", "name", ...METRIC_KEYS]);
+export function isLayoutName(name: unknown): name is string {
+  return typeof name === "string" && name.length > 0 && name.trim() === name &&
+    [...name].length <= 64 && !/[\p{Cc}\p{Cs}]/u.test(name);
+}
+
+const ALLOWED = new Set(["id", "level", "name", "paragraphLayoutRef", ...METRIC_KEYS]);
 
 export function validateHeadingLayouts(value: unknown): string | null {
   if (value === undefined) return null;
@@ -32,19 +37,21 @@ export function validateHeadingLayouts(value: unknown): string | null {
         Object.keys(item).some((key) => !ALLOWED.has(key))) {
       return "标题版式包含无效字段";
     }
-    const { id, name, level } = item;
+    const { id, name, level, paragraphLayoutRef } = item;
     if (!isLayoutId(id) || ids.has(id)) return "标题版式标识无效或重复";
     if (![1, 2, 3, 4].includes(level)) return "标题版式只能用于 1–4 级标题";
-    if (typeof name !== "string" || !name || name.trim() !== name ||
-        [...name].length > 64 || /\p{Cc}/u.test(name)) {
+    if (!isLayoutName(name)) {
       return "版式名称需为 1–64 个字符，不能含控制字符或首尾空格";
     }
     const key = `${level}:${name}`;
     if (names.has(key)) return "同一级的标题版式不能重名";
     names.add(key);
     ids.add(id);
-    if (!METRIC_KEYS.some((field) => item[field] !== undefined)) {
-      return "至少设置一项段距或缩进，留空的项目将沿用原格式";
+    if (paragraphLayoutRef !== undefined && !isLayoutId(paragraphLayoutRef)) {
+      return "标题版式引用的段落版式标识无效";
+    }
+    if (!paragraphLayoutRef && !METRIC_KEYS.some((field) => item[field] !== undefined)) {
+      return "至少设置一项段距或缩进，或选择基础段落版式";
     }
     for (const field of METRIC_KEYS) {
       const metric = item[field];

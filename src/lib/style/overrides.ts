@@ -9,6 +9,7 @@ import type {
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { validateHeadingLayouts } from "./headingLayouts";
 import { validateTableLayouts } from "./tableLayouts";
+import { documentLayoutIssue, validateParagraphLayouts } from "./paragraphLayouts";
 import { canonicalJsonStringify, sha256HexUtf8 } from "../crypto/canonicalHash";
 import {
   UNSAFE_KEYS,
@@ -70,7 +71,11 @@ const OPTIONAL_NUMBERING_FIELDS = new Set<string>([
   "exportMode",
 ]);
 
-const OPTIONAL_TOP_LEVEL_FIELDS = new Set<string>(["schemaVersion", "headingLayouts", "tableLayouts"]);
+const OPTIONAL_TOP_LEVEL_FIELDS = new Set<string>(["schemaVersion", "headingLayouts", "tableLayouts", "paragraphLayouts"]);
+
+function isOmittableLayoutList(key: string): key is "tableLayouts" | "paragraphLayouts" {
+  return key === "tableLayouts" || key === "paragraphLayouts";
+}
 
 export const MAX_STYLE_ID_LEN = 128;
 
@@ -381,7 +386,10 @@ export function validateStyleProfile(profile: StyleProfile): string | null {
     }
   }
 
-  const layoutError = validateHeadingLayouts(profile.headingLayouts) ?? validateTableLayouts(profile.tableLayouts);
+  const layoutError = validateHeadingLayouts(profile.headingLayouts)
+    ?? validateTableLayouts(profile.tableLayouts)
+    ?? validateParagraphLayouts(profile.paragraphLayouts)
+    ?? documentLayoutIssue([], profile);
   if (layoutError) return layoutError;
   if (!isPlainObject(numbering)) {
     return "样式缺少有效的多级编号配置 (numbering)";
@@ -469,14 +477,13 @@ export function applyStyleOverrides(
   for (const [pointer, value] of entries) {
     const tokens = parseJsonPointer(pointer);
     if (!tokens || tokens.length === 0 ||
-        (["headingLayouts", "tableLayouts"].includes(tokens[0]) && tokens.length !== 1)) {
+        ((tokens[0] === "headingLayouts" || isOmittableLayoutList(tokens[0])) && tokens.length !== 1)) {
       orphanPointers.push(pointer);
       continue;
     }
-
     // Only an override may express an empty list. The resulting profile omits the field.
-    if (pointer === "/tableLayouts" && Array.isArray(value) && !value.length) {
-      delete effective.tableLayouts;
+    if (isOmittableLayoutList(tokens[0]) && Array.isArray(value) && !value.length) {
+      delete effective[tokens[0]];
       continue;
     }
 
@@ -540,7 +547,7 @@ export function diffStyleToOverrides(
         const nChild = nextVal[key];
         if (bChild === undefined && nChild === undefined) continue;
         if (nChild === undefined) {
-          if (!pathTokens.length && key === "tableLayouts") overrides["/tableLayouts"] = [];
+          if (!pathTokens.length && isOmittableLayoutList(key)) overrides[`/${key}`] = [];
           // Optional field removed in edited profile; skip emitting undefined into JSON map
           continue;
         }
@@ -579,7 +586,7 @@ export function detectTemplateUpgradeConflicts(
     const newVal = newRes.exists ? newRes.value : undefined;
 
     // An empty whole-array override removes this optional property.
-    const effectiveOverride = pointer === "/tableLayouts" && Array.isArray(overrideValue)
+    const effectiveOverride = pointer.startsWith("/") && isOmittableLayoutList(pointer.slice(1)) && Array.isArray(overrideValue)
       && !overrideValue.length ? undefined : overrideValue;
     if (!deepEqual(oldVal, newVal) && !deepEqual(newVal, effectiveOverride)) {
       conflicts.push({

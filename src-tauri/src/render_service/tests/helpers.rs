@@ -31,6 +31,7 @@ pub(super) fn sample_doc(id: &str, text: &str) -> DocDocument {
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
             id: "p1".to_string(),
+            layout_ref: None,
             runs: vec![TextRun {
                 math: None,
                 text: text.to_string(),

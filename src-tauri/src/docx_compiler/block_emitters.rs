@@ -64,7 +64,7 @@ pub(super) fn emit_block(
                 .map(|id| crate::models::resolve_heading_layout(style.layouts(), *level, id))
                 .transpose()?;
             let role = RoleFormatting::new(mode, style, key, standard_id)
-                .with_heading_options(*numbered, layout);
+                .with_heading_options(*numbered, layout)?;
             if let Some(runs) = runs {
                 crate::models::validate_heading_runs(text, runs)?;
             }
@@ -93,14 +93,21 @@ pub(super) fn emit_block(
             runs,
             indent,
             align,
+            layout_ref,
             ..
         } => push_raw_element(elements, |w| {
             start_el(w, "w:p", &[])?;
-            let role = RoleFormatting::new(mode, style, "body", "Normal");
+            let role = RoleFormatting::new(mode, style, "body", "Normal")
+                .with_paragraph_layout(layout_ref.as_deref())?;
             role.paragraph(w, *indent, align.as_deref())?;
-            if runs.is_empty() {
+            // An authored blank uses the mark in pPr as its sole font source.
+            let named_blank = layout_ref.is_some()
+                && runs
+                    .iter()
+                    .all(|run| run.text.is_empty() && run.math.is_none() && !run.has_text_style());
+            if runs.is_empty() && layout_ref.is_none() {
                 role.run(w, &TextRun::plain(""))?;
-            } else {
+            } else if !named_blank {
                 role.runs(w, runs)?;
             }
             end_el(w, "w:p")

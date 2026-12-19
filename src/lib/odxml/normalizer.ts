@@ -90,7 +90,7 @@ export interface NormalizeAgainstProfileResult {
 
 /**
  * Normalize `DocBlock[]` against an active `StyleProfile`:
- * - Strips delta-only redundant `align` matching `profile.typography.body.align`.
+ * - Strips redundant body alignment on unassigned paragraphs. Named layouts preserve the direct alignment.
  * - Strips `image.align` when `"center"`.
  * - Strips `TextRun.color` when matching the role's default color or black/near-black.
  * - Migrates legacy `heading.numPrefix` (`<num>`):
@@ -157,7 +157,7 @@ export function normalizeBlocksAgainstProfile(
         }
 
         case "paragraph": {
-          const dropAlign = isDefaultParagraphAlign(block.align, profile);
+          const dropAlign = block.layoutRef === undefined && isDefaultParagraphAlign(block.align, profile);
           const nextRuns = stripRedundantColorsFromRuns(
             block.runs,
             profile.typography.body.color,
@@ -317,7 +317,7 @@ const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
   h3: new Set(["id", "numbered", "layoutref"]),
   h4: new Set(["id", "numbered", "layoutref"]),
   num: new Set([]),
-  p: new Set(["id", "align", "indent"]),
+  p: new Set(["id", "align", "indent", "layoutref"]),
   ul: new Set(["id"]),
   ol: new Set(["id"]),
   li: new Set([]),

@@ -303,6 +303,35 @@ fn marked_block(block: &DocBlock, marked: fn(&TextRun) -> bool) -> Option<Marked
     }
 }
 
+// Matched paragraphs retain the base w:pPr, even when the text is unchanged.
+// Track text edits only when this cannot drop a new layout assignment.
+#[derive(PartialEq)]
+enum LayoutAssignment<'a> {
+    Heading(u8, &'a str),
+    Paragraph(&'a str, Option<bool>, Option<&'a str>),
+}
+
+fn layout_assignment(block: &DocBlock) -> Option<LayoutAssignment<'_>> {
+    if let DocBlock::Paragraph {
+        layout_ref: Some(id),
+        indent,
+        align,
+        ..
+    } = block
+    {
+        return Some(LayoutAssignment::Paragraph(id, *indent, align.as_deref()));
+    }
+    if let DocBlock::Heading {
+        level,
+        layout_ref: Some(id),
+        ..
+    } = block
+    {
+        return Some(LayoutAssignment::Heading(*level, id));
+    }
+    None
+}
+
 // A cell-by-cell revision requires identical physical addresses. Plain-text
 // alignment cannot see geometry, column properties, or formatting-only edits.
 fn check_grid_change(old: &DocBlock, new: &DocBlock, modified: bool) -> Result<(), String> {
@@ -376,6 +405,12 @@ pub(super) fn validate_tracked_run_edits(
         }
         if let (Some(old), Some(new)) = (before, after) {
             check_grid_change(old, new, modified)?;
+            if layout_assignment(old) != layout_assignment(new) {
+                return Err(format!(
+                    "无法导出红线修订：{side}第 {} 个内容块涉及段落版式变动。请改用普通 DOCX 导出以保留格式。",
+                    index + 1
+                ));
+            }
         }
         fn title_runs(block: &DocBlock) -> Option<&[TextRun]> {
             if let DocBlock::Heading { runs, .. } = block {

@@ -190,6 +190,13 @@ pub enum DocBlock {
     },
     Paragraph {
         id: String,
+        #[serde(
+            default,
+            rename = "layoutRef",
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "super::heading_layout::deserialize_layout_ref"
+        )]
+        layout_ref: Option<String>,
         runs: Vec<TextRun>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         indent: Option<bool>,

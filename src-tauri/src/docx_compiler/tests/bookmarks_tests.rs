@@ -152,6 +152,7 @@ fn build_all_13_blocks_doc() -> DocDocument {
                 numbered: Some(true),
             },
             DocBlock::Paragraph {
+                layout_ref: None,
                 id: "p1".to_string(),
                 runs: vec![TextRun::plain("Body paragraph text.")],
                 indent: None,
@@ -230,6 +231,7 @@ fn build_all_13_blocks_doc() -> DocDocument {
                 label: None,
             },
             DocBlock::Paragraph {
+                layout_ref: None,
                 id: "p_after_sec".to_string(),
                 runs: vec![TextRun::plain("Landscape section body")],
                 indent: None,

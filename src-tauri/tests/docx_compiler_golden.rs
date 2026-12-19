@@ -192,6 +192,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
             heading(4, "四级标题不入三级目录", Some("（1）")),
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![
                     TextRun::plain("首行文本\n换行文本"),
                     TextRun {

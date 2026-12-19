@@ -1,74 +1,244 @@
+use super::run_properties::{write_fonts, write_metrics, write_snap};
 use super::style_builder::line_spacing_attributes;
-use crate::models::{HeadingLayout, TextStyleSpec};
-use crate::ooxml::spec::pt_to_twips;
-use crate::ooxml::xml_writer::write_empty;
+use crate::models::{HeadingLayout, ParagraphLayout, RunTypography, TextStyleSpec};
+use crate::ooxml::color::{clean_hex, has_visible_color};
+use crate::ooxml::spec::{map_align, pt_to_twips};
+use crate::ooxml::xml_writer::{end_el, start_el, write_empty};
 use quick_xml::Writer;
 use std::io::Cursor;
 
-/// A bound style supplies its own spacing. Only emit authored attributes for
-/// that case. Inline paragraphs retain the role's line spacing and both gaps.
-pub(super) fn write_spacing(
-    w: &mut Writer<Cursor<Vec<u8>>>,
-    spec: Option<&TextStyleSpec>,
-    layout: Option<&HeadingLayout>,
-) -> Result<(), String> {
-    let before = layout
-        .and_then(|l| l.before_twips)
-        .map(i64::from)
-        .or_else(|| spec.map(|s| pt_to_twips(s.space_before_pt)))
-        .map(|v| v.to_string());
-    let after = layout
-        .and_then(|l| l.after_twips)
-        .map(i64::from)
-        .or_else(|| spec.map(|s| pt_to_twips(s.space_after_pt)))
-        .map(|v| v.to_string());
-    let mut attrs = Vec::new();
-    if let Some(value) = before.as_deref() {
-        attrs.push(("w:before", value));
-    }
-    if let Some(value) = after.as_deref() {
-        attrs.push(("w:after", value));
-    }
-    let line;
-    if let Some(spec) = spec {
-        let (height, rule) = line_spacing_attributes(spec);
-        line = height.to_string();
-        attrs.push(("w:line", &line));
-        attrs.push(("w:lineRule", rule));
-    }
-    if !attrs.is_empty() {
-        write_empty(w, "w:spacing", &attrs)?;
-    }
-    Ok(())
+type XmlWriter = Writer<Cursor<Vec<u8>>>;
+
+/// A heading may reference the same paragraph settings as body text, with
+/// four level-specific measurements taking precedence over those settings.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Layout<'a> {
+    pub(super) paragraph: Option<&'a ParagraphLayout>,
+    pub(super) heading: Option<&'a HeadingLayout>,
 }
 
-/// Word treats first-line and hanging indents as mutually exclusive. A left
-/// indent alone preserves the inherited hanging indent or an explicit first
-/// line, including the native heading reset persisted by the template.
-pub(super) fn write_indent(
-    w: &mut Writer<Cursor<Vec<u8>>>,
-    first_line_chars: Option<f64>,
-    size_pt: f64,
-    layout: Option<&HeadingLayout>,
-) -> Result<(), String> {
-    let left = layout.and_then(|l| l.left_twips).map(|v| v.to_string());
-    let hanging = layout.and_then(|l| l.hanging_twips).map(|v| v.to_string());
-    let mut attrs = Vec::new();
-    if let Some(value) = left.as_deref() {
-        attrs.push(("w:left", value));
+fn write_flag(w: &mut XmlWriter, name: &str, value: Option<bool>) -> Result<(), String> {
+    match value {
+        Some(true) => write_empty(w, name, &[]),
+        Some(false) => write_empty(w, name, &[("w:val", "0")]),
+        None => Ok(()),
     }
-    let chars;
-    let twips;
-    if let Some(value) = hanging.as_deref() {
-        attrs.push(("w:hanging", value));
-    } else if let Some(first) = first_line_chars {
-        chars = ((first * 100.0).round() as i64).to_string();
-        twips = pt_to_twips(first * size_pt).to_string();
-        attrs.push(("w:firstLineChars", &chars));
-        attrs.push(("w:firstLine", &twips));
+}
+
+impl<'a> Layout<'a> {
+    // These flags precede numPr and borders in CT_PPr.
+    pub(super) fn write_pagination(
+        self,
+        w: &mut XmlWriter,
+        spec: Option<&TextStyleSpec>,
+        manual: bool,
+    ) -> Result<(), String> {
+        let keep = spec.and_then(|s| s.keep_with_next).filter(|v| *v);
+        write_flag(
+            w,
+            "w:keepNext",
+            self.paragraph
+                .and_then(|l| l.keep_next)
+                .or(keep)
+                .or(manual.then_some(false)),
+        )?;
+        write_flag(
+            w,
+            "w:keepLines",
+            self.paragraph.and_then(|l| l.keep_lines).or(keep),
+        )?;
+        write_flag(
+            w,
+            "w:widowControl",
+            self.paragraph.and_then(|l| l.widow_control),
+        )
     }
-    if !attrs.is_empty() {
-        write_empty(w, "w:ind", &attrs)?;
+
+    fn write_shading(self, w: &mut XmlWriter, spec: Option<&TextStyleSpec>) -> Result<(), String> {
+        let fill = match self.paragraph.and_then(|l| l.fill.as_deref()) {
+            Some("none") => return write_empty(w, "w:shd", &[("w:val", "nil")]),
+            Some(color) => color.trim_start_matches('#').to_ascii_uppercase(),
+            None => {
+                let Some(bg) = spec
+                    .and_then(|s| s.background_color.as_deref())
+                    .filter(|c| has_visible_color(c))
+                else {
+                    return Ok(());
+                };
+                clean_hex(bg, "F8FAFC")
+            }
+        };
+        write_empty(
+            w,
+            "w:shd",
+            &[("w:val", "clear"), ("w:color", "auto"), ("w:fill", &fill)],
+        )
     }
-    Ok(())
+
+    /// Emit each compound property once, in Word order, using only explicit
+    /// attributes when a native style already supplies the role's defaults.
+    pub(super) fn write_properties(
+        self,
+        w: &mut XmlWriter,
+        spec: Option<&TextStyleSpec>,
+        first_line_chars: Option<f64>,
+        size_pt: f64,
+        align: Option<&str>,
+    ) -> Result<(), String> {
+        self.write_shading(w, spec)?;
+        if let Some(l) = self.paragraph {
+            if let Some(stops) = &l.tab_stops_twips {
+                // Word merges tabs by position. An explicit left stop replaces
+                // the inherited stop at that position and leaves others alone.
+                start_el(w, "w:tabs", &[])?;
+                for stop in stops {
+                    write_empty(
+                        w,
+                        "w:tab",
+                        &[("w:val", "left"), ("w:pos", &stop.to_string())],
+                    )?;
+                }
+                end_el(w, "w:tabs")?;
+            }
+            for (key, value) in [
+                ("w:wordWrap", l.word_wrap),
+                ("w:overflowPunct", l.overflow_punct),
+                ("w:autoSpaceDE", l.auto_space_de),
+                ("w:autoSpaceDN", l.auto_space_dn),
+                ("w:adjustRightInd", l.adjust_right_ind),
+                ("w:snapToGrid", l.snap_to_grid),
+            ] {
+                write_flag(w, key, value)?;
+            }
+        }
+        self.write_spacing(w, spec)?;
+        self.write_indent(w, first_line_chars, size_pt)?;
+        if let Some(value) = self
+            .paragraph
+            .and_then(|l| l.align)
+            .map(|a| a.as_str())
+            .or(align)
+        {
+            write_empty(w, "w:jc", &[("w:val", map_align(value))])?;
+        }
+        if let Some(value) = self.paragraph.and_then(|l| l.text_alignment) {
+            write_empty(w, "w:textAlignment", &[("w:val", value.as_str())])?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn write_spacing(
+        self,
+        w: &mut XmlWriter,
+        spec: Option<&TextStyleSpec>,
+    ) -> Result<(), String> {
+        let before = self
+            .heading
+            .and_then(|l| l.before_twips)
+            .or_else(|| self.paragraph.and_then(|l| l.before_twips))
+            .map(i64::from)
+            .or_else(|| spec.map(|s| pt_to_twips(s.space_before_pt)))
+            .map(|v| v.to_string());
+        let after = self
+            .heading
+            .and_then(|l| l.after_twips)
+            .or_else(|| self.paragraph.and_then(|l| l.after_twips))
+            .map(i64::from)
+            .or_else(|| spec.map(|s| pt_to_twips(s.space_after_pt)))
+            .map(|v| v.to_string());
+        let mut attrs = Vec::new();
+        if let Some(value) = before.as_deref() {
+            attrs.push(("w:before", value));
+        }
+        if let Some(value) = after.as_deref() {
+            attrs.push(("w:after", value));
+        }
+        let line = self
+            .paragraph
+            .and_then(|l| l.line.as_ref())
+            .map(|line| (i64::from(line.value), line.rule.as_str()))
+            .or_else(|| spec.map(line_spacing_attributes));
+        let height;
+        if let Some((value, rule)) = line {
+            height = value.to_string();
+            attrs.push(("w:line", &height));
+            attrs.push(("w:lineRule", rule));
+        }
+        if !attrs.is_empty() {
+            write_empty(w, "w:spacing", &attrs)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn write_indent(
+        self,
+        w: &mut XmlWriter,
+        first_line_chars: Option<f64>,
+        size_pt: f64,
+    ) -> Result<(), String> {
+        let mut attrs = Vec::new();
+        let left = self.heading.and_then(|l| l.left_twips);
+        let hanging = self.heading.and_then(|l| l.hanging_twips);
+        if let Some(value) = left.or_else(|| self.paragraph.and_then(|l| l.left_twips)) {
+            attrs.push(("w:left", value.to_string()));
+        }
+        if let Some(l) = self.paragraph {
+            // Word prioritizes character units over twips for the same side.
+            if let Some(value) = l.left_chars.filter(|_| left.is_none()) {
+                attrs.push(("w:leftChars", value.to_string()));
+            }
+            if let Some(value) = l.right_twips {
+                attrs.push(("w:right", value.to_string()));
+            }
+            if let Some(value) = l.right_chars {
+                attrs.push(("w:rightChars", value.to_string()));
+            }
+        }
+        // Replace the entire first-line/hanging group, even for zero. A side
+        // indent alone preserves a native list level or an authored reset.
+        let sides = attrs.len();
+        if let Some(value) = hanging {
+            attrs.push(("w:hanging", value.to_string()));
+        } else if let Some(l) = self.paragraph {
+            for (name, value) in [
+                ("w:firstLineChars", l.first_line_chars),
+                ("w:firstLine", l.first_line_twips),
+                ("w:hangingChars", l.hanging_chars),
+                ("w:hanging", l.hanging_twips),
+            ] {
+                if let Some(value) = value {
+                    attrs.push((name, value.to_string()));
+                }
+            }
+        }
+        if attrs.len() == sides {
+            if let Some(first) = first_line_chars {
+                attrs.push((
+                    "w:firstLineChars",
+                    ((first * 100.0).round() as i64).to_string(),
+                ));
+                attrs.push(("w:firstLine", pt_to_twips(first * size_pt).to_string()));
+            }
+        }
+        if !attrs.is_empty() {
+            let refs: Vec<_> = attrs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            write_empty(w, "w:ind", &refs)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn mark(self) -> Option<&'a RunTypography> {
+        self.paragraph.and_then(|l| l.mark.as_ref())
+    }
+
+    pub(super) fn write_sparse_mark(self, w: &mut XmlWriter) -> Result<(), String> {
+        if let Some(mark) = self.mark() {
+            start_el(w, "w:rPr", &[])?;
+            write_fonts(w, Some(mark), None, None)?;
+            write_snap(w, Some(mark))?;
+            write_metrics(w, Some(mark), None)?;
+            end_el(w, "w:rPr")?;
+        }
+        Ok(())
+    }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
-import type { HeadingLayout } from "../../../types/style";
+import type { HeadingLayout } from "../../../types/layouts";
 import { blocksToOdXml, normalizeBlocksAgainstProfile, odXmlToBlocks } from "../../odxml";
 import { buildTemplateInitialBlocks } from "../../templatePayload";
 import { headingLayoutCss } from "../cssMapper";
@@ -68,7 +68,7 @@ describe("named heading layouts", () => {
   it("requires one valid reference on a top-level heading", () => {
     for (const body of [
       '<h1 layoutRef=""/>', '<h2 layoutRef=" x"/>', '<h3 layoutRef="x" layoutref="y"/>',
-      '<h4 layoutRef/>', '<p layoutRef="x"/>', '<p><h1 layoutRef="x"/></p>',
+      '<h4 layoutRef/>', '<od-title layoutRef="x"/>', '<p><h1 layoutRef="x"/></p>',
     ]) {
       expect(odXmlToBlocks(`<od-doc version="1">${body}</od-doc>`).error).toContain("layoutRef");
     }

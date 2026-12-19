@@ -1,8 +1,8 @@
 use super::body_emitter::{EmissionMode, NativeHeadingStyle};
-use super::paragraph_layout::{write_indent, write_spacing};
+use super::paragraph_layout::Layout;
 use super::run_properties::{write_code_and_superscript, write_fonts, write_metrics, write_snap};
 use super::template_bake::{get_role_style_id, get_typography_spec, ROLE_DEFS};
-use crate::models::{HeadingLayout, StyleProfile, TextRun, TextStyleSpec};
+use crate::models::{HeadingLayout, RunTypography, StyleProfile, TextRun, TextStyleSpec};
 use crate::ooxml::color::{clean_hex, has_visible_color};
 use crate::ooxml::spec::{map_align, pt_to_twips, W_NS};
 use crate::ooxml::xml_writer::{
@@ -10,6 +10,7 @@ use crate::ooxml::xml_writer::{
 };
 use quick_xml::Writer;
 use std::io::Cursor;
+
 pub(super) fn write_rpr_from_spec(
     w: &mut Writer<Cursor<Vec<u8>>>,
     spec: &TextStyleSpec,
@@ -17,9 +18,26 @@ pub(super) fn write_rpr_from_spec(
     override_italic: Option<bool>,
     run: Option<&TextRun>,
 ) -> Result<(), String> {
+    write_profile_rpr(
+        w,
+        spec,
+        override_bold,
+        override_italic,
+        run,
+        run.and_then(|r| r.typography.as_deref()),
+    )
+}
+
+fn write_profile_rpr(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    spec: &TextStyleSpec,
+    override_bold: Option<bool>,
+    override_italic: Option<bool>,
+    run: Option<&TextRun>,
+    properties: Option<&RunTypography>,
+) -> Result<(), String> {
     let is_code = run.and_then(|r| r.code) == Some(true);
     let override_color = run.and_then(|r| r.color.as_deref());
-    let properties = run.and_then(|r| r.typography.as_deref());
     start_el(w, "w:rPr", &[])?;
     let font_en = if is_code { "Consolas" } else { &spec.font_en };
     write_fonts(w, properties, Some(font_en), Some(&spec.font_zh))?;
@@ -76,9 +94,9 @@ pub(super) struct RoleFormatting<'a> {
     spec: &'a TextStyleSpec,
     bound_id: Option<&'a str>,
     native_heading: Option<&'a NativeHeadingStyle>,
-    layout: Option<&'a HeadingLayout>,
+    layout: Layout<'a>,
     standard_id: &'static str,
-    body_size: f64,
+    profile: &'a StyleProfile,
     native: bool,
     outline_level: Option<u8>,
     suppress_numbering: bool,
@@ -99,12 +117,12 @@ impl<'a> RoleFormatting<'a> {
         Self {
             spec: get_typography_spec(&style.typography, role),
             bound_id: ctx.and_then(|c| get_role_style_id(&c.role_map, role)),
-            layout: None,
+            layout: Layout::default(),
             native_heading: def
                 .outline_lvl
                 .and_then(|_| ctx?.native_heading_styles.get(role)),
             standard_id,
-            body_size: style.typography.body.size_pt,
+            profile: style,
             native: ctx.is_some(),
             outline_level: def.outline_lvl,
             suppress_numbering: def.outline_lvl.is_some()
@@ -118,12 +136,17 @@ impl<'a> RoleFormatting<'a> {
         mut self,
         numbered: Option<bool>,
         layout: Option<&'a HeadingLayout>,
-    ) -> Self {
-        self.layout = layout;
+    ) -> Result<Self, String> {
+        self.layout.heading = layout;
         if self.native_heading.is_some() && numbered == Some(false) {
             self.suppress_numbering = true;
         }
-        self
+        self.with_paragraph_layout(layout.and_then(|l| l.paragraph_layout_ref.as_deref()))
+    }
+
+    pub(super) fn with_paragraph_layout(mut self, id: Option<&str>) -> Result<Self, String> {
+        self.layout.paragraph = id.map(|id| self.profile.paragraph_layout(id)).transpose()?;
+        Ok(self)
     }
 
     pub(super) fn has_native_heading_style(&self) -> bool {
@@ -150,7 +173,7 @@ impl<'a> RoleFormatting<'a> {
                 self.suppress_numbering,
                 indent,
                 align,
-                self.body_size,
+                self.profile.typography.body.size_pt,
                 self.layout,
             );
         }
@@ -231,7 +254,7 @@ pub(super) fn write_ppr_from_spec(
         override_indent,
         override_align,
         None,
-        None,
+        Layout::default(),
     )
 }
 
@@ -242,18 +265,13 @@ fn write_profile_ppr(
     override_indent: Option<bool>,
     override_align: Option<&str>,
     manual: Option<&RoleFormatting<'_>>,
-    layout: Option<&HeadingLayout>,
+    layout: Layout<'_>,
 ) -> Result<(), String> {
     start_el(w, "w:pPr", &[])?;
     if let Some(sid) = style_id {
         write_empty(w, "w:pStyle", &[("w:val", sid)])?;
     }
-    if spec.keep_with_next.unwrap_or(false) {
-        write_empty(w, "w:keepNext", &[])?;
-        write_empty(w, "w:keepLines", &[])?;
-    } else if manual.is_some() {
-        write_empty(w, "w:keepNext", &[("w:val", "0")])?;
-    }
+    layout.write_pagination(w, Some(spec), manual.is_some())?;
     if manual.is_some_and(|m| m.suppress_numbering) {
         start_el(w, "w:numPr", &[])?;
         write_empty(w, "w:numId", &[("w:val", "0")])?;
@@ -275,18 +293,6 @@ fn write_profile_ppr(
         end_el(w, "w:pBdr")?;
     }
 
-    if let Some(bg) = &spec.background_color {
-        if has_visible_color(bg) {
-            let fill = clean_hex(bg, "F8FAFC");
-            write_empty(
-                w,
-                "w:shd",
-                &[("w:val", "clear"), ("w:color", "auto"), ("w:fill", &fill)],
-            )?;
-        }
-    }
-
-    write_spacing(w, Some(spec), layout)?;
     // Preserve the list level unless a deliberate reset or an unnumbered
     // paragraph requires a direct first-line value.
     let clear_indent =
@@ -297,16 +303,28 @@ fn write_profile_ppr(
         Some(true) => Some(if chars > 0.0 { chars } else { 2.0 }),
         None => (chars > 0.0 || clear_indent).then_some(chars),
     };
-    write_indent(w, first_line, spec.size_pt, layout)?;
-
-    let jc = map_align(override_align.unwrap_or(&spec.align));
-    write_empty(w, "w:jc", &[("w:val", jc)])?;
+    layout.write_properties(
+        w,
+        Some(spec),
+        first_line,
+        spec.size_pt,
+        Some(override_align.unwrap_or(&spec.align)),
+    )?;
     if let Some(role) = manual {
         if let Some(level) = role.outline_level {
             write_empty(w, "w:outlineLvl", &[("w:val", &level.to_string())])?;
         }
         // Word uses the paragraph mark's font metrics even when the body is empty.
-        write_rpr_from_spec(w, spec, Some(spec.bold), Some(spec.italic), None)?;
+        write_profile_rpr(
+            w,
+            spec,
+            Some(spec.bold),
+            Some(spec.italic),
+            None,
+            layout.mark(),
+        )?;
+    } else {
+        layout.write_sparse_mark(w)?;
     }
     end_el(w, "w:pPr")
 }
@@ -373,7 +391,7 @@ pub(super) fn write_styleref_ppr(
         sparse_indent,
         sparse_align,
         body_size_pt,
-        None,
+        Layout::default(),
     )
 }
 
@@ -384,28 +402,26 @@ fn write_bound_ppr(
     sparse_indent: Option<bool>,
     sparse_align: Option<&str>,
     body_size_pt: f64,
-    layout: Option<&HeadingLayout>,
+    layout: Layout<'_>,
 ) -> Result<(), String> {
     start_el(w, "w:pPr", &[])?;
     if let Some(sid) = style_id {
         write_empty(w, "w:pStyle", &[("w:val", sid)])?;
     }
+    layout.write_pagination(w, None, false)?;
     if suppress_num_pr {
         start_el(w, "w:numPr", &[])?;
         write_empty(w, "w:numId", &[("w:val", "0")])?;
         end_el(w, "w:numPr")?;
     }
-    write_spacing(w, None, layout)?;
-    write_indent(
+    layout.write_properties(
         w,
+        None,
         sparse_indent.map(|on| if on { 2.0 } else { 0.0 }),
         body_size_pt,
-        layout,
+        sparse_align,
     )?;
-    if let Some(align) = sparse_align {
-        let jc = map_align(align);
-        write_empty(w, "w:jc", &[("w:val", jc)])?;
-    }
+    layout.write_sparse_mark(w)?;
     end_el(w, "w:pPr")
 }
 
@@ -501,7 +517,7 @@ fn write_style_definition(
         write_empty(w, "w:keepNext", &[])?;
         write_empty(w, "w:keepLines", &[])?;
     }
-    write_spacing(w, Some(spec), None)?;
+    Layout::default().write_spacing(w, Some(spec))?;
     if spec.first_line_indent_chars > 0.0 {
         let chars_val = ((spec.first_line_indent_chars * 100.0).round() as i64).to_string();
         let twips_val = pt_to_twips(spec.first_line_indent_chars * spec.size_pt).to_string();

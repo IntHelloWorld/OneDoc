@@ -64,6 +64,7 @@ fn test_compile_docx_produces_valid_ooxml_parts() {
                 numbered: None,
             },
             DocBlock::Paragraph {
+                layout_ref: None,
                 id: "b4".to_string(),
                 runs: vec![
                     TextRun::plain("各部门应当坚持"),
@@ -237,6 +238,7 @@ fn test_multi_section_cover_roman_arabic_and_landscape_table() {
                 numbered: None,
             },
             DocBlock::Paragraph {
+                layout_ref: None,
                 id: "p1".to_string(),
                 runs: vec![TextRun::plain("正文第一页采用阿拉伯数字连续页码。")],
                 indent: None,
@@ -392,6 +394,7 @@ fn test_baseline_ooxml_parts_compatibility_lang_and_font_table() {
         fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
+            layout_ref: None,
             id: "p1".to_string(),
             runs: vec![TextRun::plain("基线文本")],
             indent: None,
@@ -464,6 +467,7 @@ fn test_sect_pr_schema_order_configurable_pg_mar_and_doc_grid() {
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Paragraph {
+                layout_ref: None,
                 id: "p0".to_string(),
                 runs: vec![TextRun::plain("前置内容")],
                 indent: None,
@@ -481,6 +485,7 @@ fn test_sect_pr_schema_order_configurable_pg_mar_and_doc_grid() {
                 label: Some("网格节".to_string()),
             },
             DocBlock::Paragraph {
+                layout_ref: None,
                 id: "p1".to_string(),
                 runs: vec![TextRun::plain("内容")],
                 indent: None,
@@ -557,6 +562,7 @@ fn test_at_least_line_spacing_in_styles_and_paragraphs() {
                 numbered: None,
             },
             DocBlock::Paragraph {
+                layout_ref: None,
                 id: "p1".to_string(),
                 runs: vec![TextRun::plain("最小行距正文")],
                 indent: None,
@@ -598,6 +604,7 @@ fn test_gbt9704_preset_odd_even_footers_and_page_number_typography() {
         fields: None,
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
+            layout_ref: None,
             id: "p1".to_string(),
             runs: vec![TextRun::plain("公文正文")],
             indent: None,

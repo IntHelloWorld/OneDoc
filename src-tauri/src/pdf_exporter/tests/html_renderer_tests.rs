@@ -53,6 +53,7 @@ fn test_render_document_html_produces_valid_print_markup() {
             },
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("正文内容。")],
                 indent: None,
                 align: None,
@@ -110,6 +111,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
             },
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![
                     TextRun::plain("行1\n行2"),
                     TextRun {
@@ -129,6 +131,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
             },
             DocBlock::Paragraph {
                 id: "p-empty".to_string(),
+                layout_ref: None,
                 runs: vec![],
                 indent: Some(false),
                 align: None,
@@ -442,6 +445,7 @@ fn test_html_renderer_boundaries_align_sanitization_width_toc_and_stale_heading_
             },
             DocBlock::Paragraph {
                 id: "p-empty".to_string(),
+                layout_ref: None,
                 runs: Vec::new(),
                 indent: Some(true),
                 align: Some("center;position:fixed".to_string()),
@@ -559,4 +563,44 @@ fn html_table_grid_keeps_cross_row_headers_and_real_paragraphs() {
     assert_eq!(html.matches("<p style=\"margin:0\">").count(), 3);
     assert!(html.contains("<br/></p>"));
     assert!(html.contains("&lt;tail&gt;"));
+}
+
+#[test]
+fn paragraph_layout_html_keeps_line_units_heading_overrides_and_blank_marks_separate() {
+    let mut style = sample_gbt9704_style();
+    style.paragraph_layouts = Some(
+        serde_json::from_value(serde_json::json!([
+            {"id":"label","name":"Label","beforeTwips":20,"line":{"rule":"exact","value":405},
+             "align":"right","leftChars":-110,"leftTwips":45,"rightTwips":10,"firstLineChars":0,
+             "mark":{"sizeHalfPt":19},"tabStopsTwips":[0,180],"keepNext":false,"keepLines":true,
+             "widowControl":false,"fill":"#ABCDEF"},
+            {"id":"auto","name":"Multiple","line":{"rule":"auto","value":300}},
+            {"id":"min","name":"Minimum","line":{"rule":"atLeast","value":490}}
+        ]))
+        .unwrap(),
+    );
+    style.heading_layouts = Some(serde_json::from_value(serde_json::json!([
+        {"id":"heading","name":"Heading","level":1,"paragraphLayoutRef":"label","beforeTwips":0,"hangingTwips":20}
+    ])).unwrap());
+    let blocks = serde_json::from_value(serde_json::json!([
+        {"type":"paragraph","id":"p","layoutRef":"label","align":"center","indent":true,"runs":[{"text":"Visible"}]},
+        {"type":"paragraph","id":"b","layoutRef":"label","runs":[]},
+        {"type":"paragraph","id":"m","layoutRef":"auto","runs":[]},
+        {"type":"paragraph","id":"n","layoutRef":"min","runs":[]},
+        {"type":"heading","id":"s","layoutRef":"heading","level":1,"text":"Test"}
+    ])).unwrap();
+    let doc = sample_pdf_doc("pdf", "Layout", &style, "2026-12-19T00:00:00Z", blocks);
+    let html = render_document_html(&doc, &style, None);
+    assert_eq!(html.matches("font-size:9.5pt;").count(), 1);
+    assert!(html.contains("font-size:9.5pt;\">&nbsp;</p>"));
+    assert_eq!(
+        html.matches("line-height:20.25pt;text-align:right;")
+            .count(),
+        3
+    );
+    assert!(html.contains("margin-left:-1.1em;margin-right:0.5pt;text-indent:0em;"));
+    assert!(html.contains("break-after:auto;break-inside:avoid;orphans:1;widows:1;"));
+    assert!(html.contains("tab-size:9pt;margin-top:0pt;text-indent:-1pt;"));
+    assert!(html.contains("line-height:1.25;"));
+    assert!(html.contains("line-height:max(1em,24.5pt);"));
 }

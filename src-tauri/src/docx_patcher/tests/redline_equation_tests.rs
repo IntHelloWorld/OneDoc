@@ -9,6 +9,79 @@ use std::path::Path;
 use zip::ZipArchive;
 
 #[test]
+fn paragraph_layout_redline_keeps_text_edits_but_rejects_format_changes_before_write() {
+    let dir = TempTestDir::new("redline_layout");
+    let path = dir.path().join("out.docx");
+    let mut style = preset_gov_gbt9704();
+    style.paragraph_layouts = Some(serde_json::from_value(serde_json::json!([
+        {"id":"body","name":"Body","line":{"rule":"exact","value":405},"mark":{"sizeHalfPt":23},"tabStopsTwips":[720,1440]},
+        {"id":"extra","name":"Extra","beforeTwips":20}
+    ])).unwrap());
+    style.heading_layouts = Some(
+        serde_json::from_value(serde_json::json!([
+            {"id":"chapter","name":"Chapter","level":1,"paragraphLayoutRef":"body"}
+        ]))
+        .unwrap(),
+    );
+    let doc = |layout: Option<&str>, heading: Option<&str>, text: &str| DocDocument {
+        id: "layout".into(),
+        title: "Body".into(),
+        style_profile_id: style.id.clone(),
+        fields: None,
+        updated_at: "2026-12-19T00:00:00Z".into(),
+        blocks: vec![
+            DocBlock::Heading {
+                id: "h".into(),
+                level: 1,
+                text: "Title".into(),
+                numbered: None,
+                num_prefix: None,
+                runs: None,
+                layout_ref: heading.map(str::to_owned),
+            },
+            DocBlock::Paragraph {
+                id: "p".into(),
+                runs: vec![TextRun::plain(text)],
+                indent: None,
+                align: None,
+                layout_ref: layout.map(str::to_owned),
+            },
+        ],
+    };
+    let base = doc(Some("body"), Some("chapter"), "Label\tOld");
+    let export =
+        |next| export_docx_redline(&base, &next, &style, &path.to_string_lossy(), None, None);
+    fs::write(&path, b"original").unwrap();
+    for proposed in [
+        doc(None, Some("chapter"), "Old"),
+        doc(Some("extra"), Some("chapter"), "New"),
+        doc(Some("body"), None, "Old"),
+    ] {
+        assert!(export(proposed).unwrap_err().contains("段落版式"));
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+    }
+    export(doc(Some("body"), Some("chapter"), "Label\tNew")).unwrap();
+    let mut zip = ZipArchive::new(File::open(&path).unwrap()).unwrap();
+    let mut xml = String::new();
+    zip.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert_valid_xml(&xml, "redline layout");
+    assert_eq!(xml.matches("<w:tabs>").count(), 2);
+    assert_eq!(xml.matches("<w:tab ").count(), 4);
+    assert_eq!(xml.matches("<w:tab/>").count(), 1);
+    assert!(!xml.contains('\t'));
+    let body = xml.split_once("</w:p>").unwrap().1;
+    assert_eq!(
+        super::super::xml_helpers::extract_plain_text_from_p_xml(body),
+        "Label\tNew"
+    );
+    assert_eq!(xml.matches(r#"w:line="405""#).count(), 2);
+    assert!(xml.contains("<w:ins ") && xml.contains("<w:del "));
+}
+
+#[test]
 fn run_typography_only_edits_stop_redline_before_writing() {
     let dir = TempTestDir::new("redline_fonts");
     let path = dir.path().join("out.docx");
@@ -30,6 +103,7 @@ fn math(expression: &str) -> TextRun {
 fn paragraph(id: &str, runs: Vec<TextRun>) -> DocBlock {
     DocBlock::Paragraph {
         id: id.into(),
+        layout_ref: None,
         runs,
         indent: None,
         align: None,

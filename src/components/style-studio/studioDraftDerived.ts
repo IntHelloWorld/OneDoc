@@ -4,7 +4,7 @@ import {
   cloneStyleProfile,
 } from "../../presets/stylePresets";
 import { isNonSemanticDocument } from "../../lib/docUtils";
-import { documentLayoutIssue } from "../../lib/style/tableLayouts";
+import { documentLayoutIssue } from "../../lib/style/paragraphLayouts";
 import {
   computeHeadingNumbers,
   resolveNumberingSchemeId,

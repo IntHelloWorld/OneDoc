@@ -261,6 +261,7 @@ fn write_document(dir: &Path, entry: &DotxTemplateEntry, path: &Path, client: &s
     ];
     blocks.extend((0..count).map(|i| DocBlock::Paragraph {
         id: format!("p{i}"),
+        layout_ref: None,
         runs: vec![TextRun::plain(format!("Edited line {i}"))],
         indent: Some(false),
         align: None,

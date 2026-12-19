@@ -31,6 +31,7 @@ fn test_e02_t02_redline_proposed_section_break_custom_hf_closes_all_rids_and_par
             },
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("基准正文第一段。")],
                 indent: None,
                 align: None,
@@ -47,6 +48,7 @@ fn test_e02_t02_redline_proposed_section_break_custom_hf_closes_all_rids_and_par
         blocks: vec![
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("修订正文第一段。")],
                 indent: None,
                 align: None,
@@ -64,6 +66,7 @@ fn test_e02_t02_redline_proposed_section_break_custom_hf_closes_all_rids_and_par
             },
             DocBlock::Paragraph {
                 id: "p2".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("第二节正文。")],
                 indent: None,
                 align: None,
@@ -81,6 +84,7 @@ fn test_e02_t02_redline_proposed_section_break_custom_hf_closes_all_rids_and_par
             },
             DocBlock::Paragraph {
                 id: "p3".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("第三节附录。")],
                 indent: None,
                 align: None,
@@ -203,6 +207,7 @@ fn test_e02_t02_redline_single_section_break_header_collision_toc_and_numbering_
             },
             DocBlock::Paragraph {
                 id: "p-tail".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("末尾横版内容。")],
                 indent: None,
                 align: None,

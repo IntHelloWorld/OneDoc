@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
 import type { DocBlock, TableGrid } from "../../../types/document";
-import type { TableLayout } from "../../../types/style";
+import type { TableLayout } from "../../../types/layouts";
 import { blocksToOdXml, normalizeBlocksAgainstProfile, odXmlToBlocks } from "../../odxml";
 import { editTableGrid, TableGridError } from "../../tableGrid";
 import { cloneBlocksWithFreshIds, validateBlocksForTemplatePayload } from "../../templatePayload";
 import { applyStyleOverrides, detectTemplateUpgradeConflicts, diffStyleToOverrides, validateStyleProfile } from "../overrides";
+import { documentLayoutIssue } from "../paragraphLayouts";
 import {
-  documentLayoutIssue, resolveTableLayout, resolveTableStyles, validateTableLayouts, withTableLayout,
+  resolveTableLayout, resolveTableStyles, validateTableLayouts, withTableLayout,
 } from "../tableLayouts";
 
 type Table = Extract<DocBlock, { type: "table" }>;

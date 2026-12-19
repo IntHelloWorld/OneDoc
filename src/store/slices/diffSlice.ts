@@ -10,7 +10,7 @@ import {
   normalizeBlocksAgainstProfile,
   reconcileBlockIds,
 } from "../../lib/odxml";
-import { documentLayoutIssue } from "../../lib/style/tableLayouts";
+import { documentLayoutIssue, textFileLayoutIssue } from "../../lib/style/paragraphLayouts";
 import { runTypographyIssue } from "../../lib/odxml/runTypography";
 import {
   areDocumentFieldsEqual,
@@ -71,7 +71,7 @@ export function createDiffSlice(
       if (!(error instanceof TableGridError)) throw error;
       return error.message;
     }
-    const issue = documentLayoutIssue(
+    const issue = textFileLayoutIssue(state.activeFileKind, norm.blocks) ?? documentLayoutIssue(
       norm.blocks, activeStyle, "请使用当前样式中匹配的版式 ID，或移除版式引用以继承格式"
     ) ?? tableGridIssue(state.activeFileKind, norm.blocks) ?? runTypographyIssue(state.activeFileKind, norm.blocks);
     if (issue) return issue;

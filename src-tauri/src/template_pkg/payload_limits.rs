@@ -111,18 +111,12 @@ pub(super) fn validate_template_layouts(
     skeleton: Option<&TemplateSkeleton>,
     snippets: Option<&[TemplateSnippet]>,
 ) -> Result<(), String> {
-    use crate::models::{
-        validate_heading_layouts, validate_heading_references, validate_table_layouts,
-        validate_table_references,
-    };
-    validate_heading_layouts(profile.layouts())?;
-    validate_table_layouts(profile.table_layouts.as_deref())?;
+    profile.validate_layouts()?;
     if let Some(skeleton) = skeleton {
-        validate_heading_references(profile.layouts(), &skeleton.blocks)?;
+        profile.validate_layout_references(&skeleton.blocks)?;
     }
     for snippet in snippets.into_iter().flatten() {
-        validate_heading_references(profile.layouts(), &snippet.blocks)?;
-        validate_table_references(profile.table_layouts.as_deref(), &snippet.blocks)?;
+        profile.validate_layout_references(&snippet.blocks)?;
     }
     Ok(())
 }

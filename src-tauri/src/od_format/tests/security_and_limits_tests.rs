@@ -106,6 +106,7 @@ fn test_non_blocking_save_invalid_style_and_read_broken_xml_and_local_img_securi
         blocks: vec![
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("重要正文绝不能因为样式报错而丢失。")],
                 indent: None,
                 align: None,
@@ -231,6 +232,7 @@ fn test_od_write_enforces_read_side_total_single_and_entry_count_limits_without_
     let mut fallback_near_limit: BTreeMap<String, String> = BTreeMap::new();
     let mut near_blocks = vec![DocBlock::Paragraph {
         id: "p1".to_string(),
+        layout_ref: None,
         runs: vec![TextRun::plain("初始短正文")],
         indent: None,
         align: None,
@@ -337,6 +339,7 @@ fn test_od_write_enforces_read_side_total_single_and_entry_count_limits_without_
     let mut huge_xml_doc = small_doc.clone();
     huge_xml_doc.blocks = vec![DocBlock::Paragraph {
         id: "p-huge".to_string(),
+        layout_ref: None,
         runs: vec![TextRun::plain("X".repeat((20 * 1024 * 1024) + 1024))],
         indent: None,
         align: None,

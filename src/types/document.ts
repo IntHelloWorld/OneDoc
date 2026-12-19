@@ -74,6 +74,7 @@ export type DocBlock =
       runs: TextRun[];
       indent?: boolean;
       align?: "left" | "center" | "right" | "justify";
+      layoutRef?: string;
     }
   | { type: "list"; id: string; ordered: boolean; items: TextRun[][] }
   | {

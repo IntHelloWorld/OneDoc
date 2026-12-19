@@ -33,6 +33,7 @@ fn placeholder_style_profile() -> StyleProfile {
     StyleProfile {
         heading_layouts: None,
         table_layouts: None,
+        paragraph_layouts: None,
         id: "net-budget-estimate".to_string(),
         name: "Budget Estimate".to_string(),
         description: String::new(),

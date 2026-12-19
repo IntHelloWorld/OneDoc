@@ -1,0 +1,99 @@
+import type { ParagraphLayout } from "../../types/layouts";
+import type { RunTypography } from "../../types/document";
+import { UI_INPUT_CLS } from "../common/FormControls";
+import { Choice, Field, Flag, Metric, nonempty, setField, type Edit } from "./LayoutFields";
+
+type Line = NonNullable<ParagraphLayout["line"]>;
+
+function MarkFields({ value, onChange }: Edit<RunTypography>) {
+  const bind = <K extends keyof RunTypography>(key: K) => ({
+    value: value[key], onChange: (next: RunTypography[K]) => onChange(setField(value, key, next)),
+  });
+  return (
+    <details className="rounded-lg border border-slate-200 px-3 py-2">
+      <summary className="cursor-pointer font-medium">段落标记字体 · {Object.keys(value).length} 项</summary>
+      <p className="my-2 leading-5 text-slate-500">用于段尾标记和空段。正文文字使用角色字体或选区字体。</p>
+      <div className="grid grid-cols-2 gap-2">
+        {([["eastAsia", "中文字体"], ["ascii", "西文字体 (ASCII)"], ["hAnsi", "扩展西文字体 (hAnsi)"]] as const)
+          .map(([key, label]) => <Field key={key} label={label}>
+            <input className={UI_INPUT_CLS} value={value[key] ?? ""} placeholder="继承"
+              onChange={e => bind(key).onChange(e.target.value || undefined)} />
+          </Field>)}
+        <Choice label="字体提示" choices={{ default: "默认", eastAsia: "东亚文字" }} {...bind("hint")} />
+        <Metric label="标记字号（半磅）" min={2} max={400} {...bind("sizeHalfPt")} />
+        <Metric label="标记字距（缇）" min={-31680} {...bind("spacingTwips")} />
+        <Flag label="标记与网格对齐" {...bind("snapToGrid")} />
+      </div>
+    </details>
+  );
+}
+
+const toggles = {
+  keepNext: "与下段同页", keepLines: "段中不分页", widowControl: "孤行控制",
+  snapToGrid: "段落与网格对齐", adjustRightInd: "自动调整右缩进",
+  wordWrap: "允许西文单词中间换行", overflowPunct: "允许标点溢出边界",
+  autoSpaceDE: "自动调整中西文间距", autoSpaceDN: "自动调整中文与数字间距",
+} as const;
+
+export function ParagraphFields({ value, onChange, tabs, onTabs }:
+  Edit<ParagraphLayout> & { tabs: string; onTabs: (raw: string) => void }) {
+  const bind = <K extends keyof ParagraphLayout>(key: K) => ({
+    value: value[key], onChange: (next: ParagraphLayout[K]) => onChange(setField(value, key, next)),
+  });
+  const { line } = value;
+  function setLine(rule?: Line["rule"]) {
+    const height = rule === "auto" ? 240 : 360;
+    bind("line").onChange(rule ? { rule, value: height } : undefined);
+  }
+  return <>
+    <div className="grid grid-cols-2 gap-3">
+      <Field label="段落版式名称">
+        <input className={UI_INPUT_CLS} placeholder="例如 图注" value={value.name}
+          onChange={e => bind("name").onChange(e.target.value)} />
+      </Field>
+      <Choice label="水平对齐" choices={{ left: "居左", center: "居中", right: "居右", justify: "两端对齐" }}
+        {...bind("align")} />
+      <Metric label="段前（缇）" {...bind("beforeTwips")} />
+      <Metric label="段后（缇）" {...bind("afterTwips")} />
+      <Choice label="行距规则" choices={{ exact: "固定值", atLeast: "最小值", auto: "多倍行距" }}
+        value={line?.rule} onChange={setLine} />
+      {line ? <Field label={line.rule === "auto" ? "行距值（240 为单倍）" : "行距值（缇）"}>
+        <input className={UI_INPUT_CLS} type="number" min={1} max={31680}
+          value={Number.isNaN(line.value) ? "" : line.value}
+          onChange={e => bind("line").onChange({ ...line, value: e.target.valueAsNumber })} />
+      </Field> : <span className="self-end pb-2 text-slate-500">行距沿用原样式</span>}
+    </div>
+    <details className="rounded-lg border border-slate-200 px-3 py-2">
+      <summary className="cursor-pointer font-medium">缩进和制表位</summary>
+      <p className="my-2 leading-5 text-slate-500">
+        字符值以 1/100 字符为单位，同时指定时优先于缇值。首行和悬挂只能选一组。
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        {([["left", "左缩进"], ["right", "右缩进"], ["firstLine", "首行"], ["hanging", "悬挂"]] as const)
+          .flatMap(([key, name]) => (["Twips", "Chars"] as const).map(unit => (
+            <Metric key={key + unit} label={name + (unit === "Twips" ? "（缇）" : "（百分之一字符）")}
+              min={key === "left" || key === "right" ? -31680 : 0} {...bind(`${key}${unit}` as const)} />
+          )))}
+      </div>
+      <div className="mt-2"><Field label="左对齐制表位（缇）">
+        <input className={UI_INPUT_CLS} placeholder="从小到大，用逗号隔开" value={tabs}
+          onChange={e => onTabs(e.target.value)} />
+      </Field></div>
+    </details>
+    <MarkFields value={value.mark ?? {}} onChange={v => bind("mark").onChange(nonempty(v))} />
+    <details className="rounded-lg border border-slate-200 px-3 py-2">
+      <summary className="cursor-pointer font-medium">分页、文字对齐和间距</summary>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Choice label="文字对齐" choices={{ auto: "自动", baseline: "基线", top: "靠上", bottom: "靠下", center: "居中" }}
+          {...bind("textAlignment")} />
+        <Field label="段落底色">
+          <input className={UI_INPUT_CLS} placeholder="#RRGGBB 或 none" value={value.fill ?? ""}
+            onChange={e => bind("fill").onChange(e.target.value || undefined)} />
+        </Field>
+        {(Object.keys(toggles) as (keyof typeof toggles)[]).map(key =>
+          <Flag key={key} label={toggles[key]} {...bind(key)} />
+        )}
+      </div>
+    </details>
+  </>;
+}

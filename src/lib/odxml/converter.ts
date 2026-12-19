@@ -13,6 +13,7 @@ import {
 } from "./blockConverters";
 import { convertTableElement, TableXmlError } from "./tableConverter";
 import { tableLayoutIssue } from "../style/tableLayouts";
+import { paragraphLayoutIssue } from "../style/paragraphLayouts";
 import { BlockIdAllocator, checkElementAttributes } from "./normalizer";
 import { blocksToOdXml } from "./serializer";
 import { normalizeDocumentFields } from "../templateFields";
@@ -249,6 +250,15 @@ function convertTopLevelElementsToBlocks(
       };
       if (indent !== undefined) pBlock.indent = indent;
       if (align !== undefined) pBlock.align = align;
+      const layoutRef = el.attrs.get("layoutref");
+      if (layoutRef !== undefined) pBlock.layoutRef = layoutRef;
+      if (opts?.profile && layoutRef !== undefined) {
+        const issue = paragraphLayoutIssue([pBlock], opts.profile.paragraphLayouts);
+        if (issue) warnings.push({
+          kind: "unresolved-paragraph-layout", line: el.startLine, blockId: id,
+          detail: layoutRef, message: issue,
+        });
+      }
       results.push({ block: pBlock, startLine: el.startLine, endLine: el.endLine });
       continue;
     }

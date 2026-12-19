@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import type { TableLayout, TableCellRule, TableRowRule } from "../../types/style";
+import type { TableLayout, TableCellRule, TableRowRule } from "../../types/layouts";
 import type { DocBlock } from "../../types/document";
 import { MAX_TABLE_LAYOUTS, tableLayoutIssue, validateTableLayouts } from "../../lib/style/tableLayouts";
 import { ModalDialog } from "../common/ModalDialog";
 import { UI_INPUT_CLS, UI_SELECT_CLS } from "../common/FormControls";
-import { BoxFields, CellFields, Field, Flag, Metric, RowFields, setField } from "./TableLayoutFields";
+import { Field, Flag, Metric, setField } from "./LayoutFields";
+import { BoxFields, CellFields, RowFields } from "./TableLayoutFields";
 
 interface Props {
   layouts: TableLayout[];

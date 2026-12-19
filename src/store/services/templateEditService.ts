@@ -5,8 +5,8 @@ import {
   isNonSemanticDocument,
 } from "../../lib/docUtils";
 import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
-import { documentLayoutIssue } from "../../lib/style/tableLayouts";
 import { runTypographyIssue } from "../../lib/odxml/runTypography";
+import { documentLayoutIssue, textFileLayoutIssue } from "../../lib/style/paragraphLayouts";
 import { pathsEqual } from "../../lib/pathUtils";
 import {
   applyStyleOverrides,
@@ -18,8 +18,7 @@ import {
 import {
   cloneBlocksWithFreshIds,
   validateBlocksForTemplatePayload,
-  validateSkeletonHeadingBlocks,
-  validateTemplateSnippets,
+  templateContentIssue,
 } from "../../lib/templatePayload";
 import {
   auditDotxTemplateLeak,
@@ -114,14 +113,9 @@ function planEditCopyUpgrade(
       pruned[k] = v;
     }
   }
-  const minimalOverrides = filterDocumentOverrides(
-    diffStyleToOverrides(
-      nextSnap,
-      deriveEffectiveStyle(nextSnap, pruned)
-    )
-  );
-  const nextEffective = deriveEffectiveStyle(nextSnap, minimalOverrides);
-  const issue = documentLayoutIssue(state.document.blocks, nextEffective);
+  const { effective: nextEffective, validationError } = applyStyleOverrides(nextSnap, pruned);
+  const minimalOverrides = filterDocumentOverrides(diffStyleToOverrides(nextSnap, nextEffective));
+  const issue = validationError ?? documentLayoutIssue(state.document.blocks, nextEffective);
   return { nextSnap, minimalOverrides, nextEffective, issue };
 }
 
@@ -363,20 +357,10 @@ export function createTemplateEditActions(
       snippets?: TemplateSnippet[];
       clearSnippets?: boolean;
     }) => {
-      if (params.skeleton) {
-        const err = validateSkeletonHeadingBlocks(
-          params.skeleton.blocks,
-          "新建时的初始内容"
-        );
-        if (err) {
-          get().showToast("error", err);
-          return null;
-        }
-      }
-      const profile = get().dotxTemplates.find(entry => entry.id === params.templateId)?.profile;
-      const issue = validateTemplateSnippets(params.snippets, profile);
-      if (issue) {
-        get().showToast("error", issue);
+      const entry = get().dotxTemplates.find(item => item.id === params.templateId);
+      const err = templateContentIssue(entry?.profile, params, entry);
+      if (err) {
+        get().showToast("error", err);
         return null;
       }
       if (!isTauriRuntime()) {
@@ -422,24 +406,12 @@ export function createTemplateEditActions(
     },
 
     saveCurrentDocAsDotxTemplate: async (request: SaveAsTemplateRequest) => {
-      const profileError = validateStyleProfile(request.styleProfile);
-      if (profileError) {
-        get().showToast("error", profileError);
-        return null;
-      }
-      if (request.includeSkeletonBlocks) {
-        const err = validateSkeletonHeadingBlocks(
-          request.includeSkeletonBlocks,
-          "新建时的初始内容"
-        );
-        if (err) {
-          get().showToast("error", err);
-          return null;
-        }
-      }
-      const issue = validateTemplateSnippets(request.includeSnippets, request.styleProfile);
-      if (issue) {
-        get().showToast("error", issue);
+      const err = validateStyleProfile(request.styleProfile) ?? templateContentIssue(request.styleProfile, {
+        skeleton: request.includeSkeletonBlocks && { blocks: request.includeSkeletonBlocks },
+        snippets: request.includeSnippets,
+      });
+      if (err) {
+        get().showToast("error", err);
         return null;
       }
       if (!isTauriRuntime()) {
@@ -501,20 +473,10 @@ export function createTemplateEditActions(
       if (profileErr) {
         return { result: null, error: profileErr };
       }
-      if (request.skeleton) {
-        const skelErr = validateSkeletonHeadingBlocks(
-          request.skeleton.blocks,
-          "新建时的初始内容"
-        );
-        if (skelErr) {
-          return { result: null, error: skelErr };
-        }
-      }
       const before = get();
-      const retained = request.clearSnippets ? undefined :
-        before.dotxTemplates.find(entry => entry.id === request.templateId)?.snippets;
-      const issue = validateTemplateSnippets(request.snippets ?? retained, request.effectiveProfile);
-      if (issue) return { result: null, error: issue };
+      const existing = before.dotxTemplates.find(item => item.id === request.templateId);
+      const contentIssue = templateContentIssue(request.effectiveProfile, request, existing);
+      if (contentIssue) return { result: null, error: contentIssue };
       const switchSeq = ctx.openSwitchSeq;
       if (request.upgradeCurrentDocument &&
           (before.activeFileKind !== "od" || !pathsEqual(before.activeFilePath, request.activeOdPath))) {
@@ -721,7 +683,8 @@ export function createTemplateEditActions(
         snippet.blocks,
         `常用内容「${snippet.title}」`,
         get().effectiveStyle
-      ) ?? tableGridIssue(get().activeFileKind, snippet.blocks) ?? runTypographyIssue(get().activeFileKind, snippet.blocks);
+      ) ?? textFileLayoutIssue(get().activeFileKind, snippet.blocks)
+        ?? tableGridIssue(get().activeFileKind, snippet.blocks) ?? runTypographyIssue(get().activeFileKind, snippet.blocks);
       if (err) {
         get().showToast("error", err);
         return false;

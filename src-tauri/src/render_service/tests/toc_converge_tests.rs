@@ -57,6 +57,7 @@ fn toc_doc(headings: &[(&str, &str, u8)]) -> DocDocument {
         });
         blocks.push(DocBlock::Paragraph {
             id: format!("p-{id}"),
+            layout_ref: None,
             runs: run("正文内容段落"),
             align: None,
             indent: None,

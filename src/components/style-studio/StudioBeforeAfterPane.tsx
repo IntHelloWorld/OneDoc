@@ -3,7 +3,8 @@ import { formatEngineDisplayName } from "../../lib/renderDisplay";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { DocBlock, DocDocument, TextRun } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
-import { headingLayoutCss, runPreviewSegments } from "../../lib/style/cssMapper";
+import { resolveParagraphLayout } from "../../lib/style/paragraphLayouts";
+import { headingLayoutCss, paragraphLayoutCss, runPreviewSegments } from "../../lib/style/cssMapper";
 import { resolveHeadingLayout } from "../../lib/style/headingLayouts";
 import { assertNever } from "../../lib/assertNever";
 import { computeHeadingDisplay, type ComputedHeadingDisplay } from "../../lib/numbering";
@@ -126,7 +127,7 @@ function renderHtmlBlockPreview(
             fontFamily: `${spec.fontZh}, ${spec.fontEn}, sans-serif`,
             fontSize: `${Math.min(20, spec.sizePt)}pt`,
             color: spec.color,
-            ...headingLayoutCss(resolveHeadingLayout(block, style.headingLayouts)),
+            ...headingLayoutCss(resolveHeadingLayout(block, style.headingLayouts), style.paragraphLayouts),
           }}
         >
           {prefix}
@@ -142,6 +143,7 @@ function renderHtmlBlockPreview(
             fontFamily: `${body.fontZh}, ${body.fontEn}, serif`,
             fontSize: `${body.sizePt}pt`,
             color: body.color,
+            ...paragraphLayoutCss(resolveParagraphLayout(block.layoutRef, style.paragraphLayouts), block.runs.every(run => !run.text)),
           }}
         >
           {renderHtmlRuns(block.runs)}

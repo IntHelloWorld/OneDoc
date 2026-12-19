@@ -220,6 +220,7 @@ fn test_od_recovery_save_after_external_delete_with_fallback_assets_preserves_by
         blocks: vec![
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("初始正文")],
                 indent: None,
                 align: None,

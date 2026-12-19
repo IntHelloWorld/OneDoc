@@ -60,6 +60,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
             },
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("旧版响应延迟上限为500毫秒。")],
                 indent: None,
                 align: None,
@@ -112,6 +113,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
             },
             DocBlock::Paragraph {
                 id: "p-del".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("整段删除的旧说明。")],
                 indent: None,
                 align: None,
@@ -141,6 +143,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
             },
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("新版响应延迟上限为120毫秒。")],
                 indent: None,
                 align: None,
@@ -304,6 +307,7 @@ fn test_e04_t04_redline_export_defaults_doc_fields_when_options_omitted() {
         updated_at: "2026-12-06T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
             id: "p1".to_string(),
+            layout_ref: None,
             runs: vec![TextRun::plain("原有正文内容")],
             indent: None,
             align: None,
@@ -320,6 +324,7 @@ fn test_e04_t04_redline_export_defaults_doc_fields_when_options_omitted() {
         updated_at: "2026-12-06T01:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
             id: "p1".to_string(),
+            layout_ref: None,
             runs: vec![TextRun::plain("修订后正文内容")],
             indent: None,
             align: None,

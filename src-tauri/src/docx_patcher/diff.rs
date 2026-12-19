@@ -136,19 +136,25 @@ fn compute_token_diff(old_text: &str, new_text: &str) -> Vec<DiffOp> {
 }
 
 pub(super) fn format_text_body_runs(tag: &str, text: &str) -> String {
-    let parts: Vec<&str> = text.split('\n').collect();
     let mut out = String::new();
-    for (i, part) in parts.iter().enumerate() {
+    for (i, line) in text.split('\n').enumerate() {
         if i > 0 {
             out.push_str("<w:br/>");
         }
-        out.push('<');
-        out.push_str(tag);
-        out.push_str(" xml:space=\"preserve\">");
-        out.push_str(&escape_xml_text(part));
-        out.push_str("</");
-        out.push_str(tag);
-        out.push('>');
+        for (j, part) in line.split('\t').enumerate() {
+            if j > 0 {
+                out.push_str("<w:tab/>");
+            }
+            if !part.is_empty() || line.is_empty() {
+                out.push('<');
+                out.push_str(tag);
+                out.push_str(" xml:space=\"preserve\">");
+                out.push_str(&escape_xml_text(part));
+                out.push_str("</");
+                out.push_str(tag);
+                out.push('>');
+            }
+        }
     }
     out
 }

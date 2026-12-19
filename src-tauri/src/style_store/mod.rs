@@ -13,6 +13,7 @@ pub const BUILTIN_STYLE_IDS: &[&str] = &[
 ];
 
 pub use overrides::apply_style_overrides;
+pub(crate) use overrides::resolve_layout_overrides;
 pub use validation::{
     compute_style_hash, is_builtin_style_id, validate_style_id, validate_style_profile,
 };

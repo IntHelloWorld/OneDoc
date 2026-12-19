@@ -37,6 +37,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
             },
             DocBlock::Paragraph {
                 id: "s-p1".to_string(),
+                layout_ref: None,
                 runs: vec![
                     TextRun::plain("当前通用大模型在生成正式 Word（.docx）文档时普遍存在"),
                     TextRun {
@@ -140,6 +141,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
             },
             DocBlock::Paragraph {
                 id: "g-p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain(
                     "为进一步提升各部门公文拟制与流转质效，严格落实 GB/T 9704 党政机关公文格式要求，决定在全单位开展智能化排版试点工作。",
                 )],
@@ -157,6 +159,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
             },
             DocBlock::Paragraph {
                 id: "g-p2".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain(
                     "正文统一采用三号仿宋_GB2312字体，首行缩进二字符，行距固定二十八磅；一级标题用黑体，二级标题用楷体_GB2312。",
                 )],

@@ -33,6 +33,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
         },
         DocBlock::Paragraph {
             id: "p1".to_string(),
+            layout_ref: None,
             runs: vec![
                 TextRun::plain("支持 "),
                 TextRun {
@@ -278,6 +279,7 @@ fn test_blocks_to_od_xml_omits_ids_and_empty_num_while_reading_legacy() {
         },
         DocBlock::Paragraph {
             id: "p9".to_string(),
+            layout_ref: None,
             runs: vec![TextRun::plain("正文内容")],
             indent: None,
             align: None,

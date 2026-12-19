@@ -5,8 +5,8 @@ import {
 } from "../../presets/stylePresets";
 import { isNonSemanticDocument } from "../../lib/docUtils";
 import { normalizeBlocksAgainstProfile } from "../../lib/odxml";
-import { documentLayoutIssue } from "../../lib/style/tableLayouts";
-import { validateTemplateSnippets } from "../../lib/templatePayload";
+import { documentLayoutIssue } from "../../lib/style/paragraphLayouts";
+import { templateContentIssue } from "../../lib/templatePayload";
 import {
   computeStyleFingerprint,
   detectTemplateUpgradeConflicts,
@@ -109,9 +109,9 @@ export function createStyleLibraryActions(
         };
 
     const existingEntry = existingDotx.find((d) => d.id === candidate.id);
-    const snippetIssue = validateTemplateSnippets(existingEntry?.snippets, candidate);
-    if (snippetIssue) {
-      get().showToast("error", snippetIssue);
+    const contentIssue = templateContentIssue(candidate, {}, existingEntry);
+    if (contentIssue) {
+      get().showToast("error", `模板保存失败：${contentIssue}`);
       return null;
     }
     let savedEntry: DotxTemplateEntry;

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { odXmlToBlocks } from "../../../lib/odxml";
 import { useAppStore } from "../../../store/useAppStore";
 import type { DocBlock } from "../../../types/document";
-import type { TableLayout } from "../../../types/style";
+import type { TableLayout } from "../../../types/layouts";
 import { PagedPreview } from "../PagedPreview";
 
 vi.mock("../../../lib/tauri/runtime", async (importOriginal) => ({

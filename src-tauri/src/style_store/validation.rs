@@ -47,8 +47,7 @@ fn validate_text_spec(label: &str, spec: &TextStyleSpec) -> Result<(), String> {
 }
 
 pub fn validate_style_profile(profile: &StyleProfile) -> Result<(), String> {
-    crate::models::validate_heading_layouts(profile.layouts())?;
-    crate::models::validate_table_layouts(profile.table_layouts.as_deref())?;
+    profile.validate_layouts()?;
     let p = &profile.page;
     if !p.width_mm.is_finite() || p.width_mm <= 0.0 {
         return Err("样式校验失败：纸张宽度必须大于 0mm".to_string());

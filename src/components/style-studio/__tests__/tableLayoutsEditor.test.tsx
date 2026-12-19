@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { TableLayout } from "../../../types/style";
+import type { TableLayout } from "../../../types/layouts";
 import { TableLayoutsEditor } from "../TableLayoutsEditor";
 
 afterEach(cleanup);

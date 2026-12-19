@@ -49,6 +49,7 @@ fn test_g3_class1_gbt9704_official_document() {
             },
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain(
                     "坚持统一标准、分级实施，全面落实党政机关公文格式国家标准。",
                 )],
@@ -66,6 +67,7 @@ fn test_g3_class1_gbt9704_official_document() {
             },
             DocBlock::Paragraph {
                 id: "p2".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain(
                     "正文统一采用三号仿宋_GB2312字体，行距固定二十八磅。",
                 )],

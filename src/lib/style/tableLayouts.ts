@@ -1,8 +1,8 @@
 import type { DocBlock } from "../../types/document";
 import type {
-  StyleProfile, TableBorder, TableBorders, TableCellStyle, TableLayout, TableMargins, TableRowStyle,
-} from "../../types/style";
-import { headingLayoutIssue, isLayoutId, MAX_LAYOUT_TWIPS } from "./headingLayouts";
+  TableBorder, TableBorders, TableCellStyle, TableLayout, TableMargins, TableRowStyle,
+} from "../../types/layouts";
+import { isLayoutId, isLayoutName, MAX_LAYOUT_TWIPS } from "./headingLayouts";
 import { isPlainObject } from "./pointer";
 
 type Table = Extract<DocBlock, { type: "table" }>;
@@ -99,8 +99,7 @@ export function validateTableLayouts(value: unknown): string | null {
     const { id, name, ...settings } = item;
     if (!isLayoutId(id) || ids.has(id)) return "表格版式标识无效或重复";
     ids.add(id);
-    if (typeof name !== "string" || !name || name.trim() !== name ||
-        [...name].length > 64 || /[\p{Cc}\p{Cs}]/u.test(name)) {
+    if (!isLayoutName(name)) {
       return "表格版式名称需为 1–64 个字符，不能含控制字符或首尾空格";
     }
     if (!Object.keys(settings).length) return "请至少设置一项表格版式属性";
@@ -143,15 +142,6 @@ export function tableLayoutIssue(
     }
   }
   return null;
-}
-
-export function documentLayoutIssue(
-  blocks: readonly DocBlock[],
-  profile: Pick<StyleProfile, "headingLayouts" | "tableLayouts">,
-  remedy?: string
-): string | null {
-  return headingLayoutIssue(blocks, profile.headingLayouts, remedy) ??
-    tableLayoutIssue(blocks, profile.tableLayouts, remedy);
 }
 
 export function withTableLayout(table: Table, ref: string): Table {

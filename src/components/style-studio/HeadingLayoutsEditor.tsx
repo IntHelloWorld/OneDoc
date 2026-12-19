@@ -5,30 +5,34 @@ import {
   type HeadingMetric,
 } from "../../lib/style/headingLayouts";
 import type { DocBlock } from "../../types/document";
-import type { HeadingLayout } from "../../types/style";
+import type { HeadingLayout, ParagraphLayout } from "../../types/layouts";
 
 interface Props {
   level: HeadingLayout["level"];
   layouts: HeadingLayout[];
   blocks: readonly DocBlock[];
+  paragraphs?: readonly ParagraphLayout[];
   onChange: (layouts: HeadingLayout[]) => void;
 }
 
 const inputClass = "w-full min-w-0 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none";
 
 function LayoutForm({
-  initial, layouts, onSave, onCancel,
+  initial, layouts, paragraphs, onSave, onCancel,
 }: {
   initial: HeadingLayout;
+  paragraphs: readonly ParagraphLayout[];
   layouts: HeadingLayout[];
   onSave: Props["onChange"];
   onCancel: () => void;
 }) {
   const [name, setName] = useState(initial.name);
+  const [base, setBase] = useState(initial.paragraphLayoutRef ?? "");
   const [values, setValues] = useState<Partial<Record<HeadingMetric, string>>>(() =>
     Object.fromEntries(METRIC_KEYS.map(key => [key, initial[key]?.toString() ?? ""]))
   );
   const next: HeadingLayout = { id: initial.id, level: initial.level, name: name.trim() };
+  if (base) next.paragraphLayoutRef = base;
   for (const key of METRIC_KEYS) {
     const raw = values[key]?.trim();
     if (raw) next[key] = /^-?\d+$/.test(raw) ? Number(raw) : Number.NaN;
@@ -36,7 +40,8 @@ function LayoutForm({
   const updated = layouts.some(entry => entry.id === next.id)
     ? layouts.map(entry => entry.id === next.id ? next : entry)
     : [...layouts, next];
-  const error = validateHeadingLayouts(updated);
+  const unresolved = !!base && !paragraphs.some(item => item.id === base);
+  const error = unresolved ? "请选择存在的基础段落版式" : validateHeadingLayouts(updated);
 
   return (
     <div role="group" aria-label="编辑标题版式" className="space-y-2 pt-1">
@@ -45,6 +50,18 @@ function LayoutForm({
         <input autoFocus className={inputClass} value={name}
           placeholder="例如：章末标题" onChange={e => setName(e.target.value)} />
       </label>
+      {(paragraphs.length > 0 || base) && (
+        <label className="block space-y-1">
+          <span>基础段落版式</span>
+          <select className={inputClass} value={base} onChange={e => setBase(e.target.value)}>
+            <option value="">沿用标题样式</option>
+            {unresolved && <option value={base} disabled>版式已删除</option>}
+            {paragraphs.map(layout => <option key={layout.id} value={layout.id}>
+              {layout.name}{paragraphs.some(p => p.id !== layout.id && p.name === layout.name) && ` (${layout.id})`}
+            </option>)}
+          </select>
+        </label>
+      )}
       <p className="text-[11px] leading-4 text-slate-500">
         单位为缇（20 缇 = 1 磅）。留空继承原格式，填 0 取消该项间距或缩进。
       </p>
@@ -78,7 +95,7 @@ function LayoutForm({
   );
 }
 
-export function HeadingLayoutsEditor({ level, layouts, blocks, onChange }: Props) {
+export function HeadingLayoutsEditor({ level, layouts, paragraphs = [], blocks, onChange }: Props) {
   const [editing, setEditing] = useState<HeadingLayout>();
   const choices = layouts.filter(layout => layout.level === level);
   return (
@@ -94,7 +111,7 @@ export function HeadingLayoutsEditor({ level, layouts, blocks, onChange }: Props
         )}
       </div>
       {editing ? (
-        <LayoutForm initial={editing} layouts={layouts} onCancel={() => setEditing(undefined)}
+        <LayoutForm initial={editing} layouts={layouts} paragraphs={paragraphs} onCancel={() => setEditing(undefined)}
           onSave={next => { onChange(next); setEditing(undefined); }} />
       ) : (
         <>

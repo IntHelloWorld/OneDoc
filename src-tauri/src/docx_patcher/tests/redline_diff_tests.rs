@@ -32,12 +32,14 @@ fn test_export_docx_redline_produces_ins_and_del() {
             },
             DocBlock::Paragraph {
                 id: "b2".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("一期投资预算为五百万元人民币。")],
                 indent: None,
                 align: None,
             },
             DocBlock::Paragraph {
                 id: "b3".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("旧版冗余条款应当予以删除。")],
                 indent: None,
                 align: None,
@@ -57,12 +59,14 @@ fn test_export_docx_redline_produces_ins_and_del() {
             },
             DocBlock::Paragraph {
                 id: "b2".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("一期投资预算为八百万元人民币，含税。")],
                 indent: None,
                 align: None,
             },
             DocBlock::Paragraph {
                 id: "b4".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("新增风险控制与合规审计章节。")],
                 indent: None,
                 align: None,
@@ -150,6 +154,7 @@ fn test_export_docx_redline_leading_section_break_and_toc() {
             },
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain(body_text)],
                 indent: None,
                 align: None,
@@ -284,6 +289,7 @@ fn test_od3b_export_docx_redline_embeds_od_assets_images() {
         blocks: vec![
             DocBlock::Paragraph {
                 id: "p1".to_string(),
+                layout_ref: None,
                 runs: vec![TextRun::plain("初版方案描述。")],
                 indent: None,
                 align: None,
@@ -713,6 +719,7 @@ fn redline_refuses_to_flatten_changed_heading_runs_and_retains_unchanged_ones() 
                 },
                 DocBlock::Paragraph {
                     id: "p1".into(),
+                    layout_ref: None,
                     runs: vec![TextRun::plain(text)],
                     indent: None,
                     align: None,

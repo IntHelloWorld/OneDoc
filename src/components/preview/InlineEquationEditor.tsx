@@ -30,14 +30,16 @@ export function insertEquation(
 
 interface Props {
   initial: TextRun[][];
+  children?: React.ReactNode;
+  disabled?: boolean;
   onCancel: () => void;
   onSave: (rows: TextRun[][]) => void;
 }
 
-export function InlineEquationEditor({ initial, onCancel, onSave }: Props) {
+export function InlineEquationEditor({ initial, children, disabled, onCancel, onSave }: Props) {
   const [rows, setRows] = useState(initial);
   const errors = rows.map((row) => row.map((run) => run.math && inlineMathError(run.text)));
-  const invalid = errors.some((row) => row.some(Boolean));
+  const invalid = disabled || errors.some((row) => row.some(Boolean));
 
   const changeRow = (index: number, row: TextRun[]) => {
     setRows(rows.map((item, i) => i === index ? row : item));
@@ -68,6 +70,7 @@ export function InlineEquationEditor({ initial, onCancel, onSave }: Props) {
         }
       }}
     >
+      {children}
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <strong className="text-xs font-semibold text-[#1D4ED8]">Word 行内公式</strong>
         <span className="text-xs text-[#64748B]">

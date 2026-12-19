@@ -11,12 +11,11 @@ import {
 } from "../../lib/style";
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
-import { headingLayoutCss } from "../../lib/style/cssMapper";
-import { resolveHeadingLayout } from "../../lib/style/headingLayouts";
 import { renderHighlightedText, renderRuns } from "./InlineRenderers";
 import { LocalImageView } from "./LocalImageView";
 import { TableContent } from "./TableContent";
 import {
+  getInlineDiffStyle,
   pageNumberStyleLabel,
   type HeadingBlock,
   type HighlightConfig,
@@ -57,14 +56,6 @@ function BlockContentImpl({
       );
 
     case "heading": {
-      const spec =
-        block.level === 1
-          ? style.typography.h1
-          : block.level === 2
-          ? style.typography.h2
-          : block.level === 3
-          ? style.typography.h3
-          : style.typography.h4;
       const headingPrefix = getHeadingDisplayPrefix(
         block,
         headingDisplayMap,
@@ -80,7 +71,7 @@ function BlockContentImpl({
           ? displayText.slice(headingPrefix.length)
           : displayText;
       return (
-        <div style={{ ...specToCss(spec), ...headingLayoutCss(resolveHeadingLayout(block, style.headingLayouts)) }}>
+        <div style={getInlineDiffStyle(block, style)}>
           {block.runs ? (
             renderRuns(headingRunsForDisplay(block, headingBody, headingPrefix), highlight)
           ) : highlight ? (
@@ -97,7 +88,7 @@ function BlockContentImpl({
 
     case "paragraph":
       return (
-        <p style={specToCss(style.typography.body, block.indent, block.align)}>
+        <p style={getInlineDiffStyle(block, style)}>
           {renderRuns(block.runs, highlight)}
         </p>
       );

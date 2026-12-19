@@ -43,6 +43,7 @@ import type { SourceFormatReport } from "../../types/sourceFormat";
 import { StudioQuickStyles } from "./StudioQuickStyles";
 import { TypographyTab } from "./TypographyTab";
 import { TableLayoutsEditor } from "./TableLayoutsEditor";
+import { ParagraphLayoutsEditor } from "./ParagraphLayoutsEditor";
 import { HeadingLayoutsEditor } from "./HeadingLayoutsEditor";
 import { StudioRangePicker } from "./StudioRailZoningToolbar";
 import { ModalDialog } from "../common/ModalDialog";
@@ -204,6 +205,8 @@ export function StudioInspectorPanel({
   const [typographyOpen, setTypographyOpen] = useState(true);
   const [pageOpen, setPageOpen] = useState(false);
   const [numberingOpen, setNumberingOpen] = useState(false);
+  const layoutBlocks = entryIntent === "tune_active_doc" ? activeDoc.blocks
+    : [...draftSkeletonBlocks, ...draftSnippets.flatMap(snippet => snippet.blocks)];
 
   const [confirmReset, setConfirmReset] = useState(false);
   const cancelResetRef = useStudioConfirmationFocus(confirmReset);
@@ -467,12 +470,27 @@ export function StudioInspectorPanel({
                     onRoleChange={onRoleChange}
                     onUpdateSpec={onUpdateSpec}
                   >
+                    {role === "body" && (
+                      <ParagraphLayoutsEditor
+                        key={JSON.stringify([draft.id, draftResetSeq])}
+                        layouts={draft.paragraphLayouts ?? []}
+                        headings={draft.headingLayouts ?? []}
+                        blocks={layoutBlocks}
+                        onChange={paragraphLayouts => {
+                          const next = { ...draft };
+                          if (paragraphLayouts.length) next.paragraphLayouts = paragraphLayouts;
+                          else delete next.paragraphLayouts;
+                          onChangeDraft(next);
+                        }}
+                      />
+                    )}
                     {(role === "h1" || role === "h2" || role === "h3" || role === "h4") && (
                       <HeadingLayoutsEditor
                         key={JSON.stringify([draft.id, draftResetSeq, role, draft.headingLayouts])}
                         level={Number(role[1]) as 1 | 2 | 3 | 4}
+                        paragraphs={draft.paragraphLayouts}
                         layouts={draft.headingLayouts ?? []}
-                        blocks={entryIntent === "tune_active_doc" ? activeDoc.blocks : draftSkeletonBlocks}
+                        blocks={layoutBlocks}
                         onChange={headingLayouts => onChangeDraft({ ...draft, headingLayouts })}
                       />
                     )}
@@ -591,8 +609,7 @@ export function StudioInspectorPanel({
                   <TableLayoutsEditor
                     key={JSON.stringify([draft.id, draftResetSeq])}
                     layouts={draft.tableLayouts ?? []}
-                    blocks={entryIntent === "tune_active_doc" ? activeDoc.blocks
-                      : [...draftSkeletonBlocks, ...draftSnippets.flatMap(snippet => snippet.blocks)]}
+                    blocks={layoutBlocks}
                     onChange={tableLayouts => {
                       const next = { ...draft };
                       if (tableLayouts.length) next.tableLayouts = tableLayouts;

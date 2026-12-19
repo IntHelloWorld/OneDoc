@@ -278,6 +278,12 @@ fn test_g6_optional_style_pointer_allowlist_covers_all_profile_optional_fields()
                 width_twips: Some(1000),
                 ..Default::default()
             }]);
+            p.paragraph_layouts = Some(vec![crate::models::ParagraphLayout {
+                id: "body".into(),
+                name: "Body".into(),
+                before_twips: Some(0),
+                ..Default::default()
+            }]);
             p.page.doc_grid_type = Some("lines".to_string());
             p.page.doc_grid_line_pitch_pt = Some(15.6);
             p.page.doc_grid_char_space_pt = Some(0.0);
@@ -301,6 +307,7 @@ fn test_g6_optional_style_pointer_allowlist_covers_all_profile_optional_fields()
             p.schema_version = None;
             p.heading_layouts = None;
             p.table_layouts = None;
+            p.paragraph_layouts = None;
             p.page.doc_grid_type = None;
             p.page.doc_grid_line_pitch_pt = None;
             p.page.doc_grid_char_space_pt = None;
@@ -373,10 +380,10 @@ fn test_g6_optional_style_pointer_allowlist_covers_all_profile_optional_fields()
     let mut diff_pointers = BTreeMap::new();
     collect_optional_diff_pointers(&some_json, &none_json, "", &mut diff_pointers);
 
-    // Three root fields, 6 page, 9 header/footer, 4 numbering and 33 typography pointers.
+    // Four root fields, 6 page, 9 header/footer, 4 numbering and 33 typography pointers.
     assert_eq!(
         diff_pointers.len(),
-        55,
+        56,
         "unexpected count of optional StyleProfile pointers: {:?}",
         diff_pointers.keys().collect::<Vec<_>>()
     );

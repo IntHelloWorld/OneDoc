@@ -430,6 +430,18 @@ pub(super) fn collect_profile_fonts(style: &StyleProfile) -> BTreeSet<String> {
             }
         }
     }
+    for mark in style
+        .paragraph_layouts()
+        .iter()
+        .filter_map(|l| l.mark.as_ref())
+    {
+        fonts.extend(
+            [&mark.ascii, &mark.h_ansi, &mark.east_asia]
+                .into_iter()
+                .flatten()
+                .cloned(),
+        );
+    }
     if let Some(ref pn_font) = style.header_footer.page_number_font {
         let trimmed = pn_font.trim();
         if !trimmed.is_empty() {

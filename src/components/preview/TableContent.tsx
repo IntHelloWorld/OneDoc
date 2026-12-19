@@ -4,7 +4,8 @@ import { buildFontFamily, specToCss } from "../../lib/style";
 import { resolveTableLayout, resolveTableStyles } from "../../lib/style/tableLayouts";
 import { resolveTableGrid, splitCellParagraphs } from "../../lib/tableGrid";
 import type { DocBlock, TableGridCell, TextRun } from "../../types/document";
-import type { StyleProfile, TableBorder, TableBorders, TableCellStyle } from "../../types/style";
+import type { TableBorder, TableBorders, TableCellStyle } from "../../types/layouts";
+import type { StyleProfile } from "../../types/style";
 import { renderHighlightedText, renderRuns } from "./InlineRenderers";
 import type { HighlightConfig } from "./previewHelpers";
 

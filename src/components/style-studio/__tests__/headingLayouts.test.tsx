@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../../store/useAppStore";
 import type { DocBlock } from "../../../types/document";
-import type { HeadingLayout } from "../../../types/style";
+import type { HeadingLayout } from "../../../types/layouts";
 import { StudioOutlineSkeletonSection } from "../StudioOutlineSkeletonSection";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
 

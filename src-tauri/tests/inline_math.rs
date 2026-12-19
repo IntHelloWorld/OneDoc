@@ -29,6 +29,7 @@ fn inline_math_native_roundtrip_preserves_order_scripts_tabs_and_number() {
         fields: None,
         blocks: vec![DocBlock::Paragraph {
             id: "p1".into(),
+            layout_ref: None,
             runs: runs.clone(),
             indent: None,
             align: None,

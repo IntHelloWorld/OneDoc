@@ -74,6 +74,8 @@ For structured tables, test a header that spans into the body, a combined horizo
 
 In Studio create a layout with a sub-300-twip column, zero margin, explicit false, row height and a cell-specific border. Assign it in a grid, undo, save, reopen and export with Word. Compare the last grid edge, blank-cell marks, cell versus paragraph fill and the baseline following each adjacent table. Check that changing the column count blocks an incompatible save and that clearing a reference restores the unassigned renderer. Verify tracked edits stay on the intended physical cell.
 
+Exercise a paragraph layout on ordinary text, an empty paragraph and a heading. Check exact and minimum line heights, explicit zero spacing, two types of indentation, a marked blank line and tab stops. Save and reopen with a detached profile, undo a change and reject an unavailable base after a template update. Compare several successive baselines in Word and inspect the next page.
+
 Use [compare-word.mjs](../../scripts/compare-word.mjs) from the repository root on a Windows acceptance machine. Rendering requires Microsoft Word, Windows PowerShell 5.1 and Poppler's `pdftoppm` on the path. The portable tests under `tests/scripts/` run without those tools or any private inputs.
 
 The default inventory is `.agent-test-resources/word-templates/cases/manifest.json`. To select a different inventory use `--manifest <root>/cases/manifest.json`. Each entry in the `required` array has a unique `id`, a `path` relative to that root, a byte count `bytes` and a hexadecimal `sha256`. A full run requires exactly six distinct DOCX inputs. A focused run can use a single-entry inventory. Both modes accept only DOCX files. Keep the entire inventory and its files outside version control.

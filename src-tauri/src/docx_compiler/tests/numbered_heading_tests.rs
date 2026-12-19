@@ -8,7 +8,7 @@ use crate::template_pkg::{
     SlotExtractionRequest, ONEDOC_META_VERSION,
 };
 
-fn manual_template(style: &StyleProfile) -> Vec<u8> {
+pub(super) fn manual_template(style: &StyleProfile) -> Vec<u8> {
     let source = wrap_document_xml(concat!(
         r#"<w:p><w:pPr><w:pStyle w:val="11"/><w:spacing w:beforeLines="100" w:after="75"/></w:pPr>"#,
         "<w:r><w:t>Fixed</w:t></w:r></w:p>",
@@ -400,6 +400,7 @@ fn superscript_resets_at_both_boundaries_in_native_profile_and_styleref_runs() {
     let doc = make_doc(
         &style,
         vec![DocBlock::Paragraph {
+            layout_ref: None,
             id: "para".into(),
             runs: runs.clone(),
             indent: None,

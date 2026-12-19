@@ -15,8 +15,9 @@ import {
 } from "../../lib/style";
 import type { DocBlock, DocDocument, TextRun } from "../../types/document";
 import type { HeadingNumbering, StyleProfile } from "../../types/style";
-import { headingLayoutCss } from "../../lib/style/cssMapper";
+import { headingLayoutCss, paragraphLayoutCss } from "../../lib/style/cssMapper";
 import { resolveHeadingLayout, withHeadingLayout } from "../../lib/style/headingLayouts";
+import { resolveParagraphLayout } from "../../lib/style/paragraphLayouts";
 
 export interface HighlightConfig {
   query: string;
@@ -177,12 +178,21 @@ export function getInlineDiffStyle(
           : block.level === 3
           ? style.typography.h3
           : style.typography.h4;
-      return { ...specToCss(spec), ...headingLayoutCss(resolveHeadingLayout(block, style.headingLayouts)) };
+      return {
+        ...specToCss(spec),
+        ...headingLayoutCss(resolveHeadingLayout(block, style.headingLayouts), style.paragraphLayouts),
+      };
     }
     case "quote":
       return specToCss(style.typography.quote, false);
     case "paragraph":
-      return specToCss(style.typography.body, block.indent, block.align);
+      return {
+        ...specToCss(style.typography.body, block.indent, block.align),
+        ...paragraphLayoutCss(
+          resolveParagraphLayout(block.layoutRef, style.paragraphLayouts),
+          block.runs.every(run => !run.text)
+        ),
+      };
     default:
       return specToCss(style.typography.body);
   }
@@ -231,7 +241,7 @@ export type InlineEditPayload =
         runs?: TextRun[];
       };
     }
-  | { runRows: TextRun[][] };
+  | { runRows: TextRun[][]; paragraphLayoutRef?: string };
 
 export function initialHeadingDraft(
   heading: HeadingBlock,
@@ -290,7 +300,10 @@ export function applyInlineEditToDocument(
     }
     if ("runRows" in payload) {
       if (item.type === "paragraph" && payload.runRows.length === 1) {
-        return { ...item, runs: payload.runRows[0] };
+        const next = { ...item, runs: payload.runRows[0] };
+        if (payload.paragraphLayoutRef === "") delete next.layoutRef;
+        else if (payload.paragraphLayoutRef !== undefined) next.layoutRef = payload.paragraphLayoutRef;
+        return next;
       }
       if (item.type === "list" && payload.runRows.length === item.items.length) {
         return { ...item, items: payload.runRows };

@@ -3,6 +3,7 @@ import { memo } from "react";
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from "lucide-react";
 import type { HeadingDisplayMap } from "../../lib/style";
 import { resolveHeadingLayout } from "../../lib/style/headingLayouts";
+import { resolveParagraphLayout } from "../../lib/style/paragraphLayouts";
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { OneDocAiPrismIcon } from "../common/BrandIcons";
@@ -67,7 +68,8 @@ function BlockCardImpl({
 }: BlockCardProps) {
   const isOdDocument = fileKind === "od";
   const canInlineEdit = isEditableBlock(block) && (block.type !== "table" || isOdDocument);
-  const layout = block.type === "heading" ? resolveHeadingLayout(block, style.headingLayouts) : undefined;
+  const layout = block.type === "heading" ? resolveHeadingLayout(block, style.headingLayouts)
+    : block.type === "paragraph" ? resolveParagraphLayout(block.layoutRef, style.paragraphLayouts) : undefined;
   const headingExcluded =
     block.type === "heading"
       ? isHeadingExcludedFromNumbering(block, style.numbering)
@@ -165,18 +167,18 @@ function BlockCardImpl({
 
           <div className="h-3.5 w-px bg-[rgba(15,23,42,0.08)] mx-0.5" />
 
+          {isOdDocument && (block.type === "heading" || block.type === "paragraph") && (
+            <button
+              type="button"
+              onClick={() => onBeginEdit(block.id)}
+              title={block.type === "heading" ? "选择标题版式或调整级别" : "选择段落版式"}
+              className="max-w-24 truncate rounded px-1.5 py-1 text-blue-700 hover:bg-blue-50"
+            >
+              {layout?.name ?? (block.type === "heading" ? "标题版式" : "段落版式")}
+            </button>
+          )}
           {block.type === "heading" && (
             <>
-              {isOdDocument && (
-                <button
-                  type="button"
-                  onClick={() => onBeginEdit(block.id)}
-                  title="选择标题版式或调整级别"
-                  className="max-w-24 truncate rounded px-1.5 py-1 text-blue-700 hover:bg-blue-50"
-                >
-                  {layout?.name ?? "标题版式"}
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => onToggleHeadingNumbered(block.id)}
@@ -237,6 +239,11 @@ function BlockCardImpl({
       {isOdDocument && block.type === "heading" && block.layoutRef !== undefined && !layout && !isEditing && (
         <div role="alert" className="no-print text-xs text-amber-800">
           标题版式 “{block.layoutRef}” 已删除或级别不符，请双击标题重新选择。
+        </div>
+      )}
+      {isOdDocument && block.type === "paragraph" && block.layoutRef !== undefined && !layout && !isEditing && (
+        <div role="alert" className="no-print text-xs text-amber-800">
+          段落版式 “{block.layoutRef}” 已删除，请双击段落重新选择。
         </div>
       )}
       {isEditing ? (

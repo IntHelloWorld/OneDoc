@@ -5,6 +5,7 @@ import { assertHeadingRuns } from "../headingRuns";
 import { InlineMathError, parseInlineMath } from "../inlineMath";
 import { isSafeImageSrc } from "../imagePolicy";
 import { isSafeColorValue } from "../style/color";
+import { isLayoutId } from "../style/headingLayouts";
 import { resolveTableGrid, splitCellParagraphs } from "../tableGrid";
 import { compareCodePoint, normalizeDocumentFields } from "../templateFields";
 import { assertRunFormatting } from "./inlineRuns";
@@ -119,6 +120,10 @@ function serializeBlock(
   const includeIds = options?.includeIds ?? false;
   const profile = options?.profile;
   const stripDefaults = Boolean(profile);
+  if ((block.type === "heading" || block.type === "paragraph") &&
+      block.layoutRef !== undefined && !isLayoutId(block.layoutRef)) {
+    throw new Error("版式标识 layoutRef 无效");
+  }
   const idPair = (id: string): [string, string | undefined] => [
     "id",
     includeIds ? id : undefined,
@@ -163,7 +168,7 @@ function serializeBlock(
 
     case "paragraph": {
       const effectiveAlign =
-        profile && isDefaultParagraphAlign(block.align, profile)
+        profile && block.layoutRef === undefined && isDefaultParagraphAlign(block.align, profile)
           ? undefined
           : nonEmptyAttr(block.align);
       const attrs = attrsToString([
@@ -173,6 +178,7 @@ function serializeBlock(
           "indent",
           block.indent !== undefined ? String(block.indent) : undefined,
         ],
+        ["layoutRef", block.layoutRef],
       ]);
       return `  <p${attrs}>${serializeRuns(
         block.runs,

@@ -1,8 +1,8 @@
 use crate::common::image::{asset_bytes_to_data_uri, classify_safe_img_src, ImageSrcKind};
 use crate::common::xml::{escape_html, is_safe_color_value};
 use crate::models::{
-    split_cell_paragraphs, DocBlock, DocDocument, ExpandedTableRow, RunFontHint, RunTypography,
-    StyleProfile, TableSlot, TextRun, TextStyleSpec,
+    split_cell_paragraphs, DocBlock, DocDocument, ExpandedTableRow, ParagraphLayout,
+    ParagraphLineRule, RunFontHint, RunTypography, StyleProfile, TableSlot, TextRun, TextStyleSpec,
 };
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -72,6 +72,93 @@ pub(super) fn spec_css(
         css.push_str("border-bottom:1px solid #CBD5E1;padding-bottom:4pt;");
     }
     css
+}
+
+// Headless printing approximates Word's metrics. A paragraph mark can size a
+// blank line, but its font must not be applied to visible text.
+fn append_layout_css(css: &mut String, layout: &ParagraphLayout, empty: bool) {
+    for (key, value) in [
+        ("margin-top", layout.before_twips),
+        ("margin-bottom", layout.after_twips),
+    ] {
+        if let Some(twips) = value {
+            write!(css, "{key}:{}pt;", f64::from(twips) / 20.0).unwrap();
+        }
+    }
+    for (key, chars, twips) in [
+        (
+            "margin-left",
+            layout.left_chars.map(i32::from),
+            layout.left_twips.map(i32::from),
+        ),
+        (
+            "margin-right",
+            layout.right_chars.map(i32::from),
+            layout.right_twips.map(i32::from),
+        ),
+        (
+            "text-indent",
+            layout.first_line_chars.map(i32::from),
+            layout.first_line_twips.map(i32::from),
+        ),
+        (
+            "text-indent",
+            layout.hanging_chars.map(|v| -i32::from(v)),
+            layout.hanging_twips.map(|v| -i32::from(v)),
+        ),
+    ] {
+        if let Some(value) = chars {
+            write!(css, "{key}:{}em;", f64::from(value) / 100.0).unwrap();
+        } else if let Some(value) = twips {
+            write!(css, "{key}:{}pt;", f64::from(value) / 20.0).unwrap();
+        }
+    }
+    if let Some(line) = layout.line {
+        let value = f64::from(line.value);
+        match line.rule {
+            ParagraphLineRule::Auto => write!(css, "line-height:{};", value / 240.0),
+            ParagraphLineRule::Exact => write!(css, "line-height:{}pt;", value / 20.0),
+            ParagraphLineRule::AtLeast => write!(css, "line-height:max(1em,{}pt);", value / 20.0),
+        }
+        .unwrap();
+    }
+    if let Some(align) = layout.align {
+        write!(css, "text-align:{};", align.as_str()).unwrap();
+    }
+    if let Some(fill) = &layout.fill {
+        write!(css, "background:{};", escape_html(fill)).unwrap();
+    }
+    for (key, flag) in [
+        ("break-after", layout.keep_next),
+        ("break-inside", layout.keep_lines),
+    ] {
+        if let Some(enabled) = flag {
+            write!(css, "{key}:{};", if enabled { "avoid" } else { "auto" }).unwrap();
+        }
+    }
+    if let Some(enabled) = layout.widow_control {
+        let count = if enabled { 2 } else { 1 };
+        write!(css, "orphans:{count};widows:{count};").unwrap();
+    }
+    if let Some(stops) = &layout.tab_stops_twips {
+        css.push_str("white-space:pre-wrap;");
+        if let Some(&step) = stops.iter().find(|&&v| v > 0) {
+            write!(css, "tab-size:{}pt;", f64::from(step) / 20.0).unwrap();
+        }
+    }
+    if let Some(mark) = layout.mark.as_ref().filter(|_| empty) {
+        if let Some(size) = mark.size_half_pt {
+            write!(css, "font-size:{}pt;", f64::from(size) / 2.0).unwrap();
+        }
+        if let Some(font) = mark
+            .ascii
+            .as_ref()
+            .or(mark.east_asia.as_ref())
+            .or(mark.h_ansi.as_ref())
+        {
+            write!(css, "font-family:{};", css_font(font)).unwrap();
+        }
+    }
 }
 
 // Approximate the preview's script slots. Grid alignment belongs to Word.
@@ -300,6 +387,16 @@ pub fn render_document_html_with_assets(
                 if let Some(id) = layout_ref {
                     let layout = crate::models::resolve_heading_layout(style.layouts(), *level, id)
                         .expect("validated heading layout at PDF export");
+                    if let Some(id) = &layout.paragraph_layout_ref {
+                        let base = style
+                            .paragraph_layout(id)
+                            .expect("validated heading base at PDF export");
+                        append_layout_css(
+                            &mut css,
+                            base,
+                            display.iter().all(|run| run.text.is_empty()),
+                        );
+                    }
                     for (key, twips) in [
                         ("margin-top", layout.before_twips.map(i32::from)),
                         ("margin-bottom", layout.after_twips.map(i32::from)),
@@ -322,12 +419,20 @@ pub fn render_document_html_with_assets(
                 runs,
                 indent,
                 align,
+                layout_ref,
                 ..
             } => {
                 let inner = render_runs_html(runs);
+                let mut css = spec_css(&style.typography.body, *indent, align.as_deref());
+                if let Some(id) = layout_ref {
+                    let layout = style
+                        .paragraph_layout(id)
+                        .expect("validated paragraph layout at PDF export");
+                    append_layout_css(&mut css, layout, inner.is_empty());
+                }
                 body.push_str(&format!(
                     "<p style=\"{}\">{}</p>\n",
-                    spec_css(&style.typography.body, *indent, align.as_deref()),
+                    css,
                     if inner.is_empty() {
                         "&nbsp;".to_string()
                     } else {

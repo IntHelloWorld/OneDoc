@@ -110,8 +110,8 @@ pub fn export_pdf_with_shell(
     heading_numbering_mode: Option<&str>,
 ) -> Result<PdfExportResult, String> {
     // A broken layout reference must not silently select a fallback engine.
-    crate::models::validate_heading_layouts(style.layouts())?;
-    crate::models::validate_heading_references(style.layouts(), &doc.blocks)?;
+    style.validate_layouts()?;
+    style.validate_layout_references(&doc.blocks)?;
     let abs_pdf = match to_abs_no_verbatim(&output_path) {
         Ok(p) => p,
         Err(_) => return Ok(fallback_print_result()),

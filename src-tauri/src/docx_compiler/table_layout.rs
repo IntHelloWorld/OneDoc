@@ -1,6 +1,6 @@
 //! Direct formatting for named, reusable table layouts. Keep unspecified
 //! edges and switches absent so that Word can still inherit native styles.
-use super::paragraph_layout::{write_indent, write_spacing};
+use super::paragraph_layout::Layout;
 use super::style_builder::write_rpr_from_spec;
 use crate::models::{Borders, CellStyle, Margins, TableLayout, TextStyleSpec};
 use crate::ooxml::spec::map_align;
@@ -147,9 +147,10 @@ pub(super) fn write_cell_paragraph(
     write_switch(w, "w:overflowPunct", cell.overflow_punct)?;
     write_switch(w, "w:autoSpaceDE", cell.auto_space_de)?;
     write_switch(w, "w:autoSpaceDN", cell.auto_space_dn)?;
-    write_spacing(w, spec, None)?;
     if let Some(role) = spec {
-        write_indent(w, Some(0.0), role.size_pt, None)?;
+        let layout = Layout::default();
+        layout.write_spacing(w, Some(role))?;
+        layout.write_indent(w, Some(0.0), role.size_pt)?;
     }
     let align = cell
         .align

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetMemoryStorage } from "../../../tests/setup/memoryStorage";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
-import type { DotxTemplateEntry, HeadingLayout } from "../../types/style";
+import type { HeadingLayout } from "../../types/layouts";
+import type { DotxTemplateEntry } from "../../types/style";
 
 const layout: HeadingLayout = { id: "last", name: "末章", level: 1, beforeTwips: 0 };
 const target = BUILTIN_STYLE_PRESETS[0];
