@@ -14,13 +14,15 @@ Add automated tests for a delayed offscreen page, stale events, failure and succ
 
 - **Claimant / Session** — `Codex / PDF preview`
 - **Claimed At** — `2026-12-19T22:00:21+08:00`
-- **Branch / Base SHA / Worktree** — `task/e13-t52-painted-viewport` / `4fa2b4a` / isolated task worktree
-- **Modified / Uncommitted** — Investigation in progress.
-- **Last Green Command** — `npm run verify` on `4fa2b4a`.
+- **Branch / Base SHA / Worktree** — `main` / `9938090` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` on branch and main.
 - **Blocker** — None.
-- **Next First Action** — Verify readiness at the restored location before publishing the standby viewer.
-- **Decisions** — Diagnose the same-document refresh separately from first paint and explicit page navigation.
+- **Next First Action** — Repeat as part of T13.
+- **Decisions** — Wait for a complete visible viewport, keep background pagination working and drop events from retired PDF viewers.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from T13 after independent review of the recorded frames.
+- `2026-12-19` — `9938090 [fix] keep the current PDF visible until the restored viewport has painted`. Independent review and verification passed.
+- `2026-12-19` — Tier 1 passed on the committed build. All 2,004 animation samples had painted content across the scrolled refresh. Independent inspection found continuous PDF content and no editor shift across 1,250 captured frames. Background layout, hidden panes, cancellation and early page initialization are covered by regressions.

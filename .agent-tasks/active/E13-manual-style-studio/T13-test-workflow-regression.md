@@ -26,11 +26,11 @@ Before Epic archival complete Tier 2 with the live WebView2 walkthrough, recordi
 
 - **Claimant / Session** — `Codex / final regression and acceptance`
 - **Claimed At** — `2026-12-19T21:22:25+08:00`
-- **Branch / Base SHA / Worktree** — `main` / `4fa2b4a` / main checkout
-- **Modified / Uncommitted** — Test commit landed, task branch removed.
-- **Last Green Command** — `npm run verify` on branch and main.
-- **Blocker** — The recorded split view briefly lost its visible page during refresh. Land T52 and repeat acceptance.
-- **Next First Action** — Run a fresh desktop swap with visible page checks and repeat all six deliveries on the fixed build.
+- **Branch / Base SHA / Worktree** — `main` / `9938090` / main checkout
+- **Modified / Uncommitted** — The tests and viewport fix have landed. Final acceptance in progress.
+- **Last Green Command** — `npm run verify` on `9938090`.
+- **Blocker** — None.
+- **Next First Action** — Complete the new recordings, Word comparisons and detached reuse audit.
 - **Decisions** — Portable verification and real Word acceptance are separate gates. Both are required for archival.
 
 ## 进度日志（追加写）
@@ -39,3 +39,4 @@ Before Epic archival complete Tier 2 with the live WebView2 walkthrough, recordi
 - `2026-12-19` — Require all six retained DOCX documents in the final comparison and reuse run. The visual criteria and Tier 2 checks are unchanged.
 - `2026-12-19` — Started portable cross-layer regressions, final comparisons and the independent desktop walkthrough.
 - `2026-12-19` — `4fa2b4a [test] exercise manual template authoring and detached Word delivery`. All six Word and reuse checks passed. The independent Tier 2 review found a transient blank preview on a scrolled update. Canvas dimensions alone missed the issue. Keep the first run and require T52.
+- `2026-12-19` — Resumed after T52. Repeat the final comparison and desktop gate on `9938090`.
