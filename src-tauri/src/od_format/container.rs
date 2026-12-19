@@ -510,7 +510,15 @@ pub fn extract_od_plain_lines(path: &Path) -> Result<Vec<String>, String> {
                     }
                 }
             }
-            DocBlock::Image { alt, caption, .. } => {
+            DocBlock::Image {
+                layout,
+                alt,
+                caption,
+                ..
+            } => {
+                if let Some(text) = layout.and_then(|l| l.text).filter(|s| !s.trim().is_empty()) {
+                    lines.push(text);
+                }
                 if let Some(cap) = caption.filter(|s| !s.trim().is_empty()) {
                     lines.push(cap);
                 } else if let Some(a) = alt.filter(|s| !s.trim().is_empty()) {

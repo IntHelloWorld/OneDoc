@@ -119,13 +119,13 @@ fn open_top_level_block(
     ids: &mut BlockIdAllocator,
     blocks: &mut Vec<DocBlock>,
     warnings: &mut Vec<String>,
-) -> Option<ActiveBlock> {
+) -> Result<Option<ActiveBlock>, String> {
     if let Some(void_block) = parse_void_top_level_block(tag, attrs, ids, warnings) {
         blocks.push(void_block);
-        return None;
+        return Ok(None);
     }
 
-    match tag {
+    Ok(match tag {
         "od-title" => {
             let id = ids.alloc(attrs.get("id").map(String::as_str), "ttl", warnings);
             Some(ActiveBlock::Title {
@@ -261,17 +261,18 @@ fn open_top_level_block(
                 id,
                 align,
                 width_mm,
-                src: String::new(),
+                layout: super::picture::parse_layout(attrs)?,
+                src: None,
                 alt: None,
                 in_figcaption: false,
-                caption_buf: String::new(),
+                caption_buf: None,
             })
         }
         other => {
             warnings.push(format!("忽略未识别的块级元素 <{other}>"));
             None
         }
-    }
+    })
 }
 
 fn validate_numeric_references(raw: &[u8], source: &str) -> Result<(), String> {
@@ -298,7 +299,7 @@ fn validate_numeric_references(raw: &[u8], source: &str) -> Result<(), String> {
 
 // Reject malformed scalar references before the general ODXML reader
 // repairs bare ampersands in prose.
-fn validate_inline_references(xml: &str) -> Result<(), String> {
+fn validate_character_references(xml: &str) -> Result<(), String> {
     let mut reader = Reader::from_str(xml);
     let mut math = false;
     loop {
@@ -306,11 +307,13 @@ fn validate_inline_references(xml: &str) -> Result<(), String> {
             .read_event()
             .map_err(|err| format!("doc.xml 解析失败: {err}"))?
         {
-            Event::Start(e) | Event::Empty(e) if e.name().as_ref() == b"span" => {
+            Event::Start(e) | Event::Empty(e)
+                if matches!(e.name().as_ref(), b"span" | b"figure") =>
+            {
                 for attr in e.attributes() {
                     let attr = attr.map_err(|e| format!("行内属性无效：{e}"))?;
                     let key = std::str::from_utf8(attr.key.as_ref()).map_err(|e| e.to_string())?;
-                    if typography_key(key).is_some() {
+                    if typography_key(key).is_some() || super::picture::picture_key(key).is_some() {
                         validate_numeric_references(attr.value.as_ref(), key)?;
                     }
                 }
@@ -346,8 +349,10 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
 
 pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
     let xml = xml.trim_start_matches('\u{feff}');
-    if xml.contains("&#") && (xml.contains("<math") || xml.contains("<span")) {
-        validate_inline_references(xml)?;
+    if xml.contains("&#")
+        && (xml.contains("<math") || xml.contains("<span") || xml.contains("<figure"))
+    {
+        validate_character_references(xml)?;
     }
     let cleaned = sanitize_loose_ampersands(xml);
     let mut ids = BlockIdAllocator::new(prescan_declared_block_ids(&cleaned));
@@ -399,6 +404,12 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     matches!(active, Some(ActiveBlock::Table(_))),
                 )?;
                 let parent = *parents.last().expect("root context");
+                if tag == "figure"
+                    && (closed_root || !matches!(parent, SpanContext::Document))
+                    && super::picture::has_layout(&attrs)
+                {
+                    return Err("指定精确版式的 <figure> 必须直接位于 <od-doc> 中".into());
+                }
                 let typography = parse_typography(parent, &tag, &attrs)?;
                 parents.push(parent.child(&tag));
 
@@ -446,7 +457,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     });
                 } else {
                     active =
-                        open_top_level_block(&tag, &attrs, &mut ids, &mut blocks, &mut warnings);
+                        open_top_level_block(&tag, &attrs, &mut ids, &mut blocks, &mut warnings)?;
                 }
             }
             Ok(Event::Empty(ref e)) => {
@@ -463,6 +474,9 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                 )?;
                 parse_typography(*parents.last().expect("root context"), &tag, &attrs)?;
 
+                if tag == "figure" && super::picture::has_layout(&attrs) {
+                    return Err("指定精确版式的 <figure> 必须包含图片".into());
+                }
                 if tag == "table"
                     && (attrs.contains_key("data-grid") || attrs.contains_key("data-layout-ref"))
                 {
@@ -507,7 +521,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     blocks.push(void_block);
                 } else if matches!(tag.as_str(), "p" | "h1" | "h2" | "h3" | "h4") {
                     let block =
-                        open_top_level_block(&tag, &attrs, &mut ids, &mut blocks, &mut warnings)
+                        open_top_level_block(&tag, &attrs, &mut ids, &mut blocks, &mut warnings)?
                             .expect("recognized paragraph or heading tag");
                     blocks.push(block.finalize()?);
                 }

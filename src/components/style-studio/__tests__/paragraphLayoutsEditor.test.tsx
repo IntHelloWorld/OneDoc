@@ -57,6 +57,20 @@ it("uses the paragraph rules as a base for a heading without requiring duplicate
   }]);
 });
 
+it("protects a layout used only by a picture host against deletion or bulk replacement", () => {
+  const onChange = vi.fn();
+  render(<ParagraphLayoutsEditor layouts={[layout]} onChange={onChange} headings={[]}
+    blocks={[{
+      type: "image", id: "img", src: "assets/a.png",
+      layout: { widthEmu: 900000, heightEmu: 600000, paragraphLayoutRef: layout.id },
+    }]} />);
+  expect(button("删除段落版式 窄行").disabled).toBe(true);
+  fireEvent.click(button("批量编辑段落版式"));
+  change("段落版式 JSON 数组", JSON.stringify([{ ...layout, id: "changed" }]));
+  expect(button("保存全部段落版式").disabled).toBe(true);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it("checks the collection before replacing it and protects both kinds of references", () => {
   const onChange = vi.fn();
   const other = { ...layout, name: "正文行", id: "other" };

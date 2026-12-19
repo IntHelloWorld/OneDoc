@@ -256,6 +256,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
                 alt: Some("数据图".to_string()),
                 caption: Some("图1 DataURI 内嵌图".to_string()),
                 width_mm: Some(60.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
             DocBlock::Image {
@@ -264,6 +265,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
                 alt: Some("资产图".to_string()),
                 caption: Some("图2 Asset 映射图".to_string()),
                 width_mm: Some(50.0),
+                layout: None,
                 align: Some("right".to_string()),
             },
             // Section 2: Landscape section with no page number and tables

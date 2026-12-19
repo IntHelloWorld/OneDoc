@@ -3,7 +3,7 @@ use super::bookmarks::{inject_preview_bookmarks_into_doc_xml, BookmarkInjectionM
 use super::builtin_shell::{
     build_content_types, build_document_rels, build_root_rels, ShellPackage,
 };
-use super::media_renderer::write_prepared_image_xml;
+use super::picture::write_prepared_image_xml;
 use super::sections::{write_sect_pr, SectionHeaderFooterRefs};
 use crate::ooxml::spec::{A_NS, PIC_NS, R_NS, WP_NS, W_NS};
 use crate::ooxml::xml_writer::{end_el, finish_writer, new_writer, start_el, write_xml_decl};

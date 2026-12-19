@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Replace, X } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
+import { PictureLayoutError } from "../lib/odxml/pictureLayout";
 import {
   applySingleMatchReplace,
   collectDocumentMatches,
@@ -100,7 +101,14 @@ function FindReplaceBarContent({
   const handleReplaceCurrent = () => {
     const current = matches[safeIndex];
     if (!current) return;
-    const nextDoc = applySingleMatchReplace(doc, current, replaceQuery);
+    let nextDoc;
+    try {
+      nextDoc = applySingleMatchReplace(doc, current, replaceQuery);
+    } catch (error) {
+      if (!(error instanceof PictureLayoutError)) throw error;
+      useAppStore.getState().showToast("error", error.message);
+      return;
+    }
     updateDocument(nextDoc, true);
     const nextMatches = collectDocumentMatches(nextDoc, findQuery, caseSensitive);
     if (nextMatches.length > 0) {

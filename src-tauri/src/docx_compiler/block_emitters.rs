@@ -330,6 +330,7 @@ pub(super) fn emit_block(
             caption,
             width_mm,
             align,
+            layout,
             ..
         } => emit_image_block(
             elements,
@@ -345,6 +346,7 @@ pub(super) fn emit_block(
             caption.as_deref(),
             *width_mm,
             align.as_deref(),
+            layout.as_deref(),
             mode,
         ),
         DocBlock::Toc {

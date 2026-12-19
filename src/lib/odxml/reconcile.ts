@@ -41,7 +41,7 @@ export function getBlockTextForSimilarity(b: DocBlock): string {
         .flat()
         .join(" ")}`.trim();
     case "image":
-      return `${b.caption ?? ""} ${b.alt ?? ""} ${b.src}`.trim();
+      return `${b.layout?.text ?? ""} ${b.caption ?? ""} ${b.alt ?? ""} ${b.src}`.trim();
     case "toc":
       return `${b.title ?? "目录"} ${b.maxLevel ?? 3}`;
     case "section_break":

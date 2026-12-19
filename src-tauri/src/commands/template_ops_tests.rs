@@ -278,6 +278,7 @@ fn test_update_payload_and_save_document_as_dotx_template_strips_values() {
             alt: None,
             caption: None,
             width_mm: None,
+            layout: None,
             align: None,
         }]),
         include_snippets: None,

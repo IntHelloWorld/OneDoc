@@ -274,6 +274,7 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
         alt: None,
         caption: None,
         width_mm: None,
+        layout: None,
         align: None,
     };
     for bad_skel_block in [
@@ -354,6 +355,33 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
         }],
     };
     assert!(validate_template_snippets(&[huge_snip]).is_err());
+}
+
+#[test]
+fn picture_layout_never_admits_body_text_or_media_into_template_payloads() {
+    let picture: DocBlock = serde_json::from_value(serde_json::json!({
+        "type":"image","id":"p","src":"assets/picture.png",
+        "layout":{"widthEmu":1,"heightEmu":2,"text":"Private body text",
+            "anchor":{"xEmu":0,"yEmu":0,"horizontal":"page","vertical":"paragraph",
+                "wrap":"none","zIndex":1}}
+    }))
+    .unwrap();
+    let skeleton = TemplateSkeleton {
+        version: 1,
+        blocks: vec![picture.clone()],
+    };
+    let snippet = TemplateSnippet {
+        id: "pic".into(),
+        title: "Image".into(),
+        description: None,
+        blocks: vec![picture],
+    };
+    assert!(validate_template_payload(Some(&skeleton), None)
+        .unwrap_err()
+        .contains("图片区块"));
+    assert!(validate_template_payload(None, Some(&[snippet]))
+        .unwrap_err()
+        .contains("图片区块"));
 }
 
 #[test]

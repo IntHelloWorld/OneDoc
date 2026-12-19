@@ -12,6 +12,7 @@ import {
 } from "../../lib/odxml";
 import { documentLayoutIssue, textFileLayoutIssue } from "../../lib/style/paragraphLayouts";
 import { runTypographyIssue } from "../../lib/odxml/runTypography";
+import { PictureLayoutError } from "../../lib/odxml/pictureLayout";
 import {
   areDocumentFieldsEqual,
   normalizeDocumentFields,
@@ -42,7 +43,7 @@ export type DiffSlice = Pick<
 
 // The effective template may have changed since the Agent submitted the proposal.
 function canAcceptChanges(state: AppState, blocks: DocDocument["blocks"]): boolean {
-  const issue = documentLayoutIssue(
+  const issue = textFileLayoutIssue(state.activeFileKind, blocks) ?? documentLayoutIssue(
     blocks, state.effectiveStyle, "请先恢复兼容的版式，或拒绝相关修改"
   );
   if (!issue) return true;
@@ -68,7 +69,7 @@ export function createDiffSlice(
     try {
       norm = normalizeBlocksAgainstProfile(proposedBlocks, activeStyle, { migrateLegacyNum: true });
     } catch (error) {
-      if (!(error instanceof TableGridError)) throw error;
+      if (!(error instanceof TableGridError || error instanceof PictureLayoutError)) throw error;
       return error.message;
     }
     const issue = textFileLayoutIssue(state.activeFileKind, norm.blocks) ?? documentLayoutIssue(

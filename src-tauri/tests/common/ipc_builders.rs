@@ -306,6 +306,7 @@ pub fn golden_doc_document() -> DocDocument {
                 alt: Some("系统架构图".to_string()),
                 caption: Some("图1 系统架构".to_string()),
                 width_mm: Some(120.5),
+                layout: None,
                 align: Some("center".to_string()),
             },
             DocBlock::PageBreak {

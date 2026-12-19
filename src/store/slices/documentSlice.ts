@@ -10,6 +10,7 @@ import {
 } from "../../lib/numbering";
 import { markdownToAst } from "../../lib/markdown";
 import { documentLayoutIssue, textFileLayoutIssue } from "../../lib/style/paragraphLayouts";
+import { PictureLayoutError } from "../../lib/odxml/pictureLayout";
 import {
   normalizeBlocksAgainstProfile,
   odXmlToBlocks,
@@ -163,12 +164,15 @@ export function createDocumentSlice(
 
   replaceAllInDocument: (find, replace, caseSensitive = false) => {
     if (!find) return 0;
-    const { doc, totalCount } = replaceAllInDocumentBlocks(
-      get().document,
-      find,
-      replace,
-      caseSensitive
-    );
+    let result;
+    try {
+      result = replaceAllInDocumentBlocks(get().document, find, replace, caseSensitive);
+    } catch (error) {
+      if (!(error instanceof PictureLayoutError)) throw error;
+      get().showToast("error", error.message);
+      return 0;
+    }
+    const { doc, totalCount } = result;
     if (totalCount > 0) {
       get().updateDocument(doc, true);
       get().showToast("success", `已替换 ${totalCount} 处匹配内容`);
@@ -515,6 +519,11 @@ export function createDocumentSlice(
       return false;
     }
 
+    const issue = textFileLayoutIssue(state.activeFileKind, parsed.blocks);
+    if (issue) {
+      state.showToast("error", issue);
+      return false;
+    }
     cancelOdRecoveryTimer();
     const norm = normalizeBlocksAgainstProfile(parsed.blocks, activeStyle, {
       migrateLegacyNum: true,

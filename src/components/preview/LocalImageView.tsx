@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Globe, Image as ImageIcon, ShieldAlert } from "lucide-react";
 import {
   formatTruncatedRemoteUrl,
@@ -6,9 +6,13 @@ import {
   isRemoteHttpUrl,
   isSafeRasterDataUri,
 } from "../../lib/imagePolicy";
+import { assertPictureLayout } from "../../lib/odxml/pictureLayout";
 import { specToCss } from "../../lib/style";
+import { paragraphLayoutCss } from "../../lib/style/cssMapper";
+import { resolveParagraphLayout } from "../../lib/style/paragraphLayouts";
+import type { PictureLayout } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
-import { renderHighlightedText } from "./InlineRenderers";
+import { renderHighlightedText, renderRuns } from "./InlineRenderers";
 import type { HighlightConfig, ImageBlock } from "./previewHelpers";
 
 export interface LocalImageViewProps {
@@ -18,12 +22,56 @@ export interface LocalImageViewProps {
   hl?: HighlightConfig;
 }
 
+// Keep anchors in reading order. Only Word resolves vertical offsets, wrapping
+// and overlap after pagination. Constrain the horizontal hint to this column.
+function pictureStyles(layout: PictureLayout, marginLeftMm: number): {
+  frame: CSSProperties;
+  raster: CSSProperties;
+} {
+  const { widthEmu, heightEmu, anchor, fill, grayscale, bilevel } = layout;
+  const width = `${widthEmu / 36000}mm`;
+  const frame: CSSProperties = {
+    position: "relative",
+    overflow: "hidden",
+    width,
+    maxWidth: "100%",
+    aspectRatio: `${widthEmu} / ${heightEmu}`,
+    backgroundColor: fill,
+  };
+  if (anchor) {
+    const x = anchor.xEmu / 36000 - (anchor.horizontal === "page" ? marginLeftMm : 0);
+    frame.alignSelf = "flex-start";
+    frame.marginLeft = `clamp(0mm, ${x}mm, 100% - ${width})`;
+  }
+  const raster: CSSProperties = {
+    position: "absolute",
+    inset: 0,
+    width: "100%",
+    height: "100%",
+    objectFit: "fill",
+    filter: bilevel ? "grayscale(1) contrast(1000)" : grayscale ? "grayscale(1)" : undefined,
+  };
+  if (layout.crop) {
+    const { left = 0, right = 0, top = 0, bottom = 0 } = layout.crop;
+    const sx = 65536 / (65536 - left - right);
+    const sy = 65536 / (65536 - top - bottom);
+    raster.transformOrigin = "top left";
+    raster.transform = `scale(${sx}, ${sy}) translate(${-100 * left / 65536}%, ${-100 * top / 65536}%)`;
+  }
+  return { frame, raster };
+}
+
 export function LocalImageView({
   block,
   style,
   odAssets,
   hl,
 }: LocalImageViewProps) {
+  assertPictureLayout(block);
+  const picture = block.layout && pictureStyles(block.layout, style.page.marginLeftMm);
+  const hostRef = block.layout?.paragraphLayoutRef;
+  const host = resolveParagraphLayout(hostRef, style.paragraphLayouts);
+  const text = block.layout?.text;
   const trimmedSrc = block.src.trim();
   const [remoteApproved, setRemoteApproved] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -62,22 +110,49 @@ export function LocalImageView({
   const remoteInfo = remoteHttpUrl
     ? formatTruncatedRemoteUrl(trimmedSrc)
     : null;
+  const image = imgElementSrc && !loadFailed ? (
+    <img
+      src={imgElementSrc}
+      alt={block.alt ?? block.caption ?? "文档图片"}
+      referrerPolicy={remoteHttpUrl ? "no-referrer" : undefined}
+      onError={() => setLoadFailed(true)}
+      style={picture ? picture.raster : {
+        width: block.widthMm ? `${block.widthMm}mm` : undefined,
+        maxWidth: "100%",
+        height: "auto",
+      }}
+      className={picture ? undefined : "rounded-sm border border-[rgba(15,23,42,0.08)] shadow-2xs object-contain"}
+    />
+  ) : null;
+  const drawing = image && picture ? (
+    <div
+      style={{
+        ...picture.frame,
+        ...(!block.layout?.anchor && host && { display: "inline-block" }),
+      }}
+      title={block.layout?.anchor ? "浮动位置和环绕方式请以 Word 预览为准" : undefined}
+    >
+      {image}
+    </div>
+  ) : image;
 
   return (
     <figure className={`my-3 flex flex-col ${alignCls}`}>
-      {imgElementSrc && !loadFailed ? (
-        <img
-          src={imgElementSrc}
-          alt={block.alt ?? block.caption ?? "文档图片"}
-          referrerPolicy={remoteHttpUrl ? "no-referrer" : undefined}
-          onError={() => setLoadFailed(true)}
-          style={{
-            width: block.widthMm ? `${block.widthMm}mm` : undefined,
-            maxWidth: "100%",
-            height: "auto",
-          }}
-          className="rounded-sm border border-[rgba(15,23,42,0.08)] shadow-2xs object-contain"
-        />
+      {hostRef && !host && (
+        <div role="alert" className="no-print text-xs text-amber-800">
+          图片引用的段落版式 “{hostRef}” 不存在，请在 ODXML 源码中修正或移除 data-paragraph-layout-ref。
+        </div>
+      )}
+      {drawing ? (
+        host && !text ? (
+          <div style={{
+            ...specToCss(style.typography.body, false, block.align ?? "center"),
+            ...paragraphLayoutCss(host),
+            alignSelf: "stretch",
+          }}>
+            {drawing}
+          </div>
+        ) : drawing
       ) : remoteHttpUrl ? (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -164,6 +239,16 @@ export function LocalImageView({
         </div>
       )}
 
+      {text && (
+        <p style={{
+          ...specToCss(style.typography.body, undefined, block.align),
+          ...paragraphLayoutCss(host),
+          alignSelf: "stretch",
+          whiteSpace: "pre-wrap",
+        }}>
+          {renderRuns([{ text, ...(host?.mark && { typography: host.mark }) }], hl)}
+        </p>
+      )}
       {block.caption && (
         <figcaption
           className="mt-1.5"

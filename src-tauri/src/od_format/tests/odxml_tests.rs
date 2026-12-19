@@ -142,6 +142,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
             alt: Some("系统图".to_string()),
             caption: Some("图1 系统架构".to_string()),
             width_mm: Some(120.5),
+            layout: None,
             align: Some("center".to_string()),
         },
         DocBlock::Toc {

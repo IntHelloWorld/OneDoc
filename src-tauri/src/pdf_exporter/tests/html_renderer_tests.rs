@@ -4,6 +4,40 @@ use super::helpers::*;
 use crate::models::{DocBlock, TextRun};
 
 #[test]
+fn picture_layout_html_retains_visible_box_filters_and_escaped_host_text() {
+    let style = sample_gbt9704_style();
+    let image = serde_json::from_value(serde_json::json!({
+        "id":"fig","type":"image","src":format!("data:image/png;base64,{TINY_PNG_B64}"),
+        "alt":"<photo>","caption":"Caption",
+        "layout":{"widthEmu":127000,"heightEmu":254000,"crop":{"left":32768},
+            "bilevel":true,"fill":"#ff8800","text":" <one> &  two ",
+            "anchor":{"xEmu":-12700,"yEmu":25400,"horizontal":"margin",
+                "vertical":"paragraph","wrap":"topAndBottom","zIndex":1}}
+    }))
+    .unwrap();
+    let doc = sample_pdf_doc(
+        "pdf",
+        "Picture",
+        &style,
+        "2026-12-19T00:00:00Z",
+        vec![image],
+    );
+    let html = render_document_html(&doc, &style, None);
+    for expected in [
+        "width:10pt;height:20pt;",
+        "background-color:#ff8800;",
+        "left:-1pt;margin-top:2pt;",
+        "scale(2,1)",
+        "filter:grayscale(1) contrast(1000);",
+        "&lt;photo&gt;",
+        "white-space:pre-wrap;\"> &lt;one&gt; &amp;  two </div><figcaption",
+        "Caption",
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+}
+
+#[test]
 fn run_typography_html_preserves_whitespace_and_escapes_each_script_slot() {
     let mut style = sample_gbt9704_style();
     style.typography.body.font_en = "Body \"A\"".into();
@@ -208,6 +242,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                 alt: Some("架构图".to_string()),
                 caption: Some("图1 架构图".to_string()),
                 width_mm: Some(80.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
             DocBlock::PageBreak {
@@ -320,6 +355,7 @@ fn test_g5_render_document_html_zebra_table_solid_divider_and_unsafe_image_guard
                 alt: Some("拦截".to_string()),
                 caption: None,
                 width_mm: None,
+                layout: None,
                 align: None,
             },
             DocBlock::Image {
@@ -328,6 +364,7 @@ fn test_g5_render_document_html_zebra_table_solid_divider_and_unsafe_image_guard
                 alt: None,
                 caption: None,
                 width_mm: None,
+                layout: None,
                 align: Some("left".to_string()),
             },
         ],
@@ -456,6 +493,7 @@ fn test_html_renderer_boundaries_align_sanitization_width_toc_and_stale_heading_
                 alt: Some("嵌入式图标".to_string()),
                 caption: None,
                 width_mm: Some(-20.0),
+                layout: None,
                 align: Some("right;background:red".to_string()),
             },
             DocBlock::Image {
@@ -464,6 +502,7 @@ fn test_html_renderer_boundaries_align_sanitization_width_toc_and_stale_heading_
                 alt: None,
                 caption: None,
                 width_mm: Some(f64::NAN),
+                layout: None,
                 align: Some("left".to_string()),
             },
             DocBlock::Toc {

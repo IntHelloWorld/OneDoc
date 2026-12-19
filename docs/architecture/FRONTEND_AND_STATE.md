@@ -76,6 +76,8 @@ In the body typography panel, `ParagraphLayoutsEditor` stages one definition or 
 | [agent/](../../src/components/agent/) | Right-side Pi Agent chat panel, streaming view, session history & Diff strip | `AgentPanel.tsx`, `AgentHeader.tsx`, `SessionHistoryPopover.tsx`, `AgentMessageList.tsx`, `AgentMessageItem.tsx`, `PendingDiffStrip.tsx`, `AgentComposer.tsx` |
 | Top-level shared components | Cohesive cross-view units kept intact (≤620 lines) | [CodeEditor.tsx](../../src/components/CodeEditor.tsx), [FindReplaceBar.tsx](../../src/components/FindReplaceBar.tsx), [UnsavedChangesModal.tsx](../../src/components/UnsavedChangesModal.tsx), [docx-preview.css](../../src/components/docx-preview.css) |
 
+Precise picture dimensions and placement are authored in ODXML. `LocalImageView` approximates crop, filters and bounded horizontal placement in reading order. Its metadata editor preserves the layout and directs authors to the source pane for precise edits. Named picture hosts participate in reference validation, history and layout deletion checks. Word determines actual wrapping and anchor placement.
+
 ---
 
 ### Template Studio

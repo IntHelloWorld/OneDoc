@@ -1,3 +1,5 @@
+mod picture;
+
 use crate::common::image::{asset_bytes_to_data_uri, classify_safe_img_src, ImageSrcKind};
 use crate::common::xml::{escape_html, is_safe_color_value};
 use crate::models::{
@@ -634,6 +636,7 @@ pub fn render_document_html_with_assets(
                 alt,
                 caption,
                 width_mm,
+                layout,
                 align,
                 ..
             } => {
@@ -648,17 +651,31 @@ pub fn render_document_html_with_assets(
                         .unwrap_or_default(),
                     Ok(ImageSrcKind::Empty) | Err(_) => String::new(),
                 };
-                let width_css = width_mm
-                    .filter(|w| w.is_finite() && *w > 0.0)
-                    .map(|w| format!("max-width:100%;width:{w}mm;"))
-                    .unwrap_or_else(|| "max-width:100%;".to_string());
-                body.push_str(&format!(
-                    "<figure style=\"text-align:{};margin:8pt 0;\"><img src=\"{}\" alt=\"{}\" style=\"{}\"/>",
-                    align_str,
-                    escape_html(&resolved_src),
-                    escape_html(alt_str),
-                    width_css
-                ));
+                if let Some(layout) = layout {
+                    block
+                        .validate_picture_layout()
+                        .expect("invalid internal picture layout");
+                    picture::append_picture(
+                        &mut body,
+                        layout,
+                        &resolved_src,
+                        alt_str,
+                        align.as_deref(),
+                        style,
+                    );
+                } else {
+                    let width_css = width_mm
+                        .filter(|w| w.is_finite() && *w > 0.0)
+                        .map(|w| format!("max-width:100%;width:{w}mm;"))
+                        .unwrap_or_else(|| "max-width:100%;".to_string());
+                    body.push_str(&format!(
+                        "<figure style=\"text-align:{};margin:8pt 0;\"><img src=\"{}\" alt=\"{}\" style=\"{}\"/>",
+                        align_str,
+                        escape_html(&resolved_src),
+                        escape_html(alt_str),
+                        width_css
+                    ));
+                }
                 if !cap_str.trim().is_empty() {
                     body.push_str(&format!(
                         "<figcaption style=\"{}\">{}</figcaption>",

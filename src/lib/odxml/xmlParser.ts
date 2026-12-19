@@ -1,6 +1,7 @@
-import type { RunTypography, XmlNormalizeWarning } from "../../types/document";
+import type { PictureLayout, RunTypography, XmlNormalizeWarning } from "../../types/document";
 import { inlineMathError } from "../inlineMath";
 import { isLayoutId } from "../style/headingLayouts";
+import { parsePictureLayout, pictureAttributes, PictureLayoutError } from "./pictureLayout";
 import { parseTypographyAttribute, typographyAttributes } from "./runTypography";
 
 // ============================================================================
@@ -98,6 +99,7 @@ export interface XmlElementNode {
   tag: string;
   attrs: Map<string, string>;
   typography?: RunTypography;
+  pictureLayout?: PictureLayout;
   children: XmlNode[];
   startLine: number;
   endLine: number;
@@ -120,6 +122,23 @@ export interface XmlParseResult {
 
 const VOID_HTML_TAGS = new Set(["br", "hr", "img"]);
 
+function figureStructureIssue(figure: XmlElementNode): string | undefined {
+  let image = false;
+  let caption = false;
+  for (const node of figure.children) {
+    if (node.kind === "text") {
+      if (node.text.trim()) return "图片同段文字请使用 data-anchor-text";
+    } else if (node.tag === "img" && !image && node.attrs.has("src")) {
+      image = true;
+    } else if (node.tag === "figcaption" && !caption && node.children.every(c => c.kind === "text")) {
+      caption = true;
+    } else {
+      return "指定精确版式的 <figure> 仅允许一个带 src 的 <img> 和一个可选的纯文本 <figcaption>";
+    }
+  }
+  if (!image) return "指定精确版式的 <figure> 必须包含一张图片";
+}
+
 function validGridAttributeLocation(
   stack: XmlElementNode[],
   tag: string,
@@ -140,7 +159,7 @@ function validGridAttributeLocation(
   return true;
 }
 
-// Generic ODXML recovers malformed entities as literal text. Typed span values
+// Generic ODXML recovers malformed entities as literal text. Typed attributes
 // and formulas reject invalid scalar references before UTF-16 decoding.
 function invalidScalarReference(text: string): boolean {
   for (const match of text.matchAll(/&#(?:(x[0-9a-fA-F]+|[0-9]+);)?/g)) {
@@ -317,6 +336,10 @@ export function parseXmlTree(
         };
       }
       top.endLine = line;
+      if (top.pictureLayout) {
+        const issue = figureStructureIssue(top);
+        if (issue) return { error: `第 ${top.startLine} 行${issue}`, errorLine: top.startLine };
+      }
       if (top.tag === "math") {
         const child = top.children[0];
         const reason = inlineMathError(child?.kind === "text" ? child.text : "");
@@ -345,6 +368,8 @@ export function parseXmlTree(
 
     const attrs = new Map<string, string>();
     let typography: RunTypography | undefined;
+    let pictureLayout: PictureLayout | undefined;
+    let invalidPictureAttr: string | undefined;
     let selfClosing = false;
 
     while (pos < len) {
@@ -372,6 +397,7 @@ export function parseXmlTree(
       }
       const attrName = xml.slice(attrStart, pos).toLowerCase();
       const field = typographyAttributes.get(attrName);
+      const pictureAttr = pictureAttributes.has(attrName);
       if (!attrName) {
         return {
           error: `第 ${attrLine} 行标签 <${tagName}> 存在无效属性字符 "${xml[pos]}"`,
@@ -400,7 +426,10 @@ export function parseXmlTree(
           }
           const rawVal = xml.slice(valStart, pos);
           advance(); // closing quote
-          if (field && invalidScalarReference(rawVal)) {
+          if (pictureAttr && rawVal.includes("<")) {
+            return { error: `第 ${attrLine} 行 ${attrName} 含有未转义的字符`, errorLine: attrLine };
+          }
+          if ((field || pictureAttr) && invalidScalarReference(rawVal)) {
             return { error: `第 ${attrLine} 行 ${attrName} 含无效的数字字符引用`, errorLine: attrLine };
           }
           attrVal = decodeXmlEntities(rawVal, attrLine, warnings);
@@ -415,6 +444,14 @@ export function parseXmlTree(
         // Boolean attribute shorthand
         attrVal = "true";
       }
+      if (pictureAttr && (tagName !== "figure" || stack.length !== 1 || stack[0].tag !== "od-doc" ||
+          !hasValue || attrs.has(attrName))) {
+        return {
+          error: `第 ${attrLine} 行 ${attrName} 仅可用于顶层 <figure>，须提供值且不能重复`,
+          errorLine: attrLine,
+        };
+      }
+      if (!hasValue || attrs.has(attrName)) invalidPictureAttr = attrName;
       if (attrName === "layoutref" || attrName === "data-layout-ref") {
         const textBlock = attrName === "layoutref";
         const validTag = textBlock ? /^(?:h[1-4]|p)$/.test(tagName) : tagName === "table";
@@ -461,6 +498,22 @@ export function parseXmlTree(
       attrs.set(attrName, attrVal);
     }
 
+    if (tagName === "figure") {
+      try {
+        pictureLayout = parsePictureLayout(attrs);
+      } catch (error) {
+        if (!(error instanceof PictureLayoutError)) throw error;
+        return { error: `第 ${tagStartLine} 行${error.message}`, errorLine: tagStartLine };
+      }
+      if (pictureLayout && selfClosing) {
+        return { error: `第 ${tagStartLine} 行指定精确版式的 <figure> 必须包含图片`, errorLine: tagStartLine };
+      }
+    }
+    const preciseChild = stack.at(-1)?.pictureLayout !== undefined;
+    if (preciseChild && attrs.has("data-width-mm")) invalidPictureAttr = "data-width-mm";
+    if (invalidPictureAttr && (pictureLayout || preciseChild)) {
+      return { error: `第 ${tagStartLine} 行图片属性 ${invalidPictureAttr} 重复或无效`, errorLine: tagStartLine };
+    }
     if (tagName === "math") {
       const inParagraph = stack.length === 2 && stack[1].tag === "p";
       const inList = stack.length === 3 && stack[2].tag === "li" &&
@@ -477,6 +530,7 @@ export function parseXmlTree(
       tag: tagName,
       attrs,
       ...(typography && { typography }),
+      ...(pictureLayout && { pictureLayout }),
       children: [],
       startLine: tagStartLine,
       endLine: line,

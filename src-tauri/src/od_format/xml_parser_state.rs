@@ -222,6 +222,21 @@ pub(super) fn read_attrs(
     for attr in e.attributes() {
         let attr = attr.map_err(|err| format!("doc.xml 元素 <{tag}> 的属性无效：{err}"))?;
         let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
+        if let Some(name) = super::picture::picture_key(&key) {
+            if tag != "figure" || depth != 2 {
+                return Err(format!("图片属性 {name} 仅可用于顶层 <figure>"));
+            }
+            if attr.value.contains(&b'<') {
+                return Err(format!("图片属性 {name} 含有未转义的字符"));
+            }
+            let value = attr
+                .unescape_value()
+                .map_err(|e| format!("图片属性 {name} 无效：{e}"))?;
+            if map.insert(name.into(), value.into_owned()).is_some() {
+                return Err(format!("图片属性 {name} 重复"));
+            }
+            continue;
+        }
         if let Some(name) = typography_key(&key) {
             let value = attr
                 .unescape_value()

@@ -323,6 +323,7 @@ mod tests {
                     alt: Some("图A".to_string()),
                     caption: Some("图1 架构图".to_string()),
                     width_mm: Some(80.0),
+                    layout: None,
                     align: Some("center".to_string()),
                 },
                 DocBlock::Image {
@@ -331,6 +332,7 @@ mod tests {
                     alt: Some("图A副本".to_string()),
                     caption: None,
                     width_mm: Some(80.0),
+                    layout: None,
                     align: Some("center".to_string()),
                 },
                 DocBlock::Image {
@@ -339,6 +341,7 @@ mod tests {
                     alt: Some("图B".to_string()),
                     caption: None,
                     width_mm: Some(60.0),
+                    layout: None,
                     align: Some("left".to_string()),
                 },
             ],

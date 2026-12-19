@@ -5,6 +5,7 @@ mod heading_runs;
 mod inline_math;
 mod ipc;
 mod paragraph_layout;
+mod picture_layout;
 mod run_typography;
 mod source_format;
 mod studio_compare;
@@ -20,6 +21,7 @@ pub(crate) use heading_runs::{slice_heading_runs, validate_heading_ids, validate
 pub use inline_math::*;
 pub use ipc::*;
 pub use paragraph_layout::*;
+pub use picture_layout::*;
 pub use run_typography::{RunFontHint, RunTypography};
 pub use source_format::*;
 pub use studio_compare::*;

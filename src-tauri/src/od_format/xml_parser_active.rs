@@ -1,7 +1,7 @@
 use super::xml_parser_state::{sanitize_img_src, InlineRunBuilder};
 use super::xml_parser_table::TableParseState;
 use crate::common::text::{has_rich_runs, runs_plain_text};
-use crate::models::{DocBlock, RunTypography, TextRun};
+use crate::models::{DocBlock, PictureLayout, RunTypography, TextRun};
 use std::collections::HashMap;
 
 pub(super) enum ActiveBlock {
@@ -54,10 +54,11 @@ pub(super) enum ActiveBlock {
         id: String,
         align: Option<String>,
         width_mm: Option<f64>,
-        src: String,
+        layout: Option<Box<PictureLayout>>,
+        src: Option<String>,
         alt: Option<String>,
         in_figcaption: bool,
-        caption_buf: String,
+        caption_buf: Option<String>,
     },
 }
 
@@ -122,20 +123,22 @@ impl ActiveBlock {
                 id,
                 align,
                 width_mm,
+                layout,
                 src,
                 alt,
                 caption_buf,
                 ..
             } => DocBlock::Image {
                 id,
-                src,
-                alt: alt.filter(|s| !s.trim().is_empty()),
-                caption: if caption_buf.trim().is_empty() {
-                    None
-                } else {
-                    Some(caption_buf)
+                src: match src {
+                    Some(src) => src,
+                    None if layout.is_none() => String::new(),
+                    None => return Err("指定精确版式的 <figure> 必须包含图片".into()),
                 },
+                alt: alt.filter(|s| !s.trim().is_empty()),
+                caption: caption_buf.filter(|s| !s.trim().is_empty()),
                 width_mm,
+                layout,
                 align,
             },
         })
@@ -196,26 +199,39 @@ impl ActiveBlock {
             }
             ActiveBlock::Table(table) => table.handle_start(tag, attrs, typography, warnings)?,
             ActiveBlock::Figure {
+                layout,
                 src,
                 alt,
                 in_figcaption,
                 caption_buf,
                 ..
-            } => match tag {
-                "img" => {
+            } => {
+                if layout.is_some() {
+                    if depth != 3 || !matches!(tag, "img" | "figcaption") {
+                        return Err(
+                            "指定精确版式的 <figure> 仅支持直接子元素 <img> 和 <figcaption>".into(),
+                        );
+                    }
+                    super::picture::check_attributes(attrs)?;
+                }
+                if tag == "img" {
+                    if layout.is_some() && (src.is_some() || !attrs.contains_key("src")) {
+                        return Err("指定精确版式的 <figure> 仅支持一张带 src 属性的图片".into());
+                    }
                     if let Some(s) = attrs.get("src") {
-                        *src = sanitize_img_src(s, warnings);
+                        *src = Some(sanitize_img_src(s, warnings));
                     }
                     if let Some(a) = attrs.get("alt") {
                         *alt = Some(a.clone());
                     }
-                }
-                "figcaption" => {
+                } else if tag == "figcaption" {
+                    if layout.is_some() && caption_buf.is_some() {
+                        return Err("指定精确版式的 <figure> 只能包含一个图注".into());
+                    }
                     *in_figcaption = true;
-                    caption_buf.clear();
+                    *caption_buf = Some(String::new());
                 }
-                _ => {}
-            },
+            }
             ActiveBlock::Title { .. } | ActiveBlock::Subtitle { .. } => {}
         }
         Ok(())
@@ -259,13 +275,11 @@ impl ActiveBlock {
                 }
             }
             ActiveBlock::Table(table) => table.handle_empty(tag, attrs, warnings)?,
-            ActiveBlock::Figure { src, alt, .. } => {
-                if tag == "img" {
-                    if let Some(s) = attrs.get("src") {
-                        *src = sanitize_img_src(s, warnings);
-                    }
-                    if let Some(a) = attrs.get("alt") {
-                        *alt = Some(a.clone());
+            ActiveBlock::Figure { layout, .. } => {
+                if tag == "img" || layout.is_some() {
+                    self.handle_start(tag, attrs, None, warnings, depth)?;
+                    if tag == "figcaption" {
+                        self.handle_end(tag, depth);
                     }
                 }
             }
@@ -306,12 +320,15 @@ impl ActiveBlock {
             }
             ActiveBlock::Table(table) => table.handle_text(txt)?,
             ActiveBlock::Figure {
+                layout,
                 in_figcaption,
                 caption_buf,
                 ..
             } => {
                 if *in_figcaption {
-                    caption_buf.push_str(txt);
+                    caption_buf.as_mut().expect("open caption").push_str(txt);
+                } else if layout.is_some() && !txt.trim().is_empty() {
+                    return Err("图片同段文字请使用 data-anchor-text".into());
                 }
             }
         }
@@ -323,12 +340,15 @@ impl ActiveBlock {
             ActiveBlock::CodeBlock { code, .. } => code.push_str(txt),
             ActiveBlock::Heading { .. }
             | ActiveBlock::Paragraph { .. }
+            | ActiveBlock::Figure {
+                layout: Some(_), ..
+            }
             | ActiveBlock::Quote { .. } => self.handle_text(txt)?,
             ActiveBlock::Table(table) => table.handle_text(txt)?,
             ActiveBlock::Title { .. }
             | ActiveBlock::Subtitle { .. }
             | ActiveBlock::List { .. }
-            | ActiveBlock::Figure { .. } => {}
+            | ActiveBlock::Figure { layout: None, .. } => {}
         }
         Ok(())
     }

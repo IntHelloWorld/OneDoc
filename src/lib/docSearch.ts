@@ -1,6 +1,7 @@
 import type { DocBlock, DocDocument, TextRun } from "../types/document";
 import { withHeadingRuns } from "./headingRuns";
 import { mergeRuns } from "./odxml/inlineRuns";
+import { assertPictureLayout } from "./odxml/pictureLayout";
 import { assertNever } from "./assertNever";
 import { editTableGrid, replaceTableCellRanges } from "./tableGrid";
 
@@ -16,6 +17,7 @@ export type MatchField =
   | "table_caption"
   | "table_header"
   | "table_cell"
+  | "image_text"
   | "image_caption";
 
 export interface FindMatch {
@@ -167,6 +169,7 @@ export function collectDocumentMatches(
         });
         break;
       case "image":
+        pushFromText(b.layout?.text, b.id, "image_text");
         pushFromText(b.caption, b.id, "image_caption");
         break;
       case "divider":
@@ -223,6 +226,16 @@ export function replaceInRuns(
   }
 
   return next.length > 0 ? next : [{ text: "" }];
+}
+
+function editPictureText(image: Extract<DocBlock, { type: "image" }>, edit: (value: string) => string) {
+  if (!image.layout?.text) return image;
+  const { text, ...layout } = image.layout;
+  const next = edit(text);
+  if (next === text) return image;
+  const updated = { ...image, layout: next ? { ...layout, text: next } : layout };
+  assertPictureLayout(updated);
+  return updated;
 }
 
 export function applySingleMatchReplace(
@@ -340,6 +353,7 @@ export function applySingleMatchReplace(
         return b;
       }
       case "image":
+        if (match.field === "image_text") return editPictureText(b, spliceText);
         if (match.field === "image_caption" && b.caption !== undefined) {
           return { ...b, caption: spliceText(b.caption) };
         }
@@ -449,7 +463,7 @@ export function replaceAllInDocumentBlocks(
       }
       case "image":
         return {
-          ...b,
+          ...editPictureText(b, rep),
           ...(b.alt !== undefined ? { alt: rep(b.alt) } : {}),
           ...(b.caption !== undefined ? { caption: rep(b.caption) } : {}),
         };

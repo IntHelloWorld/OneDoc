@@ -165,6 +165,8 @@ export function BlockInlineEditor({
   }
 
   if (block.type === "image") {
+    const alignments: ImageEditDraft["align"][] = ["left", "center", "right"];
+    if (block.layout) alignments.unshift("inherit");
     return (
       <div
         onClick={(e) => e.stopPropagation()}
@@ -199,28 +201,38 @@ export function BlockInlineEditor({
               className="w-full px-2.5 py-1.5 text-xs bg-[#FAFBFC] border border-[rgba(15,23,42,0.10)] rounded-lg outline-none focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/12 transition-colors duration-150"
             />
           </div>
-          <div className="space-y-1">
-            <label className="text-[11px] font-medium text-[#475569]">
-              宽度 (mm)
-            </label>
-            <input
-              type="number"
-              min={10}
-              max={280}
-              value={imageDraft.widthMm}
-              onChange={(e) =>
-                setImageDraft((d) => ({ ...d, widthMm: e.target.value }))
-              }
-              placeholder="默认自适应"
-              className="w-full px-2.5 py-1.5 text-xs bg-[#FAFBFC] border border-[rgba(15,23,42,0.10)] rounded-lg outline-none focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/12 tabular-nums transition-colors duration-150"
-            />
-          </div>
+          {block.layout ? (
+            <div className="space-y-1 text-[11px] text-[#475569]">
+              <div className="font-medium">
+                {block.layout.anchor ? "浮动图片" : "嵌入式图片"} · {(block.layout.widthEmu / 36000).toFixed(2)}
+                {" × "}{(block.layout.heightEmu / 36000).toFixed(2)} mm
+              </div>
+              <p>精确版式已保留。请在 ODXML 源码中调整尺寸、裁剪和定位。</p>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-[#475569]">
+                宽度 (mm)
+              </label>
+              <input
+                type="number"
+                min={10}
+                max={280}
+                value={imageDraft.widthMm}
+                onChange={(e) =>
+                  setImageDraft((d) => ({ ...d, widthMm: e.target.value }))
+                }
+                placeholder="默认自适应"
+                className="w-full px-2.5 py-1.5 text-xs bg-[#FAFBFC] border border-[rgba(15,23,42,0.10)] rounded-lg outline-none focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/12 tabular-nums transition-colors duration-150"
+              />
+            </div>
+          )}
           <div className="space-y-1">
             <label className="text-[11px] font-medium text-[#475569]">
               对齐方式
             </label>
             <div className="flex items-center gap-1">
-              {(["left", "center", "right"] as const).map((al) => (
+              {alignments.map((al) => (
                 <button
                   key={al}
                   type="button"
@@ -231,7 +243,7 @@ export function BlockInlineEditor({
                       : "bg-white border-[rgba(15,23,42,0.08)] text-[#475569] hover:bg-[#EEF1F5]"
                   }`}
                 >
-                  {al === "left" ? "居左" : al === "center" ? "居中" : "居右"}
+                  {al === "inherit" ? "默认" : al === "left" ? "居左" : al === "center" ? "居中" : "居右"}
                 </button>
               ))}
             </div>

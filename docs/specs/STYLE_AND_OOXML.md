@@ -144,6 +144,12 @@ A profile can define 1–32 `tableLayouts`. Each layout needs a unique `id` matc
 
 A named layout replaces preset table decoration. Preserve mapped native styles, use the profile's table text roles for unmapped typography and format empty paragraph marks. A specific cell alignment takes precedence over column alignment. Tables without a reference follow the existing renderer.
 
+#### Editable picture placement
+
+An image can carry [explicit picture placement](./OD_FORMAT_AND_ODXML.md#explicit-picture-placement). Both Word assemblers emit the specified dimensions for the drawing extent and the picture transform, even when the supplied aspect ratio differs from the raster. Use `wp:inline` without an anchor and `wp:anchor` with one. Express offsets in EMU, preserve the selected alignment bases and wrap, and use one internal image relationship. Emit cropping and monochrome effects on the blip without rewriting the raster bytes.
+
+A named paragraph layout controls the picture host. Its mark also supplies the initial character settings of literal anchor text, which immediately follows the drawing in that same paragraph. A caption uses the existing separate paragraph. Retain body ledger order and reject tracked edits that would lose placement. Manual placement does not infer settings when importing legacy pictures. Browser approximations cannot establish vertical position, overlap or pagination in Word.
+
 #### Named paragraph layouts
 
 `paragraphLayouts` is optional. A whole-array `/paragraphLayouts` override replaces the definitions and `[]` removes the property. A definition needs a unique `id` within the collection matching `^[A-Za-z0-9_-]{1,64}$`, a trimmed display `name` of 1–64 Unicode scalars without controls and at least one setting. Reject unknown keys, explicit nulls and empty settings. A heading layout can select a base through `paragraphLayoutRef`. Resolve every base even for unused heading layouts.

@@ -21,6 +21,7 @@ import {
 import { hasAnyRunFormatting, mergeRuns, runsListEqual } from "./inlineRuns";
 import type { XmlElementNode } from "./xmlParser";
 import { typographyAttributes } from "./runTypography";
+import { assertPictureLayout, pictureAttributes } from "./pictureLayout";
 
 // ============================================================================
 // Delta-Only Style Normalization Helpers
@@ -75,8 +76,8 @@ export function isDefaultParagraphAlign(
   return Boolean(def && align.trim().toLowerCase() === def);
 }
 
-export function isDefaultImageAlign(align: string | undefined): boolean {
-  return Boolean(align && align.trim().toLowerCase() === "center");
+export function isDefaultImageAlign(block: Extract<DocBlock, { type: "image" }>): boolean {
+  return !block.layout?.text && !block.layout?.paragraphLayoutRef && block.align?.trim().toLowerCase() === "center";
 }
 
 export interface NormalizeAgainstProfileOptions {
@@ -91,7 +92,7 @@ export interface NormalizeAgainstProfileResult {
 /**
  * Normalize `DocBlock[]` against an active `StyleProfile`:
  * - Strips redundant body alignment on unassigned paragraphs. Named layouts preserve the direct alignment.
- * - Strips `image.align` when `"center"`.
+ * - Strips `image.align` when `"center"`, except on named paragraphs or anchors sharing a text paragraph.
  * - Strips `TextRun.color` when matching the role's default color or black/near-black.
  * - Migrates legacy `heading.numPrefix` (`<num>`):
  *   - When `!profile.numbering.enabled`: merges `numPrefix` into `text` for zero visual change.
@@ -268,7 +269,8 @@ export function normalizeBlocksAgainstProfile(
         }
 
         case "image": {
-          if (!isDefaultImageAlign(block.align)) {
+          assertPictureLayout(block);
+          if (!isDefaultImageAlign(block)) {
             return block;
           }
           const { align: _omit, ...rest } = block;
@@ -331,7 +333,7 @@ const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
   tr: new Set(["data-grid-before", "data-grid-after"]),
   th: new Set(["colspan", "rowspan"]),
   td: new Set(["colspan", "rowspan"]),
-  figure: new Set(["id", "data-align", "data-width-mm"]),
+  figure: new Set(["id", "data-align", "data-width-mm", ...pictureAttributes]),
   img: new Set(["id", "src", "alt"]),
   figcaption: new Set([]),
   "od-toc": new Set(["id", "title", "max-level"]),

@@ -232,9 +232,7 @@ export function convertImageElement(
         )
       : undefined;
   if (figCapElem) checkElementAttributes(figCapElem, warnings, id);
-  const caption = figCapElem
-    ? collectPlainText(figCapElem.children).trim()
-    : undefined;
+  const caption = figCapElem && collectPlainText(figCapElem.children);
 
   const alignRaw = el.attrs.get("data-align")?.trim().toLowerCase();
   const align =
@@ -252,8 +250,9 @@ export function convertImageElement(
     src,
   };
   if (alt !== undefined && alt.trim().length > 0) imgBlock.alt = alt;
-  if (caption !== undefined && caption !== "") imgBlock.caption = caption;
+  if (caption?.trim()) imgBlock.caption = el.pictureLayout ? caption : caption.trim();
   if (widthMm !== undefined) imgBlock.widthMm = widthMm;
+  if (el.pictureLayout) imgBlock.layout = el.pictureLayout;
   if (align !== undefined) imgBlock.align = align;
   return imgBlock;
 }

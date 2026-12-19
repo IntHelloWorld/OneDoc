@@ -275,7 +275,7 @@ export function searchCurrentDocument(params: {
         break;
       }
       case "image": {
-        const text = [block.caption, block.alt, block.src]
+        const text = [block.layout?.text, block.caption, block.alt, block.src]
           .filter(Boolean)
           .join(" | ");
         const m = findMatch(text);

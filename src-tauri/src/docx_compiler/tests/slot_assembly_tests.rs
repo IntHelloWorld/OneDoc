@@ -589,6 +589,7 @@ fn t2_21section_textbox_grant_id_inventory_and_mc_fallback() {
                 alt: Some("Fig".to_string()),
                 caption: None,
                 width_mm: Some(60.0),
+                layout: None,
                 align: None,
             },
         ],

@@ -1,5 +1,6 @@
 mod assets;
 mod container;
+mod picture;
 mod span;
 mod xml_parser;
 mod xml_parser_active;

@@ -8,6 +8,7 @@ mod native_vector_tests;
 mod numbered_heading_tests;
 mod ooxml_core_tests;
 mod paragraph_layout_tests;
+mod picture_tests;
 mod slot_assembly_tests;
 mod slot_inheritance_tests;
 mod styles_patch_tests;

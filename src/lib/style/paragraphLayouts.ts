@@ -101,15 +101,22 @@ export function resolveParagraphLayout(
   return layouts?.find(layout => layout.id === layoutRef);
 }
 
+/** A picture may name its host paragraph even when the drawing is the only run. */
+export function paragraphLayoutRef(block: DocBlock): string | undefined {
+  if (block.type === "paragraph") return block.layoutRef;
+  if (block.type === "image") return block.layout?.paragraphLayoutRef;
+}
+
 export function paragraphLayoutIssue(
   blocks: readonly DocBlock[],
   layouts: readonly ParagraphLayout[] | undefined,
   remedy = "请重新选择或恢复继承"
 ): string | null {
   for (const block of blocks) {
-    if (block.type === "paragraph" && block.layoutRef !== undefined &&
-        !resolveParagraphLayout(block.layoutRef, layouts)) {
-      return `段落版式 “${block.layoutRef}” 不存在，${remedy}`;
+    const ref = paragraphLayoutRef(block);
+    if (ref !== undefined && !resolveParagraphLayout(ref, layouts)) {
+      const target = block.type === "image" ? "图片引用的段落版式" : "段落版式";
+      return `${target} “${ref}” 不存在，${remedy}`;
     }
   }
   return null;
@@ -132,9 +139,13 @@ export function documentLayoutIssue(
     ?? tableLayoutIssue(blocks, profile.tableLayouts, remedy);
 }
 
-/** Plain-text formats have no representation for a template-local reference. */
+/** Plain-text formats cannot retain template-local references or precise picture placement. */
 export function textFileLayoutIssue(kind: FileKind | "welcome", blocks: readonly DocBlock[]): string | undefined {
-  if (kind !== "od" && blocks.some(block =>
+  if (kind === "od") return;
+  if (blocks.some(block => block.type === "image" && block.layout !== undefined)) {
+    return "Markdown 和纯文本无法保留图片的精确版式和同段文字，请使用 .od 文档。";
+  }
+  if (blocks.some(block =>
     ((block.type === "paragraph" || block.type === "heading") && block.layoutRef !== undefined)
     || (block.type === "table" && block.grid?.layoutRef !== undefined)
   )) return "当前文件无法保留版式引用，请在 .od 文档中使用。";

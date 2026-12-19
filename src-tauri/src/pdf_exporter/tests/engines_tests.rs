@@ -16,6 +16,45 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 #[test]
+fn picture_layout_pdf_rejects_invalid_dimensions_or_sources_before_fallback() {
+    let dir = crate::test_support::TempTestDir::new("picture_pdf");
+    let path = dir.path().join("result.pdf");
+    let style = sample_gbt9704_style();
+    let image = serde_json::from_value(serde_json::json!({
+        "id":"fig","type":"image","src":"assets/missing.png",
+        "layout":{"widthEmu":1,"heightEmu":2}
+    }))
+    .unwrap();
+    let mut doc = sample_pdf_doc(
+        "pdf",
+        "Picture",
+        &style,
+        "2026-12-19T00:00:00Z",
+        vec![image],
+    );
+    let export = |doc: &crate::models::DocDocument| {
+        export_pdf(
+            doc,
+            &style,
+            path.to_string_lossy().to_string(),
+            None,
+            Some("<p>fallback</p>".into()),
+            None,
+        )
+    };
+    assert!(export(&doc).unwrap_err().contains("missing.png"));
+    if let DocBlock::Image {
+        layout: Some(layout),
+        ..
+    } = &mut doc.blocks[0]
+    {
+        layout.width_emu = 0;
+    }
+    assert!(export(&doc).unwrap_err().contains("EMU"));
+    assert!(!path.exists());
+}
+
+#[test]
 fn test_pdf_export_result_serde_camel_case() {
     let res = PdfExportResult {
         ok: false,
@@ -52,6 +91,7 @@ fn test_od3b_pdf_export_resolves_od_assets_in_html_and_docx_engines() {
                 alt: Some("PNG图".to_string()),
                 caption: Some("图1 PNG".to_string()),
                 width_mm: Some(60.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
             DocBlock::Image {
@@ -60,6 +100,7 @@ fn test_od3b_pdf_export_resolves_od_assets_in_html_and_docx_engines() {
                 alt: Some("BMP图".to_string()),
                 caption: Some("图2 BMP".to_string()),
                 width_mm: Some(50.0),
+                layout: None,
                 align: Some("left".to_string()),
             },
         ],

@@ -129,6 +129,7 @@ fn test_image_dimensions_and_embedding() {
                 alt: Some("架构示意图".to_string()),
                 caption: Some("图1 架构示意图".to_string()),
                 width_mm: Some(100.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
             DocBlock::Image {
@@ -137,6 +138,7 @@ fn test_image_dimensions_and_embedding() {
                 alt: Some("内嵌图表".to_string()),
                 caption: None,
                 width_mm: Some(400.0), // exceeds A4 content width 156mm -> clamped
+                layout: None,
                 align: Some("left".to_string()),
             },
             // Local / UNC / file:// paths MUST be rejected by compile-time security policy
@@ -146,6 +148,7 @@ fn test_image_dimensions_and_embedding() {
                 alt: Some("非法UNC".to_string()),
                 caption: None,
                 width_mm: Some(80.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
         ],
@@ -355,6 +358,7 @@ fn test_b6_bmp_magic_sniffing_dimensions_and_docx_compile() {
                 alt: Some("数据URI位图".to_string()),
                 caption: None,
                 width_mm: Some(100.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
             DocBlock::Image {
@@ -363,6 +367,7 @@ fn test_b6_bmp_magic_sniffing_dimensions_and_docx_compile() {
                 alt: Some("资产位图".to_string()),
                 caption: None,
                 width_mm: Some(80.0),
+                layout: None,
                 align: Some("left".to_string()),
             },
         ],
@@ -510,6 +515,7 @@ fn test_e02_t02_emission_ledger_covers_all_13_blocks_and_special_spans() {
                 alt: Some("图1".to_string()),
                 caption: Some("图1 说明".to_string()),
                 width_mm: Some(50.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
             // 15: Image without caption -> 1 element
@@ -519,6 +525,7 @@ fn test_e02_t02_emission_ledger_covers_all_13_blocks_and_special_spans() {
                 alt: Some("图2".to_string()),
                 caption: None,
                 width_mm: Some(50.0),
+                layout: None,
                 align: None,
             },
             // 16: Table with caption -> 3 elements (caption <w:p> + <w:tbl> + spacer <w:p>)

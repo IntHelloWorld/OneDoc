@@ -405,6 +405,7 @@ pub(super) fn import_docx_with_trace(
                                     alt: img.alt.clone(),
                                     caption: None,
                                     width_mm: img.width_mm,
+                                    layout: None,
                                     align: img_align.clone(),
                                 });
                             }
@@ -432,6 +433,7 @@ pub(super) fn import_docx_with_trace(
                                     alt: Some(alt_label),
                                     caption: None,
                                     width_mm: img.width_mm,
+                                    layout: None,
                                     align: img_align,
                                 });
                             }

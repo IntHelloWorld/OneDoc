@@ -33,7 +33,7 @@ export interface ImageEditDraft {
   alt: string;
   caption: string;
   widthMm: string;
-  align: "left" | "center" | "right";
+  align: "left" | "center" | "right" | "inherit";
 }
 
 export interface SectionGroup<T> {
@@ -277,7 +277,7 @@ export function getInitialImageEditDraft(block: DocBlock): ImageEditDraft {
       alt: block.alt ?? "",
       caption: block.caption ?? "",
       widthMm: block.widthMm ? String(block.widthMm) : "",
-      align: block.align ?? "center",
+      align: block.align ?? (block.layout ? "inherit" : "center"),
     };
   }
   return { alt: "", caption: "", widthMm: "", align: "center" };
@@ -352,6 +352,16 @@ export function applyInlineEditToDocument(
       return { ...item, text: textDraft };
     }
     if (item.type === "image") {
+      if (item.layout) {
+        const { alt: _alt, caption: _caption, align: _align, ...image } = item;
+        return {
+          ...image,
+          ...(imageDraft.alt.trim() && { alt: imageDraft.alt }),
+          ...(imageDraft.caption.trim() && { caption: imageDraft.caption }),
+          ...(imageDraft.align !== "inherit" && { align: imageDraft.align }),
+        };
+      }
+      if (imageDraft.align === "inherit") throw new Error("Image edit no longer matches its layout");
       const parsedWidth = imageDraft.widthMm.trim()
         ? Number(imageDraft.widthMm.trim())
         : undefined;

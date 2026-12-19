@@ -10,6 +10,7 @@ import { resolveTableGrid, splitCellParagraphs } from "../tableGrid";
 import { compareCodePoint, normalizeDocumentFields } from "../templateFields";
 import { assertRunFormatting } from "./inlineRuns";
 import { serializeTypographyAttributes } from "./runTypography";
+import { serializePictureAttributes } from "./pictureLayout";
 import {
   isDefaultImageAlign,
   isDefaultParagraphAlign,
@@ -313,12 +314,13 @@ function serializeBlock(
 
     case "image": {
       const effectiveAlign =
-        profile && isDefaultImageAlign(block.align)
+        profile && isDefaultImageAlign(block)
           ? undefined
           : nonEmptyAttr(block.align);
       const figAttrs = attrsToString([
         idPair(block.id),
         ["data-align", effectiveAlign],
+        ...serializePictureAttributes(block),
         [
           "data-width-mm",
           block.widthMm !== undefined ? String(block.widthMm) : undefined,

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Plus, Trash2, Pencil } from "lucide-react";
 import type { DocBlock } from "../../types/document";
 import type { HeadingLayout, ParagraphLayout } from "../../types/layouts";
-import { MAX_PARAGRAPH_LAYOUTS, validateParagraphLayouts } from "../../lib/style/paragraphLayouts";
+import { MAX_PARAGRAPH_LAYOUTS, paragraphLayoutRef, validateParagraphLayouts } from "../../lib/style/paragraphLayouts";
 import { ModalDialog } from "../common/ModalDialog";
 import { setField } from "./LayoutFields";
 import { ParagraphFields } from "./ParagraphLayoutFields";
@@ -20,7 +20,7 @@ const confirm = "rounded-md bg-blue-600 px-3 py-2 text-xs text-white hover:bg-bl
 
 function isUsed({ blocks, headings }: Props, id: string) {
   return headings.some(heading => heading.paragraphLayoutRef === id) ||
-    blocks.some(block => block.type === "paragraph" && block.layoutRef === id);
+    blocks.some(block => paragraphLayoutRef(block) === id);
 }
 
 function LayoutForm({ initial, layouts, onChange, onClose }: Pick<Props, "layouts" | "onChange"> & {

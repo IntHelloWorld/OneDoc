@@ -1,5 +1,6 @@
 use super::block_emitters::emit_block;
 use super::media_renderer::{scan_document_outline, HeadingPreview};
+use super::picture::PicturePlacement;
 use super::sections::{
     compute_section_geometry, split_into_sections, SectionConfig, SectionGeometry,
 };
@@ -95,10 +96,7 @@ pub(super) struct PreparedImage {
     pub(super) image_idx: usize,
     pub(super) doc_pr_id: usize,
     pub(super) descr: String,
-    pub(super) align_val: &'static str,
-    pub(super) cx: i64,
-    pub(super) cy: i64,
-    pub(super) body_style_id: String,
+    pub(super) placement: PicturePlacement,
 }
 
 /// One top-level `<w:body>` child element (`<w:p>` or `<w:tbl>`).
@@ -191,6 +189,7 @@ pub(super) fn emit_body_fragment_with_mode(
     crate::models::validate_heading_ids(&doc.blocks)?;
     style.validate_layouts()?;
     style.validate_layout_references(&doc.blocks)?;
+    crate::models::validate_picture_layouts(&doc.blocks)?;
     let heading_display = if style.numbering.enabled {
         Some(compute_heading_display(&doc.blocks, &style.numbering))
     } else {

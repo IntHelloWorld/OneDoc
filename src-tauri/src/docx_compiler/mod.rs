@@ -15,6 +15,7 @@ mod native_shell;
 mod numbering_xml;
 mod ooxml_patch;
 mod paragraph_layout;
+mod picture;
 mod run_properties;
 mod sections;
 mod slot_plan;
@@ -40,7 +41,7 @@ pub use builtin_exemplars::{
 pub use builtin_shell::{build_builtin_shell_seed, compile_builtin_dotx_bytes};
 pub(crate) use deliverable_props::sanitize_deliverable_custom_props_bytes;
 pub use field_emitter::FieldOutputMode;
-pub(crate) use media_renderer::collect_toc_heading_estimates;
+pub(crate) use media_renderer::{collect_toc_heading_estimates, validate_picture_sources};
 pub use native_shell::{
     compile_docx_bytes_with_native_shell, compile_docx_to_file_with_native_shell,
     compile_docx_to_file_with_native_shell_and_options, compile_docx_with_native_shell_and_options,

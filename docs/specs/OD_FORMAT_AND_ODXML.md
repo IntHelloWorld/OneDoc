@@ -71,7 +71,7 @@ Template Studio keeps the unassigned body, temporary reference, source text, boo
 | `quote` | `Quote` | `<blockquote>` (`id?`, `data-variant?`, `data-title?`) | `q` | `id`, `title?`, `text` (newlines encoded as `<br/>`), `variant?` (`note\|warning\|tip`) |
 | `code_block` | `CodeBlock` | `<pre data-lang?><code><![CDATA[...]]></code></pre>` | `c` | `id`, `language?`, `code` (`]]>` split into `]]]]><![CDATA[>`) |
 | `table` | `Table` | `<table>` (`id?`, `data-grid?`, `data-layout-ref?`, `data-col-widths?`, `data-col-aligns?`) + `<caption>?` / `<thead>` / `<tbody>` | `t` | `id`, `caption?`, `headers`, `rows`, `colWidths?`, `colAligns?`, `headerRuns?`, `rowRuns?`, `grid?` |
-| `image` | `Image` | `<figure data-align? data-width-mm?><img src="..." alt? /><figcaption?>` | `img` | `id`, `src`, `alt?`, `caption?`, `widthMm?`, `align?` (`left\|center\|right`) |
+| `image` | `Image` | `<figure data-align? data-width-mm?><img src="..." alt? /><figcaption?>` | `img` | `id`, `src`, `alt?`, `caption?`, `widthMm?`, `layout?`, `align?` (`left\|center\|right`) |
 | `toc` | `Toc` | `<od-toc title? max-level? />` | `toc` | `id`, `title?`, `maxLevel?` (`1..4`) |
 | `section_break` | `SectionBreak` | `<od-section-break break-type? orientation? page-number-style? page-number-start? different-first-page? header-text? footer-text? label? />` | `sb` | `id`, `breakType?` (`nextPage\|continuous\|evenPage\|oddPage`), `orientation?` (`portrait\|landscape`), `pageNumberStyle?` (`decimal\|lowerRoman\|upperRoman\|none`), `pageNumberStart?`, `differentFirstPage?`, `headerText?`, `footerText?`, `label?` |
 | `divider` | `Divider` | `<hr data-style? />` | `hr` | `id`, `style?` (`solid\|double_red`) |
@@ -154,6 +154,21 @@ A reusable native shell may hold a single empty `od:toc` content control before 
    - Sample workspace outputs and all 16 fixtures MUST remain byte-identical across "open → save → reopen → resave" with zero warnings on re-parse.
 
 ---
+
+### Explicit picture placement
+
+Choose a `layout` on a top-level `figure` to set the exact rendered picture size. Use a single `img` and an optional plain `figcaption`. Do not combine this form with `widthMm`, repeat attributes or place these settings on a child. Omit unset values. Write integer attributes in decimal and switches as `true` or `false`. A missing layout preserves ordinary intrinsic or width-based sizing.
+
+| Figure attributes | Layout fields and limits |
+| --- | --- |
+| `data-width-emu`, `data-height-emu` | Required `widthEmu` and `heightEmu`, each 1 to 20,116,800. One point is 12,700 EMU. |
+| `data-crop-left`, `data-crop-top`, `data-crop-right`, `data-crop-bottom` | Optional `crop` with at least one edge. Each value counts 65,536ths of the source extent. Each opposing sum must be below 65,536. |
+| `data-grayscale`, `data-bilevel`, `data-picture-fill`, `data-picture-snap` | Optional `grayscale`, `bilevel`, `fill` (`#RRGGBB`) and `snapToGrid`. |
+| `data-x-emu`, `data-y-emu`, `data-relative-x`, `data-relative-y`, `data-wrap`, `data-z-index` | Together define `anchor`. Signed `xEmu` and `yEmu` have absolute values up to 20,116,800. `horizontal` uses `column`, `margin` or `page` and `vertical` uses `paragraph`, `margin` or `page`. `wrap` accepts `none` or `topAndBottom`. `zIndex` ranges from 0 to 2,147,483,647. |
+| `data-allow-overlap`, `data-behind-text` | Optional `anchor.allowOverlap` and `anchor.behindText`. Behind-text placement requires `none` wrapping. |
+| `data-paragraph-layout-ref`, `data-anchor-text` | `paragraphLayoutRef` resolves like a paragraph reference. Optional literal `text` needs an anchor and 1 to 32,768 Unicode scalars on one line. Keep caption text separate. |
+
+The ODXML editor exposes these settings. The image editor retains them when replacing the raster. Markdown cannot represent them. A missing reference requires repair before saving or export. Existing image-source and asset limits still apply. See [Word picture placement](./STYLE_AND_OOXML.md#editable-picture-placement).
 
 ## 4. Image Security Whitelist & Boundaries
 

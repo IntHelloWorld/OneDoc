@@ -196,6 +196,7 @@ fn test_g4_export_docx_redline_lists_tables_and_mixed_blocks() {
                 alt: Some("新架构图".to_string()),
                 caption: Some("图1 新架构图".to_string()),
                 width_mm: Some(100.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
         ],

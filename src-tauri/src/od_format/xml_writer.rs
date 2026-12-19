@@ -382,6 +382,7 @@ pub(super) fn try_document_to_od_xml(
                 caption,
                 width_mm,
                 align,
+                layout,
                 ..
             } => {
                 out.push_str("  <figure");
@@ -390,6 +391,10 @@ pub(super) fn try_document_to_od_xml(
                 }
                 if let Some(w) = width_mm.filter(|w| w.is_finite() && *w > 0.0) {
                     out.push_str(&format!(" data-width-mm=\"{}\"", format_clean_f64(w)));
+                }
+                if let Some(layout) = layout {
+                    block.validate_picture_layout()?;
+                    super::picture::write_layout(&mut out, layout);
                 }
                 let safe_src = match classify_safe_img_src(src) {
                     Ok(ImageSrcKind::Asset(s))

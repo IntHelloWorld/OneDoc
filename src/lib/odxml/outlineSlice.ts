@@ -52,7 +52,7 @@ function countBlockChars(block: DocBlock): number {
         )
       );
     case "image":
-      return (block.caption?.length ?? 0) + (block.alt?.length ?? 0);
+      return (block.layout?.text?.length ?? 0) + (block.caption?.length ?? 0) + (block.alt?.length ?? 0);
     case "toc":
       return block.title?.length ?? 0;
     case "section_break":

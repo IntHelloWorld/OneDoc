@@ -246,6 +246,7 @@ fn test_e02_t06_native_shell_logo_header_docpr_offset_and_part_collision_guard()
             alt: Some("正文图".to_string()),
             caption: None,
             width_mm: Some(40.0),
+            layout: None,
             align: Some("center".to_string()),
         }],
     };

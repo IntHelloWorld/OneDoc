@@ -300,6 +300,7 @@ fn test_od3b_export_docx_redline_embeds_od_assets_images() {
                 alt: Some("核心架构".to_string()),
                 caption: Some("图1 架构图".to_string()),
                 width_mm: Some(80.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
         ],

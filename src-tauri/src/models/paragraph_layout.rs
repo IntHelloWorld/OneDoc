@@ -399,6 +399,14 @@ impl StyleProfile {
             } = block
             {
                 self.paragraph_layout(id)?;
+            } else if let DocBlock::Image {
+                layout: Some(layout),
+                ..
+            } = block
+            {
+                if let Some(id) = &layout.paragraph_layout_ref {
+                    self.paragraph_layout(id)?;
+                }
             }
         }
         Ok(())

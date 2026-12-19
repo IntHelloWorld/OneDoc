@@ -367,6 +367,14 @@ function convertTopLevelElementsToBlocks(
       );
       checkElementAttributes(el, warnings, id);
       const imgBlock = convertImageElement(el, id, warnings);
+      const host = imgBlock.layout?.paragraphLayoutRef;
+      if (opts?.profile && host !== undefined) {
+        const issue = paragraphLayoutIssue([imgBlock], opts.profile.paragraphLayouts);
+        if (issue) warnings.push({
+          kind: "unresolved-paragraph-layout", line: el.startLine, blockId: id,
+          detail: host, message: issue,
+        });
+      }
       results.push({
         block: imgBlock,
         startLine: el.startLine,

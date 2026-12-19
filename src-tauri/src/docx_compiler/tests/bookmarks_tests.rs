@@ -217,6 +217,7 @@ fn build_all_13_blocks_doc() -> DocDocument {
                 alt: Some("Tiny".to_string()),
                 caption: Some("Fig 1".to_string()),
                 width_mm: Some(25.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
             DocBlock::SectionBreak {

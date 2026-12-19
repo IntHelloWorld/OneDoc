@@ -117,6 +117,7 @@ fn test_non_blocking_save_invalid_style_and_read_broken_xml_and_local_img_securi
                 alt: Some("绝对路径".to_string()),
                 caption: None,
                 width_mm: None,
+                layout: None,
                 align: None,
             },
             DocBlock::Image {
@@ -125,6 +126,7 @@ fn test_non_blocking_save_invalid_style_and_read_broken_xml_and_local_img_securi
                 alt: Some("UNC路径".to_string()),
                 caption: None,
                 width_mm: None,
+                layout: None,
                 align: None,
             },
             DocBlock::Image {
@@ -133,6 +135,7 @@ fn test_non_blocking_save_invalid_style_and_read_broken_xml_and_local_img_securi
                 alt: Some("外链".to_string()),
                 caption: None,
                 width_mm: None,
+                layout: None,
                 align: None,
             },
         ],
@@ -249,6 +252,7 @@ fn test_od_write_enforces_read_side_total_single_and_entry_count_limits_without_
             alt: None,
             caption: None,
             width_mm: Some(50.0),
+            layout: None,
             align: None,
         });
     }
@@ -385,6 +389,7 @@ fn test_od_write_enforces_read_side_total_single_and_entry_count_limits_without_
             alt: None,
             caption: None,
             width_mm: Some(20.0),
+            layout: None,
             align: None,
         });
     }

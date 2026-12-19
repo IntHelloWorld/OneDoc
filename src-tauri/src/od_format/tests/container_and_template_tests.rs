@@ -43,6 +43,7 @@ fn test_od_zip_assets_dedup_gc_deterministic_and_in_memory_docx_preview() {
                 alt: Some("图A".to_string()),
                 caption: Some("图1 架构图".to_string()),
                 width_mm: Some(80.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
             DocBlock::Image {
@@ -51,6 +52,7 @@ fn test_od_zip_assets_dedup_gc_deterministic_and_in_memory_docx_preview() {
                 alt: Some("图A副本".to_string()),
                 caption: None,
                 width_mm: Some(80.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
             // Second distinct image (GIF)
@@ -60,6 +62,7 @@ fn test_od_zip_assets_dedup_gc_deterministic_and_in_memory_docx_preview() {
                 alt: Some("图B".to_string()),
                 caption: None,
                 width_mm: Some(60.0),
+                layout: None,
                 align: Some("left".to_string()),
             },
         ],
@@ -155,6 +158,7 @@ fn test_od_save_as_asset_inheritance_and_unclosed_xml_rejection() {
                 alt: Some("logo".to_string()),
                 caption: None,
                 width_mm: Some(40.0),
+                layout: None,
                 align: None,
             },
         ],
@@ -231,6 +235,7 @@ fn test_od_recovery_save_after_external_delete_with_fallback_assets_preserves_by
                 alt: Some("png".to_string()),
                 caption: None,
                 width_mm: Some(50.0),
+                layout: None,
                 align: Some("center".to_string()),
             },
             DocBlock::Image {
@@ -239,6 +244,7 @@ fn test_od_recovery_save_after_external_delete_with_fallback_assets_preserves_by
                 alt: Some("gif".to_string()),
                 caption: None,
                 width_mm: Some(40.0),
+                layout: None,
                 align: Some("left".to_string()),
             },
         ],
@@ -332,6 +338,7 @@ fn test_od_recovery_save_rejects_missing_or_invalid_fallback_assets_without_writ
             alt: Some("logo".to_string()),
             caption: None,
             width_mm: Some(50.0),
+            layout: None,
             align: None,
         }],
     };

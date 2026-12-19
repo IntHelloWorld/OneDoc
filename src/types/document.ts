@@ -54,6 +54,40 @@ export interface TableGridCell {
   paragraphs?: true;
 }
 
+/** Fractions removed from the source raster, in units of 1/65536. */
+export interface PictureCrop {
+  left?: number;
+  top?: number;
+  right?: number;
+  bottom?: number;
+}
+
+export interface PictureAnchor {
+  xEmu: number;
+  yEmu: number;
+  horizontal: "column" | "margin" | "page";
+  vertical: "paragraph" | "margin" | "page";
+  wrap: "topAndBottom" | "none";
+  zIndex: number;
+  allowOverlap?: boolean;
+  behindText?: boolean;
+}
+
+/** Explicit display extent after crop. Without an anchor, the drawing is inline. */
+export interface PictureLayout {
+  widthEmu: number;
+  heightEmu: number;
+  crop?: PictureCrop;
+  grayscale?: boolean;
+  bilevel?: boolean;
+  fill?: string;
+  anchor?: PictureAnchor;
+  snapToGrid?: boolean;
+  paragraphLayoutRef?: string;
+  /** Literal text following the anchor in its host paragraph. */
+  text?: string;
+}
+
 export type DocBlock =
   | { type: "title"; id: string; text: string }
   | { type: "subtitle"; id: string; text: string }
@@ -104,6 +138,7 @@ export type DocBlock =
       alt?: string;
       caption?: string;
       widthMm?: number;
+      layout?: PictureLayout;
       align?: "left" | "center" | "right";
     }
   | {

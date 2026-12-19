@@ -1,4 +1,4 @@
-use super::{parse_inline_math, MathKind, RunTypography, TableGrid};
+use super::{parse_inline_math, MathKind, PictureLayout, RunTypography, TableGrid};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -284,9 +284,16 @@ pub enum DocBlock {
             default,
             skip_serializing_if = "Option::is_none",
             rename = "widthMm",
-            alias = "width_mm"
+            alias = "width_mm",
+            deserialize_with = "super::run_typography::present"
         )]
         width_mm: Option<f64>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "super::run_typography::present"
+        )]
+        layout: Option<Box<PictureLayout>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         align: Option<String>,
     },
@@ -357,6 +364,8 @@ impl Serialize for DocBlock {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.check_heading_runs()
             .map_err(serde::ser::Error::custom)?;
+        self.check_picture_width()
+            .map_err(serde::ser::Error::custom)?;
         Self::serialize(self, serializer)
     }
 }
@@ -369,6 +378,9 @@ impl<'de> Deserialize<'de> for DocBlock {
             .map_err(serde::de::Error::custom)?;
         block
             .validate_table_grid()
+            .map_err(serde::de::Error::custom)?;
+        block
+            .check_picture_width()
             .map_err(serde::de::Error::custom)?;
         Ok(block)
     }

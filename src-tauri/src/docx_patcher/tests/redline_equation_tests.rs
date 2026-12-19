@@ -139,6 +139,59 @@ fn export(path: &Path, before: Vec<DocBlock>, after: Vec<DocBlock>) -> Result<St
 }
 
 #[test]
+fn picture_layout_redline_preserves_an_unchanged_picture_and_stops_lossy_edits() {
+    let dir = TempTestDir::new("redline_picture");
+    let path = dir.path().join("out.docx");
+    let picture = |text: &str, offset: i32| {
+        serde_json::from_value::<DocBlock>(serde_json::json!({
+            "id":"pic", "type":"image","caption":"Caption",
+            "src":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "layout":{"widthEmu":200001,"heightEmu":300002,"text":text,
+                "anchor":{"xEmu":offset,"yEmu":0,"horizontal":"column","vertical":"paragraph",
+                    "wrap":"topAndBottom","zIndex":1}}
+        })).unwrap()
+    };
+    let before = picture("Host text", 0);
+    let old = paragraph("p", vec![TextRun::plain("original")]);
+    let new = paragraph("p", vec![TextRun::plain("edited")]);
+    export(
+        &path,
+        vec![before.clone(), old.clone()],
+        vec![before.clone(), new],
+    )
+    .unwrap();
+    let output = fs::read(&path).unwrap();
+    let mut zip = ZipArchive::new(std::io::Cursor::new(&output)).unwrap();
+    let mut xml = String::new();
+    zip.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert_valid_xml(&xml, "redline picture");
+    assert!(xml.contains("<wp:anchor") && xml.contains("Host text"));
+    assert!(xml.contains("Caption") && xml.contains("<w:ins "));
+    let mut legacy = before.clone();
+    if let DocBlock::Image { layout, .. } = &mut legacy {
+        *layout = None;
+    }
+    for (a, b) in [
+        (vec![before.clone()], vec![picture("Host text", 1)]),
+        (vec![before.clone()], vec![picture("New text", 0)]),
+        (vec![before.clone()], vec![legacy.clone()]),
+        (vec![legacy], vec![before.clone()]),
+        (vec![old.clone()], vec![old.clone(), before.clone()]),
+        (vec![old.clone(), before], vec![old]),
+    ] {
+        let error = export(&path, a, b).unwrap_err();
+        assert!(
+            error.contains("精确版式图片") && error.contains("普通 DOCX"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), output);
+    }
+}
+
+#[test]
 fn changed_added_and_deleted_math_blocks_never_create_or_overwrite_the_destination() {
     let dir = TempTestDir::new("redline_math_edits");
     let out = dir.path().join("redline.docx");

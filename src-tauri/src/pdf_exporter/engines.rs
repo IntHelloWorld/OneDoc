@@ -112,12 +112,14 @@ pub fn export_pdf_with_shell(
     // A broken layout reference must not silently select a fallback engine.
     style.validate_layouts()?;
     style.validate_layout_references(&doc.blocks)?;
+    crate::models::validate_picture_layouts(&doc.blocks)?;
     let abs_pdf = match to_abs_no_verbatim(&output_path) {
         Ok(p) => p,
         Err(_) => return Ok(fallback_print_result()),
     };
 
     let od_assets = load_optional_od_assets(od_path.as_deref())?;
+    crate::docx_compiler::validate_picture_sources(doc, od_assets.as_ref())?;
     let native_shell = native_dotx.map(|b| (b, heading_numbering_mode));
 
     if let Some(res) = run_pdf_engines_in_order(|engine| match engine {

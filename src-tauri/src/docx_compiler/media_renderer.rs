@@ -1,6 +1,7 @@
 use super::body_emitter::{
     push_raw_element, BodyElement, EmissionMode, EmittedImage, PreparedImage,
 };
+use super::picture::PicturePlacement;
 use super::style_builder::{
     write_ppr_from_spec, write_rpr_from_spec, write_run, write_styleref_ppr, write_styleref_run,
     RoleFormatting,
@@ -9,17 +10,16 @@ use crate::common::image::{
     classify_safe_img_src, decode_data_uri_image, parse_image_dimensions, sniff_image_format,
     ImageSrcKind,
 };
-use crate::models::{DocBlock, DocDocument, FieldCacheHints, StyleProfile, TextRun};
+use crate::models::{DocBlock, DocDocument, FieldCacheHints, PictureLayout, StyleProfile, TextRun};
 use crate::numbering::{
     compute_heading_display, resolve_heading_display_text_for_export, ComputedHeadingDisplay,
 };
-use crate::ooxml::spec::{map_align, A_NS, PIC_NS};
+use crate::ooxml::spec::map_align;
 use crate::ooxml::xml_writer::{end_el, start_el, write_empty};
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::Writer;
 use std::collections::{BTreeMap, HashMap};
-use std::io::Cursor;
 use std::path::Path;
+
 fn resolve_image_source(
     src: &str,
     _base_dir: Option<&Path>,
@@ -42,120 +42,58 @@ fn resolve_image_source(
     }
 }
 
-pub(super) fn write_prepared_image_xml(
-    w: &mut Writer<Cursor<Vec<u8>>>,
-    img: &PreparedImage,
-    rid: &str,
-    filename: &str,
+fn check_authored_format(bytes: &[u8]) -> Result<(), String> {
+    // A data URI's declared media type alone does not establish its format.
+    if matches!(sniff_image_format(bytes), Some(("png" | "jpg", _))) {
+        Ok(())
+    } else {
+        Err("显式图片布局仅支持 PNG 或 JPEG 图片".into())
+    }
+}
+
+/// PDF export must report an invalid authored image before selecting a renderer.
+pub(crate) fn validate_picture_sources(
+    doc: &DocDocument,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
 ) -> Result<(), String> {
-    let doc_pr_id_s = img.doc_pr_id.to_string();
-    let cx_s = img.cx.to_string();
-    let cy_s = img.cy.to_string();
-    let shape_name = format!("Image {}", img.doc_pr_id);
+    for block in &doc.blocks {
+        if let DocBlock::Image {
+            src,
+            layout: Some(_),
+            ..
+        } = block
+        {
+            let (bytes, _, _) = resolve_image_source(src, None, extra_assets)?;
+            check_authored_format(&bytes)?;
+        }
+    }
+    Ok(())
+}
 
-    start_el(w, "w:p", &[])?;
-    start_el(w, "w:pPr", &[])?;
-    write_empty(w, "w:pStyle", &[("w:val", &img.body_style_id)])?;
-    write_empty(
-        w,
-        "w:spacing",
-        &[
-            ("w:before", "120"),
-            ("w:after", "120"),
-            ("w:line", "240"),
-            ("w:lineRule", "auto"),
-        ],
-    )?;
-    write_empty(
-        w,
-        "w:ind",
-        &[("w:firstLineChars", "0"), ("w:firstLine", "0")],
-    )?;
-    write_empty(w, "w:jc", &[("w:val", img.align_val)])?;
-    end_el(w, "w:pPr")?;
+fn legacy_image_size(
+    bytes: &[u8],
+    content_w_mm: f64,
+    content_h_mm: f64,
+    width_mm: Option<f64>,
+) -> (i64, i64) {
+    let (px_w, px_h) = parse_image_dimensions(bytes);
+    let max_w_emu = (content_w_mm.max(20.0) * 36000.0).round() as i64;
+    let max_h_emu = (content_h_mm.max(20.0) * 36000.0).round() as i64;
 
-    start_el(w, "w:r", &[])?;
-    start_el(w, "w:drawing", &[])?;
-    start_el(
-        w,
-        "wp:inline",
-        &[
-            ("distT", "0"),
-            ("distB", "0"),
-            ("distL", "0"),
-            ("distR", "0"),
-        ],
-    )?;
-    write_empty(w, "wp:extent", &[("cx", &cx_s), ("cy", &cy_s)])?;
-    write_empty(
-        w,
-        "wp:effectExtent",
-        &[("l", "0"), ("t", "0"), ("r", "0"), ("b", "0")],
-    )?;
-    write_empty(
-        w,
-        "wp:docPr",
-        &[
-            ("id", &doc_pr_id_s),
-            ("name", &shape_name),
-            ("descr", &img.descr),
-        ],
-    )?;
-    start_el(w, "wp:cNvGraphicFramePr", &[])?;
-    write_empty(
-        w,
-        "a:graphicFrameLocks",
-        &[("xmlns:a", A_NS), ("noChangeAspect", "1")],
-    )?;
-    end_el(w, "wp:cNvGraphicFramePr")?;
-
-    start_el(w, "a:graphic", &[("xmlns:a", A_NS)])?;
-    start_el(
-        w,
-        "a:graphicData",
-        &[(
-            "uri",
-            "http://schemas.openxmlformats.org/drawingml/2006/picture",
-        )],
-    )?;
-    start_el(w, "pic:pic", &[("xmlns:pic", PIC_NS)])?;
-    start_el(w, "pic:nvPicPr", &[])?;
-    write_empty(
-        w,
-        "pic:cNvPr",
-        &[
-            ("id", &doc_pr_id_s),
-            ("name", filename),
-            ("descr", &img.descr),
-        ],
-    )?;
-    write_empty(w, "pic:cNvPicPr", &[])?;
-    end_el(w, "pic:nvPicPr")?;
-
-    start_el(w, "pic:blipFill", &[])?;
-    write_empty(w, "a:blip", &[("r:embed", rid)])?;
-    start_el(w, "a:stretch", &[])?;
-    write_empty(w, "a:fillRect", &[])?;
-    end_el(w, "a:stretch")?;
-    end_el(w, "pic:blipFill")?;
-
-    start_el(w, "pic:spPr", &[])?;
-    start_el(w, "a:xfrm", &[])?;
-    write_empty(w, "a:off", &[("x", "0"), ("y", "0")])?;
-    write_empty(w, "a:ext", &[("cx", &cx_s), ("cy", &cy_s)])?;
-    end_el(w, "a:xfrm")?;
-    start_el(w, "a:prstGeom", &[("prst", "rect")])?;
-    write_empty(w, "a:avLst", &[])?;
-    end_el(w, "a:prstGeom")?;
-    end_el(w, "pic:spPr")?;
-
-    end_el(w, "pic:pic")?;
-    end_el(w, "a:graphicData")?;
-    end_el(w, "a:graphic")?;
-    end_el(w, "wp:inline")?;
-    end_el(w, "w:drawing")?;
-    end_el(w, "w:r")?;
-    end_el(w, "w:p")
+    let desired_cx = match width_mm {
+        Some(mm) if mm.is_finite() && mm > 0.0 => (mm * 36000.0).round() as i64,
+        _ => ((px_w as f64) * 9525.0).round() as i64,
+    };
+    let mut cx = desired_cx.max(36000).min(max_w_emu);
+    let mut cy = ((cx as f64) * (px_h.max(1) as f64) / (px_w.max(1) as f64)).round() as i64;
+    cy = cy.max(36000);
+    if cy > max_h_emu && max_h_emu > 36000 {
+        let scale = (max_h_emu as f64) / (cy as f64);
+        cy = max_h_emu;
+        cx = ((cx as f64) * scale).round() as i64;
+        cx = cx.max(36000);
+    }
+    (cx, cy)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -173,6 +111,7 @@ pub(super) fn emit_image_block(
     caption: Option<&str>,
     width_mm: Option<f64>,
     align: Option<&str>,
+    layout: Option<&PictureLayout>,
     mode: &EmissionMode,
 ) -> Result<(), String> {
     let style_ref = mode.style_ref_ctx();
@@ -181,24 +120,18 @@ pub(super) fn emit_image_block(
 
     match resolve_image_source(src, base_dir, extra_assets) {
         Ok((bytes, ext, mime)) => {
-            let (px_w, px_h) = parse_image_dimensions(&bytes);
-            let max_w_emu = (content_w_mm.max(20.0) * 36000.0).round() as i64;
-            let max_h_emu = (content_h_mm.max(20.0) * 36000.0).round() as i64;
-
-            let desired_cx = match width_mm {
-                Some(mm) if mm.is_finite() && mm > 0.0 => (mm * 36000.0).round() as i64,
-                _ => ((px_w as f64) * 9525.0).round() as i64,
+            let placement = if let Some(layout) = layout {
+                check_authored_format(&bytes)?;
+                PicturePlacement::authored(layout, style, mode, align)?
+            } else {
+                let (cx, cy) = legacy_image_size(&bytes, content_w_mm, content_h_mm, width_mm);
+                PicturePlacement::Legacy {
+                    cx,
+                    cy,
+                    align_val,
+                    body_style_id,
+                }
             };
-            let mut cx = desired_cx.max(36000).min(max_w_emu);
-            let mut cy = ((cx as f64) * (px_h.max(1) as f64) / (px_w.max(1) as f64)).round() as i64;
-            cy = cy.max(36000);
-            if cy > max_h_emu && max_h_emu > 36000 {
-                let scale = (max_h_emu as f64) / (cy as f64);
-                cy = max_h_emu;
-                cx = ((cx as f64) * scale).round() as i64;
-                cx = cx.max(36000);
-            }
-
             let doc_pr_id = *next_doc_pr_id;
             *next_doc_pr_id += 1;
             let image_idx = images.len();
@@ -207,12 +140,11 @@ pub(super) fn emit_image_block(
                 image_idx,
                 doc_pr_id,
                 descr: alt.unwrap_or("").to_string(),
-                align_val,
-                cx,
-                cy,
-                body_style_id: body_style_id.clone(),
+                placement,
             }));
         }
+        // A placeholder would silently discard the anchor, layout and editable host text.
+        Err(reason) if layout.is_some() => return Err(reason),
         Err(reason) => {
             let label = alt.filter(|s| !s.trim().is_empty()).unwrap_or(src);
             push_raw_element(elements, |w| {
