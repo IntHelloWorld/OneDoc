@@ -39,8 +39,8 @@
 | `E13-T41` | `保留正文表格的宽度、行高、边框与底纹` | `[feat]` | `IN_PROGRESS` | `E13-T40` | `task/e13-t41-table-layout` | [T41](./active/E13-manual-style-studio/T41-feat-table-layout.md) |
 | `E13-T42` | `保留正文图片的显式尺寸、裁剪和浮动布局` | `[feat]` | `TODO` | `E13-T10` | - | [T42](./active/E13-manual-style-studio/T42-feat-picture-layout.md) |
 | `E13-T43` | `安全支持旧绘图的静态预览与绕排` | `[feat]` | `TODO` | `E13-T10` | - | [T43](./active/E13-manual-style-studio/T43-feat-passive-artwork.md) |
-| `E13-T44` | `支持局部字体与中西文标点字形选择` | `[feat]` | `IN_PROGRESS` | `E13-T39` | `task/e13-t44-inline-fonts` | [T44](./active/E13-manual-style-studio/T44-feat-inline-fonts.md) |
-| `E13-T45` | `支持可复用的正文段落版式与精确行距` | `[feat]` | `TODO` | `E13-T39` | - | [T45](./active/E13-manual-style-studio/T45-feat-paragraph-layout.md) |
+| `E13-T44` | `支持局部字体与中西文标点字形选择` | `[feat]` | `DONE` | `E13-T39` | `1611d32 [feat] preserve explicit font slots and spacing in editable runs` | [T44](./active/E13-manual-style-studio/T44-feat-inline-fonts.md) |
+| `E13-T45` | `支持可复用的正文段落版式与精确行距` | `[feat]` | `IN_PROGRESS` | `E13-T39` | `task/e13-t45-paragraph-layout` | [T45](./active/E13-manual-style-studio/T45-feat-paragraph-layout.md) |
 | `E13-T11` | `技术报告与复杂表单验收，验证合并单元格、底纹和图形` | `[spike]` | `BLOCKED` | `E13-T10`, `E13-T37`, `E13-T38`, `E13-T39`, `E13-T40`, `E13-T41`, `E13-T42`, `E13-T43`, `E13-T44`, `E13-T45` | `Word differs on page 7. See T37–T45.` | [T11](./active/E13-manual-style-studio/T11-spike-forms.md) |
 | `E13-T12` | `标书与申报书制模验收，验证长文档与跨节排版` | `[spike]` | `TODO` | `E13-T11` | - | [T12](./active/E13-manual-style-studio/T12-spike-tender-proposal.md) |
 | `E13-T13` | `跨层回归与六份 DOCX 的 Word 一致性复验` | `[test]` | `TODO` | `E13-T12` | - | [T13](./active/E13-manual-style-studio/T13-test-workflow-regression.md) |

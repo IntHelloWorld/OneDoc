@@ -16,13 +16,14 @@ Run `npm run verify`, update the owning specification and keep evidence in `.age
 
 - **Claimant / Session** — `Codex / inline fonts`
 - **Claimed At** — `2026-12-19T18:26:57+08:00`
-- **Branch / Base SHA / Worktree** — `task/e13-t44-inline-fonts` / `f75750a` / shared authoring worktree
-- **Modified / Uncommitted** — In progress on the task branch.
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Reproduce the difference with an independent example.
-- **Decisions** — Keep the full page acceptance unchanged.
+- **Branch / Base SHA / Worktree** — `main` / `1611d32` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` passed on the reviewed task tip and main. Five clean desktop traces, Word glyph and unchanged letter checks.
+- **Blocker** — None.
+- **Next First Action** — Continue T41 and T45. Check the remaining paragraph shifts and pictures before closing T11.
+- **Decisions** — Preserve author-selected run fonts, hints, half-point sizes, spacing and grid flags. Keep unsupported properties out of the document with a diagnostic.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the technical report follow-up.
+- `2026-12-19` — `1611d32 [feat] preserve explicit font slots and spacing in editable runs`. Word matched 34 leading text items on page 7 and all horizontal and relative vertical positions in the expression. Its origin moved from 354.31 to 283.39 pt, matching the source. The baseline remains 18.36 pt low. The full report still has 15 pages against 14 and 1,523,639 differing pixels. The letter remained pixel-identical.
