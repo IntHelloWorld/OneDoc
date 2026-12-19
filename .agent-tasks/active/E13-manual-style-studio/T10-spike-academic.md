@@ -1,6 +1,6 @@
 # E13-T10 · [spike] Validate three academic layouts through Studio
 
-[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26`, `E13-T27`, `E13-T28`, `E13-T29` · Non-PR investigation
+[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26`, `E13-T27`, `E13-T28`, `E13-T29`, `E13-T30`, `E13-T31`, `E13-T32`, `E13-T33`, `E13-T34`, `E13-T35` · Non-PR investigation
 
 ## Outcome and scope
 
@@ -42,11 +42,11 @@ The same 20-page export was compared against both stable 18-page references. The
 
 - **Claimant / Session** — `Codex / academic acceptance`
 - **Claimed At** — `2026-12-19T11:11:58+08:00`
-- **Branch / Base SHA / Worktree** — `main` / `26208d6` / main checkout
+- **Branch / Base SHA / Worktree** — `main` / `ff3ca2e` / main checkout
 - **Modified / Uncommitted** — None outside task records. Private evidence in `.agent-acceptance/2026-12-19-E13-T10/`.
-- **Last Green Command** — `npm run verify` on `26208d6` and 88 of 88 Word navigation checks.
-- **Blocker** — Both 18-page Word references differ from the 20-page illustration export on the cover and from the contents onward.
-- **Next First Action** — T27 first. Reproduce two TITLE results and a shared native header title. Preserve the author binding and compare both full references again.
+- **Last Green Command** — `npm run verify` on `ff3ca2e`. All 16 pages across the three controls still match.
+- **Blocker** — The 20-page illustrated export has two extra pages and 1,820,914 differing pixels against the approved 18-page reference. The longer reuse document also has 19 displayed page errors.
+- **Next First Action** — T30 first. Use T29 to restore the distinct outline and heading treatments. Complete T31 through T35, then replay both lengths and both comparisons.
 - **Decisions** — For this case alone, use the independently audited Word contents and math reference as the strict equality gate. Keep the original report.
 
 ## 进度日志（追加写）
@@ -64,3 +64,4 @@ The same 20-page export was compared against both stable 18-page references. The
 - `2026-12-19` — T16 restored the complete report contents page. The remaining difference is 3,454 pixels on page five. The author chose a live contents rebuild and change notices for the illustrated case. T26 covers its separate multi-paragraph field.
 - `2026-12-19` — T25 eliminated the final academic report heading and label drift. Word compared every pixel of the five-page report, three-page letter and eight-page course paper with zero differences. Six updated links resolved in the longer report. See `.agent-acceptance/2026-12-19-E13-T25/report.md`.
 - `2026-12-19` — Verified T26 and prepared an independent reference from the original with only Word contents and native math updated. Both strict reports are still No-Go. Split cover, contents geometry and complete body replay into T27 through T29.
+- `2026-12-19` — T27 matched all four opening pages. T28 matched every contents baseline and right edge. T29 retained both full comparisons and ruled out a new T28 regression in the extended document. No-Go. Follow T30 through T35, keeping T11 through T13 gated.

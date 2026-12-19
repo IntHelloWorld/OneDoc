@@ -28,9 +28,15 @@
 | `E13-T25` | `为同级标题单独设置段距与原生悬挂缩进` | `[feat]` | `DONE` | `E13-T17` | `31c632c [feat] apply reusable heading layout variants to individual headings` | [T25](./active/E13-manual-style-studio/T25-feat-heading-layout-controls.md) |
 | `E13-T26` | `重建跨段目录与原生分页引用` | `[feat]` | `DONE` | `E13-T16` | `26208d6 [feat] rebuild multi-paragraph Word contents and review stale links` | [T26](./active/E13-manual-style-studio/T26-feat-complex-native-contents.md) |
 | `E13-T27` | `为冲突的 Word 标题域单独绑定填写项` | `[feat]` | `DONE` | `E13-T26` | `0520dc1 [feat] bind individual Word title results to independent fields` | [T27](./active/E13-manual-style-studio/T27-feat-independent-title-fields.md) |
-| `E13-T28` | `复现 Word 刷新后的目录行距与制表位` | `[fix]` | `TODO` | `E13-T26` | - | [T28](./active/E13-manual-style-studio/T28-fix-native-contents-spacing.md) |
-| `E13-T29` | `按完整图文稿复核正文分页和公式位置` | `[spike]` | `TODO` | `E13-T26` | - | [T29](./active/E13-manual-style-studio/T29-spike-illustrated-body-layout.md) |
-| `E13-T10` | `三份论文制模验收，验证封面、目录与图文` | `[spike]` | `BLOCKED` | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26`, `E13-T27`, `E13-T28`, `E13-T29` | `Word fidelity / T27 to T29` | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
+| `E13-T28` | `复现 Word 刷新后的目录行距与制表位` | `[fix]` | `DONE` | `E13-T26` | `ff3ca2e [fix] honor refreshed Word contents spacing and tab stops` | [T28](./active/E13-manual-style-studio/T28-fix-native-contents-spacing.md) |
+| `E13-T29` | `按完整图文稿复核正文分页和公式位置` | `[spike]` | `DONE` | `E13-T26` | `Spike / No-Go for illustrated replay` | [T29](./active/E13-manual-style-studio/T29-spike-illustrated-body-layout.md) |
+| `E13-T30` | `保留特殊标题的独立大纲级别、段落排版和目录字重` | `[feat]` | `TODO` | `E13-T29` | - | [T30](./active/E13-manual-style-studio/T30-feat-paragraph-outline-layout.md) |
+| `E13-T31` | `保留空段及分段行距并避免表后多出空行` | `[feat]` | `TODO` | `E13-T29` | - | [T31](./active/E13-manual-style-studio/T31-feat-body-blank-spacing.md) |
+| `E13-T32` | `支持固定表宽、单元格边距及多段表格内容` | `[feat]` | `TODO` | `E13-T29` | - | [T32](./active/E13-manual-style-studio/T32-feat-table-layout-fidelity.md) |
+| `E13-T33` | `支持独立图高、图段缩进及题注差异` | `[feat]` | `TODO` | `E13-T29` | - | [T33](./active/E13-manual-style-studio/T33-feat-inline-figure-geometry.md) |
+| `E13-T34` | `保留原生公式字号、字形与行内位置` | `[feat]` | `TODO` | `E13-T29` | - | [T34](./active/E13-manual-style-studio/T34-feat-native-equation-typography.md) |
+| `E13-T35` | `核对加长稿的屏幕分页、打印分页和可见目录页码` | `[spike]` | `TODO` | `E13-T30`, `E13-T31` | - | [T35](./active/E13-manual-style-studio/T35-spike-printed-navigation.md) |
+| `E13-T10` | `三份论文制模验收，验证封面、目录与图文` | `[spike]` | `BLOCKED` | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26`, `E13-T27`, `E13-T28`, `E13-T29`, `E13-T30`, `E13-T31`, `E13-T32`, `E13-T33`, `E13-T34`, `E13-T35` | `Word fidelity / T30 to T35` | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
 | `E13-T11` | `技术报告与复杂表单验收，验证合并单元格、底纹和图形` | `[spike]` | `TODO` | `E13-T10` | - | [T11](./active/E13-manual-style-studio/T11-spike-forms.md) |
 | `E13-T12` | `标书与申报书制模验收，验证长文档与跨节排版` | `[spike]` | `TODO` | `E13-T11` | - | [T12](./active/E13-manual-style-studio/T12-spike-tender-proposal.md) |
 | `E13-T13` | `跨层回归与七份 DOCX 的 Word 一致性复验` | `[test]` | `TODO` | `E13-T12` | - | [T13](./active/E13-manual-style-studio/T13-test-workflow-regression.md) |

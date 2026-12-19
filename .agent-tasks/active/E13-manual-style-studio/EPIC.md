@@ -33,7 +33,13 @@ An author can start with an ordinary DOCX, build a template in Style Studio, put
 | [E13-T27](./T27-feat-independent-title-fields.md) | `E13-T26` | `[feat]` Let an author bind one conflicting title result independently |
 | [E13-T28](./T28-fix-native-contents-spacing.md) | `E13-T26` | `[fix]` Match rebuilt contents geometry to the native Word refresh |
 | [E13-T29](./T29-spike-illustrated-body-layout.md) | `E13-T26` | `[spike]` Reconcile illustrated body flow with the independent reference |
-| [E13-T10](./T10-spike-academic.md) | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26`, `E13-T27`, `E13-T28`, `E13-T29` | `[spike]` Validate three academic layouts through Studio |
+| [E13-T30](./T30-feat-paragraph-outline-layout.md) | `E13-T29` | `[feat]` Separate an outline level from paragraph and heading formatting |
+| [E13-T31](./T31-feat-body-blank-spacing.md) | `E13-T29` | `[feat]` Retain authored blank paragraphs and their spacing through import and export |
+| [E13-T32](./T32-feat-table-layout-fidelity.md) | `E13-T29` | `[feat]` Represent fixed grids and paragraph layout in editable table cells |
+| [E13-T33](./T33-feat-inline-figure-geometry.md) | `E13-T29` | `[feat]` Control both figure dimensions and figure and caption paragraph layout |
+| [E13-T34](./T34-feat-native-equation-typography.md) | `E13-T29` | `[feat]` Preserve native equation typography and inline position |
+| [E13-T35](./T35-spike-printed-navigation.md) | `E13-T30`, `E13-T31` | `[spike]` Resolve the screen and print page discrepancy in the extended document |
+| [E13-T10](./T10-spike-academic.md) | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26`, `E13-T27`, `E13-T28`, `E13-T29`, `E13-T30`, `E13-T31`, `E13-T32`, `E13-T33`, `E13-T34`, `E13-T35` | `[spike]` Validate three academic layouts through Studio |
 | [E13-T11](./T11-spike-forms.md) | `E13-T10` | `[spike]` Validate the technical report and its forms through Studio |
 | [E13-T12](./T12-spike-tender-proposal.md) | `E13-T11` | `[spike]` Validate the tender and research proposal through Studio |
 | [E13-T13](./T13-test-workflow-regression.md) | `E13-T12` | `[test]` Lock in workflow regressions and repeat all seven Word comparisons |
