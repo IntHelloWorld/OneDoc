@@ -7,7 +7,8 @@ use super::template_bake_parts::{
 };
 use super::template_bake_styles::{build_cascade_aware_snapshot, resolve_shared_style_conflicts};
 use crate::models::{
-    DotxRoleMap, SharedStyleSplitInfo, StyleProfile, TextStyleSpec, TypographySet,
+    DotxRoleMap, DoubleNumberingReport, DoubleNumberingStyleHit, SharedStyleSplitInfo,
+    StyleProfile, TextStyleSpec, TypographySet,
 };
 use crate::template_pkg::{inspect_header_footer_lock, SanitizedDotxShell};
 
@@ -22,6 +23,26 @@ pub struct TemplateBakeRequest<'a> {
     pub effective_profile: &'a StyleProfile,
     pub role_map: &'a DotxRoleMap,
     pub conflict_strategy: SharedStyleConflictStrategy,
+}
+
+impl TemplateBakeRequest<'_> {
+    /// A saved profile becomes the next baseline. Record explicit zero before
+    /// that transition so reopening cannot turn a reset back into inheritance.
+    pub(crate) fn record_heading_indent_edits(&self, report: &mut DoubleNumberingReport) {
+        for hit in &mut report.affected_roles {
+            hit.explicit_zero_indent = self.resets_heading_indent(hit).then_some(true);
+        }
+    }
+
+    pub(super) fn resets_heading_indent(&self, hit: &DoubleNumberingStyleHit) -> bool {
+        let role = hit.role.as_str();
+        matches!(role, "h1" | "h2" | "h3" | "h4")
+            && get_typography_spec(&self.effective_profile.typography, role).first_line_indent_chars
+                == 0.0
+            && (hit.explicit_zero_indent == Some(true)
+                || get_typography_spec(&self.base_profile.typography, role).first_line_indent_chars
+                    > 0.0)
+    }
 }
 
 pub struct TemplateBakeOutcome {

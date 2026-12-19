@@ -205,6 +205,7 @@ export interface DoubleNumberingStyleHit {
   role: string;
   styleId: string;
   styleName: string;
+  explicitZeroIndent?: boolean;
   numId?: string;
   ilvl?: number;
   viaBasedOn?: string;

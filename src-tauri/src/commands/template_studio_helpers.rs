@@ -233,15 +233,13 @@ pub(in crate::commands) fn bake_sanitized_shell_to_dotx(
         .or_else(|| existing_meta.as_ref().map(|m| m.role_map.clone()))
         .unwrap_or_default();
 
-    let bake_outcome = docx_compiler::bake_style_into_shell(
-        &mut shell,
-        &TemplateBakeRequest {
-            base_profile: &bake_base,
-            effective_profile: profile,
-            role_map: &base_role_map,
-            conflict_strategy,
-        },
-    )?;
+    let bake_request = TemplateBakeRequest {
+        base_profile: &bake_base,
+        effective_profile: profile,
+        role_map: &base_role_map,
+        conflict_strategy,
+    };
+    let bake_outcome = docx_compiler::bake_style_into_shell(&mut shell, &bake_request)?;
 
     let (numbering, fonts) = docx_inspector::inspect_studio_shell_safety(
         &shell,
@@ -264,11 +262,10 @@ pub(in crate::commands) fn bake_sanitized_shell_to_dotx(
     let mut next_dn = existing_meta
         .as_ref()
         .and_then(|m| m.double_numbering.clone())
-        .or(Some(numbering));
+        .unwrap_or(numbering);
+    bake_request.record_heading_indent_edits(&mut next_dn);
     if let Some(mode) = heading_numbering_mode {
-        if let Some(ref mut dn) = next_dn {
-            dn.recommended_choice = mode.to_string();
-        }
+        next_dn.recommended_choice = mode.to_string();
     }
 
     template_pkg::canonicalize_dotx_shell_doc_rels(&mut shell);
@@ -297,7 +294,7 @@ pub(in crate::commands) fn bake_sanitized_shell_to_dotx(
         profile: profile.clone(),
         role_map: bake_outcome.updated_role_map.clone(),
         fonts,
-        double_numbering: next_dn,
+        double_numbering: Some(next_dn),
         slot_meta: Some(slot_meta),
         fields: non_empty_vec(&shell.fields),
         diagnostics: non_empty_vec(&shell.diagnostics),

@@ -214,6 +214,93 @@ fn word_sources_cannot_override_explicit_base_or_bindings_through_embedded_metad
 }
 
 #[test]
+fn studio_native_heading_zero_survives_save_reopen_and_unrelated_edits() {
+    use crate::models::{DocBlock, DocDocument};
+    use std::io::Read;
+    let dir = TempTestDir::new("studio_native_indent");
+    let templates_dir = dir.path().join("templates");
+    fs::create_dir_all(&templates_dir).unwrap();
+    let raw = build_rich_three_section_dotx(false, false, false, false);
+    let shell = template_pkg::sanitize_dotx_bytes(&raw).unwrap();
+    let mut base = preset_modern_report();
+    base.typography.h1.first_line_indent_chars = 2.0;
+    let mut style = base.clone();
+    style.typography.h1.first_line_indent_chars = 0.0;
+    let mut req = default_save_req(None, None, "manual", style);
+    req.heading_numbering_mode = Some("native".into());
+    req.base_profile = Some(base);
+    req.zone_selection = Some(crate::models::StudioZoneSelection::AutoCompat);
+    let mut entry = save_studio_template_with_override_inner(&templates_dir, req, Some(shell))
+        .unwrap()
+        .entry;
+    for step in 0..3 {
+        if step > 0 {
+            let mut next = entry.profile.clone();
+            if step == 1 {
+                next.typography.h1.space_before_pt = 13.5;
+            } else {
+                next.typography.h1.first_line_indent_chars = 1.25;
+            }
+            let req = default_save_req(Some(entry.id), entry.template_revision, "updated", next);
+            entry = save_studio_template_inner(&templates_dir, req)
+                .unwrap()
+                .entry;
+        }
+        let bytes = template_pkg::load_dotx_bytes(&templates_dir, &entry.id)
+            .unwrap()
+            .unwrap();
+        let reopened = template_pkg::read_dotx_entry_from_bytes(&bytes).unwrap();
+        assert!(reopened.role_map.h1.is_none());
+        let report = reopened.double_numbering.unwrap();
+        let hit = report
+            .affected_roles
+            .iter()
+            .find(|hit| hit.role == "h1")
+            .unwrap();
+        assert_eq!(hit.explicit_zero_indent, (step < 2).then_some(true));
+        let doc = DocDocument {
+            id: "doc".into(),
+            title: "Example".into(),
+            style_profile_id: reopened.id,
+            fields: None,
+            updated_at: "2026-12-18T00:00:00Z".into(),
+            blocks: vec![DocBlock::Heading {
+                id: "h".into(),
+                level: 1,
+                text: "GeneratedHeading".into(),
+                numbered: Some(true),
+                num_prefix: None,
+            }],
+        };
+        let out = crate::docx_compiler::compile_docx_bytes_with_native_shell(
+            &doc,
+            &reopened.profile,
+            &bytes,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(out)).unwrap();
+        let mut xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        let p = xml
+            .split("</w:p>")
+            .find(|p| p.contains("GeneratedHeading"))
+            .unwrap();
+        assert!(p.contains(r#"<w:pStyle w:val="Heading1"/>"#));
+        if step < 2 {
+            assert!(p.contains(r#"<w:ind w:firstLineChars="0" w:firstLine="0"/>"#));
+        } else {
+            assert!(p.contains(r#"w:firstLineChars="125""#));
+        }
+    }
+}
+
+#[test]
 fn save_studio_bake_roundtrips_and_preserves_cover_suffix_and_numbering() {
     let dir = TempTestDir::new("studio_bake_roundtrip");
     let templates_dir = dir.path().join("templates");

@@ -48,7 +48,7 @@ pub(super) fn emit_block(
             level,
             text,
             num_prefix,
-            ..
+            numbered,
         } => {
             let lvl = (*level).clamp(1, 4);
             let (key, standard_id) = match lvl {
@@ -57,8 +57,9 @@ pub(super) fn emit_block(
                 3 => ("h3", "Heading3"),
                 _ => ("h4", "Heading4"),
             };
-            let role = RoleFormatting::new(mode, style, key, standard_id);
-            let display_text = if role.uses_native_numbering() {
+            let role = RoleFormatting::new(mode, style, key, standard_id)
+                .with_heading_numbering(*numbered);
+            let display_text = if role.has_native_heading_style() {
                 text.clone()
             } else {
                 resolve_heading_display_text_for_export(

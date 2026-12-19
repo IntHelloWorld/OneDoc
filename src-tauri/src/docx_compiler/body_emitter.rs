@@ -18,7 +18,7 @@ use std::path::Path;
 #[derive(Debug, Clone)]
 pub(super) struct StyleRefContext {
     pub(super) role_map: DotxRoleMap,
-    pub(super) native_heading_styles: HashMap<String, String>,
+    pub(super) native_heading_styles: HashMap<String, NativeHeadingStyle>,
     pub(super) suppress_heading_roles: bool,
     pub(super) base_doc_pr_id: usize,
     pub(super) list_bullet_num_id: String,
@@ -26,17 +26,30 @@ pub(super) struct StyleRefContext {
     pub(super) toc_style_ids: [String; 4],
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct NativeHeadingStyle {
+    pub(super) id: String,
+    pub(super) reset_indent: bool,
+}
+
 /// Word can identify a numbered heading by its localized name even when
 /// its style ID is numeric. These IDs are emission hints, never role bindings.
 pub(super) fn native_heading_styles(
     mode: &str,
     report: Option<&DoubleNumberingReport>,
-) -> HashMap<String, String> {
+    request: &super::TemplateBakeRequest<'_>,
+) -> HashMap<String, NativeHeadingStyle> {
     report
         .filter(|r| mode == "native" && r.has_native_heading_numbering)
         .into_iter()
         .flat_map(|r| &r.affected_roles)
-        .map(|hit| (hit.role.clone(), hit.style_id.clone()))
+        .map(|hit| {
+            let style = NativeHeadingStyle {
+                id: hit.style_id.clone(),
+                reset_indent: request.resets_heading_indent(hit),
+            };
+            (hit.role.clone(), style)
+        })
         .collect()
 }
 

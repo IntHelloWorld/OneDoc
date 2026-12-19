@@ -467,6 +467,7 @@ fn test_g1_manual_studio_and_numbering_dtos_zero_null_roundtrip() {
             role: "h1".to_string(),
             style_id: "Heading1".to_string(),
             style_name: "heading 1".to_string(),
+            explicit_zero_indent: None,
             num_id: Some("1".to_string()),
             ilvl: Some(0),
             via_based_on: None,
@@ -484,6 +485,9 @@ fn test_g1_manual_studio_and_numbering_dtos_zero_null_roundtrip() {
     let dn_val = serde_json::to_value(&dn).unwrap();
     assert_value_no_nulls(&dn_val, "DoubleNumberingReport");
     assert!(dn_val["affectedRoles"][0].get("viaBasedOn").is_none());
+    assert!(dn_val["affectedRoles"][0]
+        .get("explicitZeroIndent")
+        .is_none());
     let dn_rt: DoubleNumberingReport = serde_json::from_value(dn_val).unwrap();
     assert_eq!(dn_rt, dn);
 

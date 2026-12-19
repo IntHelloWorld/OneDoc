@@ -4,6 +4,7 @@ mod field_emitter_tests;
 mod helpers;
 mod native_shell_tests;
 mod native_vector_tests;
+mod numbered_heading_tests;
 mod ooxml_core_tests;
 mod slot_assembly_tests;
 mod slot_inheritance_tests;

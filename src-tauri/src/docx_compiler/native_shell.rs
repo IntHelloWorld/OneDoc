@@ -366,16 +366,14 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
 
     // A saved shell can have conflicting role overrides without a Studio save.
     // Resolve them for this output alone, leaving the library and its map intact.
-    let (working_styles, role_map, _) = prepare_native_styles(
-        shell,
-        &TemplateBakeRequest {
-            base_profile: snapshot,
-            effective_profile: effective_style,
-            role_map: &role_map,
-            conflict_strategy: SharedStyleConflictStrategy::SplitDerived,
-        },
-        suppress_heading_roles,
-    )?;
+    let request = TemplateBakeRequest {
+        base_profile: snapshot,
+        effective_profile: effective_style,
+        role_map: &role_map,
+        conflict_strategy: SharedStyleConflictStrategy::SplitDerived,
+    };
+    let (working_styles, role_map, _) =
+        prepare_native_styles(shell, &request, suppress_heading_roles)?;
 
     let mut xml_blobs: Vec<&str> = vec![
         &transformed.prefix_xml,
@@ -414,6 +412,7 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
         native_heading_styles: super::body_emitter::native_heading_styles(
             &heading_numbering_mode,
             meta_opt.and_then(|m| m.double_numbering.as_ref()),
+            &request,
         ),
         suppress_heading_roles,
         base_doc_pr_id: id_scan.safe_next_object_id(),

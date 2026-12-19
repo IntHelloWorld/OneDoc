@@ -200,6 +200,9 @@ pub struct DoubleNumberingStyleHit {
     pub role: String,
     pub style_id: String,
     pub style_name: String,
+    /// Persist an authored positive-to-zero change across template saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explicit_zero_indent: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub num_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

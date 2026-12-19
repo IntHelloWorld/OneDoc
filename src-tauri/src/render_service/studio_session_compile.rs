@@ -215,19 +215,20 @@ pub(crate) fn compile_studio_draft_docx_bytes(
 ) -> Result<CompiledStudioDraftOutput, String> {
     let active_role_map = role_map_override.unwrap_or(base_role_map);
 
-    let outcome = bake_style_into_shell(
-        &mut shell,
-        &TemplateBakeRequest {
-            base_profile,
-            effective_profile,
-            role_map: active_role_map,
-            conflict_strategy: SharedStyleConflictStrategy::SplitDerived,
-        },
-    )?;
+    let bake_request = TemplateBakeRequest {
+        base_profile,
+        effective_profile,
+        role_map: active_role_map,
+        conflict_strategy: SharedStyleConflictStrategy::SplitDerived,
+    };
+    let outcome = bake_style_into_shell(&mut shell, &bake_request)?;
 
     let mut next_dn = double_numbering.cloned();
-    if let (Some(mode), Some(ref mut dn)) = (heading_numbering_mode, next_dn.as_mut()) {
-        dn.recommended_choice = mode.to_string();
+    if let Some(dn) = next_dn.as_mut() {
+        bake_request.record_heading_indent_edits(dn);
+        if let Some(mode) = heading_numbering_mode {
+            dn.recommended_choice = mode.to_string();
+        }
     }
 
     shell.existing_meta = Some(DotxMetadata {

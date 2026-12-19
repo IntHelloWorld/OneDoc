@@ -606,18 +606,18 @@ pub(crate) fn save_document_as_dotx_template_inner(
             .unwrap_or_else(|| inspected_before.profile.clone());
         let initial_role_map =
             existing_role_map.unwrap_or_else(|| inspected_before.role_map.clone());
-        let bake_outcome = docx_compiler::bake_style_into_shell(
-            &mut shell,
-            &docx_compiler::TemplateBakeRequest {
-                base_profile: &bake_base,
-                effective_profile: &profile,
-                role_map: &initial_role_map,
-                conflict_strategy: docx_compiler::SharedStyleConflictStrategy::SplitDerived,
-            },
-        )?;
+        let bake_request = docx_compiler::TemplateBakeRequest {
+            base_profile: &bake_base,
+            effective_profile: &profile,
+            role_map: &initial_role_map,
+            conflict_strategy: docx_compiler::SharedStyleConflictStrategy::SplitDerived,
+        };
+        let bake_outcome = docx_compiler::bake_style_into_shell(&mut shell, &bake_request)?;
         bake_warnings = bake_outcome.warnings;
         let inspected_after =
             docx_inspector::inspect_sanitized_dotx_shell(&shell, &profile, trimmed_name)?;
+        let mut numbering = existing_double_num.unwrap_or(inspected_after.double_numbering);
+        bake_request.record_heading_indent_edits(&mut numbering);
         let shell_hash = template_pkg::compute_shell_hash(&shell);
         let meta = DotxMetadata {
             template_id: minted_id.clone(),
@@ -631,7 +631,7 @@ pub(crate) fn save_document_as_dotx_template_inner(
             } else {
                 inspected_after.fonts
             },
-            double_numbering: existing_double_num.or(Some(inspected_after.double_numbering)),
+            double_numbering: Some(numbering),
             slot_meta: Some(shell.slot_meta.clone()),
             fields: non_empty_vec(&shell.fields),
             diagnostics: non_empty_vec(&shell.diagnostics),

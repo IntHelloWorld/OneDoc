@@ -1,4 +1,4 @@
-use super::body_emitter::EmissionMode;
+use super::body_emitter::{EmissionMode, NativeHeadingStyle};
 use super::template_bake::{get_role_style_id, get_typography_spec, ROLE_DEFS};
 use crate::models::{StyleProfile, TextRun, TextStyleSpec};
 use crate::ooxml::color::{clean_hex, has_visible_color};
@@ -114,7 +114,7 @@ fn write_spacing_from_spec(
 pub(super) struct RoleFormatting<'a> {
     spec: &'a TextStyleSpec,
     bound_id: Option<&'a str>,
-    native_heading_id: Option<&'a str>,
+    native_heading: Option<&'a NativeHeadingStyle>,
     standard_id: &'static str,
     body_size: f64,
     native: bool,
@@ -137,10 +137,9 @@ impl<'a> RoleFormatting<'a> {
         Self {
             spec: get_typography_spec(&style.typography, role),
             bound_id: ctx.and_then(|c| get_role_style_id(&c.role_map, role)),
-            native_heading_id: def
+            native_heading: def
                 .outline_lvl
-                .and_then(|_| ctx?.native_heading_styles.get(role))
-                .map(String::as_str),
+                .and_then(|_| ctx?.native_heading_styles.get(role)),
             standard_id,
             body_size: style.typography.body.size_pt,
             native: ctx.is_some(),
@@ -150,8 +149,17 @@ impl<'a> RoleFormatting<'a> {
         }
     }
 
-    pub(super) fn uses_native_numbering(&self) -> bool {
-        self.native_heading_id.is_some()
+    // An explicit exception applies only to this paragraph. Retain its
+    // native style ID and text so Word can resume the list on the next one.
+    pub(super) fn with_heading_numbering(mut self, numbered: Option<bool>) -> Self {
+        if self.native_heading.is_some() && numbered == Some(false) {
+            self.suppress_numbering = true;
+        }
+        self
+    }
+
+    pub(super) fn has_native_heading_style(&self) -> bool {
+        self.native_heading.is_some()
     }
 
     pub(super) fn paragraph(
@@ -160,6 +168,13 @@ impl<'a> RoleFormatting<'a> {
         indent: Option<bool>,
         align: Option<&str>,
     ) -> Result<(), String> {
+        // Apply a deliberate reset at paragraph precedence, including when
+        // the bound style competes with indentation from the list level.
+        let indent = indent.or_else(|| {
+            self.native_heading
+                .filter(|heading| heading.reset_indent)
+                .map(|_| false)
+        });
         if let Some(sid) = self.bound_id {
             return write_styleref_ppr(
                 w,
@@ -180,7 +195,10 @@ impl<'a> RoleFormatting<'a> {
             self.spec,
             // Inherit the detected numbering, but keep profile formatting
             // explicit for an unbound heading just like any other manual role.
-            Some(self.native_heading_id.unwrap_or(self.standard_id)),
+            Some(
+                self.native_heading
+                    .map_or(self.standard_id, |heading| &heading.id),
+            ),
             indent,
             align,
             self.native.then_some(self),
@@ -312,7 +330,11 @@ fn write_profile_ppr(
             "w:ind",
             &[("w:firstLineChars", &chars_s), ("w:firstLine", &twips_s)],
         )?;
-    } else if override_indent == Some(false) || manual.is_some() {
+    } else if override_indent == Some(false)
+        || manual.is_some_and(|role| role.suppress_numbering || !role.has_native_heading_style())
+    {
+        // A direct firstLine of zero cancels the hanging indent supplied by
+        // Word's list level. Native headings inherit it until explicitly reset.
         write_empty(
             w,
             "w:ind",
