@@ -62,6 +62,27 @@ fn table_layout_cascade_keeps_zeroes_false_flags_and_independent_fills() {
 }
 
 #[test]
+fn cell_end_mark_weight_inherits_until_explicitly_set_or_cleared() {
+    let source = json!([layout(json!({
+        "rowDefaults":{"cell":{"endMarkBold":true}},
+        "rows":[{"row":1,"style":{"cell":{"endMarkBold":false}}}],
+        "cells":[
+            {"row":0,"col":0,"style":{"endMarkBold":false}},
+            {"row":1,"col":0,"style":{"endMarkBold":true}},
+            {"row":1,"col":1,"style":{"align":"left"}}
+        ]
+    }))]);
+    let layouts = deserialize_layouts(&source).unwrap().unwrap();
+    assert_eq!(serde_json::to_value(&layouts).unwrap(), source);
+    let grid = &layouts[0];
+    assert_eq!(grid.cell_style(0, 1).end_mark_bold, Some(true));
+    assert_eq!(grid.cell_style(0, 0).end_mark_bold, Some(false));
+    assert_eq!(grid.cell_style(1, 0).end_mark_bold, Some(true));
+    assert_eq!(grid.cell_style(1, 1).end_mark_bold, Some(false));
+    assert_eq!(TableLayout::default().cell_style(0, 0).end_mark_bold, None);
+}
+
+#[test]
 fn table_layout_definitions_reject_ambiguous_or_unsafe_records() {
     let invalid = [
         json!({}),
@@ -100,6 +121,9 @@ fn table_layout_definitions_reject_ambiguous_or_unsafe_records() {
         json!({"rowDefaults":{"cell":{"align":"auto"}}}),
         json!({"rowDefaults":{"cell":{"autoSpaceDe":true}}}),
         json!({"rowDefaults":{"cell":{"wordWrap":null}}}),
+        json!({"rowDefaults":{"cell":{"endMarkBold":null,"align":"left"}}}),
+        json!({"rows":[{"row":0,"style":{"cell":{"endMarkBold":1}}}]}),
+        json!({"cells":[{"row":0,"col":0,"style":{"endMarkBold":"false"}}]}),
         json!({"rowDefaults":{"cell":{"borders":{"insideV":{"size":4}}}}}),
         json!({"rows":[]}),
         json!({"rows":[{"row":4096,"style":{"cantSplit":false}}]}),

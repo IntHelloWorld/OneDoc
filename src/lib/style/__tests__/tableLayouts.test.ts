@@ -81,6 +81,21 @@ describe("reusable table layouts", () => {
     expect(documentLayoutIssue([table], profile)).toBeNull();
   });
 
+  it("resolves the final mark weight independently and preserves explicit resets", () => {
+    const definition: TableLayout = {
+      ...layout,
+      rowDefaults: { cell: { endMarkBold: true } },
+      rows: [{ row: 1, style: { cell: { endMarkBold: false } } }],
+      cells: [{ row: 1, col: 2, style: { endMarkBold: true } }],
+    };
+    expect(validateTableLayouts([definition])).toBeNull();
+    const styles = resolveTableStyles(definition);
+    expect(styles.cell(0, 2).endMarkBold).toBe(true);
+    expect(styles.cell(1, 1).endMarkBold).toBe(false);
+    expect(styles.cell(1, 2).endMarkBold).toBe(true);
+    expect(resolveTableStyles(layout).cell(1, 2).endMarkBold).toBeUndefined();
+  });
+
   it("rejects malformed or unbounded layout definitions and nested properties", () => {
     const minimal = { id: "x", name: "例" };
     const row = { row: 1, style: { cantSplit: false } };
@@ -102,6 +117,7 @@ describe("reusable table layouts", () => {
         { borders: { top: { size: 6, color: "none" } } }, { borders: { left: { size: 0, raw: true } } },
         { rowDefaults: {} }, { rowDefaults: { heightRule: "exactly" } }, { rowDefaults: { cantSplit: 0 } },
         ...[
+          { endMarkBold: null }, { endMarkBold: "true" }, { endMarkBold: 1 },
           {}, { borders: { insideV: { size: 2 } } }, { margins: null }, { wordWrap: 1 },
           { fill: "#fff" }, { fill: "auto" }, { paragraphFill: "red" }, { fill: "#zzzzzz" },
           { align: "top" }, { verticalAlign: "left" }, { overflowPunct: null }, { innerXml: "" },

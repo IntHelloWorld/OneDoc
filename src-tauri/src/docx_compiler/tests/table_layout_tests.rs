@@ -176,6 +176,46 @@ fn named_layout_formats_blank_cells_and_continuations_and_separates_fills() {
 }
 
 #[test]
+fn cell_end_weight_only_changes_the_final_mark_even_in_an_empty_continuation() {
+    let mut style = style();
+    style.typography.table_header.bold = false;
+    style.typography.table_cell.bold = true;
+    let original = render(&style, table("t", "narrow"));
+    let rules = style.table_layouts.as_mut().unwrap()[0]
+        .cells
+        .as_mut()
+        .unwrap();
+    rules[0].style.end_mark_bold = Some(true);
+    rules[2].style.end_mark_bold = Some(false);
+    let changed = render(&style, table("t", "narrow"));
+
+    fn visible_runs(xml: &str) -> Vec<&str> {
+        inner(xml, "tbl")
+            .split("<w:r>")
+            .skip(1)
+            .map(|run| run.split_once("</w:r>").unwrap().0)
+            .collect()
+    }
+    assert_eq!(visible_runs(&original), visible_runs(&changed));
+    let mut cells = inner(&changed, "tbl").split("<w:tc>").skip(1);
+    let head = cells.next().unwrap();
+    let (first, last) = head.split_once("</w:p>").unwrap();
+    assert_eq!(
+        first,
+        inner(&original, "tc").split_once("</w:p>").unwrap().0
+    );
+    assert!(inner(last, "pPr").contains("<w:b/><w:bCs/>"));
+    assert!(!inner(last, "r").contains("<w:b"));
+    let continuation = cells.nth(2).unwrap();
+    assert!(continuation.contains(r#"<w:vMerge w:val="continue"/>"#));
+    assert!(!continuation.contains("<w:r>"));
+    let mark = inner(continuation, "rPr");
+    assert!(mark.contains(r#"<w:b w:val="0"/><w:bCs w:val="0"/>"#));
+    assert!(mark.contains(r#"w:eastAsia="CellFont""#));
+    assert!(inner(cells.next().unwrap(), "pPr").contains("<w:b/><w:bCs/>"));
+}
+
+#[test]
 fn weighted_width_respects_small_totals_and_existing_unreferenced_grids() {
     let style = style();
     let weighted = render(&style, table("w", "weighted"));
@@ -316,7 +356,14 @@ fn named_layout_keeps_native_table_bindings_and_manual_unbound_typography() {
         ("word/document.xml", source.as_bytes()),
         ("word/styles.xml", styles.as_bytes()),
     ]);
-    let style = style();
+    let mut style = style();
+    style.typography.table_header.bold = false;
+    let rules = style.table_layouts.as_mut().unwrap()[0]
+        .cells
+        .as_mut()
+        .unwrap();
+    rules[0].style.end_mark_bold = Some(true);
+    rules[1].style.end_mark_bold = Some(false);
     let (clean, _) = crate::docx_inspector::import_or_refresh_dotx_package(
         &raw, &style, "Test", None, None, None,
     )
@@ -350,6 +397,13 @@ fn named_layout_keeps_native_table_bindings_and_manual_unbound_typography() {
         assert!(tbl.contains(r#"<w:color w:val="993322"/>"#));
         assert!(tbl.contains(r#"<w:wordWrap w:val="0"/>"#));
         assert_eq!(grid_widths(tbl), [95, 655, 430, 150]);
+        let (first, last) = inner(tbl, "tc").split_once("</w:p>").unwrap();
+        assert_eq!(inner(first, "pPr").contains("<w:rPr>"), !mapped);
+        assert!(inner(last, "pPr").contains("<w:b/><w:bCs/>"));
+        assert!(!inner(last, "r").contains("<w:b/>"));
+        let next = tbl.split_once("</w:tc>").unwrap().1;
+        assert!(inner(next, "pPr").contains(r#"<w:b w:val="0"/><w:bCs w:val="0"/>"#));
+        assert!(!inner(next, "r").contains("<w:bCs"));
         let (_, tail) = xml.split_once("</w:tbl>").unwrap();
         let (separator, heading) = tail.split_once("</w:p>").unwrap();
         assert!(separator.ends_with("<w:rPr><w:vanish/></w:rPr></w:pPr>"));

@@ -546,7 +546,8 @@ pub(super) fn emit_table_block(
                 } else {
                     vec![runs]
                 };
-                for part in parts {
+                let paragraph_count = parts.len();
+                for (paragraph, part) in parts.into_iter().enumerate() {
                     start_el(w, "w:p", &[])?;
                     if let Some(cell) = &cell {
                         write_cell_paragraph(
@@ -554,6 +555,7 @@ pub(super) fn emit_table_block(
                             cell,
                             mapped_tbl_style.is_none().then_some(spec),
                             col_align,
+                            paragraph + 1 == paragraph_count,
                         )?;
                     } else if mapped_tbl_style.is_some() {
                         write_styleref_ppr(w, None, false, None, col_align, body_size_pt)?;

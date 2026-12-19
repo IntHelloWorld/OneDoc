@@ -42,7 +42,7 @@ const cellStyle: Check = value => validFields<TableCellStyle>(value, {
   paragraphFill: fill,
   verticalAlign: align => align === "top" || align === "center" || align === "bottom",
   align: align => align === "left" || align === "center" || align === "right" || align === "justify",
-  wordWrap: flag, autoSpaceDE: flag, autoSpaceDN: flag, overflowPunct: flag,
+  endMarkBold: flag, wordWrap: flag, autoSpaceDE: flag, autoSpaceDN: flag, overflowPunct: flag,
 });
 const rowStyle: Check = value => validFields<TableRowStyle>(value, {
   heightTwips: twips,

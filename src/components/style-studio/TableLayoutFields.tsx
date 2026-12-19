@@ -60,6 +60,7 @@ export function CellFields({ value, onChange }: Edit<TableCellStyle>) {
         </Field>
       ))}
       <Flag label="允许西文单词中间换行" {...bind("wordWrap")} />
+      <Flag label="单元格结束标记加粗" {...bind("endMarkBold")} />
       <Flag label="允许标点溢出边界" {...bind("overflowPunct")} />
       <Flag label="自动调整中西文间距" {...bind("autoSpaceDE")} />
       <Flag label="自动调整中文与数字间距" {...bind("autoSpaceDN")} />

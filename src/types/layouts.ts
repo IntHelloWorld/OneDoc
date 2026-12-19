@@ -54,6 +54,7 @@ export interface TableBorder {
 export type TableBorders = Partial<Record<TableEdge | "insideH" | "insideV", TableBorder>>;
 
 export interface TableCellStyle {
+  endMarkBold?: boolean;
   margins?: TableMargins;
   borders?: Pick<TableBorders, TableEdge>;
   fill?: string;

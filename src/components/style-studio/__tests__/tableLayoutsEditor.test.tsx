@@ -50,6 +50,7 @@ it("authors an absolute grid in one change, preserving explicit zeros, false and
   change("列号", "2");
   fireEvent.click(button("添加规则"));
   change("垂直对齐", "center");
+  change("单元格结束标记加粗", "off");
   expect(onChange).not.toHaveBeenCalled();
   fireEvent.click(button("保存表格版式"));
   expect(onChange).toHaveBeenCalledWith([{
@@ -59,7 +60,7 @@ it("authors an absolute grid in one change, preserving explicit zeros, false and
     rowDefaults: { heightTwips: 340, heightRule: "exact", cell: { paragraphFill: "#FFFFFF" } },
     rows: [{ row: 0, style: { cell: { borders: { top: { size: 0 } } } } },
       { row: 2, style: { cell: { fill: "#EEEEDD" } } }],
-    cells: [{ row: 0, col: 1, style: { verticalAlign: "center" } }],
+    cells: [{ row: 0, col: 1, style: { verticalAlign: "center", endMarkBold: false } }],
   }]);
   expect(screen.queryByRole("dialog")).toBeNull();
 });

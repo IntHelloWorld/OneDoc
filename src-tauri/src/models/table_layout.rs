@@ -229,6 +229,13 @@ pub struct CellStyle {
         deserialize_with = "present"
     )]
     pub paragraph_fill: Option<String>,
+    /// Only the final paragraph mark of the physical cell, independent of its text.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub end_mark_bold: Option<bool>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -332,6 +339,7 @@ impl CellStyle {
         }
         apply(&mut self.fill, &delta.fill);
         apply(&mut self.paragraph_fill, &delta.paragraph_fill);
+        self.end_mark_bold = delta.end_mark_bold.or(self.end_mark_bold);
         apply(&mut self.vertical_align, &delta.vertical_align);
         apply(&mut self.align, &delta.align);
         self.word_wrap = delta.word_wrap.or(self.word_wrap);

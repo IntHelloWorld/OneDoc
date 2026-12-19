@@ -25,7 +25,40 @@ pub(super) fn write_rpr_from_spec(
         override_italic,
         run,
         run.and_then(|r| r.typography.as_deref()),
+        false,
     )
+}
+
+/// A cell-end override applies to both script weights. A native binding
+/// supplies every other property, including the weight of ordinary marks.
+pub(super) fn write_cell_mark(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    spec: Option<&TextStyleSpec>,
+    weight: Option<bool>,
+) -> Result<(), String> {
+    if let Some(role) = spec {
+        return write_profile_rpr(
+            w,
+            role,
+            Some(weight.unwrap_or(role.bold)),
+            Some(role.italic),
+            None,
+            None,
+            weight.is_some(),
+        );
+    }
+    if let Some(bold) = weight {
+        start_el(w, "w:rPr", &[])?;
+        write_bold_pair(w, bold)?;
+        end_el(w, "w:rPr")?;
+    }
+    Ok(())
+}
+
+fn write_bold_pair(w: &mut Writer<Cursor<Vec<u8>>>, bold: bool) -> Result<(), String> {
+    let attrs: &[(&str, &str)] = if bold { &[] } else { &[("w:val", "0")] };
+    write_empty(w, "w:b", attrs)?;
+    write_empty(w, "w:bCs", attrs)
 }
 
 fn write_profile_rpr(
@@ -35,6 +68,7 @@ fn write_profile_rpr(
     override_italic: Option<bool>,
     run: Option<&TextRun>,
     properties: Option<&RunTypography>,
+    explicit_script_weight: bool,
 ) -> Result<(), String> {
     let is_code = run.and_then(|r| r.code) == Some(true);
     let override_color = run.and_then(|r| r.color.as_deref());
@@ -43,9 +77,8 @@ fn write_profile_rpr(
     write_fonts(w, properties, Some(font_en), Some(&spec.font_zh))?;
 
     let bold = override_bold.unwrap_or(spec.bold);
-    if bold {
-        write_empty(w, "w:b", &[])?;
-        write_empty(w, "w:bCs", &[])?;
+    if bold || explicit_script_weight {
+        write_bold_pair(w, bold)?;
     } else if override_bold == Some(false) {
         write_empty(w, "w:b", &[("w:val", "0")])?;
     }
@@ -322,6 +355,7 @@ fn write_profile_ppr(
             Some(spec.italic),
             None,
             layout.mark(),
+            false,
         )?;
     } else {
         layout.write_sparse_mark(w)?;
