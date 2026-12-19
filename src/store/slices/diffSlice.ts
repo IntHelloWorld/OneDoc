@@ -1,3 +1,4 @@
+import { tableGridIssue } from "../../lib/tableGrid";
 import { isEditableDocumentKind } from "../../lib/docUtils";
 import {
   acceptAllDiffs as resolveAcceptAllDiffs,
@@ -67,7 +68,7 @@ export function createDiffSlice(
     });
     const issue = headingLayoutIssue(
       norm.blocks, activeStyle.headingLayouts, "请使用当前样式中同级的版式 ID，或移除 layoutRef 属性以继承格式"
-    );
+    ) ?? tableGridIssue(state.activeFileKind, norm.blocks);
     if (issue) return issue;
     const curFields = normalizeDocumentFields(cur.fields);
     const normalizedProposedFields =

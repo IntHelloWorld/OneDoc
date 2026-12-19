@@ -1,3 +1,4 @@
+import { tableGridIssue } from "../../lib/tableGrid";
 import { cloneStyleProfile } from "../../presets/stylePresets";
 import {
   isEditableDocumentKind,
@@ -733,7 +734,8 @@ export function createTemplateEditActions(
       const err = validateBlocksForTemplatePayload(
         snippet.blocks,
         `常用内容「${snippet.title}」`
-      ) ?? headingLayoutIssue(snippet.blocks, get().effectiveStyle.headingLayouts);
+      ) ?? headingLayoutIssue(snippet.blocks, get().effectiveStyle.headingLayouts)
+        ?? tableGridIssue(get().activeFileKind, snippet.blocks);
       if (err) {
         get().showToast("error", err);
         return false;

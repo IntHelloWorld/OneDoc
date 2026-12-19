@@ -370,6 +370,10 @@ pub(super) fn validate_tracked_run_edits(
             AlignedBlock::Added(pi) => (None, Some(&proposed[pi]), "修订版", pi),
         };
         let modified = matches!(entry, AlignedBlock::Modified(..));
+        let grid = |b: Option<&DocBlock>| matches!(b, Some(DocBlock::Table { grid: Some(_), .. }));
+        if grid(before) != grid(after) {
+            return Err(format!("无法导出红线修订：{side}第 {} 个内容块增删或替换了网格表格。请改用普通 DOCX 导出。", index + 1));
+        }
         if let (Some(old), Some(new)) = (before, after) {
             check_grid_change(old, new, modified)?;
         }

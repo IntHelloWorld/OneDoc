@@ -442,6 +442,9 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     matches!(active, Some(ActiveBlock::Table(_))),
                 )?;
 
+                if tag == "table" && attrs.contains_key("data-grid") {
+                    return Err("网格表格必须包含行".into());
+                }
                 if !seen_root {
                     if tag == "od-doc" {
                         seen_root = true;

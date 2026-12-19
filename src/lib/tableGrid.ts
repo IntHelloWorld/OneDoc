@@ -1,3 +1,4 @@
+import type { FileKind } from "../types/workspace";
 import type {
   DocBlock,
   TableGrid,
@@ -7,6 +8,12 @@ import type {
 } from "../types/document";
 
 type TableBlock = Extract<DocBlock, { type: "table" }>;
+
+export function tableGridIssue(kind: FileKind | "welcome", blocks: readonly DocBlock[]): string | undefined {
+  if (kind !== "od" && blocks.some(b => b.type === "table" && b.grid !== undefined)) {
+    return "网格表格需要使用 .od 文档才能保留合并、错列和段落设置。";
+  }
+}
 
 export interface TableGridLayout {
   rows: TableGridRow[];

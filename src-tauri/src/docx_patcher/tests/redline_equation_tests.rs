@@ -230,3 +230,32 @@ fn table_grid_tracks_each_paragraph_but_never_applies_edits_to_a_different_cell(
         .contains("表格网格"));
     assert_eq!(fs::read(&out).unwrap(), bytes);
 }
+
+#[test]
+fn table_grid_rejects_unpaired_revisions_before_rewriting_rich_or_replacement_text() {
+    let dir = TempTestDir::new("unpaired_grid");
+    let out = dir.path().join("changes.docx");
+    let grid = || {
+        serde_json::from_value::<DocBlock>(serde_json::json!({
+            "type":"table","id":"same","headers":[],"rows":[["AB",""]],
+            "rowRuns":[[[{"text":"A"},{"text":"B","bold":true}],[]]],
+            "grid":{"cells":[{"row":0,"col":0,"colSpan":2}]}
+        }))
+        .unwrap()
+    };
+    let text = || paragraph("same", vec![TextRun::plain("replacement")]);
+    let anchor = || paragraph("anchor", vec![TextRun::plain("anchor")]);
+    for (before, after) in [
+        (vec![grid()], vec![text()]),
+        (vec![text()], vec![grid()]),
+        (vec![anchor(), grid()], vec![anchor()]),
+        (vec![anchor()], vec![anchor(), grid()]),
+    ] {
+        let error = export(&out, before, after).unwrap_err();
+        assert!(
+            error.contains("网格表格") && error.contains("普通 DOCX"),
+            "{error}"
+        );
+        assert!(!out.exists());
+    }
+}

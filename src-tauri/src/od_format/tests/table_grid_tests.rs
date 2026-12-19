@@ -192,6 +192,7 @@ fn explicit_literal_grid_survives_after_the_last_split_is_removed() {
     assert!(saved.contains(r#"<table data-grid="true">"#), "{saved}");
     assert_eq!(od_xml_to_blocks(&saved).unwrap().0, blocks);
     for bad in [
+        r#"<od-doc><table data-grid="true"/></od-doc>"#.to_string(),
         source.replace("true", "false"),
         source.replace("<td>", r#"<td data-grid="true">"#),
         source.replace("<tr><td>**literal**</td></tr>", ""),

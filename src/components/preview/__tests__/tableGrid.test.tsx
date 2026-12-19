@@ -149,3 +149,15 @@ describe("logical tables in the editable preview", () => {
     expect(card.querySelector("textarea")).toBeNull();
   });
 });
+
+it.each(["md", "txt", "welcome"] as const)("prevents loss of grid semantics in %s", kind => {
+  const blocks: DocBlock[] = [{ type:"table", id:"t1", headers:[], rows:[["A",""]], grid:{ cells:[{row:0,col:0,colSpan:2}] } }];
+  useAppStore.setState({ activeFileKind: kind });
+  const before = useAppStore.getState();
+  expect(before.applyAgentProposal("Cells", blocks)).toContain(".od");
+  expect(before.insertTemplateSnippet({id:"table",title:"Table",blocks})).toBe(false);
+  const now = useAppStore.getState();
+  expect(now.document).toBe(before.document);
+  expect(now.pendingDiff).toBe(before.pendingDiff);
+  expect(now.undoStack).toBe(before.undoStack);
+});
