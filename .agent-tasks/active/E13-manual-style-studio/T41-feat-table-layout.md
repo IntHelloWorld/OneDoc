@@ -14,10 +14,10 @@ Run `npm run verify`, update the owning specification and keep evidence in `.age
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
+- **Claimant / Session** — `Codex / table layout`
+- **Claimed At** — `2026-12-19T18:48:19+08:00`
+- **Branch / Base SHA / Worktree** — `task/e13-t41-table-layout` / `479e160` / isolated grid worktree
+- **Modified / Uncommitted** — In progress on the task branch.
 - **Last Green Command** — `-`
 - **Blocker** — `-`
 - **Next First Action** — Reproduce the T11 observation with a portable example.

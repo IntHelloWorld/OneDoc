@@ -16,13 +16,14 @@ Run `npm run verify`, update the owning specification and keep evidence in `.age
 
 - **Claimant / Session** — `Codex / editable table grid`
 - **Claimed At** — `2026-12-19T18:10:16+08:00`
-- **Branch / Base SHA / Worktree** — `task/e13-t40-table-grid` / `ea7952f` / isolated grid worktree
-- **Modified / Uncommitted** — In progress on the task branch.
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Reproduce the T11 observation with a portable example.
-- **Decisions** — Preserve the full original comparison and the separate changed-document check.
+- **Branch / Base SHA / Worktree** — `main` / `479e160` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` passed on the reviewed task tip and main. Four clean desktop traces. Independent structure and Word checks passed for the grid.
+- **Blocker** — None.
+- **Next First Action** — T41 handles absolute dimensions, row and cell styling and paragraph spacing. T44 and T45 address text layout.
+- **Decisions** — Keep origins editable. Reject invalid continuations and lossy tracked changes. The full technical report remains blocked.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the technical report investigation.
+- `2026-12-19` — `479e160 [fix] reject lossy grid replacements and empty grid input`. `c35ce54 [feat] preserve editable merged and offset table cells in Word` introduced the grid. Three tables retained 139 physical cells, 144 paragraphs, all text, vertical chains and offsets after undo, save and reload. The letter matched all pages. The report still differs from page 7.
