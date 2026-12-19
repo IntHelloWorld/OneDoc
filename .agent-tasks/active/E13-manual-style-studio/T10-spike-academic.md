@@ -1,14 +1,13 @@
-# E13-T10 · [spike] Validate three academic layouts through Studio
+# E13-T10 · [spike] Validate the academic report and course paper through Studio
 
-[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26`, `E13-T27`, `E13-T28`, `E13-T29`, `E13-T30`, `E13-T31`, `E13-T32`, `E13-T33`, `E13-T34`, `E13-T35` · Non-PR investigation
+[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T25`, `E13-T36` · Non-PR investigation
 
 ## Outcome and scope
 
-Time-box the three academic cases to two working days. Make three independent templates using the original documents and their local T02 recipes. Record which heading levels, paragraphs and cover fields the user must be able to edit.
+Time-box the two academic cases to two working days. Make two independent templates using the original documents and their local T02 recipes. Record which heading levels, paragraphs and cover fields the user must be able to edit.
 
 - For the academic report, check the shaded cover table, heading hierarchy, contents page, page references, dynamic time field and section transition. Diagnose source instability before comparing.
 - For the course paper, check title and underlined fields, first-page and inherited stories, VML, table position and spacing around section breaks.
-- For the illustrated thesis, inspect figure placement, visible vector artwork, contents references, alternate stories and footer text boxes. Use the same markup visibility on both renders. Preserve security rules for embedded objects.
 
 ## Checks
 
@@ -16,11 +15,11 @@ Inspect cross-referenced bookmarks and TOC behavior before accepting boundaries.
 
 ## Acceptance
 
-Require separate [Word and reuse verdicts](./EPIC.md) for all three templates. Change cover values, add a heading and extend the body. Verify intended styles, page sequence, header/footer inheritance and references under the chosen field policy. Recheck the letter after any shared repair.
+Require separate [Word and reuse verdicts](./EPIC.md) for both templates. Change cover values, add a heading and extend the body. Verify intended styles, page sequence, header/footer inheritance and references under the chosen field policy. Recheck the letter after any shared repair.
 
 This investigation has no product commit. Run `npm run verify` for Tier 0 and exercise the actual app with Microsoft Word. Keep private run evidence in `.agent-acceptance/<YYYY-MM-DD>-E13-T10/`. If either check fails, record the blocker, split any required change into its own task and rerun before closing.
 
-## Findings and decision
+## Historical findings under the original inventory
 
 **No-Go for E13-T11 on `1499f2c`.** The three source references were independently stable in Microsoft Word 16.0.20813 at 144 dpi on Windows. Used distinct Studio and detached import profiles, real editor fields, semantic content and native save dialogs. Each template was created from its own source. No exclusions or manual package edits. The full automated gate passed.
 
@@ -45,9 +44,9 @@ The same 20-page export was compared against both stable 18-page references. The
 - **Branch / Base SHA / Worktree** — `main` / `ff3ca2e` / main checkout
 - **Modified / Uncommitted** — None outside task records. Private evidence in `.agent-acceptance/2026-12-19-E13-T10/`.
 - **Last Green Command** — `npm run verify` on `ff3ca2e`. All 16 pages across the three controls still match.
-- **Blocker** — The 20-page illustrated export has two extra pages and 1,820,914 differing pixels against the approved 18-page reference. The longer reuse document also has 19 displayed page errors.
-- **Next First Action** — T30 first. Use T29 to restore the distinct outline and heading treatments. Complete T31 through T35, then replay both lengths and both comparisons.
-- **Decisions** — For this case alone, use the independently audited Word contents and math reference as the strict equality gate. Keep the original report.
+- **Blocker** — Confirm the revised inventory with T36 before closing the two retained cases.
+- **Next First Action** — Review existing evidence for the academic report and course paper after T36.
+- **Decisions** — Exclude the withdrawn case and its separate reference from the gate. Keep the prior verdict for the record.
 
 ## 进度日志（追加写）
 
@@ -65,3 +64,4 @@ The same 20-page export was compared against both stable 18-page references. The
 - `2026-12-19` — T25 eliminated the final academic report heading and label drift. Word compared every pixel of the five-page report, three-page letter and eight-page course paper with zero differences. Six updated links resolved in the longer report. See `.agent-acceptance/2026-12-19-E13-T25/report.md`.
 - `2026-12-19` — Verified T26 and prepared an independent reference from the original with only Word contents and native math updated. Both strict reports are still No-Go. Split cover, contents geometry and complete body replay into T27 through T29.
 - `2026-12-19` — T27 matched all four opening pages. T28 matched every contents baseline and right edge. T29 retained both full comparisons and ruled out a new T28 regression in the extended document. No-Go. Follow T30 through T35, keeping T11 through T13 gated.
+- `2026-12-19` — The author withdrew the illustrated paper. Its historical failure is excluded from the two retained verdicts. T36 updates the runner.

@@ -1,4 +1,4 @@
-# E13-T02 · [spike] Measure the current Studio workflow on all seven DOCX inputs
+# E13-T02 · [spike] Measure the initial Studio workflow on the original inventory
 
 [E13-manual-style-studio](./EPIC.md) · Depends on `E13-T01` · Non-PR investigation
 
@@ -16,7 +16,7 @@ Trace the Studio entry, source analysis, `template_pkg` zoning, `docx_inspector`
 
 ## Acceptance
 
-Produce seven separate local records with the first failed action or measured page result, affected feature and reproduction steps. Include one changed-content check per completed path. Map concrete gaps to T03–T08 or new focused work. Decide which paths to retain and which require changes before the first letter acceptance. A documented product failure is valid baseline evidence. Missing files or an invalid environment require a rerun.
+Produce one local record per original input with the first failed action or measured page result, affected feature and reproduction steps. Include one changed-content check per completed path. Map concrete gaps to T03–T08 or new focused work. Decide which paths to retain and which require changes before the first letter acceptance. A documented product failure is valid baseline evidence. Missing files or an invalid environment require a rerun.
 
 This investigation has no product commit. Run `npm run verify` for Tier 0 and exercise the actual app with Microsoft Word. Keep private run evidence in `.agent-acceptance/<YYYY-MM-DD>-E13-T02/`. Record the decision and revise downstream specs before closing.
 
@@ -58,3 +58,4 @@ After the journeys the isolated app window failed to close normally. WebView2 re
 - `2026-12-13` — Scoped E13-T02 from design 08 and the manual authoring brief.
 - `2026-12-18` — Moved workbench design to T03 and added a baseline before behavior changes.
 - `2026-12-18` — Exercised all seven journeys on `37e100a`. Five field marks succeeded. Underlined spaces and an empty merged cell need T07. Documented the first unsupported action, updated T03 through T08 and recorded a teardown error. Independent evidence review and `npm run verify` passed.
+- `2026-12-19` — The original baseline predates T36. Match local recipes by original case identity, even when the current inventory order changes.

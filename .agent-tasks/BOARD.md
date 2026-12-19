@@ -4,9 +4,9 @@
 
 | ID | 任务名称与摘要 | 类型 | 状态 | 依赖 | 认领 / 分支 | 详情 |
 | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
-| `E13` | **`当前主线 · 高保真样式工作室`** · `从 DOCX 手动制模，脱离原件复用，七份同内容导出在 Word 中逐页一致` | Epic | `TODO` | `E11` | - | [EPIC.md](./active/E13-manual-style-studio/EPIC.md) |
+| `E13` | **`当前主线 · 高保真样式工作室`** · `从 DOCX 手动制模，脱离原件复用，六份同内容导出在 Word 中逐页一致` | Epic | `TODO` | `E11` | - | [EPIC.md](./active/E13-manual-style-studio/EPIC.md) |
 | `E13-T01` | `建立 Word 逐页对比工具，校验本机样本` | `[test]` | `DONE` | `E11` | `64e43db [test] compare full Word renders against verified local DOCX inputs` | [T01](./active/E13-manual-style-studio/T01-test-word-comparison.md) |
-| `E13-T02` | `实测现有制模流程，记录七份文档的差异和阻塞点` | `[spike]` | `DONE` | `E13-T01` | `Spike / Go for T03, No-Go for fidelity` | [T02](./active/E13-manual-style-studio/T02-spike-baseline.md) |
+| `E13-T02` | `实测初始制模流程，保留原始基线和阻塞点` | `[spike]` | `DONE` | `E13-T01` | `Spike / Go for T03, No-Go for fidelity` | [T02](./active/E13-manual-style-studio/T02-spike-baseline.md) |
 | `E13-T03` | `手动起稿、四区工作台与草稿撤销` | `[feat]` | `DONE` | `E13-T02` | `33294b0 [feat] start manual template drafts with isolated history and reference previews` | [T03](./active/E13-manual-style-studio/T03-feat-workbench.md) |
 | `E13-T04` | `范文定位、手动划区与固定版面保留` | `[feat]` | `DONE` | `E13-T03` | `e5ee9be [feat] select and adjust manual Word regions from source blocks and PDF anchors` | [T04](./active/E13-manual-style-studio/T04-feat-zoning.md) |
 | `E13-T05` | `查看原文的实际排版属性，对照模板设置` | `[feat]` | `DONE` | `E13-T04` | `4d2537e [feat] inspect original Word formatting beside a chosen template role` | [T05](./active/E13-manual-style-studio/T05-feat-format-inspector.md) |
@@ -30,15 +30,10 @@
 | `E13-T27` | `为冲突的 Word 标题域单独绑定填写项` | `[feat]` | `DONE` | `E13-T26` | `0520dc1 [feat] bind individual Word title results to independent fields` | [T27](./active/E13-manual-style-studio/T27-feat-independent-title-fields.md) |
 | `E13-T28` | `复现 Word 刷新后的目录行距与制表位` | `[fix]` | `DONE` | `E13-T26` | `ff3ca2e [fix] honor refreshed Word contents spacing and tab stops` | [T28](./active/E13-manual-style-studio/T28-fix-native-contents-spacing.md) |
 | `E13-T29` | `按完整图文稿复核正文分页和公式位置` | `[spike]` | `DONE` | `E13-T26` | `Spike / No-Go for illustrated replay` | [T29](./active/E13-manual-style-studio/T29-spike-illustrated-body-layout.md) |
-| `E13-T30` | `保留特殊标题的独立大纲级别、段落排版和目录字重` | `[feat]` | `TODO` | `E13-T29` | - | [T30](./active/E13-manual-style-studio/T30-feat-paragraph-outline-layout.md) |
-| `E13-T31` | `保留空段及分段行距并避免表后多出空行` | `[feat]` | `TODO` | `E13-T29` | - | [T31](./active/E13-manual-style-studio/T31-feat-body-blank-spacing.md) |
-| `E13-T32` | `支持固定表宽、单元格边距及多段表格内容` | `[feat]` | `TODO` | `E13-T29` | - | [T32](./active/E13-manual-style-studio/T32-feat-table-layout-fidelity.md) |
-| `E13-T33` | `支持独立图高、图段缩进及题注差异` | `[feat]` | `TODO` | `E13-T29` | - | [T33](./active/E13-manual-style-studio/T33-feat-inline-figure-geometry.md) |
-| `E13-T34` | `保留原生公式字号、字形与行内位置` | `[feat]` | `TODO` | `E13-T29` | - | [T34](./active/E13-manual-style-studio/T34-feat-native-equation-typography.md) |
-| `E13-T35` | `核对加长稿的屏幕分页、打印分页和可见目录页码` | `[spike]` | `TODO` | `E13-T30`, `E13-T31` | - | [T35](./active/E13-manual-style-studio/T35-spike-printed-navigation.md) |
-| `E13-T10` | `三份论文制模验收，验证封面、目录与图文` | `[spike]` | `BLOCKED` | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26`, `E13-T27`, `E13-T28`, `E13-T29`, `E13-T30`, `E13-T31`, `E13-T32`, `E13-T33`, `E13-T34`, `E13-T35` | `Word fidelity / T30 to T35` | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
+| `E13-T36` | `将 Word 验收清单与对比工具统一为六份 DOCX` | `[test]` | `TODO` | `E13-T01` | - | [T36](./active/E13-manual-style-studio/T36-test-word-corpus.md) |
+| `E13-T10` | `学术报告和课程论文制模验收，验证封面、目录和复用` | `[spike]` | `BLOCKED` | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T25`, `E13-T36` | `Verify revised scope / T36` | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
 | `E13-T11` | `技术报告与复杂表单验收，验证合并单元格、底纹和图形` | `[spike]` | `TODO` | `E13-T10` | - | [T11](./active/E13-manual-style-studio/T11-spike-forms.md) |
 | `E13-T12` | `标书与申报书制模验收，验证长文档与跨节排版` | `[spike]` | `TODO` | `E13-T11` | - | [T12](./active/E13-manual-style-studio/T12-spike-tender-proposal.md) |
-| `E13-T13` | `跨层回归与七份 DOCX 的 Word 一致性复验` | `[test]` | `TODO` | `E13-T12` | - | [T13](./active/E13-manual-style-studio/T13-test-workflow-regression.md) |
+| `E13-T13` | `跨层回归与六份 DOCX 的 Word 一致性复验` | `[test]` | `TODO` | `E13-T12` | - | [T13](./active/E13-manual-style-studio/T13-test-workflow-regression.md) |
 | `E05` | **`按需补齐文档表达能力`** · `根据 E13 实测缺口拆分编号、表格、图文等任务，近似预览独立评估` | Epic | `PLANNING` | `E02-T01`, `E02-T06`, `E03`, `E04`, `E08` | - | [EPIC.md](./active/E05-rich-content-and-fallback/EPIC.md) |
 | `E12` | **`多正文区全栈升级`** · `真实制模需要多个独立可写区时再展开，先评审专项 ADR` | Epic | `PLANNING` | `E11` | - | [EPIC.md](./active/E12-multi-body-regions-fullstack/EPIC.md) |

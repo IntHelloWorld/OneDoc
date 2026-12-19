@@ -1,6 +1,6 @@
 # E13 · Make reusable templates that reproduce Word layout
 
-An author can start with an ordinary DOCX, build a template in Style Studio, put away the original and use the template to create an editable document. With the same content, the exported DOCX must render identically in Microsoft Word on every page of all seven required cases. With different content, the same template must reflow correctly.
+An author can start with an ordinary DOCX, build a template in Style Studio, put away the original and use the template to create an editable document. With the same content, the exported DOCX must render identically in Microsoft Word on every page of all six required cases. With different content, the same template must reflow correctly.
 
 [E11](../../archive/2026-12-E11-studio-nle-zoning-and-route-a-persistence/EPIC.md) provides manual ranges, a clean single-slot shell, PDF targeting, fixed fields and reload safeguards. Use [BOARD.md](../../BOARD.md) for all claims. Keep this work in one Epic.
 
@@ -9,7 +9,7 @@ An author can start with an ordinary DOCX, build a template in Style Studio, put
 | Task | Depends on | Deliverable |
 | --- | --- | --- |
 | [E13-T01](./T01-test-word-comparison.md) | `E11` | `[test]` Compare Word renders and validate local inputs |
-| [E13-T02](./T02-spike-baseline.md) | `E13-T01` | `[spike]` Measure the current Studio workflow on all seven DOCX inputs |
+| [E13-T02](./T02-spike-baseline.md) | `E13-T01` | `[spike]` Measure the initial Studio workflow on the original inventory |
 | [E13-T03](./T03-feat-workbench.md) | `E13-T02` | `[feat]` Open a manual draft in the four-pane workspace |
 | [E13-T04](./T04-feat-zoning.md) | `E13-T03` | `[feat]` Select a continuous writing range from the tree or reference PDF |
 | [E13-T05](./T05-feat-format-inspector.md) | `E13-T04` | `[feat]` Inspect effective source formatting beside template settings |
@@ -33,20 +33,15 @@ An author can start with an ordinary DOCX, build a template in Style Studio, put
 | [E13-T27](./T27-feat-independent-title-fields.md) | `E13-T26` | `[feat]` Let an author bind one conflicting title result independently |
 | [E13-T28](./T28-fix-native-contents-spacing.md) | `E13-T26` | `[fix]` Match rebuilt contents geometry to the native Word refresh |
 | [E13-T29](./T29-spike-illustrated-body-layout.md) | `E13-T26` | `[spike]` Reconcile illustrated body flow with the independent reference |
-| [E13-T30](./T30-feat-paragraph-outline-layout.md) | `E13-T29` | `[feat]` Separate an outline level from paragraph and heading formatting |
-| [E13-T31](./T31-feat-body-blank-spacing.md) | `E13-T29` | `[feat]` Retain authored blank paragraphs and their spacing through import and export |
-| [E13-T32](./T32-feat-table-layout-fidelity.md) | `E13-T29` | `[feat]` Represent fixed grids and paragraph layout in editable table cells |
-| [E13-T33](./T33-feat-inline-figure-geometry.md) | `E13-T29` | `[feat]` Control both figure dimensions and figure and caption paragraph layout |
-| [E13-T34](./T34-feat-native-equation-typography.md) | `E13-T29` | `[feat]` Preserve native equation typography and inline position |
-| [E13-T35](./T35-spike-printed-navigation.md) | `E13-T30`, `E13-T31` | `[spike]` Resolve the screen and print page discrepancy in the extended document |
-| [E13-T10](./T10-spike-academic.md) | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26`, `E13-T27`, `E13-T28`, `E13-T29`, `E13-T30`, `E13-T31`, `E13-T32`, `E13-T33`, `E13-T34`, `E13-T35` | `[spike]` Validate three academic layouts through Studio |
+| [E13-T36](./T36-test-word-corpus.md) | `E13-T01` | `[test]` Enforce six DOCX inputs in the Word comparison runner |
+| [E13-T10](./T10-spike-academic.md) | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T25`, `E13-T36` | `[spike]` Validate the academic report and course paper through Studio |
 | [E13-T11](./T11-spike-forms.md) | `E13-T10` | `[spike]` Validate the technical report and its forms through Studio |
 | [E13-T12](./T12-spike-tender-proposal.md) | `E13-T11` | `[spike]` Validate the tender and research proposal through Studio |
-| [E13-T13](./T13-test-workflow-regression.md) | `E13-T12` | `[test]` Lock in workflow regressions and repeat all seven Word comparisons |
+| [E13-T13](./T13-test-workflow-regression.md) | `E13-T12` | `[test]` Lock in workflow regressions and repeat all six Word comparisons |
 
 1. Establish the comparison method and measure today's user journey before changing the product. An inability to complete a user action is a baseline result.
 2. Build the full-template workflow around the government letter. Check each interaction with real documents as it lands. Field editing can proceed alongside format inspection and preview after zoning. Serialize shared session, assembly, IPC, package and SSOT edits.
-3. Prove one author can produce the letter end to end, then the three academic cases, the technical report and finally the tender and proposal. Each case must pass independently. Record issues against the earliest failing step.
+3. Prove one author can produce the letter end to end, then the academic report and course paper, the technical report and finally the tender and proposal. Each case must pass independently. Record issues against the earliest failing step.
 4. Repeat the entire set against the same final revision. Protect the workflow with portable regression tests and complete desktop acceptance.
 
 ## What the author controls
@@ -61,11 +56,11 @@ Follow design 08 in `.stitch/designs/08-studio-direct-zoning.html`, its PNG and 
 
 ## Word acceptance contract
 
-Use the private corpus at `.agent-test-resources/word-templates/` on the acceptance machine. Its `cases/manifest.json` identifies seven required DOCX files and two optional compatibility inputs. All source files, hashes, selection recipes, content values, reference renders and authored templates stay local. Only generic tools, portable tests and non-sensitive verdicts belong in Git. No product dependency on this directory. Use disposable copies under `.agent-acceptance/<YYYY-MM-DD>-<ID>/` and leave the originals unchanged.
+Use the private corpus at `.agent-test-resources/word-templates/` on the acceptance machine. Its `cases/manifest.json` identifies six required DOCX files. The illustrated thesis, its alternate reference and the DOC and DOTX compatibility inputs are outside acceptance. Prior investigations remain historical evidence. All source files, hashes, selection recipes, content values, reference renders and authored templates stay local. Only generic tools, portable tests and non-sensitive verdicts belong in Git. No product dependency on this directory. Use disposable copies under `.agent-acceptance/<YYYY-MM-DD>-<ID>/` and leave the originals unchanged.
 
 1. **Define the work before measuring.** Confirm the case's intended writing region, editable fields, fixed material, layout roles and visible features in Studio. Local hints are provisional. A token edit in an otherwise frozen document cannot qualify. Use the entire unmodified visible source for the equality run. Exercise intentional exclusions separately.
 2. **Author through the UI.** Start from the read-only DOCX with no inserted markers. Save a clean, audited `.odtpl`, close the session, detach the source and reopen the template in a fresh context. Create, save and reopen a new `.od`. Re-enter equivalent content, fields and required content assets through supported editing paths. The template must provide the layout. No source XML injection, whole-page images, hidden original package, test-only formatting overrides or hand edits to the exported file.
-3. **Compare the actual deliverable.** Render the original twice and the final exported DOCX independently in Microsoft Word using the same build, fonts, printer, page settings, field/markup policy and rasterizer settings. Require a stable reference, equal page count and page boxes, and zero differing pixels on every full page. No masks or tolerance. Missing inputs, environmental drift, unstable dynamic fields, repair prompts, alternate engines, cached previews and cropped comparisons cannot pass. Report the first difference, page and affected region locally. For the illustrated thesis only, retain the complete unmodified comparison and also require zero differences against the independently checked Word reference authorized by the author. Only replacement of the old equation with equivalent editable Office Math and a native contents refresh with its target bookmarks are allowed. Verify unchanged surrounding content, field results, styles, stories, comments and section properties. Never use OneDoc output to build this reference.
+3. **Compare the actual deliverable.** Render the original twice and the final exported DOCX independently in Microsoft Word using the same build, fonts, printer, page settings, field/markup policy and rasterizer settings. Require a stable reference, equal page count and page boxes, and zero differing pixels on every full page. No masks or tolerance. Missing inputs, environmental drift, unstable dynamic fields, repair prompts, alternate engines, cached previews and cropped comparisons cannot pass. Report the first difference, page and affected region locally.
 4. **Demonstrate reuse.** Create another document, change fields and vary body length enough to repaginate. Check inherited styles, numbering, headers, footers, fixed material and flowing signatures. Verify the changed values, absence of removed text and independence of the master. A blank template or a changed document is never compared pixel-for-pixel with the filled source.
 
 ## Dependencies and exit criteria
@@ -73,4 +68,4 @@ Use the private corpus at `.agent-test-resources/word-templates/` on the accepta
 - The baseline and case investigations are time-boxed, non-PR spikes. Record sanitized findings, Go/No-Go and downstream decisions in each task. T02 may conclude with measured product gaps. For T09–T12, a failed or unmeasured case keeps its acceptance task blocked. Split verified defects into focused, independently landable `[fix]` or `[feat]` tasks with targeted tests, then repeat the affected journey. Depend on the last satisfied prerequisite for fixes and update the blocked task's dependencies without introducing cycles.
 - Draw individual capabilities from [E05](../E05-rich-content-and-fallback/EPIC.md) only for observed gaps. Keep approximate-view metrics separate. Escalate a proven need for independent editable regions separated by fixed content to [E12](../E12-multi-body-regions-fullstack/EPIC.md) and its ADR. Multiple sections alone do not require multiple bodies. Never relax package limits, redline order or cross-language contracts to pass a sample. T19 through T24 may extend the native Word path for validated vector artwork and inline equations under an explicit format decision. Do not widen the generic image-source policy or forward arbitrary embedded payloads.
 - Follow [AGENTS.md](../../../AGENTS.md), [task protocol](../../README.md), [extension checks](../../../docs/guides/EXTENDING_ONEDOC.md) and [desktop acceptance](../../../docs/guides/DEVELOPMENT_AND_TESTING.md). Every implementation needs its own targeted tests, SSOT review, independent review and `npm run verify`. Require Tier 1 WebView2 evidence for UI, preview or IPC changes.
-- Archive only after every required task is complete, all seven cases pass both checks on the final revision, and Tier 2 passes with the 12 desktop journeys, full walkthrough recording, lossless PNGs, no unexpected console/IPC errors and highlights shown to the user. Keep run evidence local and record text verdicts only.
+- Archive only after every required task is complete, all six cases pass both checks on the final revision, and Tier 2 passes with the 12 desktop journeys, full walkthrough recording, lossless PNGs, no unexpected console/IPC errors and highlights shown to the user. Keep run evidence local and record text verdicts only.

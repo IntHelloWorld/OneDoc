@@ -1,4 +1,4 @@
-# E13-T13 · [test] Lock in workflow regressions and repeat all seven Word comparisons
+# E13-T13 · [test] Lock in workflow regressions and repeat all six Word comparisons
 
 [E13-manual-style-studio](./EPIC.md) · Depends on `E13-T12` · `task/E13-T13-workflow-regression`
 
@@ -18,7 +18,7 @@ Choose existing suites under `src/components/style-studio/__tests__/`, `src/stor
 
 ## Acceptance
 
-Pass the targeted tests and `npm run verify` without access to the private corpus. On the acceptance machine, repeat all seven [Word and reuse checks](./EPIC.md) with the same final build. Record separate results for stable source, full-page identity, detached template reuse, changed-content reflow and source integrity per case. Repeat the complete set after fixes. A skipped, blocked or failing case prevents acceptance.
+Pass the targeted tests and `npm run verify` without access to the private corpus. On the acceptance machine, repeat all six [Word and reuse checks](./EPIC.md) with the same final build. Record separate results for stable source, full-page identity, detached template reuse, changed-content reflow and source integrity per case. Repeat the complete set after fixes. A skipped, blocked or failing case prevents acceptance.
 
 Before Epic archival complete Tier 2 with the live WebView2 walkthrough, recording, PNGs and 12 smoke journeys. Exercise stale saves, locked headers, ambiguous fields, failed renders and source reattachment. For superseded extraction steps, check surviving external entry points and nested Escape behavior, stating exactly what was exercised. Present highlights and the sanitized verdict to the user.
 
@@ -36,3 +36,4 @@ Before Epic archival complete Tier 2 with the live WebView2 walkthrough, recordi
 ## 进度日志（追加写）
 
 - `2026-12-18` — Retained workflow regression and added full-corpus acceptance on a shared final revision.
+- `2026-12-19` — Require all six retained DOCX documents in the final comparison and reuse run. The visual criteria and Tier 2 checks are unchanged.

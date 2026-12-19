@@ -20,7 +20,7 @@ Run `npm run verify`. This is a non-PR investigation. Record a Go or No-Go decis
 - **Original and approved comparison.** Both 18-page references are stable. The same export has 20 pages. Against the original, 2,017,826 pixels differ on comparable pages. Against the approved reference, 1,820,914 differ, down from 2,572,887 in T27. Neither total counts the two additional pages. Pages one to four match both references. The refreshed contents pages differ by 5,262 and 2,785 pixels. All 43 rows have matching positions, sizes and right edges. There are 33 different printed numbers from reflow. Two outline labels also lack direct bold, accounting for 3,208 pixels. Retain every remaining pixel, including edge differences on unchanged digits.
 - **First displaced lines.** On page seven, reference child 115 is at y 453.19 pt and export child 71 at 442.15 pt. Later, reference children 156 and 178 move to export pages 10 and 12 before manual breaks. Two ordinary paragraphs with direct outline levels have become styled headings with both keep flags. The table's last row is 69.60 pt low. The figures retain bytes and widths but lose independent heights. Both move left by 11.70 pt. Equation ink remains 134 by 21 instead of 153 by 24 pixels. The first fixed page following the slot moves by two pages.
 - **Reuse.** All 43 and 45 heading links resolve. Both sets of DOCX cached numbers match the actual printed destination footers. In B, Word counts 21 pages but prints 22. It shows 19 incorrect numbers, beginning at entry 27. Repeated checks and a control export of the same saved files using `d89211a` reproduce the discrepancy. The heading immediately before a manual break is the first suspect. Do not infer causation or disable fields.
-- **Next work.** T30 through T34 cover the measured outline, blank, table, figure and equation issues. T35 isolates and retests visible page numbers. T10 stays blocked. Do not accept partial pages, a shortened body or the original-only comparison.
+- **Original follow-ups, withdrawn in T36.** T30 through T34 cover the measured outline, blank, table, figure and equation issues. T35 isolates and retests visible page numbers. T10 stays blocked. Do not accept partial pages, a shortened body or the original-only comparison.
 
 Private reports are in `.agent-acceptance/2026-12-19-E13-T28/report.md` and `.agent-acceptance/2026-12-19-E13-T29/body-T28-word-tW3sgB.md`. The independent reference and its verification remain under `.agent-acceptance/2026-12-19-E13-T26/reference/`.
 
@@ -31,11 +31,12 @@ Private reports are in `.agent-acceptance/2026-12-19-E13-T28/report.md` and `.ag
 - **Branch / Base SHA / Worktree** — `main` / `ff3ca2e` / main checkout
 - **Modified / Uncommitted** — None outside task records. Private evidence only.
 - **Last Green Command** — `npm run verify` on `ff3ca2e`. The two Word comparisons ran and both returned different.
-- **Blocker** — No blocker to the investigation. T10 remains blocked on full fidelity and visible link numbers.
-- **Next First Action** — T30. Start at reference child 115 on page seven. Compare the two direct outline paragraphs before the hard break.
-- **Decisions** — No-Go. Split the observed defects and remeasure on the full Word pair with both lengths.
+- **Blocker** — None. The author withdrew this case from E13 acceptance.
+- **Next First Action** — Use these measurements only if a retained case independently reproduces a defect.
+- **Decisions** — Preserve the historical No-Go and evidence. Retire unstarted T30 through T35 from E13.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the measured academic acceptance gaps in E13-T10.
 - `2026-12-19` — Replayed the complete range and compared two full references. Recorded the two-page spill, outline, spacing, grid, image and equation evidence. Tracked the independent print discrepancy.
+- `2026-12-19` — T36 removes this case from the active inventory. Retired T30 through T35 without recording any of them as completed work.

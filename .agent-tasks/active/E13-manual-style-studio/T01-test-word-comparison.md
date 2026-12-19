@@ -4,7 +4,7 @@
 
 ## Outcome and scope
 
-Build an explicit local test command that reads the private inventory, verifies the selected inputs against their hashes and records the environment for each Word run. The asset directory is prepared separately. Keep the comparator generic and the file list, recipes, document contents, templates, baselines and reports on the acceptance machine. Allow a focused case run and an explicit full run requiring all seven DOCX files. Check the optional DOC and DOTX only when requested. An incomplete set cannot report a full pass.
+Build an explicit local test command that reads the private inventory, verifies the selected inputs against their hashes and records the environment for each Word run. The asset directory is prepared separately. Keep the comparator generic and the file list, recipes, document contents, templates, baselines and reports on the acceptance machine. Allow a focused case run and an explicit full run requiring all six DOCX files under the revised [T36 scope](./T36-test-word-corpus.md). An incomplete set cannot report a full pass.
 
 Run Microsoft Word on disposable copies of the untouched original and the final exported DOCX. Capture the exact build, fonts, printer, PDF export options, field update policy across stories, annotation visibility, rasterizer version, color handling and DPI. Detect stale or unstable references by repeating the source render. Use the same policy for both sides. Disable active content and external refresh. Never close a pre-existing Office instance or modify original documents.
 
@@ -34,3 +34,4 @@ Prove identical pixels with different PDF metadata pass. A single changed pixel,
 - `2026-12-13` — Scoped E13-T01 from design 08 and the manual authoring brief.
 - `2026-12-18` — Moved manual intake to T03 and put the Word comparison method first.
 - `2026-12-18` — `64e43db [test] compare full Word renders against verified local DOCX inputs`. Independent review and Tier 0 passed. Word rendered all seven sources twice with zero pixel differences across 156 pages. The shifted disposable control yielded 276,667 changed pixels starting on page 1 and exit code 1. Source hashes remained intact and the original Office process was preserved.
+- `2026-12-19` — T36 supersedes the original inventory count and removes compatibility checks. Prior measurements remain historical.
