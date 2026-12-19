@@ -9,8 +9,19 @@ use std::io::Cursor;
 
 type Xml = Writer<Cursor<Vec<u8>>>;
 
-fn field_char(w: &mut Xml, kind: &str, dirty: bool) -> Result<(), String> {
+fn start_run(w: &mut Xml, web_hidden: bool) -> Result<(), String> {
     start_el(w, "w:r", &[])?;
+    if web_hidden {
+        start_el(w, "w:rPr", &[])?;
+        write_empty(w, "w:noProof", &[])?;
+        write_empty(w, "w:webHidden", &[])?;
+        end_el(w, "w:rPr")?;
+    }
+    Ok(())
+}
+
+fn field_char(w: &mut Xml, kind: &str, dirty: bool, web_hidden: bool) -> Result<(), String> {
+    start_run(w, web_hidden)?;
     let mut attrs = vec![("w:fldCharType", kind)];
     if dirty {
         attrs.push(("w:dirty", "true"));
@@ -19,16 +30,16 @@ fn field_char(w: &mut Xml, kind: &str, dirty: bool) -> Result<(), String> {
     end_el(w, "w:r")
 }
 
-fn open_field(w: &mut Xml, instruction: &str, dirty: bool) -> Result<(), String> {
-    field_char(w, "begin", dirty)?;
-    start_el(w, "w:r", &[])?;
+fn open_field(w: &mut Xml, instruction: &str, dirty: bool, web_hidden: bool) -> Result<(), String> {
+    field_char(w, "begin", dirty, web_hidden)?;
+    start_run(w, web_hidden)?;
     write_text_el(w, "w:instrText", &[("xml:space", "preserve")], instruction)?;
     end_el(w, "w:r")?;
-    field_char(w, "separate", false)
+    field_char(w, "separate", false, web_hidden)
 }
 
-fn tab(w: &mut Xml) -> Result<(), String> {
-    start_el(w, "w:r", &[])?;
+fn tab(w: &mut Xml, web_hidden: bool) -> Result<(), String> {
+    start_run(w, web_hidden)?;
     write_empty(w, "w:tab", &[])?;
     end_el(w, "w:r")
 }
@@ -41,11 +52,31 @@ impl LinkedToc {
     fn label(&self, w: &mut Xml, value: &str, row: &Row) -> Result<(), String> {
         start_el(w, "w:r", &[])?;
         start_el(w, "w:rPr", &[])?;
-        if let Some(id) = &self.layout.hyperlink_style {
+        let link = match &self.prefix_styles {
+            Some(plan) => &plan.hyperlink,
+            None => &self.layout.hyperlink_style,
+        };
+        if let Some(id) = link {
             write_empty(w, "w:rStyle", &[("w:val", id)])?;
         }
-        if let Some(face) = &row.look.face {
-            write_empty(w, "w:rFonts", &[("w:ascii", face), ("w:hAnsi", face)])?;
+        let look = &row.look;
+        let faces = if self.prefix_styles.is_some() {
+            [
+                &look.face,
+                &look.high_ansi,
+                &look.east_asia,
+                &look.complex_script,
+            ]
+        } else {
+            [&look.face, &look.face, &None, &None]
+        };
+        let fonts: Vec<_> = ["w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"]
+            .into_iter()
+            .zip(faces)
+            .filter_map(|(key, face)| face.as_deref().map(|s| (key, s)))
+            .collect();
+        if !fonts.is_empty() {
+            write_empty(w, "w:rFonts", &fonts)?;
         }
         write_empty(w, "w:noProof", &[])?;
         if let Some(fill) = &row.look.fill {
@@ -72,9 +103,14 @@ impl LinkedToc {
             .unwrap_or_else(|| ctx.toc_style_id(row.level));
         start_el(w, "w:pPr", &[])?;
         write_empty(w, "w:pStyle", &[("w:val", style_id)])?;
-        if let Some(level) = variant.filter(|v| !v.tabs.is_empty()) {
+        let captured = variant.map_or(&[][..], |v| &v.tabs[..]);
+        let tabs = match &self.prefix_styles {
+            Some(plan) => plan.direct_tabs(style_id, captured, numbered),
+            None => captured.iter().collect(),
+        };
+        if !tabs.is_empty() {
             start_el(w, "w:tabs", &[])?;
-            for t in &level.tabs {
+            for t in tabs {
                 let pos = t.position.to_string();
                 let mut attrs = vec![("w:val", t.alignment.as_str()), ("w:pos", pos.as_str())];
                 if let Some(leader) = &t.leader {
@@ -84,7 +120,14 @@ impl LinkedToc {
             }
             end_el(w, "w:tabs")?;
         }
-        if let Some(spacing) = variant.and_then(|v| v.spacing.as_ref()) {
+        let inherit_spacing = self
+            .prefix_styles
+            .as_ref()
+            .is_some_and(|p| p.inherit_spacing);
+        if let Some(spacing) = variant
+            .and_then(|v| v.spacing.as_ref())
+            .filter(|_| !inherit_spacing)
+        {
             let before = spacing.before.map(|v| v.to_string());
             let after = spacing.after.map(|v| v.to_string());
             let line = spacing.line.to_string();
@@ -184,6 +227,9 @@ impl LinkedToc {
         // paragraph would shift every baseline and the following page break.
         let instruction = format!(r#" TOC \o "1-{max}" \h \z \u "#);
         let dirty = !hints.is_some_and(|h| h.converged);
+        // Word's \z switch hides the page leader and the nested PAGEREF
+        // in web layout. The heading and any number separator stay visible.
+        let hide_page_in_web = self.prefix_styles.is_some();
         let mut first = true;
         for row in self.rows.iter().filter(|r| r.level <= max) {
             let page = hints
@@ -193,7 +239,7 @@ impl LinkedToc {
                 start_el(w, "w:p", &[])?;
                 self.paragraph_style(w, row, ctx)?;
                 if first {
-                    open_field(w, &instruction, dirty)?;
+                    open_field(w, &instruction, dirty, false)?;
                 }
                 start_el(
                     w,
@@ -202,17 +248,22 @@ impl LinkedToc {
                 )?;
                 if !row.prefix.is_empty() {
                     self.label(w, &row.prefix, row)?;
-                    tab(w)?;
+                    tab(w, false)?;
                 }
                 self.label(w, &row.title, row)?;
-                tab(w)?;
-                open_field(w, &format!(" PAGEREF {} \\h ", row.bookmark), dirty)?;
-                start_el(w, "w:r", &[])?;
+                tab(w, hide_page_in_web)?;
+                open_field(
+                    w,
+                    &format!(" PAGEREF {} \\h ", row.bookmark),
+                    dirty,
+                    hide_page_in_web,
+                )?;
+                start_run(w, hide_page_in_web)?;
                 // Section assembly determines the target's own number format.
                 // Keep the initial cache numeric for format_page_labels.
                 text(w, &page.to_string())?;
                 end_el(w, "w:r")?;
-                field_char(w, "end", false)?;
+                field_char(w, "end", false, hide_page_in_web)?;
                 end_el(w, "w:hyperlink")?;
                 end_el(w, "w:p")
             })?;
@@ -221,9 +272,9 @@ impl LinkedToc {
         push_raw_element(elements, |w| {
             start_el(w, "w:p", &[])?;
             if first {
-                open_field(w, &instruction, true)?;
+                open_field(w, &instruction, true, false)?;
             }
-            field_char(w, "end", false)?;
+            field_char(w, "end", false, false)?;
             end_el(w, "w:p")
         })
     }

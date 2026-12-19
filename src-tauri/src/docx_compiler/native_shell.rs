@@ -372,7 +372,7 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
         role_map: &role_map,
         conflict_strategy: SharedStyleConflictStrategy::SplitDerived,
     };
-    let (working_styles, role_map, _) =
+    let (mut working_styles, role_map, _) =
         prepare_native_styles(shell, &request, suppress_heading_roles)?;
 
     let mut xml_blobs: Vec<&str> = vec![
@@ -403,6 +403,10 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
         &effective_style.typography.body,
         has_toc,
     )?;
+    // Resolve inherited stops after adding any missing levels derived from the body style.
+    if !toc_plan.missing_styles_xml.is_empty() {
+        working_styles = append_styles_xml_entries(&working_styles, &toc_plan.missing_styles_xml)?;
+    }
     let mut ctx = StyleRefContext {
         linked_toc: None,
         role_map,
@@ -423,6 +427,7 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
             doc,
             effective_style,
             &working_styles,
+            &toc_plan.generated_ids,
             &transformed,
             &xml_blobs,
             &ctx,
@@ -461,12 +466,10 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
     // Core document type declaration (strictly CT_DOCUMENT on export, never CT_TEMPLATE)
     overrides.insert("/word/document.xml".to_string(), CT_DOCUMENT.to_string());
 
-    let styles_bytes = if has_toc {
-        append_styles_xml_entries(&working_styles, &toc_plan.missing_styles_xml)?.into_bytes()
-    } else {
-        working_styles.into_bytes()
-    };
-    entries.insert("word/styles.xml".to_string(), (styles_bytes, compression));
+    entries.insert(
+        "word/styles.xml".to_string(),
+        (working_styles.into_bytes(), compression),
+    );
     overrides.insert("/word/styles.xml".to_string(), CT_STYLES.to_string());
     ensure_shell_rel(&mut doc_rels, &mut alloc, REL_STYLES, "styles.xml");
 

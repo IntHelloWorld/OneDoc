@@ -49,7 +49,7 @@ pub use leak_audit::{
     extract_outline_headings_from_skeleton, inspect_header_footer_lock,
     scan_odtpl_bytes_leak_audit, scan_template_leak_audit, scan_template_leak_audit_with_doc_props,
 };
-pub(crate) use native_toc::PREFIX_TOC_ANCHOR;
+pub(crate) use native_toc::{PrefixTocStyles, PREFIX_TOC_ANCHOR};
 pub use net_budget::estimate_odtpl_net_budget;
 pub use package::{
     build_builtin_dotx_from_parts, build_builtin_dotx_from_parts_with_payload,

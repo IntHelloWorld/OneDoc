@@ -480,6 +480,7 @@ pub(super) fn patch_styles_xml_diff(
 pub(super) struct NativeTocStylesPlan {
     pub(super) style_ids: [String; 4],
     pub(super) missing_styles_xml: Vec<String>,
+    pub(super) generated_ids: Vec<String>,
 }
 
 pub(super) fn default_toc_style_ids() -> [String; 4] {
@@ -532,6 +533,7 @@ pub(super) fn plan_native_toc_styles(
         return Ok(NativeTocStylesPlan {
             style_ids,
             missing_styles_xml: Vec::new(),
+            generated_ids: Vec::new(),
         });
     }
 
@@ -605,6 +607,7 @@ pub(super) fn plan_native_toc_styles(
         .or(default_para_id);
 
     let mut missing_styles_xml = Vec::new();
+    let mut generated_ids = Vec::new();
     for idx in 0..4 {
         if let Some(existing) = by_name[idx].take().or_else(|| by_id[idx].take()) {
             style_ids[idx] = existing;
@@ -620,12 +623,14 @@ pub(super) fn plan_native_toc_styles(
             body_spec,
         )?;
         missing_styles_xml.push(xml);
+        generated_ids.push(sid.clone());
         style_ids[idx] = sid;
     }
 
     Ok(NativeTocStylesPlan {
         style_ids,
         missing_styles_xml,
+        generated_ids,
     })
 }
 

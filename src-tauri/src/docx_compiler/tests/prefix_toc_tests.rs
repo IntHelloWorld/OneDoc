@@ -5,6 +5,13 @@ fn prefix_template() -> (StyleProfile, Vec<u8>) {
 }
 
 fn prefix_with(change: impl FnOnce(String) -> String) -> (StyleProfile, Vec<u8>) {
+    prefix_with_styles(STYLES, change)
+}
+
+fn prefix_with_styles(
+    styles: &str,
+    change: impl FnOnce(String) -> String,
+) -> (StyleProfile, Vec<u8>) {
     let xml = wrap_document_xml(
         r#"
 <w:p><w:pPr><w:sectPr/></w:pPr></w:p>
@@ -30,7 +37,7 @@ fn prefix_with(change: impl FnOnce(String) -> String) -> (StyleProfile, Vec<u8>)
     let xml = change(xml);
     let raw = write_test_dotx(&[
         ("word/document.xml", xml.as_bytes()),
-        ("word/styles.xml", STYLES.as_bytes()),
+        ("word/styles.xml", styles.as_bytes()),
     ]);
     let shell = sanitize_source_word_bytes_with_mode(&raw, SlotExtractionRequest::user_range(8, 9))
         .unwrap();
@@ -41,6 +48,112 @@ fn prefix_with(change: impl FnOnce(String) -> String) -> (StyleProfile, Vec<u8>)
         .contains(crate::template_pkg::PREFIX_TOC_ANCHOR));
     assert!(!clean.prefix_xml.contains("w:instrText") && !clean.prefix_xml.contains("_Toc432"));
     (style, bytes)
+}
+
+fn refreshed_contents(styles: &str) -> (String, String) {
+    let (mut style, bytes) = prefix_with_styles(styles, |xml| {
+        xml.replace(r#"\o "1-2""#, r#"\o "1-3""#)
+            .replace("<w:r><w:t>First chapter", r#"<w:r><w:rPr><w:rFonts w:ascii="West" w:hAnsi="West" w:eastAsia="East"/></w:rPr><w:t>First chapter"#)
+    });
+    style.typography.h3.font_en = "Book & Co".into();
+    style.typography.h3.font_zh = "CJK Book".into();
+    let mut current = doc(&style);
+    current.blocks.remove(0);
+    current.blocks[2] = heading("cc", 3, "  8.2   A & B  ");
+    let out = compile_docx_with_native_shell_and_options(
+        &current,
+        &style,
+        &bytes,
+        None,
+        None,
+        &NativeShellCompileOptions::default(),
+    )
+    .unwrap();
+    let mut archive = ZipArchive::new(Cursor::new(out)).unwrap();
+    assert_all_xml_valid(&mut archive);
+    let xml = read_zip_string(&mut archive, "word/document.xml");
+    assert_eq!(xml.matches("<w:sectPr").count(), 3);
+    assert_eq!(xml.matches(">  8.2   A &amp; B  </w:t>").count(), 2);
+    let contents = xml
+        .split_once("<w:sdtContent>")
+        .unwrap()
+        .1
+        .split_once("</w:sdtContent>")
+        .unwrap()
+        .0;
+    (
+        contents.into(),
+        read_zip_string(&mut archive, "word/styles.xml"),
+    )
+}
+
+fn multilevel_styles() -> String {
+    STYLES.replace(r#"<w:name w:val="toc 1"/>"#, r#"<w:name w:val="toc 1"/><w:basedOn w:val="Base"/>"#)
+        .replace(r#"<w:name w:val="toc 2"/>"#, r#"<w:name w:val="toc 2"/><w:pPr><w:tabs><w:tab w:val="right" w:pos="7380" w:leader="hyphen"/></w:tabs><w:spacing w:before="70"/></w:pPr>"#)
+        .replace("</w:styles>", r#"
+<w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Index base"/>
+<w:pPr><w:tabs><w:tab w:val="right" w:pos="7380" w:leader="hyphen"/></w:tabs>
+<w:spacing w:line="410" w:lineRule="exact" w:after="90"/></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="Detail"><w:name w:val="toc 3"/><w:pPr><w:ind w:left="510"/></w:pPr></w:style>
+</w:styles>"#)
+}
+
+#[test]
+fn a_full_refresh_inherits_native_geometry_and_extends_the_shared_page_stop() {
+    let (toc, styles) = refreshed_contents(&multilevel_styles());
+    assert_eq!(links(&toc).len(), 5);
+    assert_eq!(toc.matches(" PAGEREF ").count(), 5);
+    assert!(toc.contains(r#" TOC \o &quot;1-3&quot; \h \z \u "#));
+    assert!(styles.contains(r#"w:line="410" w:lineRule="exact" w:after="90""#));
+    assert!(styles.contains(r#"<w:spacing w:before="70"/>"#));
+    assert!(!toc.contains("<w:spacing") && !toc.contains("8560") && !toc.contains("9000"));
+    assert_eq!(toc.matches("<w:tabs>").count(), 1);
+    assert!(toc.contains(
+        r#"<w:pStyle w:val="Detail"/><w:tabs><w:tab w:val="right" w:pos="7380" w:leader="hyphen"/>"#
+    ));
+    assert!(toc.contains(
+        r#"<w:rStyle w:val="Link"/><w:rFonts w:ascii="West" w:hAnsi="West" w:eastAsia="East"/>"#
+    ));
+    assert!(toc.contains(r#"<w:rFonts w:ascii="Book &amp; Co" w:hAnsi="Book &amp; Co" w:eastAsia="CJK Book" w:cs="Book &amp; Co"/>"#));
+    assert!(!toc.contains("<w:sz") && !toc.contains("<w:color"));
+    assert_eq!(toc.matches("<w:webHidden/>").count(), 5 * 6);
+    assert!(toc.contains(r#"<w:t xml:space="preserve">  8.2   A &amp; B  </w:t>"#));
+    assert!(toc.contains("<w:noProof/><w:webHidden/></w:rPr><w:tab/>"));
+}
+
+#[test]
+fn a_refresh_never_guesses_between_incompatible_or_cleared_page_stops() {
+    for styles in [
+        multilevel_styles().replacen(r#"w:leader="hyphen""#, r#"w:leader="dot""#, 1),
+        multilevel_styles().replacen(r#"w:pos="7380""#, r#"w:pos="7710""#, 1),
+        multilevel_styles().replace(
+            r#"<w:ind w:left="510"/>"#,
+            r#"<w:tabs><w:tab w:val="clear" w:pos="7380"/></w:tabs>"#,
+        ),
+    ] {
+        let (toc, _) = refreshed_contents(&styles);
+        assert!(toc.contains(r#"<w:pStyle w:val="Detail"/>"#));
+        assert!(!toc.contains("<w:tabs>") && !toc.contains("<w:spacing"));
+    }
+}
+
+#[test]
+fn a_refresh_preserves_links_without_assigning_hidden_or_ambiguous_styles() {
+    for styles in [
+        multilevel_styles().replace(
+            r#"<w:name w:val="Hyperlink"/>"#,
+            r#"<w:name w:val="Hyperlink"/><w:basedOn w:val="Invisible"/></w:style>
+            <w:style w:type="character" w:styleId="Invisible"><w:rPr><w:vanish/></w:rPr>"#,
+        ),
+        multilevel_styles().replace(
+            "</w:styles>",
+            r#"<w:style w:type="character" w:styleId="OtherLink"><w:name w:val="hyperlink"/></w:style></w:styles>"#,
+        ),
+    ] {
+        let (toc, _) = refreshed_contents(&styles);
+        assert_eq!(links(&toc).len(), 5);
+        assert!(!toc.contains("<w:rStyle"));
+    }
 }
 
 #[test]
@@ -236,9 +349,7 @@ fn fixed_contents_are_rebuilt_in_place_with_stable_targets_after_edits() {
     assert!(!empty.contains("Inserted") && !empty.contains("Changed"));
 }
 
-#[test]
-fn explicit_extra_contents_keeps_its_own_title_and_depth() {
-    let (style, bytes) = prefix_template();
+fn with_deeper_editable_contents((style, bytes): (StyleProfile, Vec<u8>)) -> String {
     let mut current = doc(&style);
     let DocBlock::Toc { max_level, .. } = &mut current.blocks[0] else {
         panic!()
@@ -254,12 +365,88 @@ fn explicit_extra_contents_keeps_its_own_title_and_depth() {
     )
     .unwrap();
     let mut archive = ZipArchive::new(Cursor::new(out)).unwrap();
-    let output = read_zip_string(&mut archive, "word/document.xml");
+    read_zip_string(&mut archive, "word/document.xml")
+}
+
+#[test]
+fn explicit_extra_contents_keeps_its_own_title_and_depth() {
+    let output = with_deeper_editable_contents(prefix_template());
     assert_eq!(output.matches(" TOC ").count(), 2);
     assert_eq!(output.matches("Fresh &amp; live").count(), 1);
     let (prefix, rest) = output.split_once("</w:sdt>").unwrap();
     assert_eq!(links(prefix).len(), 4);
     assert_eq!(links(rest).len(), 5);
+    assert!(prefix.contains(r#"w:line="340" w:lineRule="auto" w:before="0" w:after="0""#));
     assert!(!prefix.contains("Deep"));
     assert_eq!(rest.matches("Deep").count(), 2);
+}
+
+#[test]
+fn generated_contents_levels_still_follow_native_base_spacing_and_tabs() {
+    for definition in [
+        r#"<w:spacing w:before="85"/>"#,
+        r#"<w:tabs><w:tab w:val="right" w:pos="7650"/></w:tabs>"#,
+    ] {
+        let styles = STYLES.replace(
+            r#"<w:name w:val="Normal"/>"#,
+            &format!(r#"<w:name w:val="Normal"/><w:pPr>{definition}</w:pPr>"#),
+        );
+        let output = with_deeper_editable_contents(prefix_with_styles(&styles, |xml| xml));
+        let prefix = output.split_once("</w:sdt>").unwrap().0;
+        assert!(!prefix.contains(r#"w:line="340""#));
+        if definition.contains("<w:tabs>") {
+            assert!(prefix.contains(r#"w:pos="7650""#));
+        }
+    }
+}
+
+#[test]
+fn a_new_level_inherits_the_style_chosen_by_the_compiler_in_either_field() {
+    for (id, name) in [
+        ("Detail", "目录 3"),
+        ("TOC3", "Local title"),
+        ("Detail", "toc 3"),
+    ] {
+        let styles = multilevel_styles()
+            .replace(r#"w:styleId="Detail""#, &format!(r#"w:styleId="{id}""#))
+            .replace(r#"w:val="toc 3""#, &format!(r#"w:val="{name}""#))
+            .replace(
+                r#"<w:ind w:left="510"/>"#,
+                r#"<w:tabs><w:tab w:val="right" w:pos="8100" w:leader="dot"/></w:tabs>"#,
+            );
+        let (prefix, emitted) = refreshed_contents(&styles);
+        assert!(emitted.contains(r#"w:pos="8100" w:leader="dot""#));
+        let dual = with_deeper_editable_contents(prefix_with_styles(&styles, |xml| xml));
+        let (short, deeper) = dual.split_once("</w:sdt>").unwrap();
+        let style_ref = format!(r#"<w:pStyle w:val="{id}"/>"#);
+        assert!(!short.contains(&style_ref));
+        for toc in [prefix.as_str(), deeper] {
+            let row = toc
+                .split("</w:p>")
+                .find(|p| p.contains(&style_ref))
+                .unwrap();
+            assert!(
+                row.contains(" PAGEREF ") && !row.contains("<w:tabs>"),
+                "{row}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_captured_page_tab_cannot_override_a_style_clear_or_left_tab() {
+    for kind in ["clear", "left"] {
+        let styles = STYLES
+            .replace(r#"<w:name w:val="toc 1"/>"#, r#"<w:name w:val="toc 1"/><w:pPr><w:tabs><w:tab w:val="right" w:pos="8560"/></w:tabs></w:pPr>"#)
+            .replace(r#"<w:name w:val="toc 2"/>"#, &format!(r#"<w:name w:val="toc 2"/><w:pPr><w:tabs><w:tab w:val="{kind}" w:pos="8560"/></w:tabs></w:pPr>"#));
+        let output = with_deeper_editable_contents(prefix_with_styles(&styles, |xml| xml));
+        let rows = output
+            .split("</w:p>")
+            .filter(|p| p.contains(r#"<w:pStyle w:val="Sub"/>"#))
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert!(row.contains(" PAGEREF ") && !row.contains("8560"), "{row}");
+        }
+    }
 }

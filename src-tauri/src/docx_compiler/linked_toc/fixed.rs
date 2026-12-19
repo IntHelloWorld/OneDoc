@@ -217,7 +217,7 @@ impl Outline {
         None
     }
 
-    fn visible(&self, id: Option<&str>) -> bool {
+    pub(super) fn visible(&self, id: Option<&str>) -> bool {
         id.is_none_or(|id| self.resolve(id).is_some_and(|s| !s.hidden))
     }
 
@@ -277,6 +277,9 @@ impl Outline {
 #[derive(Default, Debug, Clone)]
 pub(super) struct RunLook {
     pub(super) face: Option<String>,
+    pub(super) high_ansi: Option<String>,
+    pub(super) east_asia: Option<String>,
+    pub(super) complex_script: Option<String>,
     pub(super) fill: Option<String>,
 }
 
@@ -340,8 +343,14 @@ fn paragraph(
                         }
                     }
                     ([b"w:p", b"w:r", b"w:rPr"], b"w:rFonts") if p.text.is_empty() => {
-                        p.look.face =
-                            attribute(tag, "w:ascii")?.filter(|s| s.chars().count() <= 64);
+                        let font = |key| {
+                            attribute(tag, key)
+                                .map(|v| v.filter(|s| !s.is_empty() && s.chars().count() <= 64))
+                        };
+                        p.look.face = font("w:ascii")?;
+                        p.look.high_ansi = font("w:hAnsi")?;
+                        p.look.east_asia = font("w:eastAsia")?;
+                        p.look.complex_script = font("w:cs")?;
                     }
                     ([b"w:p", b"w:r", b"w:rPr"], b"w:shd") if p.text.is_empty() => {
                         p.look.fill = attribute(tag, "w:fill")?

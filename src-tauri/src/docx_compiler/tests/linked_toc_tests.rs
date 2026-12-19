@@ -158,6 +158,13 @@ fn clean_manually_zoned_shell_rebuilds_only_live_links_across_revisions() {
     assert!(before.contains(r#"w:pos="970""#));
     assert!(before.contains(r#"w:pos="8660" w:leader="hyphen""#));
     assert!(before.contains(r#"<w:rStyle w:val="Link"/>"#));
+    assert!(!before.contains("<w:webHidden/>"));
+    assert_eq!(
+        before
+            .matches(r#"<w:tab w:val="right" w:pos="8660""#)
+            .count(),
+        4
+    );
     assert!(before.contains(">2.1</w:t></w:r><w:r><w:tab/>"));
     assert!(before.contains(r#"w:dirty="true""#));
     assert!(before.contains(r#"<w:bookmarkStart w:id="88" w:name="odtoc1"#));

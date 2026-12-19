@@ -10,9 +10,11 @@ use super::bookmarks::{
 };
 use super::bookmarks_package::collect_existing_bookmarks;
 use super::field_emitter::TransformedShellXml;
+use super::template_bake::{get_role_style_id, get_typography_spec};
 use super::toc_origin::{linked_origins, NativeTocOrigin};
 use crate::models::{DocBlock, DocDocument, NativeTocLayout, StyleProfile};
 use crate::numbering::{compute_heading_display, is_heading_level_managed};
+use crate::template_pkg::PrefixTocStyles;
 use fixed::{Outline, RunLook};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
@@ -39,6 +41,7 @@ struct Row {
 #[derive(Clone, Debug)]
 pub(super) struct LinkedToc {
     layout: NativeTocLayout,
+    prefix_styles: Option<PrefixTocStyles>,
     rows: Vec<Row>,
     first_free_bookmark_id: u64,
     references_at_level: [usize; 4],
@@ -68,6 +71,7 @@ impl LinkedToc {
         doc: &DocDocument,
         style: &StyleProfile,
         styles: &str,
+        generated_ids: &[String],
         fixed: &TransformedShellXml,
         stories: &[&str],
         ctx: &StyleRefContext,
@@ -86,6 +90,17 @@ impl LinkedToc {
             .ok_or("缺少动态目录")? as u8
             + 1;
         let outline = Outline::parse(styles)?;
+        let mut prefix_styles = PrefixTocStyles::resolve(
+            layout,
+            styles,
+            &ctx.toc_style_ids[..usize::from(max_level)],
+            generated_ids,
+        )?;
+        if let Some(plan) = &mut prefix_styles {
+            if !outline.visible(plan.hyperlink.as_deref()) {
+                plan.hyperlink = None;
+            }
+        }
         let mut rows = outline.rows(
             &fixed.prefix_xml,
             true,
@@ -146,13 +161,29 @@ impl LinkedToc {
             } else {
                 (num_prefix.as_deref().unwrap_or(""), text.clone())
             };
+            // A full Word update carries direct font faces into the label.
+            // Bound roles emit a StyleRef run with no direct font selection.
+            let role = format!("h{level}");
+            let look =
+                if prefix_styles.is_some() && get_role_style_id(&ctx.role_map, &role).is_none() {
+                    let spec = get_typography_spec(&style.typography, &role);
+                    RunLook {
+                        face: Some(spec.font_en.clone()),
+                        high_ansi: Some(spec.font_en.clone()),
+                        east_asia: Some(spec.font_zh.clone()),
+                        complex_script: Some(spec.font_en.clone()),
+                        fill: None,
+                    }
+                } else {
+                    RunLook::default()
+                };
             rows.push(Row {
                 target: Target::Editable,
                 key: id.clone(),
                 level,
                 title,
                 prefix: prefix.trim_end().to_string(),
-                look: RunLook::default(),
+                look,
                 bookmark: String::new(),
                 estimate,
             });
@@ -186,6 +217,7 @@ impl LinkedToc {
         }
         Ok(Self {
             layout: layout.clone(),
+            prefix_styles,
             first_free_bookmark_id,
             rows,
             references_at_level,

@@ -2,10 +2,12 @@
 //! The generated document supplies the title, headings, links and page numbers.
 mod anchor;
 mod prefix;
+mod refresh;
 mod source;
 pub(super) use anchor::validate_anchor;
 pub(crate) use anchor::PREFIX_TOC_ANCHOR;
 pub(super) use prefix::{inspect_prefix, replace_prefix, PrefixToc};
+pub(crate) use refresh::PrefixTocStyles;
 
 #[cfg(test)]
 mod tests;
@@ -33,8 +35,11 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn valid_tabs(tabs: &[NativeTocTab]) -> bool {
+    tabs.iter().any(|t| t.alignment == "right") && valid_tab_properties(tabs)
+}
+
+fn valid_tab_properties(tabs: &[NativeTocTab]) -> bool {
     tabs.len() <= MAX_TABS
-        && tabs.iter().any(|t| t.alignment == "right")
         && tabs
             .windows(2)
             .all(|pair| pair[0].position < pair[1].position)
@@ -146,6 +151,7 @@ struct Style {
     name: String,
     based_on: Option<String>,
     tabs: Vec<NativeTocTab>,
+    spacing: bool,
 }
 
 type Styles = HashMap<String, Style>;
@@ -204,6 +210,9 @@ fn read_styles(xml: &str) -> Result<Styles, String> {
             }
             Node::Open(e) if path == ["styles", "style", "pPr", "tabs", "tab"] => {
                 e.add_tab(&mut current.tabs)?;
+            }
+            Node::Open(_) if path == ["styles", "style", "pPr", "spacing"] => {
+                current.spacing = true;
             }
             Node::Close if path == ["styles", "style"] => {
                 let style = std::mem::take(&mut current);
