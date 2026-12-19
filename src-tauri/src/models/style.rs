@@ -386,6 +386,7 @@ pub struct DotxMetadata {
 #[serde(rename_all = "camelCase")]
 pub struct TemplateSkeleton {
     pub version: u32,
+    #[serde(deserialize_with = "super::heading_runs::deserialize_blocks")]
     pub blocks: Vec<DocBlock>,
 }
 
@@ -396,6 +397,7 @@ pub struct TemplateSnippet {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(deserialize_with = "super::heading_runs::deserialize_blocks")]
     pub blocks: Vec<DocBlock>,
 }
 

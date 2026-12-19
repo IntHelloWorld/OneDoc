@@ -58,6 +58,13 @@ pub fn document_to_od_xml(
     blocks: &[DocBlock],
     fields: Option<&BTreeMap<String, String>>,
 ) -> String {
+    try_document_to_od_xml(blocks, fields).expect("invalid internal heading runs")
+}
+
+pub(super) fn try_document_to_od_xml(
+    blocks: &[DocBlock],
+    fields: Option<&BTreeMap<String, String>>,
+) -> Result<String, String> {
     let mut normalized_fields: BTreeMap<&str, &str> = BTreeMap::new();
     if let Some(raw) = fields {
         for (k, v) in raw {
@@ -101,6 +108,7 @@ pub fn document_to_od_xml(
             DocBlock::Heading {
                 level,
                 text,
+                runs,
                 num_prefix,
                 numbered,
                 layout_ref,
@@ -120,7 +128,12 @@ pub fn document_to_od_xml(
                 if let Some(prefix) = num_prefix.as_deref().filter(|p| !p.trim().is_empty()) {
                     out.push_str(&format!("<num>{}</num>", escape_xml_text(prefix)));
                 }
-                out.push_str(&escape_xml_text(text));
+                if let Some(runs) = runs {
+                    crate::models::validate_heading_runs(text, runs)?;
+                    out.push_str(&serialize_runs_xml(runs));
+                } else {
+                    out.push_str(&escape_xml_text(text));
+                }
                 out.push_str(&format!("</h{}>\n", lvl));
             }
             DocBlock::Paragraph {
@@ -379,5 +392,5 @@ pub fn document_to_od_xml(
     }
 
     out.push_str("</od-doc>\n");
-    out
+    Ok(out)
 }

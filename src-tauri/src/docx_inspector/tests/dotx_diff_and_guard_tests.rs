@@ -130,6 +130,7 @@ fn test_step_a_and_step_b_preserve_skeleton_snippets_and_compute_reload_diff() {
             level: 1,
             text: "初始章节标题".to_string(),
             num_prefix: None,
+            runs: None,
             layout_ref: None,
             numbered: None,
         }],

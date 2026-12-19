@@ -109,7 +109,11 @@ function cloneBlockWithId(block: DocBlock, id: string): DocBlock {
     case "subtitle":
       return { ...block, id };
     case "heading":
-      return { ...block, id };
+      return {
+        ...block,
+        id,
+        ...(block.runs && { runs: block.runs.map(r => ({ ...r })) }),
+      };
     case "paragraph":
       return {
         ...block,

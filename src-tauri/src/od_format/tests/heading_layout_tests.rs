@@ -147,3 +147,31 @@ fn heading_layout_od_save_validates_effective_layouts_and_preserves_previous_doc
     assert!(write_od_file(&path, &doc, &style, &BTreeMap::new(), None).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
+
+#[test]
+fn save_reopen_and_rename_styled_heading_without_saving_stale_runs() {
+    let tmp = TempTestDir::new("styled-heading");
+    let path = tmp.path().join("document.od");
+    let style = custom_style();
+    let mut doc = simple_para_doc("doc", "Document", &style.id, "2026-12-19T00:00:00Z", "Text");
+    for name in ["引言", "附录"] {
+        let xml = format!(
+            r#"<od-doc><h1 layoutRef="open_1"><num>1. </num>{name}<i>18 pt</i></h1></od-doc>"#
+        );
+        doc.blocks = od_xml_to_blocks(&xml).unwrap().0;
+        write_od_file(&path, &doc, &style, &BTreeMap::new(), None).unwrap();
+        let loaded = read_od_file(&path).unwrap();
+        assert_eq!(loaded.document.blocks, doc.blocks);
+        assert_eq!(
+            extract_od_plain_lines(&path).unwrap(),
+            vec![format!("1. {name}18 pt")]
+        );
+    }
+    let before = std::fs::read(&path).unwrap();
+    let DocBlock::Heading { text, .. } = &mut doc.blocks[0] else {
+        panic!()
+    };
+    *text = "Stale".into();
+    assert!(write_od_file(&path, &doc, &style, &BTreeMap::new(), None).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}

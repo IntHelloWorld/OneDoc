@@ -20,11 +20,10 @@ function isPureHeadingNumberingChange(
   if (!oldBlock || !newBlock) return false;
   if (oldBlock.type !== "heading" || newBlock.type !== "heading") return false;
   return (
-    oldBlock.level === newBlock.level &&
-    oldBlock.layoutRef === newBlock.layoutRef &&
-    oldBlock.text === newBlock.text &&
+    (oldBlock.numPrefix ?? "") !== (newBlock.numPrefix ?? "") &&
     (oldBlock.numbered ?? true) === (newBlock.numbered ?? true) &&
-    (oldBlock.numPrefix ?? "") !== (newBlock.numPrefix ?? "")
+    serializeBlockBody({ ...oldBlock, numPrefix: newBlock.numPrefix, numbered: newBlock.numbered }) ===
+      serializeBlockBody(newBlock)
   );
 }
 
@@ -147,8 +146,10 @@ function getBlockPlainTextForInlineDiff(b: DocBlock): string | null {
   switch (b.type) {
     case "title":
     case "subtitle":
-    case "heading":
       return b.text;
+    case "heading":
+      // A plain-text diff would hide styling changes. Show both rendered headings.
+      return b.runs ? null : b.text;
     case "paragraph":
       return b.runs.map((r) => r.text).join("");
     case "quote":

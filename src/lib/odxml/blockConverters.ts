@@ -4,14 +4,12 @@ import type {
   XmlNormalizeWarning,
 } from "../../types/document";
 import type { HeadingNumbering } from "../../types/style";
+import { withHeadingPrefix } from "../headingRuns";
 import { isSafeImageSrc } from "../imagePolicy";
 import { stripAutoNumberingPrefix } from "../numbering/index";
 import { isSafeColorValue } from "../style/color";
-import {
-  checkElementAttributes,
-  hasAnyRunFormatting,
-  mergeRuns,
-} from "./normalizer";
+import { hasAnyRunFormatting, mergeRuns } from "./inlineRuns";
+import { checkElementAttributes } from "./normalizer";
 import type { XmlElementNode, XmlNode } from "./xmlParser";
 
 interface ActiveInlineStyle {
@@ -165,26 +163,31 @@ export function convertHeadingElement(
       numPrefix = collectPlainText(child.children);
       foundNumTag = true;
     } else {
-      if (child.kind === "element") {
-        warnings.push({
-          kind: "stripped-tag",
-          line: child.startLine,
-          blockId: id,
-          detail: child.tag,
-          message: `第 ${child.startLine} 行标题 <${tag}> 内已剥离非 <num> 标签 <${child.tag}>，保留纯文本`,
-        });
-      }
       remainingNodes.push(child);
     }
   }
 
-  let text = collectPlainText(remainingNodes);
+  const runs = extractInlineRuns(remainingNodes, warnings, id);
+  const text = runs.map((r) => r.text).join("");
+  const headingBlock: Extract<DocBlock, { type: "heading" }> = {
+    type: "heading",
+    id,
+    level,
+    text,
+  };
+  if (hasAnyRunFormatting(runs)) headingBlock.runs = runs;
+  if (numPrefix !== undefined && numPrefix.trim().length > 0) {
+    headingBlock.numPrefix = numPrefix;
+  }
+  if (numbered !== undefined) headingBlock.numbered = numbered;
+  const layoutRef = el.attrs.get("layoutref");
+  if (layoutRef !== undefined) headingBlock.layoutRef = layoutRef;
+
   if (!foundNumTag && numbered !== false && numbering?.enabled) {
     const stripped = stripAutoNumberingPrefix(text, level, numbering, {
       allowGenericSafe,
     });
     if (stripped.stripped) {
-      text = stripped.text;
       warnings.push({
         kind: "auto-num-prefix",
         line: el.startLine,
@@ -192,23 +195,9 @@ export function convertHeadingElement(
         detail: stripped.prefix,
         message: `第 ${el.startLine} 行 <${tag}> 在自动编号模式下已自动剥离手写编号前缀 "${stripped.prefix}"`,
       });
+      return withHeadingPrefix(headingBlock, stripped.text);
     }
   }
-
-  const headingBlock: Extract<DocBlock, { type: "heading" }> = {
-    type: "heading",
-    id,
-    level,
-    text,
-  };
-  if (numPrefix !== undefined && numPrefix.trim().length > 0) {
-    headingBlock.numPrefix = numPrefix;
-  }
-  if (numbered !== undefined) {
-    headingBlock.numbered = numbered;
-  }
-  const layoutRef = el.attrs.get("layoutref");
-  if (layoutRef !== undefined) headingBlock.layoutRef = layoutRef;
   return headingBlock;
 }
 

@@ -218,6 +218,7 @@ pub fn golden_doc_document() -> DocDocument {
                 level: 1,
                 text: "总体要求".to_string(),
                 num_prefix: Some("一、".to_string()),
+                runs: None,
                 layout_ref: None,
                 numbered: Some(true),
             },

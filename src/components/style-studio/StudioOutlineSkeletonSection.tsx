@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, FileText, Plus, Trash2 } from "lucide-react";
+import { withHeadingText } from "../../lib/headingRuns";
 import type { DocBlock } from "../../types/document";
 import type { HeadingLayout } from "../../types/style";
 import { resolveHeadingLayout, withHeadingLayout } from "../../lib/style/headingLayouts";
@@ -63,7 +64,7 @@ export function StudioOutlineSkeletonSection({
   const handleUpdateText = (index: number, text: string) => {
     setExtractWarning(null);
     onChangeSkeletonBlocks(
-      headingItems.map((item, idx) => (idx === index ? { ...item, text } : item))
+      headingItems.map((item, idx) => (idx === index ? withHeadingText(item, text) : item))
     );
   };
 

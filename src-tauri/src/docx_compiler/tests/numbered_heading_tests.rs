@@ -74,6 +74,7 @@ fn export(template: &[u8], style: &StyleProfile, mode: &str) -> Vec<u8> {
             level,
             text: format!("Title{index}"),
             num_prefix: None,
+            runs: None,
             layout_ref: None,
             numbered: Some(level != 4),
         })
@@ -173,6 +174,7 @@ fn opting_out_of_a_native_list_affects_only_the_current_heading() {
             level: 1,
             text: format!("Title{index}"),
             num_prefix: None,
+            runs: None,
             layout_ref: None,
             numbered,
         })
@@ -220,6 +222,7 @@ fn heading(index: usize, level: u8, layout: Option<&str>) -> DocBlock {
         text: format!("Title{index}"),
         num_prefix: None,
         numbered: Some(true),
+        runs: None,
         layout_ref: layout.map(str::to_string),
     }
 }
@@ -352,4 +355,37 @@ fn named_heading_layout_rejects_dangling_template_payload_references() {
     assert!(write_sanitized_dotx_bytes(&shell, &meta)
         .unwrap_err()
         .contains("标题版式"));
+}
+
+#[test]
+fn heading_runs_keep_manual_formats_without_repeating_the_native_number() {
+    use crate::models::TextRun;
+    let mut style = preset_modern_report();
+    style.numbering.enabled = false;
+    let template = manual_template(&style);
+    let mut tail = TextRun::plain("Test 18");
+    tail.italic = Some(true);
+    let doc = make_doc(
+        &style,
+        vec![DocBlock::Heading {
+            id: "x".into(),
+            level: 1,
+            text: "Title1 Test 18".into(),
+            runs: Some(vec![TextRun::plain("Title1 "), tail]),
+            num_prefix: Some("999. ".into()),
+            numbered: Some(true),
+            layout_ref: None,
+        }],
+    );
+    let out =
+        compile_docx_bytes_with_native_shell(&doc, &style, &template, Some("native"), None, None)
+            .unwrap();
+    let xml = read_docx_part(&out, "word/document.xml");
+    let title = paragraph(&xml, 1);
+    assert!(title.contains(r#"<w:pStyle w:val="11""#));
+    assert!(!title.contains("999."));
+    let (before, after) = title.split_once("Title1 ").unwrap();
+    assert!(!before.contains("<w:i/>"));
+    assert!(after.contains("<w:i/>"));
+    assert!(after.contains(">Test 18</w:t>"));
 }

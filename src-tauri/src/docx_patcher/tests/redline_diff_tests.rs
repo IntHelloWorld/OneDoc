@@ -144,6 +144,7 @@ fn test_export_docx_redline_leading_section_break_and_toc() {
                 level: 1,
                 text: "总则".to_string(),
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -372,6 +373,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "摘要".to_string(),
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -380,6 +382,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "总体目标".to_string(),
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -388,6 +391,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 2,
                 text: "实施步骤".to_string(),
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -396,6 +400,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "附则".to_string(),
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -416,6 +421,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "摘要".to_string(),
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -424,6 +430,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "编制背景".to_string(),
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -432,6 +439,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "总体目标".to_string(),
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -440,6 +448,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 2,
                 text: "实施步骤".to_string(),
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -448,6 +457,7 @@ fn test_od1_export_docx_redline_tracks_native_heading_renumbering_and_unnumbered
                 level: 1,
                 text: "附则".to_string(),
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: Some(false),
             },
@@ -533,6 +543,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
                 level: 1,
                 text: "九、总则".to_string(), // residual handwritten prefix -> compiles to "一、总则"
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -541,6 +552,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
                 level: 1,
                 text: "实施计划".to_string(), // stale num_prefix -> compiles to "二、实施计划"
                 num_prefix: Some("八、".to_string()),
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -558,6 +570,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
                 level: 1,
                 text: "总则".to_string(), // cleaned text -> still compiles to "一、总则" (Unchanged!)
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -566,6 +579,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
                 level: 1,
                 text: "背景说明".to_string(), // inserted -> "二、背景说明"
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -574,6 +588,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
                 level: 1,
                 text: "实施计划".to_string(), // shifted -> "三、实施计划"
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },
@@ -630,6 +645,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
             level: 1,
             text: "附则".to_string(),
             num_prefix: Some("一、".to_string()),
+            runs: None,
             layout_ref: None,
             numbered: None,
         }],
@@ -645,6 +661,7 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
             level: 1,
             text: "附则".to_string(),
             num_prefix: Some("二、".to_string()),
+            runs: None,
             layout_ref: None,
             numbered: None,
         }],
@@ -668,4 +685,52 @@ fn test_od1_export_docx_redline_unanchored_renumber_stale_prefix_and_manual_pref
     assert!(xml2.contains("<w:delText xml:space=\"preserve\">一</w:delText>"));
     assert!(xml2.contains("<w:t xml:space=\"preserve\">二</w:t>"));
     assert!(xml2.contains("、附则"));
+}
+
+#[test]
+fn redline_refuses_to_flatten_changed_heading_runs_and_retains_unchanged_ones() {
+    let tmp = TempTestDir::new("redline_heading_runs");
+    let out = tmp.path().join("title.docx");
+    let style = sample_gbt9704_style();
+    let doc = |formatted: bool, text: &str| {
+        let mut run = TextRun::plain("title");
+        run.italic = Some(true);
+        DocDocument {
+            id: "report".into(),
+            title: "Title".into(),
+            style_profile_id: style.id.clone(),
+            fields: None,
+            updated_at: "now".into(),
+            blocks: vec![
+                DocBlock::Heading {
+                    id: "s1".into(),
+                    level: 1,
+                    text: "My title".into(),
+                    num_prefix: None,
+                    runs: formatted.then(|| vec![TextRun::plain("My "), run]),
+                    layout_ref: None,
+                    numbered: None,
+                },
+                DocBlock::Paragraph {
+                    id: "p1".into(),
+                    runs: vec![TextRun::plain(text)],
+                    indent: None,
+                    align: None,
+                },
+            ],
+        }
+    };
+    let export = |a, b| export_docx_redline(&a, &b, &style, &out.to_string_lossy(), None, None);
+    let error = export(doc(false, "a"), doc(true, "a")).unwrap_err();
+    assert!(error.contains("局部格式"));
+    assert!(!out.exists());
+    export(doc(true, "a"), doc(true, "b")).unwrap();
+    let mut archive = ZipArchive::new(File::open(&out).unwrap()).unwrap();
+    let mut xml = String::new();
+    archive
+        .by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert!(xml.contains("<w:i/>"));
 }

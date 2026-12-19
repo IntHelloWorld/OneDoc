@@ -130,13 +130,15 @@ pub fn render_document_html_with_assets(
                 text,
                 num_prefix,
                 layout_ref,
+                runs,
                 ..
             } => {
                 let lvl = (*level).clamp(1, 4);
-                let display = crate::numbering::resolve_heading_display_text_for_export(
+                let display = crate::numbering::plan::heading_display_runs(
                     id,
                     lvl,
                     text,
+                    runs.as_deref(),
                     num_prefix.as_deref(),
                     &style.numbering,
                     heading_display.as_ref(),
@@ -166,7 +168,7 @@ pub fn render_document_html_with_assets(
                 body.push_str(&format!(
                     "<{tag} style=\"{}\">{}</{tag}>\n",
                     css,
-                    escape_html(&display)
+                    render_runs_html(&display)
                 ));
             }
             DocBlock::Paragraph {

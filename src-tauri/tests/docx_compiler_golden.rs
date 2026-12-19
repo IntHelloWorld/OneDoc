@@ -105,6 +105,18 @@ fn assert_substrings_in_order(haystack: &str, needles: &[&str], label: &str) {
 
 #[test]
 fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
+    fn heading(level: u8, title: &str, prefix: Option<&str>) -> DocBlock {
+        DocBlock::Heading {
+            id: format!("h{level}"),
+            level,
+            text: title.to_string(),
+            num_prefix: prefix.map(str::to_string),
+            numbered: prefix.map(|_| true),
+            runs: None,
+            layout_ref: None,
+        }
+    }
+
     let mut style = sample_gbt9704_style();
     style.header_footer.show_header = true;
     style.header_footer.header_text = "全局默认页眉".to_string();
@@ -174,38 +186,10 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
                 footer_text: Some(String::new()),
                 label: Some("正文节".to_string()),
             },
-            DocBlock::Heading {
-                id: "h1".to_string(),
-                level: 1,
-                text: "总体设计".to_string(),
-                num_prefix: Some("一、".to_string()),
-                layout_ref: None,
-                numbered: Some(true),
-            },
-            DocBlock::Heading {
-                id: "h2".to_string(),
-                level: 2,
-                text: "未注前缀二级标题".to_string(),
-                num_prefix: None,
-                layout_ref: None,
-                numbered: None,
-            },
-            DocBlock::Heading {
-                id: "h3".to_string(),
-                level: 3,
-                text: "三级标题".to_string(),
-                num_prefix: Some("1.".to_string()),
-                layout_ref: None,
-                numbered: Some(true),
-            },
-            DocBlock::Heading {
-                id: "h4".to_string(),
-                level: 4,
-                text: "四级标题不入三级目录".to_string(),
-                num_prefix: Some("（1）".to_string()),
-                layout_ref: None,
-                numbered: Some(true),
-            },
+            heading(1, "总体设计", Some("一、")),
+            heading(2, "未注前缀二级标题", None),
+            heading(3, "三级标题", Some("1.")),
+            heading(4, "四级标题不入三级目录", Some("（1）")),
             DocBlock::Paragraph {
                 id: "p1".to_string(),
                 runs: vec![

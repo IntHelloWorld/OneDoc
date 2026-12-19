@@ -132,3 +132,72 @@ fn test_heading_numbering_new_optional_fields_and_unknown_tolerance() {
     assert!(ext_ser.contains("\"schemeId\":\"academic\""));
     assert!(ext_ser.contains("\"unnumberedTitles\":[\"摘要\",\"参考文献\"]"));
 }
+
+#[test]
+fn heading_wire_requires_consistent_styled_text_separate_from_the_number() {
+    use serde_json::json;
+
+    let mut value = json!({
+        "type": "heading", "id": "h1", "level": 1, "text": "引言18 pt",
+        "numPrefix": "1. ", "layoutRef": "intro",
+        "runs": [{"text":"引言"}, {"text":"18 pt","italic":true}]
+    });
+    let mut heading: DocBlock = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&heading).unwrap(), value);
+    for bad in [
+        json!(null),
+        json!([]),
+        json!([{"text":"引言18","italic":true}]),
+        json!([{"text":"引言18 pt"}, {"text":"","bold":true}]),
+        json!([{"text":"1. 引言18 pt","italic":true}]),
+        json!([{"text":"引言18 pt!"}]),
+        json!([{"text":"引言"}, {"math":"omml","text":"18"}, {"text":" pt"}]),
+    ] {
+        value["runs"] = bad;
+        assert!(
+            serde_json::from_value::<DocBlock>(value.clone()).is_err(),
+            "{value}"
+        );
+    }
+    value["runs"] = json!([{"text": "引言"}, {"text": "18 pt"}]);
+    let plain = serde_json::from_value::<DocBlock>(value).unwrap();
+    assert!(serde_json::to_value(plain).unwrap().get("runs").is_none());
+    let DocBlock::Heading { text, .. } = &mut heading else {
+        panic!()
+    };
+    *text = "Changed".into();
+    assert!(serde_json::to_value(heading).is_err());
+}
+
+#[test]
+fn heading_slice_keeps_unicode_boundaries_and_discards_removed_styles() {
+    let mut styled = TextRun::plain("一、💡示例");
+    styled.italic = Some(true);
+    let runs = [styled, TextRun::plain(" 18 pt")];
+    let start = "一、".len();
+    let end = "一、💡示例 18".len();
+    let sliced = slice_heading_runs(&runs, start..end).unwrap();
+    assert_eq!(sliced[0].text, "💡示例");
+    assert_eq!(sliced[0].italic, Some(true));
+    assert_eq!(sliced[1], TextRun::plain(" 18"));
+    assert!(slice_heading_runs(&runs, runs[0].text.len()..end).is_none());
+}
+
+#[test]
+fn heading_ids_are_unique_at_structured_document_boundaries() {
+    use serde_json::json;
+    let blocks = json!([
+        {"id":"dup","level":1,"type":"heading","text":"甲","runs":[{"text":"甲","italic":true}]},
+        {"id":"dup","level":1,"type":"heading","text":"ab"}
+    ]);
+    let doc = json!({"id":"d","title":"Title","styleProfileId":"style","blocks":blocks,"updatedAt":"now"});
+    for err in [
+        serde_json::from_value::<DocDocument>(doc).unwrap_err(),
+        serde_json::from_value::<TemplateSkeleton>(json!({"version":1,"blocks":blocks}))
+            .unwrap_err(),
+        serde_json::from_value::<TemplateSnippet>(json!({"id":"s","title":"s","blocks":blocks}))
+            .unwrap_err(),
+    ] {
+        assert!(err.to_string().contains("标题标识重复"), "{err}");
+    }
+}

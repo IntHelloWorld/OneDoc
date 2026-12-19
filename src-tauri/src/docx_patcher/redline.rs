@@ -1,5 +1,5 @@
 use super::alignment::{
-    align_blocks, summarize_block, validate_equation_edits, AlignedBlock, BlockSummary,
+    align_blocks, summarize_block, validate_tracked_run_edits, AlignedBlock, BlockSummary,
 };
 use super::diff::format_text_body_runs;
 use super::read_docx_entries_safely;
@@ -465,7 +465,7 @@ pub fn export_docx_redline_with_shell_and_options(
     }
 
     let aligned = align_blocks(&base_summaries, &prop_summaries);
-    validate_equation_edits(&aligned, &base_doc.blocks, &proposed_doc.blocks)?;
+    validate_tracked_run_edits(&aligned, &base_doc.blocks, &proposed_doc.blocks)?;
 
     let author_str = author
         .as_deref()

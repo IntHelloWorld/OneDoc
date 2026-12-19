@@ -1,4 +1,5 @@
 import type { DocBlock, HeadingRenumberChange } from "../../types/document";
+import { withHeadingPrefix } from "../headingRuns";
 import type { HeadingNumbering } from "../../types/style";
 import {
   NON_NUMBERED_HEADING_RE,
@@ -264,10 +265,7 @@ export function renumberDocumentHeadings(
       text: targetText,
     });
 
-    const updated: HeadingBlock = {
-      ...b,
-      text: targetText,
-    };
+    const updated: HeadingBlock = { ...withHeadingPrefix(b, targetText) };
     if (targetPrefix) {
       updated.numPrefix = targetPrefix;
     } else {

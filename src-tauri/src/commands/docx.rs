@@ -195,6 +195,7 @@ mod tests {
                     level: 1,
                     text: "第一章 总则".to_string(),
                     num_prefix: None,
+                    runs: None,
                     layout_ref: None,
                     numbered: None,
                 },

@@ -289,24 +289,38 @@ fn equation_block(block: &DocBlock) -> Option<EquationBlock<'_>> {
 }
 
 /// Only unchanged spans are copied verbatim. All other redline paths can
-/// rebuild the entire paragraph or list as plain text, losing its Office Math.
-pub(super) fn validate_equation_edits(
+/// rebuild text with only the first run properties, losing Office Math or heading styles.
+pub(super) fn validate_tracked_run_edits(
     aligned: &[AlignedBlock],
     base: &[DocBlock],
     proposed: &[DocBlock],
 ) -> Result<(), String> {
     for entry in aligned {
         let (before, after, side, index) = match *entry {
-            AlignedBlock::Unchanged(bi, pi) | AlignedBlock::Modified(bi, pi) => (
-                equation_block(&base[bi]),
-                equation_block(&proposed[pi]),
-                "修订版",
-                pi,
-            ),
-            AlignedBlock::Deleted(bi) => (equation_block(&base[bi]), None, "原文", bi),
-            AlignedBlock::Added(pi) => (None, equation_block(&proposed[pi]), "修订版", pi),
+            AlignedBlock::Unchanged(bi, pi) | AlignedBlock::Modified(bi, pi) => {
+                (Some(&base[bi]), Some(&proposed[pi]), "修订版", pi)
+            }
+            AlignedBlock::Deleted(bi) => (Some(&base[bi]), None, "原文", bi),
+            AlignedBlock::Added(pi) => (None, Some(&proposed[pi]), "修订版", pi),
         };
-        if before != after || (before.is_some() && matches!(entry, AlignedBlock::Modified(..))) {
+        let modified = matches!(entry, AlignedBlock::Modified(..));
+        fn title_runs(block: &DocBlock) -> Option<&[TextRun]> {
+            if let DocBlock::Heading { runs, .. } = block {
+                return runs.as_deref();
+            }
+            None
+        }
+        let old_title = before.and_then(title_runs);
+        let new_title = after.and_then(title_runs);
+        if old_title != new_title || (old_title.is_some() && modified) {
+            return Err(format!(
+                "无法导出红线修订：{side}第 {} 个内容块涉及带局部格式的标题变动。请改用普通 DOCX 导出以保留格式。",
+                index + 1
+            ));
+        }
+        let old_math = before.and_then(equation_block);
+        let new_math = after.and_then(equation_block);
+        if old_math != new_math || (old_math.is_some() && modified) {
             return Err(format!(
                 "无法导出红线修订：{side}第 {} 个内容块涉及含行内公式的段落或列表变动。为保留公式，请改用普通 DOCX 导出。",
                 index + 1

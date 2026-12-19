@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { withHeadingText } from "../../lib/headingRuns";
 import type { DocBlock } from "../../types/document";
 import type {
   StudioZoneSelection,
@@ -196,7 +197,7 @@ function TemplateLeakAuditModalBody({
   const handleHeadingEdit = (blockId: string, nextText: string) => {
     onUpdateSkeletonBlocks(
       draftSkeletonBlocks.map((b) =>
-        b.id === blockId && b.type === "heading" ? { ...b, text: nextText } : b
+        b.id === blockId && b.type === "heading" ? withHeadingText(b, nextText) : b
       )
     );
   };

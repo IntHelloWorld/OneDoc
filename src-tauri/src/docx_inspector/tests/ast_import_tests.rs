@@ -27,6 +27,7 @@ fn test_round_trip_style_extraction_and_ast_import() {
                 level: 1,
                 text: "工作成效".to_string(),
                 num_prefix: Some("一、".to_string()),
+                runs: None,
                 layout_ref: None,
                 numbered: Some(true),
             },
@@ -575,4 +576,53 @@ fn test_outline_level_1_tight_matching_prevents_body_misclassification() {
             .any(|b| matches!(b, DocBlock::Heading { .. })),
         "pStyle='1' without styles.xml must not misclassify body text as Heading"
     );
+}
+
+#[test]
+fn heading_runs_are_clipped_around_the_prefix_and_whitespace_on_import() {
+    let tmp = TempTestDir::new("onedoc_heading_runs");
+    let path = tmp.path().join("title.docx");
+    let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:outlineLvl w:val="0"/></w:pPr>
+<w:r><w:t xml:space="preserve">  一、标题</w:t></w:r>
+<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve"> 18 pt  </w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:outlineLvl w:val="0"/></w:pPr>
+<w:r><w:t>Plain</w:t></w:r><w:r><w:rPr><w:color w:val="CE1126"/></w:rPr><w:t>Accent</w:t></w:r></w:p>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:outlineLvl w:val="0"/></w:pPr>
+<w:r><w:rPr><w:i/></w:rPr><w:t>Italic</w:t></w:r></w:p>
+<w:sectPr/></w:body></w:document>"#;
+    write_synthetic_docx(&path, &[("word/document.xml", xml)]);
+    let doc =
+        import_docx_to_ast_with_mapping(path.to_str().unwrap(), "modern-report", None).unwrap();
+    let DocBlock::Heading {
+        text,
+        runs: Some(runs),
+        num_prefix,
+        ..
+    } = &doc.blocks[0]
+    else {
+        panic!("expected mixed heading")
+    };
+    assert_eq!(text, "标题 18 pt");
+    assert_eq!(num_prefix.as_deref(), Some("一、"));
+    crate::models::validate_heading_runs(text, runs).unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].italic, None);
+    assert_eq!(runs[1].italic, Some(true));
+    let DocBlock::Heading {
+        runs: Some(color), ..
+    } = &doc.blocks[1]
+    else {
+        panic!("missing color")
+    };
+    assert_eq!(color[0].color, None);
+    assert_eq!(color[1].color.as_deref(), Some("#CE1126"));
+    let DocBlock::Heading {
+        runs: Some(italic), ..
+    } = &doc.blocks[2]
+    else {
+        panic!("missing italic")
+    };
+    assert_eq!(italic.len(), 1);
+    assert_eq!(italic[0].italic, Some(true));
 }

@@ -23,6 +23,8 @@ export type DocBlock =
       id: string;
       level: 1 | 2 | 3 | 4;
       text: string;
+      /** Optional styled title runs. Their text concatenates to text without the numbering prefix. */
+      runs?: TextRun[];
       numPrefix?: string;
       numbered?: boolean;
       layoutRef?: string;

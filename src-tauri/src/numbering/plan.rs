@@ -4,7 +4,7 @@ use super::numerals::{
 use super::parser::{split_heading_num_prefix, strip_auto_numbering_prefix};
 use super::unnumbered::{matches_configured_unnumbered_title, UnnumberedMatch};
 use super::{ComputedHeadingDisplay, HeadingRenumberChange};
-use crate::models::{DocBlock, HeadingNumbering};
+use crate::models::{slice_heading_runs, DocBlock, HeadingNumbering, TextRun};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone)]
@@ -232,11 +232,7 @@ pub fn renumber_document_headings(
         return (blocks.to_vec(), Vec::new());
     }
 
-    let plan = compute_heading_numbering_plan(blocks, numbering);
-    let plan_by_id: BTreeMap<&str, &HeadingPlanEntry> = plan
-        .iter()
-        .map(|entry| (entry.block_id.as_str(), entry))
-        .collect();
+    let mut plan = compute_heading_numbering_plan(blocks, numbering).into_iter();
 
     let mut changes = Vec::new();
     let mut next_blocks = Vec::with_capacity(blocks.len());
@@ -248,6 +244,7 @@ pub fn renumber_document_headings(
             text,
             num_prefix,
             numbered,
+            runs,
             layout_ref,
         } = block
         else {
@@ -255,10 +252,8 @@ pub fn renumber_document_headings(
             continue;
         };
 
-        let Some(entry) = plan_by_id.get(id.as_str()) else {
-            next_blocks.push(block.clone());
-            continue;
-        };
+        let entry = plan.next().expect("one numbering decision per heading");
+        debug_assert_eq!(&entry.block_id, id);
         if !entry.managed {
             next_blocks.push(block.clone());
             continue;
@@ -291,6 +286,9 @@ pub fn renumber_document_headings(
                 Some(target_prefix.to_string())
             },
             numbered: *numbered,
+            runs: runs.as_ref().and_then(|runs| {
+                slice_heading_runs(runs, text.len() - target_text.len()..text.len())
+            }),
             layout_ref: layout_ref.clone(),
         });
     }
@@ -347,15 +345,49 @@ pub fn resolve_heading_display_text_for_export(
     numbering: &HeadingNumbering,
     display_map: Option<&BTreeMap<String, ComputedHeadingDisplay>>,
 ) -> String {
-    if let Some(map) = display_map {
-        if is_heading_level_managed(level, numbering) {
-            if let Some(entry) = map.get(id) {
-                return format!("{}{}", entry.prefix, entry.text);
-            }
+    let (prefix, title) = display_parts(id, level, text, num_prefix, numbering, display_map);
+    format!("{prefix}{title}")
+}
+
+fn display_parts<'a>(
+    id: &str,
+    level: u8,
+    text: &'a str,
+    num_prefix: Option<&'a str>,
+    numbering: &HeadingNumbering,
+    display_map: Option<&'a BTreeMap<String, ComputedHeadingDisplay>>,
+) -> (&'a str, &'a str) {
+    if is_heading_level_managed(level, numbering) {
+        if let Some(entry) = display_map.and_then(|map| map.get(id)) {
+            return (&entry.prefix, &entry.text);
         }
     }
-    match num_prefix {
-        Some(p) if !p.is_empty() => format!("{p}{text}"),
-        _ => text.to_string(),
+    (num_prefix.unwrap_or_default(), text)
+}
+
+/// Number labels stay outside author formatting, including when normalization
+/// consumes part of a run containing a handwritten label.
+pub(crate) fn heading_display_runs(
+    id: &str,
+    level: u8,
+    text: &str,
+    runs: Option<&[TextRun]>,
+    num_prefix: Option<&str>,
+    numbering: &HeadingNumbering,
+    display_map: Option<&BTreeMap<String, ComputedHeadingDisplay>>,
+) -> Vec<TextRun> {
+    let (prefix, title) = display_parts(id, level, text, num_prefix, numbering, display_map);
+    let Some(mut body) = runs.and_then(|r| {
+        let suffix_start = text
+            .strip_suffix(title)
+            .expect("numbering removes only a leading label")
+            .len();
+        slice_heading_runs(r, suffix_start..text.len())
+    }) else {
+        return vec![TextRun::plain(format!("{prefix}{title}"))];
+    };
+    if !prefix.is_empty() {
+        body.insert(0, TextRun::plain(prefix));
     }
+    body
 }

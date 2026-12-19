@@ -1,6 +1,7 @@
 import { memo, type CSSProperties } from "react";
 import { SeparatorHorizontal } from "lucide-react";
 import { assertNever } from "../../lib/assertNever";
+import { headingRunsForDisplay } from "../../lib/headingRuns";
 import { parseInlineRuns } from "../../lib/markdown";
 import {
   buildFontFamily,
@@ -13,7 +14,7 @@ import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { headingLayoutCss } from "../../lib/style/cssMapper";
 import { resolveHeadingLayout } from "../../lib/style/headingLayouts";
-import { renderHighlightedText, renderRuns } from "./InlineRenderers";
+import { renderHeadingRuns, renderHighlightedText, renderRuns } from "./InlineRenderers";
 import { LocalImageView } from "./LocalImageView";
 import {
   pageNumberStyleLabel,
@@ -80,7 +81,9 @@ function BlockContentImpl({
           : displayText;
       return (
         <div style={{ ...specToCss(spec), ...headingLayoutCss(resolveHeadingLayout(block, style.headingLayouts)) }}>
-          {highlight ? (
+          {block.runs ? (
+            renderHeadingRuns(headingRunsForDisplay(block, headingBody, headingPrefix), highlight)
+          ) : highlight ? (
             renderHighlightedText(displayText, highlight)
           ) : (
             <>

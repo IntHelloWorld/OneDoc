@@ -254,6 +254,7 @@ fn write_document(dir: &Path, entry: &DotxTemplateEntry, path: &Path, client: &s
             text: "Report section".into(),
             level: 1,
             num_prefix: None,
+            runs: None,
             layout_ref: None,
             numbered: Some(false),
         },

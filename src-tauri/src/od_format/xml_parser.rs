@@ -153,7 +153,7 @@ fn open_top_level_block(
                 numbered,
                 in_num: false,
                 num_prefix: None,
-                text: String::new(),
+                inline: InlineRunBuilder::default(),
             })
         }
         "p" => {
@@ -408,7 +408,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                         warnings.push(format!("<od-fields> 内仅允许 <od-field>，已忽略 <{tag}>"));
                     }
                 } else if let Some(ref mut blk) = active {
-                    blk.handle_start(&tag, &attrs, &mut warnings);
+                    blk.handle_start(&tag, &attrs, &mut warnings, depth);
                 } else if tag == "od-fields" {
                     active_fields = Some(ActiveFieldsSection {
                         active_field: None,
@@ -456,7 +456,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                         warnings.push(format!("<od-fields> 内仅允许 <od-field>，已忽略 <{tag}/>"));
                     }
                 } else if let Some(ref mut blk) = active {
-                    blk.handle_empty(&tag, &attrs, &mut warnings);
+                    blk.handle_empty(&tag, &attrs, &mut warnings, depth + 1);
                 } else if tag == "od-fields" {
                     // Self-closing <od-fields/> is valid and represents zero fields.
                 } else if let Some(void_block) =
@@ -535,7 +535,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                 } else {
                     let should_close_active = active
                         .as_mut()
-                        .map(|blk| blk.handle_end(&tag))
+                        .map(|blk| blk.handle_end(&tag, depth + 1))
                         .unwrap_or(false);
 
                     if should_close_active {

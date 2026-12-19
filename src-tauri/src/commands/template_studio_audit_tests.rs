@@ -179,6 +179,7 @@ fn mode_b_split_confirmation_and_leak_audit_work() {
                 level: 1,
                 text: "一、总则".to_string(),
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
             },

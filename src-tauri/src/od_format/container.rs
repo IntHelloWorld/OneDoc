@@ -3,7 +3,7 @@ use super::assets::{
     validate_zip_entries_for_write,
 };
 use super::xml_parser::od_xml_to_document;
-use super::xml_writer::document_to_od_xml;
+use super::xml_writer::try_document_to_od_xml;
 use super::{OD_FORMAT, OD_SCHEMA_VERSION};
 use crate::common::crypto::current_iso_utc;
 use crate::common::fs_io::write_exclusive_new_file;
@@ -326,7 +326,7 @@ pub fn write_od_file_with_template(
         updated_at: saved_doc.updated_at.clone(),
     };
 
-    let doc_xml = document_to_od_xml(&saved_doc.blocks, saved_doc.fields.as_ref());
+    let doc_xml = try_document_to_od_xml(&saved_doc.blocks, saved_doc.fields.as_ref())?;
     let mut manifest_json = serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("序列化 manifest.json 失败: {e}"))?;
     manifest_json.push('\n');

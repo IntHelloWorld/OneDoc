@@ -6,6 +6,7 @@ import type {
   LintReport,
 } from "../types/document";
 import type { DotxTemplateEntry, StyleProfile } from "../types/style";
+import { withHeadingPrefix } from "./headingRuns";
 import { assertNever } from "./assertNever";
 import {
   checkHeadingNumberingCompliance,
@@ -509,7 +510,7 @@ export function autoFixLintIssues(
         if (nextText !== b.text || hadNumPrefix) {
           const { numPrefix: _omit, ...rest } = b;
           fixedCount++;
-          return { ...rest, text: nextText };
+          return withHeadingPrefix(rest, nextText);
         }
       }
 

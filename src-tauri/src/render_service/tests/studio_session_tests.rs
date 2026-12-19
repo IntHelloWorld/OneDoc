@@ -683,6 +683,7 @@ async fn test_studio_dynamic_zone_selection_keeps_fixed_zones_and_discards_exemp
             level: 1,
             text: "ROLE_HEADING".into(),
             num_prefix: None,
+            runs: None,
             layout_ref: None,
             numbered: None,
         },

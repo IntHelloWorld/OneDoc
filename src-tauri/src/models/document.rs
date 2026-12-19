@@ -100,7 +100,7 @@ fn table_rows<'de, D: serde::Deserializer<'de>>(
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(remote = "Self", tag = "type", rename_all = "snake_case")]
 pub enum DocBlock {
     Title {
         id: String,
@@ -114,6 +114,13 @@ pub enum DocBlock {
         id: String,
         level: u8,
         text: String,
+        /// Optional styling for the exact heading text, excluding its numbering prefix.
+        #[serde(
+            default,
+            skip_serializing_if = "super::heading_runs::is_plain",
+            deserialize_with = "super::heading_runs::deserialize_heading_runs"
+        )]
+        runs: Option<Vec<TextRun>>,
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -283,12 +290,31 @@ pub enum DocBlock {
     },
 }
 
+impl Serialize for DocBlock {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.check_heading_runs()
+            .map_err(serde::ser::Error::custom)?;
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for DocBlock {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let block = Self::deserialize(deserializer)?;
+        block
+            .check_heading_runs()
+            .map_err(serde::de::Error::custom)?;
+        Ok(block)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocDocument {
     pub id: String,
     pub title: String,
     pub style_profile_id: String,
+    #[serde(deserialize_with = "super::heading_runs::deserialize_blocks")]
     pub blocks: Vec<DocBlock>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<BTreeMap<String, String>>,

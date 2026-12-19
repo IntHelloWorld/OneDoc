@@ -1,6 +1,7 @@
 mod document;
 mod fixed_zone_fields;
 mod heading_layout;
+mod heading_runs;
 mod inline_math;
 mod ipc;
 mod source_format;
@@ -11,6 +12,7 @@ pub mod template_studio;
 pub use document::*;
 pub use fixed_zone_fields::*;
 pub use heading_layout::*;
+pub(crate) use heading_runs::{slice_heading_runs, validate_heading_ids, validate_heading_runs};
 pub use inline_math::*;
 pub use ipc::*;
 pub use source_format::*;

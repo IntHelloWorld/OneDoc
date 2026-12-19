@@ -65,7 +65,7 @@ Template Studio keeps the unassigned body, temporary reference, source text, boo
 | :--- | :--- | :--- | :---: | :--- |
 | `title` | `Title` | `<od-title>` (`id?`) | `ttl` | `id`, `text`; primary document title |
 | `subtitle` | `Subtitle` | `<od-subtitle>` (`id?`) | `sub` | `id`, `text`; document subtitle / document code / classification |
-| `heading` | `Heading` | `<h1>`–`<h4>` (`id?`, `numbered?`, `layoutRef?`) + optional `<num>` | `s` | `id`, `level` (`1..4`), `text`, `numPrefix?`, `numbered?` (`true`/`false`), `layoutRef?` (named heading layout ID) |
+| `heading` | `Heading` | `<h1>`–`<h4>` (`id?`, `numbered?`, `layoutRef?`) + optional `<num>` | `s` | `id`, `level` (`1..4`), `text`, `runs?`, `numPrefix?`, `numbered?` (`true`/`false`), `layoutRef?` (named heading layout ID) |
 | `paragraph` | `Paragraph` | `<p>` (`id?`, `align?`, `indent?`) | `p` | `id`, `runs: TextRun[]`, `indent?`, `align?` (`left\|center\|right\|justify`) |
 | `list` | `List` | `<ul>` / `<ol>` (`id?`) + child `<li>` | `l` | `id`, `ordered: boolean`, `items: TextRun[][]` |
 | `quote` | `Quote` | `<blockquote>` (`id?`, `data-variant?`, `data-title?`) | `q` | `id`, `title?`, `text` (newlines encoded as `<br/>`), `variant?` (`note\|warning\|tip`) |
@@ -79,6 +79,8 @@ Template Studio keeps the unassigned body, temporary reference, source text, boo
 <!-- VERIFY:DOCBLOCK-VARIANTS:END -->
 
 ### 2.1 Inline Rich Text (`TextRun`) & Entity Rules
+
+- Heading elements may mix text and the ordinary inline styles below, as in `<h2><num>2.1 </num>Scope <i>18 pt</i></h2>`. The label belongs to `numPrefix`. The title `text` equals the exact concatenation of its optional `runs`. Writers omit runs on plain headings. A present array must be nonempty, contain nonempty text fragments and exclude math. Editors keep the plain title synchronized during rename, search replacement, prefix migration, numbering and undo. Plain ODXML headings remain unchanged.
 - **Fields** include `text` and optional `bold`, `italic`, `underline`, `code`, `color` or `math`.
 - An equation is a distinct `TextRun` with `math: "omml"` and a linear `text` value. Store it as one unstyled `<math>` child directly under `<p>` or `<li>`. Only escaped text is valid inside the element. Reject attributes, nested markup, empty expressions and rich text flags. Never merge adjacent equations or infer a formula from ordinary text. Example: `<p>Area <math>\frac{b h}{2}</math> (1)</p>`.
 - The expression consists of Unicode scalars, grouped expressions in braces, `\frac{numerator}{denominator}`, `\sqrt{body}` and `\root{degree}{body}`. Each atom can carry one `_{subscript}` and one `^{superscript}` in either order. Escape a literal backslash, brace, caret or underscore with a backslash. Keep spaces. Reject unknown commands, missing groups, all-space arguments, control characters and invalid XML scalars.

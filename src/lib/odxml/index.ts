@@ -13,12 +13,11 @@ export {
   BlockIdAllocator,
   ID_PREFIX_BY_BLOCK_TYPE,
   checkElementAttributes,
-  hasAnyRunFormatting,
-  mergeRuns,
   normalizeBlocksAgainstProfile,
   type NormalizeAgainstProfileOptions,
   type NormalizeAgainstProfileResult,
 } from "./normalizer";
+export { hasAnyRunFormatting, mergeRuns } from "./inlineRuns";
 export {
   blocksToOdXml,
   serializeBlocksWithLineMap,

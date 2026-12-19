@@ -132,6 +132,7 @@ fn saved_shell_splits_only_the_edited_role_for_a_document_override() {
                 id: "h1".into(),
                 text: "Section".into(),
                 level: 1,
+                runs: None,
                 layout_ref: None,
                 numbered: None,
                 num_prefix: None,

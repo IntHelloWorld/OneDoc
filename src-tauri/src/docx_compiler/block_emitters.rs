@@ -4,7 +4,7 @@ use super::sections::SectionGeometry;
 use super::style_builder::{write_run, RoleFormatting};
 use super::table_renderer::emit_table_block;
 use crate::models::{DocBlock, FieldCacheHints, StyleProfile, TextRun};
-use crate::numbering::{resolve_heading_display_text_for_export, ComputedHeadingDisplay};
+use crate::numbering::{plan::heading_display_runs, ComputedHeadingDisplay};
 use crate::ooxml::color::{clean_hex, has_visible_color};
 use crate::ooxml::spec::pt_to_eighth_pt;
 use crate::ooxml::xml_writer::{end_el, start_el, write_empty};
@@ -50,6 +50,7 @@ pub(super) fn emit_block(
             num_prefix,
             numbered,
             layout_ref,
+            runs,
         } => {
             let lvl = (*level).clamp(1, 4);
             let (key, standard_id) = match lvl {
@@ -64,22 +65,27 @@ pub(super) fn emit_block(
                 .transpose()?;
             let role = RoleFormatting::new(mode, style, key, standard_id)
                 .with_heading_options(*numbered, layout);
-            let display_text = if role.has_native_heading_style() {
-                text.clone()
+            if let Some(runs) = runs {
+                crate::models::validate_heading_runs(text, runs)?;
+            }
+            let (prefix, display) = if role.has_native_heading_style() {
+                (None, None)
             } else {
-                resolve_heading_display_text_for_export(
-                    id,
-                    lvl,
-                    text,
-                    num_prefix.as_deref(),
-                    &style.numbering,
-                    heading_display,
-                )
+                (num_prefix.as_deref(), heading_display)
             };
+            let display_runs = heading_display_runs(
+                id,
+                lvl,
+                text,
+                runs.as_deref(),
+                prefix,
+                &style.numbering,
+                display,
+            );
             push_raw_element(elements, |w| {
                 start_el(w, "w:p", &[])?;
                 role.paragraph(w, None, None)?;
-                role.run(w, &TextRun::plain(&display_text))?;
+                role.runs(w, &display_runs)?;
                 end_el(w, "w:p")
             })
         }

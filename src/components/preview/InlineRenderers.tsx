@@ -1,4 +1,6 @@
 import { createElement, type ReactElement } from "react";
+import { findAllRanges } from "../../lib/docSearch";
+import { sliceTextRuns } from "../../lib/odxml/inlineRuns";
 import { parseInlineMath, type MathNode } from "../../lib/inlineMath";
 import {
   getHeadingDisplayPrefix,
@@ -16,6 +18,12 @@ import {
   type HighlightConfig,
 } from "./previewHelpers";
 
+function markClass(active: boolean) {
+  return `rounded-[2px] px-[1px] ${active
+    ? "bg-[#BAE6FD] text-[#0F172A] ring-1 ring-[#2563EB]/45"
+    : "bg-[#E0F2FE] text-[#0F172A]"}`;
+}
+
 export function renderHighlightedText(text: string, hl?: HighlightConfig) {
   const query = hl?.query.trim();
   if (!query || !text) return text;
@@ -28,14 +36,7 @@ export function renderHighlightedText(text: string, hl?: HighlightConfig) {
 
   return parts.map((part, idx) =>
     exactRe.test(part) ? (
-      <mark
-        key={idx}
-        className={`rounded-[2px] px-[1px] ${
-          hl!.isActiveBlock
-            ? "bg-[#BAE6FD] text-[#0F172A] ring-1 ring-[#2563EB]/45"
-            : "bg-[#E0F2FE] text-[#0F172A]"
-        }`}
-      >
+      <mark key={idx} className={markClass(hl!.isActiveBlock)}>
         {part}
       </mark>
     ) : (
@@ -110,6 +111,31 @@ export function renderRuns(runs: TextRun[], hl?: HighlightConfig) {
       </span>
     );
   });
+}
+
+/** Search headings as one label, even when a match crosses run boundaries. */
+export function renderHeadingRuns(runs: TextRun[], hl?: HighlightConfig) {
+  if (!hl?.query.trim()) return renderRuns(runs);
+  const text = runs.map(run => run.text).join("");
+  const matches = findAllRanges(text, hl.query, hl.caseSensitive);
+  if (!matches.length) return renderRuns(runs);
+  const result: ReactElement[] = [];
+  let offset = 0;
+  for (const { start, end } of matches) {
+    if (offset < start) {
+      result.push(<span key={offset}>{renderRuns(sliceTextRuns(runs, offset, start))}</span>);
+    }
+    result.push(
+      <mark key={start} className={markClass(hl.isActiveBlock)}>
+        {renderRuns(sliceTextRuns(runs, start, end))}
+      </mark>
+    );
+    offset = end;
+  }
+  if (offset < text.length) {
+    result.push(<span key={offset}>{renderRuns(sliceTextRuns(runs, offset, text.length))}</span>);
+  }
+  return result;
 }
 
 export function renderInlineDiffSpans(

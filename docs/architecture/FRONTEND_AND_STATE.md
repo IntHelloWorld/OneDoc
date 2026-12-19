@@ -52,6 +52,8 @@
 
 ### 2.2 `src/components/` Module Topology
 
+In the editable preview, `BlockInlineEditor` uses `HeadingRunTools` for an `.od` heading. Select title text and apply bold, italic or underline with the toolbar or `Ctrl+B`, `Ctrl+I` or `Ctrl+U`. The draft displays the styled result before commit. Generated numbers stay outside the editable text. Source editing and the preview share the same run representation.
+
 | Directory / Root File | Role & Boundaries | Key Modules |
 | :--- | :--- | :--- |
 | [common/](../../src/components/common/) | **Zero business logic, zero Store imports** | `BrandIcons.tsx`, `ModalDialog.tsx`, `FormControls.tsx`, `ColorPickerField.tsx`, `PaneResizeHandle.tsx`, `PreviewZoomControl.tsx`, `StyleRoleMappingForm.tsx`, `useAnchoredPopover.ts`, `ReadOnlyExternalNotice.tsx`, `ToastViewport.tsx` |

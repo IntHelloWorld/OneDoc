@@ -1,4 +1,5 @@
 use super::xml_parser_state::{sanitize_img_src, InlineRunBuilder, TableParseState};
+use crate::common::text::{has_rich_runs, runs_plain_text};
 use crate::models::{DocBlock, TextRun};
 use std::collections::HashMap;
 
@@ -18,7 +19,7 @@ pub(super) enum ActiveBlock {
         layout_ref: Option<String>,
         in_num: bool,
         num_prefix: Option<String>,
-        text: String,
+        inline: InlineRunBuilder,
     },
     Paragraph {
         id: String,
@@ -69,16 +70,20 @@ impl ActiveBlock {
                 numbered,
                 layout_ref,
                 num_prefix,
-                text,
+                mut inline,
                 ..
-            } => DocBlock::Heading {
-                id,
-                level,
-                text,
-                num_prefix: num_prefix.filter(|s| !s.trim().is_empty()),
-                numbered,
-                layout_ref,
-            },
+            } => {
+                let runs = inline.take_runs();
+                DocBlock::Heading {
+                    id,
+                    level,
+                    text: runs_plain_text(&runs),
+                    runs: has_rich_runs(&runs).then_some(runs),
+                    num_prefix: num_prefix.filter(|s| !s.trim().is_empty()),
+                    numbered,
+                    layout_ref,
+                }
+            }
             ActiveBlock::Paragraph {
                 id,
                 indent,
@@ -137,11 +142,23 @@ impl ActiveBlock {
         tag: &str,
         attrs: &HashMap<String, String>,
         warnings: &mut Vec<String>,
+        depth: usize,
     ) {
         match self {
-            ActiveBlock::Heading { in_num, .. } => {
-                if tag == "num" {
+            ActiveBlock::Heading {
+                in_num,
+                num_prefix,
+                inline,
+                ..
+            } => {
+                // Only the first direct <num> is a prefix. Its text has no styling.
+                if depth == 3 && tag == "num" && num_prefix.is_none() {
+                    *num_prefix = Some(String::new());
                     *in_num = true;
+                } else if *in_num && tag == "br" {
+                    num_prefix.as_mut().expect("active number").push('\n');
+                } else if !*in_num {
+                    inline.enter_inline(tag, attrs, warnings);
                 }
             }
             ActiveBlock::Paragraph { inline, .. } => {
@@ -203,8 +220,16 @@ impl ActiveBlock {
         tag: &str,
         attrs: &HashMap<String, String>,
         warnings: &mut Vec<String>,
+        depth: usize,
     ) {
         match self {
+            ActiveBlock::Heading { num_prefix, .. } => {
+                if depth == 3 && tag == "num" && num_prefix.is_none() {
+                    *num_prefix = Some(String::new());
+                } else if tag == "br" {
+                    self.handle_text("\n");
+                }
+            }
             ActiveBlock::Paragraph { inline, .. } => {
                 if tag == "br" {
                     inline.push_text("\n");
@@ -240,7 +265,6 @@ impl ActiveBlock {
             }
             ActiveBlock::Title { .. }
             | ActiveBlock::Subtitle { .. }
-            | ActiveBlock::Heading { .. }
             | ActiveBlock::CodeBlock { .. } => {}
         }
     }
@@ -251,18 +275,13 @@ impl ActiveBlock {
                 text.push_str(txt);
             }
             ActiveBlock::Heading {
-                in_num,
+                in_num: true,
                 num_prefix,
-                text,
                 ..
             } => {
-                if *in_num {
-                    num_prefix.get_or_insert_with(String::new).push_str(txt);
-                } else {
-                    text.push_str(txt);
-                }
+                num_prefix.as_mut().expect("active number").push_str(txt);
             }
-            ActiveBlock::Paragraph { inline, .. } => {
+            ActiveBlock::Heading { inline, .. } | ActiveBlock::Paragraph { inline, .. } => {
                 inline.push_text(txt);
             }
             ActiveBlock::List { in_li, inline, .. } => {
@@ -294,11 +313,11 @@ impl ActiveBlock {
     pub(super) fn handle_cdata(&mut self, txt: &str) {
         match self {
             ActiveBlock::CodeBlock { code, .. } => code.push_str(txt),
-            ActiveBlock::Paragraph { inline, .. } => inline.push_text(txt),
-            ActiveBlock::Quote { text, .. } => text.push_str(txt),
+            ActiveBlock::Heading { .. }
+            | ActiveBlock::Paragraph { .. }
+            | ActiveBlock::Quote { .. } => self.handle_text(txt),
             ActiveBlock::Title { .. }
             | ActiveBlock::Subtitle { .. }
-            | ActiveBlock::Heading { .. }
             | ActiveBlock::List { .. }
             | ActiveBlock::Table(_)
             | ActiveBlock::Figure { .. } => {}
@@ -306,17 +325,27 @@ impl ActiveBlock {
     }
 
     /// Returns `true` when the closing tag closes this active block.
-    pub(super) fn handle_end(&mut self, tag: &str) -> bool {
+    pub(super) fn handle_end(&mut self, tag: &str, depth: usize) -> bool {
         match self {
             ActiveBlock::Title { .. } => tag == "od-title",
             ActiveBlock::Subtitle { .. } => tag == "od-subtitle",
-            ActiveBlock::Heading { level, in_num, .. } => {
-                if tag == "num" {
-                    *in_num = false;
-                    false
-                } else {
-                    tag == format!("h{}", level)
+            ActiveBlock::Heading {
+                level,
+                in_num,
+                inline,
+                ..
+            } => {
+                if depth == 2 && tag == format!("h{level}") {
+                    return true;
                 }
+                if *in_num {
+                    if depth == 3 && tag == "num" {
+                        *in_num = false;
+                    }
+                } else {
+                    inline.leave_inline(tag);
+                }
+                false
             }
             ActiveBlock::Paragraph { inline, .. } => {
                 if tag == "p" {

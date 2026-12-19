@@ -6,7 +6,8 @@ import type { StyleProfile } from "../../types/style";
 import { headingLayoutCss } from "../../lib/style/cssMapper";
 import { resolveHeadingLayout } from "../../lib/style/headingLayouts";
 import { assertNever } from "../../lib/assertNever";
-import { computeHeadingNumbers } from "../../lib/numbering";
+import { computeHeadingDisplay, type ComputedHeadingDisplay } from "../../lib/numbering";
+import { headingRunsForDisplay } from "../../lib/headingRuns";
 import { isCompactDualViewport } from "../../lib/pdf/dualCompareSync";
 import { isTauriRuntime } from "../../lib/tauri/runtime";
 import { PdfJsSurface } from "../pdf/PdfJsSurface";
@@ -38,7 +39,7 @@ function renderHtmlBlockPreview(
   opts?: {
     highlighted?: boolean;
     microSample?: boolean;
-    numPrefix?: string;
+    heading?: ComputedHeadingDisplay;
   }
 ): ReactNode {
   const { body, h1, h2, h3, h4 } = style.typography;
@@ -103,7 +104,8 @@ function renderHtmlBlockPreview(
             : block.level === 3
               ? h3
               : h4;
-      const prefix = opts?.numPrefix || (block.numPrefix ? `${block.numPrefix} ` : "");
+      const prefix = opts?.heading?.prefix ?? block.numPrefix ?? "";
+      const bodyText = opts?.heading?.text ?? block.text;
       return wrapBlock(
         <div
           className="font-semibold mt-3 mb-1.5"
@@ -115,7 +117,15 @@ function renderHtmlBlockPreview(
           }}
         >
           {prefix}
-          {block.text}
+          {block.runs ? headingRunsForDisplay(block, bodyText).map((run, index) => (
+            <span key={index} style={{
+              fontWeight: run.bold ? 700 : undefined,
+              fontStyle: run.italic ? "italic" : undefined,
+              textDecoration: run.underline ? "underline" : undefined,
+              fontFamily: run.code ? "monospace" : undefined,
+              color: run.color,
+            }}>{run.text}</span>
+          )) : bodyText}
         </div>
       );
     }
@@ -254,7 +264,7 @@ function CompareColumn({
   const showPdf = isTauriRuntime() && preview.effectiveMode === "truth" && Boolean(preview.pdfPath);
   const microSet = useMemo(() => new Set(microSampleBlockIds), [microSampleBlockIds]);
   const numMap = useMemo(
-    () => computeHeadingNumbers(previewDoc.blocks, style.numbering),
+    () => computeHeadingDisplay(previewDoc.blocks, style.numbering),
     [previewDoc.blocks, style.numbering]
   );
 
@@ -343,8 +353,7 @@ function CompareColumn({
               renderHtmlBlockPreview(block, style, {
                 highlighted: highlightedBlockId === block.id,
                 microSample: microSet.has(block.id),
-                numPrefix:
-                  block.type === "heading" ? numMap.get(block.id) ?? "" : "",
+                heading: numMap.get(block.id),
               })
             )}
           </div>

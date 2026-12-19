@@ -102,6 +102,7 @@ fn heading(id: &str, level: u8, text: &str) -> DocBlock {
         text: text.into(),
         num_prefix: (level == 2).then(|| "2.1 ".into()),
         numbered: None,
+        runs: None,
         layout_ref: None,
     }
 }
@@ -480,5 +481,47 @@ fn unproven_native_counters_cannot_fall_back_to_old_numbers() {
         )
         .unwrap_err();
         assert!(error.contains("原生标题列表"));
+    }
+}
+
+#[test]
+fn heading_runs_style_only_the_live_title_and_keep_contents_plain() {
+    use crate::models::TextRun;
+    let (style, template) = fixture();
+    let mut doc = doc(&style);
+    for label in ["重点 18 pt", "Renamed 24"] {
+        let mut tail = TextRun::plain(label);
+        tail.italic = Some(true);
+        doc.blocks[1] = DocBlock::Heading {
+            id: "aa".into(),
+            level: 1,
+            text: format!("Start {label}"),
+            runs: Some(vec![TextRun::plain("Start "), tail]),
+            num_prefix: None,
+            numbered: Some(false),
+            layout_ref: None,
+        };
+        let out = compile_docx_with_native_shell_and_options(
+            &doc,
+            &style,
+            &template,
+            None,
+            None,
+            &NativeShellCompileOptions::default(),
+        )
+        .unwrap();
+        let xml = super::slot_assembly_tests::read_docx_part(&out, "word/document.xml");
+        let rows = xml
+            .split("</w:p>")
+            .filter(|p| p.contains(label))
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].contains(&format!("Start {label}")));
+        assert!(!rows[0].contains("<w:i/>"));
+        let (lead, tail) = rows[1].split_once("Start ").unwrap();
+        assert!(!lead.contains("<w:i/>"));
+        assert!(tail.contains("<w:i/>"));
+        assert!(tail.contains(&format!(">{label}</w:t>")));
+        assert_eq!(links(&xml).len(), 4);
     }
 }

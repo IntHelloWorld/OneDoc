@@ -399,6 +399,7 @@ fn library_cas_locking_builtin_guard_u3_od_readonly_and_zero_null_wire() {
                     text: "Part A".into(),
                     level: 1,
                     num_prefix: None,
+                    runs: None,
                     layout_ref: None,
                     numbered: None,
                 }],

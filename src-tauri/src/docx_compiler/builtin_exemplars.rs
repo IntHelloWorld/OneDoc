@@ -218,6 +218,7 @@ fn build_exemplar_document(profile: &StyleProfile) -> DocDocument {
         level: 1,
         text: h1_a.to_string(),
         num_prefix: None,
+        runs: None,
         layout_ref: None,
         numbered: None,
     });
@@ -227,6 +228,7 @@ fn build_exemplar_document(profile: &StyleProfile) -> DocDocument {
         level: 2,
         text: h2_a.to_string(),
         num_prefix: None,
+        runs: None,
         layout_ref: None,
         numbered: None,
     });
@@ -240,6 +242,7 @@ fn build_exemplar_document(profile: &StyleProfile) -> DocDocument {
         level: 3,
         text: h3_a.to_string(),
         num_prefix: None,
+        runs: None,
         layout_ref: None,
         numbered: None,
     });

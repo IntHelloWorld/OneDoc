@@ -18,6 +18,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
             level: 1,
             text: "总体要求".to_string(),
             num_prefix: Some("一、".to_string()),
+            runs: None,
             layout_ref: None,
             numbered: None,
         },
@@ -26,6 +27,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
             level: 1,
             text: "摘要".to_string(),
             num_prefix: None,
+            runs: None,
             layout_ref: None,
             numbered: Some(false),
         },
@@ -250,6 +252,7 @@ fn test_blocks_to_od_xml_omits_ids_and_empty_num_while_reading_legacy() {
             level: 2,
             text: "自动编号章节".to_string(),
             num_prefix: None,
+            runs: None,
             layout_ref: None,
             numbered: None,
         },
@@ -258,6 +261,7 @@ fn test_blocks_to_od_xml_omits_ids_and_empty_num_while_reading_legacy() {
             level: 2,
             text: "空前缀章节".to_string(),
             num_prefix: Some("".to_string()),
+            runs: None,
             layout_ref: None,
             numbered: Some(false),
         },
@@ -301,4 +305,57 @@ fn test_blocks_to_od_xml_omits_ids_and_empty_num_while_reading_legacy() {
     let reserialized = blocks_to_od_xml(&parsed);
     assert!(!reserialized.contains("id=\""));
     assert!(reserialized.contains("<h3><num>（一）</num>漏洞挖掘面临的突出矛盾</h3>"));
+}
+
+#[test]
+fn styled_headings_keep_the_plain_label_number_and_local_formatting() {
+    for level in 1..=4 {
+        let label = r##"引言<i>（18 pt）</i><b><u>A &amp; B</u></b><code>x</code><span color="#123456">末</span>"##;
+        let xml = format!(
+            r#"<od-doc><h{level} numbered="true" layoutRef="open"><num>1. </num>{label}</h{level}></od-doc>"#
+        );
+        let (blocks, warnings) = od_xml_to_blocks(&xml).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let DocBlock::Heading {
+            text,
+            runs: Some(runs),
+            num_prefix,
+            layout_ref,
+            numbered,
+            ..
+        } = &blocks[0]
+        else {
+            panic!("missing styled heading");
+        };
+        assert_eq!(text, "引言（18 pt）A & Bx末");
+        assert_eq!(runs_plain_text(runs), *text);
+        assert_eq!(num_prefix.as_deref(), Some("1. "));
+        assert_eq!(layout_ref.as_deref(), Some("open"));
+        assert_eq!(*numbered, Some(true));
+        assert_eq!(runs.len(), 5);
+        assert_eq!(runs[0], TextRun::plain("引言"));
+        assert_eq!(runs[1].italic, Some(true));
+        assert_eq!(runs[2].bold, Some(true));
+        assert_eq!(runs[2].underline, Some(true));
+        assert_eq!(runs[3].code, Some(true));
+        assert_eq!(runs[4].color.as_deref(), Some("#123456"));
+        let serialized = blocks_to_od_xml(&blocks);
+        assert!(serialized.contains(&format!("<num>1. </num>{label}</h{level}>")));
+        assert_eq!(od_xml_to_blocks(&serialized).unwrap().0, blocks);
+    }
+}
+
+#[test]
+fn heading_inline_parsing_keeps_plain_headings_sparse_and_excludes_math() {
+    let xml = "<od-doc><h1/><h2>plain &amp; simple</h2><h3><num><b>1. </b></num><em>line<br/>two</em>end</h3></od-doc>";
+    let (blocks, warnings) = od_xml_to_blocks(xml).unwrap();
+    assert!(warnings.is_empty());
+    for block in &blocks[..2] {
+        assert!(serde_json::to_value(block).unwrap().get("runs").is_none());
+    }
+    let serialized = blocks_to_od_xml(&blocks);
+    assert!(serialized.contains("<h2>plain &amp; simple</h2>"));
+    assert!(serialized.contains("<h3><num>1. </num><i>line<br/>two</i>end</h3>"));
+    assert_eq!(od_xml_to_blocks(&serialized).unwrap().0, blocks);
+    assert!(od_xml_to_blocks("<od-doc><h1><math>x</math></h1></od-doc>").is_err());
 }

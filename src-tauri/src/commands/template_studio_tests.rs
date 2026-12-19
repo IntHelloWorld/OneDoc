@@ -270,6 +270,7 @@ fn studio_native_heading_zero_survives_save_reopen_and_unrelated_edits() {
                 id: "h".into(),
                 level: 1,
                 text: "GeneratedHeading".into(),
+                runs: None,
                 layout_ref: None,
                 numbered: Some(true),
                 num_prefix: None,

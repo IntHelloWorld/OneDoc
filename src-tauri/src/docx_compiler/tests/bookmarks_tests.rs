@@ -147,6 +147,7 @@ fn build_all_13_blocks_doc() -> DocDocument {
                 level: 1,
                 text: "Chapter One".to_string(),
                 num_prefix: None,
+                runs: None,
                 layout_ref: None,
                 numbered: Some(true),
             },

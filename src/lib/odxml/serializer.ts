@@ -1,6 +1,7 @@
 import type { DocBlock, TextRun } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { assertNever } from "../assertNever";
+import { assertHeadingRuns } from "../headingRuns";
 import { InlineMathError, parseInlineMath } from "../inlineMath";
 import { isSafeImageSrc } from "../imagePolicy";
 import { isSafeColorValue } from "../style/color";
@@ -129,7 +130,7 @@ function serializeBlock(
     }
 
     case "heading": {
-      const tag = `h${block.level}`;
+      const tag = `h${block.level}` as const;
       const attrs = attrsToString([
         idPair(block.id),
         [
@@ -147,9 +148,11 @@ function serializeBlock(
         !suppressNum && block.numPrefix && block.numPrefix.trim().length > 0
           ? `<num>${escapeXmlText(block.numPrefix)}</num>`
           : "";
-      return `  <${tag}${attrs}>${prefixXml}${escapeXmlText(
-        block.text
-      )}</${tag}>`;
+      assertHeadingRuns(block);
+      const title = block.runs
+        ? serializeRuns(block.runs, profile?.typography[tag].color, stripDefaults)
+        : escapeXmlText(block.text);
+      return `  <${tag}${attrs}>${prefixXml}${title}</${tag}>`;
     }
 
     case "paragraph": {

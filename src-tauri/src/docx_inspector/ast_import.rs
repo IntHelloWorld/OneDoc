@@ -589,7 +589,18 @@ pub(super) fn import_docx_with_trace(
                         elem_to_block_id
                             .entry(el_idx)
                             .or_insert_with(|| bid.clone());
+                        // The effective color is an aggregate of these runs. Comparing
+                        // against it would erase a single explicitly colored fragment.
+                        let raw: String = p.runs.iter().map(|r| r.text.as_str()).collect();
+                        let end = raw.trim_end().len();
+                        let start = raw
+                            .trim_end()
+                            .strip_suffix(&pure_text)
+                            .ok_or("标题文字与源片段不一致")?
+                            .len();
+                        let runs = crate::models::slice_heading_runs(&p.runs, start..end);
                         blocks.push(DocBlock::Heading {
+                            runs,
                             id: bid,
                             level: lvl,
                             text: pure_text,

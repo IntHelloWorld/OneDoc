@@ -127,6 +127,8 @@ Both session kinds start with `fieldRevision: 0`. Session inspection, editing, r
 
 ### 1.3 Zero-`null` Wire Contract & Crash-Recovery Normalization
 
+A heading can carry `runs` alongside its plain `text`. Omit the field for plain headings. The wire reader rejects null, empty or inconsistent runs and equations in headings. The title excludes any explicit or computed label. Heading IDs must be unique within each structured document, template skeleton or snippet so numbering cannot select the wrong title. See [ODXML inline text](./OD_FORMAT_AND_ODXML.md).
+
 1. **Zero-`null` IPC wire contract:**
    - Every cross-boundary Rust DTO `Option<T>` field MUST carry `#[serde(skip_serializing_if = "Option::is_none")]` (deserializers on `DocBlock` accept both `camelCase` and `snake_case` aliases), keeping Rust serialized JSON aligned with TypeScript `?:` optional properties with zero explicit JSON `null` values.
    - 10 G1 Golden fixtures in `src-tauri/tests/fixtures/ipc/*.json` (`doc_document`, `style_profile`, `od_package_payload`, `docx_style_analysis`, `pdf_export_result`, `font_check_result`, `workspace_search_hit`, `pi_sidecar_status`, `workspace_watch_status`, `recovery_draft`) are checked symmetrically by [ipc_contract.rs](../../src-tauri/tests/ipc_contract.rs) and [ipcContract.golden.test.ts](../../tests/contracts/ipcContract.golden.test.ts) for round-trip parity and recursive zero-`null` enforcement.

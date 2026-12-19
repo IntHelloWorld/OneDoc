@@ -5,6 +5,7 @@ import type {
 } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { assertNever } from "../assertNever";
+import { assertHeadingRuns, withHeadingPrefix, withHeadingRuns } from "../headingRuns";
 import {
   computeHeadingNumbers,
   isHeadingLevelManaged,
@@ -16,6 +17,7 @@ import {
   isSafeColorValue,
   normalizeHexColorLower,
 } from "../style/color";
+import { hasAnyRunFormatting, mergeRuns, runsListEqual } from "./inlineRuns";
 import type { XmlElementNode } from "./xmlParser";
 
 // ============================================================================
@@ -84,28 +86,6 @@ export interface NormalizeAgainstProfileResult {
   legacyNumMismatches: number;
 }
 
-function textRunEqual(a: TextRun, b: TextRun): boolean {
-  if (a === b) return true;
-  return (
-    a.text === b.text &&
-    a.math === b.math &&
-    Boolean(a.bold) === Boolean(b.bold) &&
-    Boolean(a.italic) === Boolean(b.italic) &&
-    Boolean(a.underline) === Boolean(b.underline) &&
-    Boolean(a.code) === Boolean(b.code) &&
-    (a.color ?? undefined) === (b.color ?? undefined)
-  );
-}
-
-function runsListEqual(a: TextRun[], b: TextRun[]): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (!textRunEqual(a[i], b[i])) return false;
-  }
-  return true;
-}
-
 /**
  * Normalize `DocBlock[]` against an active `StyleProfile`:
  * - Strips delta-only redundant `align` matching `profile.typography.body.align`.
@@ -137,56 +117,41 @@ export function normalizeBlocksAgainstProfile(
     const nextBlock = ((): DocBlock => {
       switch (block.type) {
         case "heading": {
-          let nextText = block.text;
-          let nextNumPrefix = block.numPrefix;
-          let nextNumbered = block.numbered;
-          let changed = false;
-
+          assertHeadingRuns(block);
+          let next = block;
           if (migrateLegacyNum && block.numPrefix) {
             if (
               !profile.numbering.enabled ||
               !isHeadingLevelManaged(block.level, profile.numbering)
             ) {
-              nextText = `${block.numPrefix}${block.text}`;
-              nextNumPrefix = undefined;
-              changed = true;
+              next = withHeadingPrefix(block, block.text, block.numPrefix);
             } else {
               const expected = expectedNumbers?.get(block.id) ?? "";
-              if (block.numPrefix !== expected) {
-                legacyNumMismatches++;
-              }
-              nextNumPrefix = undefined;
-              changed = true;
+              if (block.numPrefix !== expected) legacyNumMismatches++;
             }
+            const { numPrefix: _omit, ...withoutPrefix } = next;
+            next = withoutPrefix;
           }
 
           if (
             profile.numbering.enabled &&
-            block.numbered === true &&
-            !isUnnumberedHeadingTitle(nextText, block.level, profile.numbering)
+            next.numbered === true &&
+            !isUnnumberedHeadingTitle(next.text, next.level, profile.numbering)
           ) {
-            nextNumbered = undefined;
-            changed = true;
+            const { numbered: _omit, ...withoutFlag } = next;
+            next = withoutFlag;
           }
-
-          if (!changed) {
-            return block;
+          if (next.runs) {
+            const cleaned = stripRedundantColorsFromRuns(
+              next.runs,
+              profile.typography[`h${next.level}`].color,
+              false
+            );
+            if (!runsListEqual(next.runs, cleaned) || !hasAnyRunFormatting(cleaned)) {
+              next = withHeadingRuns(next, cleaned);
+            }
           }
-
-          const nextHeading: Extract<DocBlock, { type: "heading" }> = {
-            type: "heading",
-            id: block.id,
-            level: block.level,
-            text: nextText,
-            ...(block.layoutRef !== undefined && { layoutRef: block.layoutRef }),
-          };
-          if (nextNumPrefix !== undefined) {
-            nextHeading.numPrefix = nextNumPrefix;
-          }
-          if (nextNumbered !== undefined) {
-            nextHeading.numbered = nextNumbered;
-          }
-          return nextHeading;
+          return next;
         }
 
         case "paragraph": {
@@ -332,7 +297,7 @@ export function normalizeBlocksAgainstProfile(
 }
 
 // ============================================================================
-// Restricted XHTML Attribute Whitelist & Run Coalescing
+// Restricted XHTML Attribute Whitelist
 // ============================================================================
 
 const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
@@ -436,45 +401,6 @@ export function checkElementAttributes(
       message: reason,
     });
   }
-}
-
-export function mergeRuns(runs: TextRun[]): TextRun[] {
-  const merged: TextRun[] = [];
-  for (const r of runs) {
-    // Formula boundaries are semantic, even between two adjacent equations.
-    if (r.math !== undefined) {
-      merged.push({ ...r });
-      continue;
-    }
-    if (!r.text) continue;
-    const prev = merged[merged.length - 1];
-    if (
-      prev &&
-      prev.math === undefined &&
-      Boolean(prev.bold) === Boolean(r.bold) &&
-      Boolean(prev.italic) === Boolean(r.italic) &&
-      Boolean(prev.underline) === Boolean(r.underline) &&
-      Boolean(prev.code) === Boolean(r.code) &&
-      (prev.color ?? "") === (r.color ?? "")
-    ) {
-      prev.text += r.text;
-    } else {
-      const clean: TextRun = { text: r.text };
-      if (r.bold) clean.bold = true;
-      if (r.italic) clean.italic = true;
-      if (r.underline) clean.underline = true;
-      if (r.code) clean.code = true;
-      if (r.color) clean.color = r.color;
-      merged.push(clean);
-    }
-  }
-  return merged;
-}
-
-export function hasAnyRunFormatting(runs: TextRun[]): boolean {
-  return runs.some(
-    (r) => r.math !== undefined || r.bold || r.italic || r.underline || r.code || Boolean(r.color)
-  );
 }
 
 // ============================================================================

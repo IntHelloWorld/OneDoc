@@ -1,3 +1,4 @@
+import { withHeadingPrefix } from "../headingRuns";
 import type { DocBlock } from "../../types/document";
 import type {
   HeadingNumbering,
@@ -331,10 +332,7 @@ export function applySolidifiedHeadingNumbers(
     }
     changedCount++;
     const { numPrefix: _omit, ...rest } = b;
-    return {
-      ...rest,
-      text: solidifiedText,
-    };
+    return withHeadingPrefix(rest, entry.text, entry.prefix);
   });
   return { blocks: nextBlocks, changedCount };
 }
@@ -357,10 +355,7 @@ export function applyStrippedHeadingPrefixes(
     }
     changedCount++;
     const { numPrefix: _omit, ...rest } = b;
-    return {
-      ...rest,
-      text: hit.cleanText,
-    };
+    return withHeadingPrefix(rest, hit.cleanText);
   });
   return { blocks: nextBlocks, changedCount };
 }

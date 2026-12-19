@@ -1,4 +1,5 @@
 import type { DocBlock, DocDocument, TextRun } from "../types/document";
+import { withHeadingRuns } from "./headingRuns";
 import { assertNever } from "./assertNever";
 
 export type MatchField =
@@ -236,8 +237,11 @@ export function applySingleMatchReplace(
     switch (b.type) {
       case "title":
       case "subtitle":
-      case "heading":
         return { ...b, text: spliceText(b.text) };
+      case "heading":
+        return b.runs
+          ? withHeadingRuns(b, replaceInRuns(b.runs, match.start, match.end, replacement))
+          : { ...b, text: spliceText(b.text) };
       case "paragraph":
         return {
           ...b,
@@ -364,8 +368,29 @@ export function replaceAllInDocumentBlocks(
     switch (b.type) {
       case "title":
       case "subtitle":
-      case "heading":
         return { ...b, text: rep(b.text) };
+      case "heading": {
+        if (!b.runs) return { ...b, text: rep(b.text) };
+        const ranges = findAllRanges(b.text, find, caseSensitive);
+        if (!ranges.length) return b;
+        totalCount += ranges.length;
+        // Match across style boundaries and give each replacement its first character's style.
+        let offset = 0;
+        let next = 0;
+        let skipTo = 0;
+        const runs = b.runs.map(run => {
+          const start = offset;
+          offset += run.text.length;
+          let text = "";
+          while (next < ranges.length && ranges[next].start < offset) {
+            const match = ranges[next++];
+            text += b.text.slice(Math.max(start, skipTo), match.start) + replace;
+            skipTo = match.end;
+          }
+          return { ...run, text: text + b.text.slice(Math.max(start, skipTo), offset) };
+        });
+        return withHeadingRuns(b, runs);
+      }
       case "paragraph":
         return {
           ...b,

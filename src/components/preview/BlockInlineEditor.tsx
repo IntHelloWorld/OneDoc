@@ -1,5 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bold, Code, Italic, Sigma, Underline } from "lucide-react";
+import { withHeadingText } from "../../lib/headingRuns";
+import { applyHeadingMark, HeadingRunTools } from "./HeadingRunTools";
 import { hasAnyRunFormatting } from "../../lib/odxml";
 import { isHeadingLevelManaged } from "../../lib/numbering";
 import {
@@ -13,6 +15,7 @@ import { equationRows, insertEquation, InlineEquationEditor } from "./InlineEqua
 import {
   getInitialImageEditDraft,
   getInitialTextEditDraft,
+  initialHeadingDraft,
   isHeadingExcludedFromNumbering,
   type ImageEditDraft,
   type InlineEditPayload,
@@ -42,13 +45,28 @@ export function BlockInlineEditor({
   onCommit,
 }: BlockInlineEditorProps) {
   const [equations, setEquations] = useState(() => equationRows(block));
-  const [editDraft, setEditDraft] = useState<string>(() =>
-    equations ? "" : getInitialTextEditDraft(block, style.numbering, headingDisplayMap)
+  const [initialDraft] = useState(() =>
+    isOdDocument && block.type === "heading"
+      ? initialHeadingDraft(block, style.numbering, headingDisplayMap)
+      : equations ? "" : getInitialTextEditDraft(block, style.numbering, headingDisplayMap)
   );
+  const [draft, setDraft] = useState(initialDraft);
+  const editDraft = typeof draft === "string" ? draft : draft.text;
   const [imageDraft, setImageDraft] = useState<ImageEditDraft>(() =>
     getInitialImageEditDraft(block)
   );
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const selectionBeforeInput = useRef<{ start: number; end: number } | undefined>(undefined);
+  useEffect(() => {
+    const input = textareaRef.current;
+    if (!input || typeof initialDraft === "string") return;
+    const rememberSelection = () => {
+      const { selectionStart: start, selectionEnd: end } = input;
+      selectionBeforeInput.current = start === end ? undefined : { start, end };
+    };
+    input.addEventListener("beforeinput", rememberSelection);
+    return () => input.removeEventListener("beforeinput", rememberSelection);
+  }, [initialDraft]);
   const [level, setLevel] = useState<Heading["level"]>(block.type === "heading" ? block.level : 1);
   const [layoutRef, setLayoutRef] = useState(block.type === "heading" ? block.layoutRef ?? "" : "");
   const layouts = style.headingLayouts?.filter(item => item.level === level) ?? [];
@@ -69,14 +87,15 @@ export function BlockInlineEditor({
 
   const handleCommit = () => {
     if (invalidLayout) return;
-    if (block.type === "heading" && (level !== block.level || layoutRef !== (block.layoutRef ?? ""))) {
+    if (typeof draft !== "string") {
       onCommit(block.id, {
         textDraft: editDraft,
         imageDraft,
         heading: {
           level,
           layoutRef,
-          preserveText: editDraft === getInitialTextEditDraft(block, style.numbering, headingDisplayMap),
+          preserveText: draft === initialDraft,
+          runs: draft.runs ?? [{ text: draft.text }],
         },
       });
       return;
@@ -91,7 +110,7 @@ export function BlockInlineEditor({
   ) => {
     const ta = textareaRef.current;
     if (!ta) {
-      setEditDraft((prev) => `${prev}${prefix}${placeholder}${suffix}`);
+      setDraft(`${editDraft}${prefix}${placeholder}${suffix}`);
       return;
     }
     const start = ta.selectionStart ?? editDraft.length;
@@ -100,7 +119,7 @@ export function BlockInlineEditor({
     const inner = selected || placeholder;
     const nextText =
       editDraft.slice(0, start) + prefix + inner + suffix + editDraft.slice(end);
-    setEditDraft(nextText);
+    setDraft(nextText);
     const selStart = start + prefix.length;
     const selEnd = selStart + inner.length;
     requestAnimationFrame(() => {
@@ -328,10 +347,18 @@ export function BlockInlineEditor({
         </div>
       )}
 
+      {typeof draft !== "string" && (
+        <HeadingRunTools draft={draft} input={textareaRef} onChange={setDraft} />
+      )}
       <textarea
         ref={textareaRef}
         value={editDraft}
-        onChange={(e) => setEditDraft(e.target.value)}
+        onChange={(e) => {
+          const { value, selectionStart: caret } = e.currentTarget;
+          const selection = selectionBeforeInput.current;
+          selectionBeforeInput.current = undefined;
+          setDraft(prev => typeof prev === "string" ? value : withHeadingText(prev, value, { caret, selection }));
+        }}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.preventDefault();
@@ -339,6 +366,13 @@ export function BlockInlineEditor({
           } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
             e.preventDefault();
             handleCommit();
+          } else if (typeof draft !== "string" && (e.ctrlKey || e.metaKey)) {
+            const key = e.key.toLowerCase();
+            if (key === "b" || key === "i" || key === "u") {
+              e.preventDefault();
+              const mark = key === "b" ? "bold" : key === "i" ? "italic" : "underline";
+              setDraft(applyHeadingMark(draft, e.currentTarget, mark));
+            }
           } else if (block.type === "paragraph" && (e.ctrlKey || e.metaKey)) {
             const k = e.key.toLowerCase();
             if (k === "b") {

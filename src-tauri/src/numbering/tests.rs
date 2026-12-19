@@ -43,6 +43,7 @@ fn test_resolve_heading_display_text_for_export_idempotency_and_residual_cleanup
             level: 1,
             text: "摘要".to_string(),
             num_prefix: None,
+            runs: None,
             layout_ref: None,
             numbered: None,
         },
@@ -51,6 +52,7 @@ fn test_resolve_heading_display_text_for_export_idempotency_and_residual_cleanup
             level: 1,
             text: "总体要求".to_string(),
             num_prefix: Some("一、".to_string()),
+            runs: None,
             layout_ref: None,
             numbered: None,
         },
@@ -59,6 +61,7 @@ fn test_resolve_heading_display_text_for_export_idempotency_and_residual_cleanup
             level: 1,
             text: "三、残留手写编号标题".to_string(),
             num_prefix: None,
+            runs: None,
             layout_ref: None,
             numbered: None,
         },
@@ -67,6 +70,7 @@ fn test_resolve_heading_display_text_for_export_idempotency_and_residual_cleanup
             level: 2,
             text: "未注前缀二级标题".to_string(),
             num_prefix: None,
+            runs: None,
             layout_ref: None,
             numbered: None,
         },
@@ -146,6 +150,7 @@ fn test_resolve_heading_display_stale_prefix_unnumbered_leftover_and_unmanaged_l
             level: 1,
             text: "摘要".to_string(),
             num_prefix: Some("一、".to_string()),
+            runs: None,
             layout_ref: None,
             numbered: None,
         },
@@ -155,6 +160,7 @@ fn test_resolve_heading_display_stale_prefix_unnumbered_leftover_and_unmanaged_l
             level: 1,
             text: "免编号说明".to_string(),
             num_prefix: Some("二、".to_string()),
+            runs: None,
             layout_ref: None,
             numbered: Some(false),
         },
@@ -164,6 +170,7 @@ fn test_resolve_heading_display_stale_prefix_unnumbered_leftover_and_unmanaged_l
             level: 1,
             text: "总体要求".to_string(),
             num_prefix: Some("99. ".to_string()),
+            runs: None,
             layout_ref: None,
             numbered: None,
         },
@@ -173,6 +180,7 @@ fn test_resolve_heading_display_stale_prefix_unnumbered_leftover_and_unmanaged_l
             level: 4,
             text: "四级标题".to_string(),
             num_prefix: Some("（1）".to_string()),
+            runs: None,
             layout_ref: None,
             numbered: None,
         },
@@ -224,4 +232,55 @@ fn test_resolve_heading_display_stale_prefix_unnumbered_leftover_and_unmanaged_l
         ),
         "（1）四级标题"
     );
+}
+
+#[test]
+fn heading_runs_follow_residual_label_cleanup_and_renumbering() {
+    use crate::models::TextRun;
+    let numbering = gov_numbering();
+    let mut highlighted = TextRun::plain("三、起");
+    highlighted.italic = Some(true);
+    let blocks = [DocBlock::Heading {
+        id: "a".into(),
+        level: 1,
+        text: "三、起步 18".into(),
+        runs: Some(vec![highlighted, TextRun::plain("步 18")]),
+        num_prefix: None,
+        numbered: Some(true),
+        layout_ref: None,
+    }];
+    let display = compute_heading_display(&blocks, &numbering);
+    for block in [
+        &blocks[0],
+        &renumber_document_headings(&blocks, &numbering, false).0[0],
+    ] {
+        let DocBlock::Heading {
+            id,
+            level,
+            text,
+            runs: Some(runs),
+            num_prefix,
+            ..
+        } = block
+        else {
+            panic!("expected rich title")
+        };
+        crate::models::validate_heading_runs(text, runs).unwrap();
+        let out = plan::heading_display_runs(
+            id,
+            *level,
+            text,
+            Some(runs),
+            num_prefix.as_deref(),
+            &numbering,
+            Some(&display),
+        );
+        assert_eq!(
+            out.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+            ["一、", "起", "步 18"]
+        );
+        assert_eq!(out[0].italic, None);
+        assert_eq!(out[1].italic, Some(true));
+        assert_eq!(out[2].italic, None);
+    }
 }

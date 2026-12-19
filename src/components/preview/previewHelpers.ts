@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { withHeadingPrefix, withHeadingRuns, withHeadingText } from "../../lib/headingRuns";
 import { parseInlineRuns, runsToMarkdown } from "../../lib/markdown";
 import {
   isHeadingLevelManaged,
@@ -218,9 +219,25 @@ export type InlineEditPayload =
   | {
       textDraft: string;
       imageDraft: ImageEditDraft;
-      heading?: { level: HeadingBlock["level"]; layoutRef: string; preserveText: boolean };
+      heading?: {
+        level: HeadingBlock["level"];
+        layoutRef: string;
+        preserveText: boolean;
+        runs?: TextRun[];
+      };
     }
   | { equationRows: TextRun[][] };
+
+export function initialHeadingDraft(
+  heading: HeadingBlock,
+  numbering: HeadingNumbering,
+  display: HeadingDisplayMap
+): HeadingBlock {
+  const prefix = getHeadingDisplayPrefix(heading, display, numbering);
+  const body = getHeadingDisplayText(heading, display, numbering).slice(prefix.length);
+  const managed = numbering.enabled && isHeadingLevelManaged(heading.level, numbering);
+  return withHeadingPrefix(heading, body, managed ? "" : prefix);
+}
 
 export function getInitialTextEditDraft(
   block: DocBlock,
@@ -234,22 +251,7 @@ export function getInitialTextEditDraft(
     return runsToMarkdown(block.runs);
   }
   if (block.type === "heading") {
-    if (numbering.enabled && isHeadingLevelManaged(block.level, numbering)) {
-      const autoPrefix = getHeadingDisplayPrefix(
-        block,
-        headingDisplayMap,
-        numbering
-      );
-      const fullText = getHeadingDisplayText(
-        block,
-        headingDisplayMap,
-        numbering
-      );
-      return autoPrefix && fullText.startsWith(autoPrefix)
-        ? fullText.slice(autoPrefix.length)
-        : fullText;
-    }
-    return getHeadingDisplayText(block, headingDisplayMap, numbering);
+    return initialHeadingDraft(block, numbering, headingDisplayMap).text;
   }
   return "";
 }
@@ -297,14 +299,26 @@ export function applyInlineEditToDocument(
         ? withHeadingLayout(item, payload.heading.level, payload.heading.layoutRef)
         : item;
       if (payload.heading?.preserveText) return heading;
+      if (payload.heading?.runs) {
+        // The OD editor supplies literal text, including manually written numbers.
+        // Only a pre-existing <num> belongs outside those runs. Auto-numbered
+        // labels never enter the draft, even when the source has a legacy <num>.
+        const edited = withHeadingRuns(heading, payload.heading.runs);
+        if (!heading.numPrefix || numbering.enabled) return edited;
+        if (edited.text.startsWith(heading.numPrefix)) {
+          return withHeadingPrefix(edited, edited.text.slice(heading.numPrefix.length));
+        }
+        const { numPrefix: _removed, ...literal } = edited;
+        return literal;
+      }
+      const edited = withHeadingText(heading, textDraft);
       if (heading.numbered !== false && !(numbering.enabled && isHeadingLevelManaged(heading.level, numbering))) {
-        const split = splitHeadingNumPrefix(textDraft, heading.level, numbering);
+        const split = splitHeadingNumPrefix(edited.text, heading.level, numbering);
         if (split.matched) {
-          return { ...heading, numPrefix: split.numPrefix, text: split.text };
+          return { ...withHeadingPrefix(edited, split.text), numPrefix: split.numPrefix };
         }
       }
-      const nextHeading: HeadingBlock = { ...heading, text: textDraft };
-      delete nextHeading.numPrefix;
+      const { numPrefix: _omit, ...nextHeading } = edited;
       return nextHeading;
     }
     if (item.type === "paragraph") {
