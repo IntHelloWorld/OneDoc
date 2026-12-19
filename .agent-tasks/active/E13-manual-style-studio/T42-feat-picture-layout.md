@@ -16,13 +16,14 @@ Run `npm run verify`, update the owning specification and keep evidence in `.age
 
 - **Claimant / Session** — `Codex / picture layout`
 - **Claimed At** — `2026-12-19T19:17:17+08:00`
-- **Branch / Base SHA / Worktree** — `task/e13-t42-picture-layout` / `ff6356d` / isolated grid worktree
-- **Modified / Uncommitted** — In progress on the task branch.
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Reproduce the T11 observation with a portable example.
-- **Decisions** — Preserve the full original comparison and the separate changed-document check.
+- **Branch / Base SHA / Worktree** — `main` / `8e1ec97` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` on the independently reviewed branch and on main. Tier 1 detached reuse and Word placement checks.
+- **Blocker** — None.
+- **Next First Action** — Continue T43 and T46. Repeat T11 and verify the image scaling against the complete content.
+- **Decisions** — Keep exact authored extents, offsets, filters, host text and editable placement. T11 still differs on pages 8 to 11. The second image has a 0.1 pt Word scaling difference to reassess after T43.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the technical report investigation.
+- `2026-12-19` — `8e1ec97 [fix] preserve legacy Word picture scaling and reserve shape identifiers`. Two images moved from pages 9 and 10 to 11 and 12 with unchanged transforms and following baselines. The letter control remained pixel-identical.
