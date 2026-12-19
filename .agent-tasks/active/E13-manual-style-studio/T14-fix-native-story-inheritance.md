@@ -14,15 +14,16 @@ Pair the change with targeted regression tests and the owning specification. Run
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Reproduce the specific T10 observation on a minimal example.
-- **Decisions** — Require zero changed pixels for the full case before accepting T10.
+- **Claimant / Session** — `Codex / native section inheritance`
+- **Claimed At** — `2026-12-19T11:25:56+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `24a25e4` / main checkout
+- **Modified / Uncommitted** — None. Code landed and temporary branch deleted.
+- **Last Green Command** — `npm run verify` on both the task tree and main. Independent review passed.
+- **Blocker** — None.
+- **Next First Action** — Verify the printed TOC origin in T15. Keep T10 blocked for the remaining issues.
+- **Decisions** — A retained paragraph or table in the slot section preserves inherited stories. Independent boundaries remain isolated.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the measured academic acceptance gaps in E13-T10.
+- `2026-12-19` — Landed `24a25e4 [fix] preserve inherited Word stories within a manually selected section`. Nine targeted tests cover nested controls, stale selections, linked stories and native starts. Full verification and independent review passed. All 224 footer differences disappeared, with exact letter and course paper matches. Evidence in `.agent-acceptance/2026-12-19-E13-T14/`.

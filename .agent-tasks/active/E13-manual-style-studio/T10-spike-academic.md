@@ -37,8 +37,8 @@ T14 through T18 depend on the last satisfied prerequisite, T09. T19 and T20 foll
 - **Branch / Base SHA / Worktree** — `main` / `1499f2c` / main checkout
 - **Modified / Uncommitted** — None outside task records. Private evidence in `.agent-acceptance/2026-12-19-E13-T10/`.
 - **Last Green Command** — `npm run verify` on clean `1499f2c`. Course paper passed the repeated Word and reuse checks.
-- **Blocker** — The academic report loses inherited page fields, linked contents and numbered heading geometry. The illustrated layout requires supported vector and inline equation handling. Complete T14 through T20 and any resulting implementation before retrying.
-- **Next First Action** — Start T14 with an inherited footer and a range inside an existing section. Retain the course paper spacing recipe for regression.
+- **Blocker** — The remaining report differences concern contents and numbered headings. The illustrated paper needs native vector and equation handling.
+- **Next First Action** — Complete T15 through T17, T19 and T20, then repeat T10 using the same three original inputs.
 - **Decisions** — Keep T10 open. The abbreviated illustrated diagnostic is not a substitute for the full Word and reuse tests.
 
 ## 进度日志（追加写）
@@ -47,3 +47,4 @@ T14 through T18 depend on the last satisfied prerequisite, T09. T19 and T20 foll
 - `2026-12-18` — Moved workflow regression to T13 and grouped the three academic acceptance cases.
 - `2026-12-19` — Validated three stable references. The course paper passed after manual spacing adjustment. Split the measured remaining gaps into T14 through T18. See private evidence at `.agent-acceptance/2026-12-19-E13-T10/`.
 - `2026-12-19` — Follow the T18 decision with targeted Word-native vector and equation work in T19 and T20.
+- `2026-12-19` — T14 restored inherited page fields on all five pages. The first remaining difference is now on page four. The report still has 45,099 changed pixels.
