@@ -14,15 +14,16 @@ Pair the change with targeted regression tests and the owning specification. Run
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Inspect the editable body conversion scan and its displayed warnings.
-- **Decisions** — Require zero changed pixels for the full case before accepting T10.
+- **Claimant / Session** — `Codex / E13 equations`
+- **Claimed At** — `2026-12-19T12:11:32+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `587003c` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` on branch and main. Tier 1 confirmed the three distinct warnings in Studio.
+- **Blocker** — None.
+- **Next First Action** — Implement the approved native equation path in T23.
+- **Decisions** — Show a source position for lost equations and objects. The direct route needs pre-save confirmation in T23.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the equation investigation in E13-T20.
+- `2026-12-19` — Landed `587003c [fix] surface native and embedded equation losses in the Word conversion review`. The desktop review matched native, legacy and other synthetic objects on the correct body children. See `.agent-acceptance/2026-12-19-E13-T22/`.

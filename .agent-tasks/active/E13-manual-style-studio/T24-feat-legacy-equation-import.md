@@ -20,9 +20,10 @@ Pair the change with targeted regression tests and the owning specification. Run
 - **Modified / Uncommitted** — `-`
 - **Last Green Command** — `-`
 - **Blocker** — `-`
-- **Next First Action** — Confirm the legacy export choice and test a bounded reader independently of the appearance.
-- **Decisions** — Require zero changed pixels for the full case before accepting T10.
+- **Next First Action** — Bind the legacy reader to validated document relationships after T23.
+- **Decisions** — Prioritize native editable Word equations. Convert supported legacy MathType expressions to that representation afterward. Do not choose a static fallback.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the equation investigation in E13-T20.
+- `2026-12-19` — The author chose editable native Word math first and legacy MathType compatibility second. Keep pixel evidence separate.
