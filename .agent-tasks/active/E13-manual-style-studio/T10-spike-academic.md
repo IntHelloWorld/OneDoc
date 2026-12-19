@@ -37,8 +37,8 @@ T14 through T18 depend on the last satisfied prerequisite, T09. T19 and T20 foll
 - **Branch / Base SHA / Worktree** — `main` / `1499f2c` / main checkout
 - **Modified / Uncommitted** — None outside task records. Private evidence in `.agent-acceptance/2026-12-19-E13-T10/`.
 - **Last Green Command** — `npm run verify` on clean `1499f2c`. Course paper passed the repeated Word and reuse checks.
-- **Blocker** — Two heading bands in the report and the full illustrated example, including its broken multi-paragraph contents, remain open.
-- **Next First Action** — Verify T25 on the report and T26 on the illustrated template. Record live-link and original-pixel verdicts independently.
+- **Blocker** — The academic report now matches. The illustrated thesis still needs live contents and full Word comparison including converted math and figures.
+- **Next First Action** — Verify the complete illustrated template with changed content, then compare all pages in Word and record remaining differences.
 - **Decisions** — Keep T10 open. The abbreviated illustrated diagnostic is not a substitute for the full Word and reuse tests.
 
 ## 进度日志（追加写）
@@ -54,3 +54,4 @@ T14 through T18 depend on the last satisfied prerequisite, T09. T19 and T20 foll
 - `2026-12-19` — T21 through T24 landed. The desktop preserved an editable radical, superscript and number in both exports, and Word reopened both edits. Conversion changes typography. The isolated diagnostic differs by 1,236 aligned ink pixels. It does not satisfy the full-document gate.
 - `2026-12-19` — T17 restored list inheritance. The report still differs by 36,024 pixels in total. T25 tracks the two remaining heading bands. Both control documents stayed exact.
 - `2026-12-19` — T16 restored the complete report contents page. The remaining difference is 3,454 pixels on page five. The author chose a live contents rebuild and change notices for the illustrated case. T26 covers its separate multi-paragraph field.
+- `2026-12-19` — T25 eliminated the final academic report heading and label drift. Word compared every pixel of the five-page report, three-page letter and eight-page course paper with zero differences. Six updated links resolved in the longer report. See `.agent-acceptance/2026-12-19-E13-T25/report.md`.

@@ -14,15 +14,16 @@ Include targeted tests and the owning specifications. Run `npm run verify`, demo
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Check the direct H2 and the second H1 layout against the Word positions recorded in T17.
-- **Decisions** — Use deliberate author choices. Preserve the existing inherited layout when unspecified.
+- **Claimant / Session** — `Codex / E13 heading layout`
+- **Claimed At** — `2026-12-19T13:09:25+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `31c632c` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` on branch and main. Tier 1 detached authoring and repeat Word comparisons passed.
+- **Blocker** — None.
+- **Next First Action** — Continue the illustrated thesis contents and full document validation in T26 and T10.
+- **Decisions** — Use explicit reusable paragraph layouts by heading level. Keep inherited and explicit zero distinct. Validate references before changes and again at proposal acceptance.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the measured differences in E13-T17.
+- `2026-12-19` — Landed `31c632c [feat] apply reusable heading layout variants to individual headings`. The academic report now matches on all five pages, with five live links. The second document has six pages and six verified links. The three-page letter and eight-page course paper remained exact. See `.agent-acceptance/2026-12-19-E13-T25/`.
