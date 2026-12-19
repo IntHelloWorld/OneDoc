@@ -14,15 +14,16 @@ Pair the change with targeted regression tests and the owning specification. Run
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Review the inline model and the format decision with the existing contract fixtures.
-- **Decisions** — Require zero changed pixels for the full case before accepting T10.
+- **Claimant / Session** — `Codex / E13 equations`
+- **Claimed At** — `2026-12-19T12:28:41+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `c779934` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` on branch and main. Tier 1 desktop edits, invalid input and cancellation, Word 16.0.20813 edit/reopen, real reimport, and regression exports passed.
+- **Blocker** — None.
+- **Next First Action** — Verify T24 on the landed native path.
+- **Decisions** — Use bounded native inline Office Math. Separate adjacent equations with an unlocked tagged rich-text content control so Word retains both. Word may normalize a minus sign. Keep visual fidelity independent.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the equation investigation in E13-T20.
+- `2026-12-19` — Landed `c779934 [feat] edit inline Office Math through ODXML and native Word conversion`. All five native equations survived a Word variable edit, save and reimport with no conversion warnings. No extra text delimiters. T10 remains open. See `.agent-acceptance/2026-12-19-E13-T23/`.

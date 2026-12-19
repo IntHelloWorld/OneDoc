@@ -23,7 +23,7 @@
 | `E13-T20` | `验证行内公式原生编辑与旧版公式预览的保留方式` | `[spike]` | `DONE` | `E13-T18` | `Spike / Go for typed math, No-Go for existing reuse` | [T20](./active/E13-manual-style-studio/T20-spike-inline-equation.md) |
 | `E13-T21` | `清理残留的嵌入对象标记并拒绝带有嵌入文件的托管模板` | `[fix]` | `DONE` | `E13-T20` | `d21a0c4 [fix] reject embedded objects before pinning managed Word templates` | [T21](./active/E13-manual-style-studio/T21-fix-embedded-object-boundary.md) |
 | `E13-T22` | `明确报告可编辑正文中旧版公式和原生公式的转换损失` | `[fix]` | `DONE` | `E13-T20` | `587003c [fix] surface native and embedded equation losses in the Word conversion review` | [T22](./active/E13-manual-style-studio/T22-fix-equation-loss-warning.md) |
-| `E13-T23` | `为正文增加可保存、可编辑的行内原生公式` | `[feat]` | `TODO` | `E13-T22` | - | [T23](./active/E13-manual-style-studio/T23-feat-inline-office-math.md) |
+| `E13-T23` | `为正文增加可保存、可编辑的行内原生公式` | `[feat]` | `DONE` | `E13-T22` | `c779934 [feat] edit inline Office Math through ODXML and native Word conversion` | [T23](./active/E13-manual-style-studio/T23-feat-inline-office-math.md) |
 | `E13-T24` | `按经确认的导出方式处理旧版 MathType 行内公式` | `[feat]` | `TODO` | `E13-T23` | - | [T24](./active/E13-manual-style-studio/T24-feat-legacy-equation-import.md) |
 | `E13-T10` | `三份论文制模验收，验证封面、目录与图文` | `[spike]` | `BLOCKED` | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24` | `Word fidelity / T16, T17, T21–T24` | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
 | `E13-T11` | `技术报告与复杂表单验收，验证合并单元格、底纹和图形` | `[spike]` | `TODO` | `E13-T10` | - | [T11](./active/E13-manual-style-studio/T11-spike-forms.md) |
