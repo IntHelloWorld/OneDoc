@@ -246,6 +246,7 @@ pub(super) enum ParsedBodyElement {
 }
 
 pub(super) struct ParsedDocument {
+    pub(super) inline_losses: super::inline_loss::InlineLosses,
     pub(super) elements: Vec<ParsedBodyElement>,
     pub(super) sections: Vec<ParsedSectPr>,
 }

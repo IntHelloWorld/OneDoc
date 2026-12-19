@@ -22,7 +22,6 @@ struct TopLevelBodyScanItem {
     is_table: bool,
     text_preview: String,
     has_textbox: bool,
-    has_math: bool,
     has_nested_table: bool,
     has_tracked_changes: bool,
     has_toc_field: bool,
@@ -66,7 +65,6 @@ fn scan_top_level_body_children(doc_xml: &str) -> Vec<TopLevelBodyScanItem> {
                         is_table,
                         text_preview: String::new(),
                         has_textbox: false,
-                        has_math: false,
                         has_nested_table: false,
                         has_tracked_changes: false,
                         has_toc_field: false,
@@ -79,9 +77,6 @@ fn scan_top_level_body_children(doc_xml: &str) -> Vec<TopLevelBodyScanItem> {
                         b"txbxContent" => {
                             item.has_textbox = true;
                             txbx_depth += 1;
-                        }
-                        b"oMath" | b"oMathPara" => {
-                            item.has_math = true;
                         }
                         b"tbl" => {
                             tbl_nesting += 1;
@@ -118,7 +113,6 @@ fn scan_top_level_body_children(doc_xml: &str) -> Vec<TopLevelBodyScanItem> {
                         is_table: local == b"tbl",
                         text_preview: String::new(),
                         has_textbox: false,
-                        has_math: false,
                         has_nested_table: false,
                         has_tracked_changes: false,
                         has_toc_field: false,
@@ -126,7 +120,6 @@ fn scan_top_level_body_children(doc_xml: &str) -> Vec<TopLevelBodyScanItem> {
                     odp_idx += 1;
                 } else if let Some(ref mut item) = active_item {
                     match local {
-                        b"oMath" | b"oMathPara" => item.has_math = true,
                         b"del" | b"ins" => item.has_tracked_changes = true,
                         _ => {}
                     }
@@ -327,6 +320,7 @@ pub fn inspect_docx_conversion_losses(
         });
     }
 
+    diagnostics.extend(trace.inline_losses.diagnostics());
     let mut seen_complex: HashSet<&'static str> = HashSet::new();
     for item in &scan_items {
         if item.has_textbox && seen_complex.insert("textbox") {
@@ -335,17 +329,6 @@ pub fn inspect_docx_conversion_losses(
                 severity: "warning".to_string(),
                 category: "unsupported_construct".to_string(),
                 message: "正文含浮动文本框 (`w:txbxContent`)，不会进入普通正文 AST；若属固定版面请纳入前后固定区".to_string(),
-                block_id: None,
-                source_bookmark: Some(format!("odp{}", item.odp_idx)),
-                detail: None,
-            });
-        }
-        if item.has_math && seen_complex.insert("math") {
-            diagnostics.push(StudioConversionDiagnostic {
-                code: "COMPLEX_MATH_OMITTED".to_string(),
-                severity: "warning".to_string(),
-                category: "unsupported_construct".to_string(),
-                message: "正文检测到 Word 公式 (`m:oMath`)，AST 导入无法还原排版细节".to_string(),
                 block_id: None,
                 source_bookmark: Some(format!("odp{}", item.odp_idx)),
                 detail: None,
@@ -516,5 +499,118 @@ mod tests {
             .anchor_mappings
             .iter()
             .any(|m| m.source_anchor_id == "odp2" && m.block_type == "table"));
+    }
+
+    #[test]
+    fn inline_losses_match_in_studio_and_conversion_review_without_resolving_objects() {
+        use crate::models::DocBlock;
+        let doc = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+          xmlns:eq="http://schemas.openxmlformats.org/officeDocument/2006/math"
+          xmlns:obj="urn:schemas-microsoft-com:office:office"
+          xmlns:v="urn:schemas-microsoft-com:vml"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <w:body>
+            <w:p><w:r><w:t>Ordinary text</w:t></w:r></w:p>
+            <w:p/>
+            <w:bookmarkStart w:id="1" w:name="spot"/>
+            <w:p>
+              <w:r><w:t>LEFT</w:t></w:r>
+              <w:r><w:object><v:shape><v:imagedata r:id="display"/></v:shape>
+                <obj:OLEObject Type="Embed" ProgID="Equation.DSMT4" r:id="ole"/>
+              </w:object></w:r>
+              <w:r><w:t>RIGHT (12)</w:t></w:r>
+            </w:p>
+            <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r>
+              <w:r><w:object><obj:OLEObject Type="Link" ProgID="Equation.3" r:id="ext"></obj:OLEObject></w:object></w:r>
+            </w:p></w:tc></w:tr></w:tbl>
+            <w:p><w:r><w:object><obj:OLEObject Type="Embed" ProgID="Equation.Unrelated"/></w:object></w:r></w:p>
+            <w:p><w:r><w:object><w:objectLink w:progId="Excel.Sheet.12" r:id="ext"/></w:object></w:r></w:p>
+            <w:p><eq:oMathPara><eq:oMath><eq:nary/></eq:oMath></eq:oMathPara></w:p>
+            <w:p><w:r><w:object><w:objectEmbed w:progId="equation.dsmt4"/></w:object></w:r></w:p>
+            <w:p><w:r><w:drawing><a:blip r:embed="photo"/></w:drawing></w:r></w:p>
+            <w:bookmarkEnd w:id="1"/>
+          </w:body>
+        </w:document>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="photo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/photo.png"/>
+          <Relationship Id="display" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/display.wmf"/>
+          <Relationship Id="ole" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="embeddings/ole.bin"/>
+          <Relationship Id="ext" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject" Target="https://invalid.example/equation" TargetMode="External"/>
+        </Relationships>"#;
+        let (_dir, path) = write_test_docx(
+            doc,
+            Some(rels),
+            &[
+                ("word/media/photo.png", b"\x89PNG\r\n\x1a\n"),
+                ("word/embeddings/ole.bin", b"inert"),
+            ],
+        );
+        let path = path.to_str().unwrap();
+        let profile = crate::style_store::presets::preset_modern_report();
+        let report =
+            inspect_docx_conversion_losses(path, &profile, &DotxRoleMap::default(), None).unwrap();
+        let analysis = crate::docx_inspector::analyze_docx_styles(path, profile).unwrap();
+        let warnings: Vec<_> = report
+            .diagnostics
+            .iter()
+            .map(|d| {
+                assert_eq!(d.severity, "warning");
+                assert_eq!(d.category, "unsupported_construct");
+                assert!(analysis.warnings.contains(&d.message));
+                assert!(!d.message.contains("invalid.example"));
+                (d.code.as_str(), d.source_bookmark.as_deref().unwrap())
+            })
+            .collect();
+        assert_eq!(
+            warnings,
+            [
+                ("EMBEDDED_EQUATION_OMITTED", "odp2"),
+                ("LINKED_EQUATION_OMITTED", "odp3"),
+                ("EMBEDDED_OBJECT_OMITTED", "odp4"),
+                ("LINKED_OBJECT_OMITTED", "odp5"),
+                ("COMPLEX_MATH_OMITTED", "odp6"),
+            ]
+        );
+        assert!(report.diagnostics[0].message.contains("共 2 项"));
+        assert!(report.diagnostics[4].message.contains("普通文字"));
+        assert!(report
+            .doc
+            .blocks
+            .iter()
+            .any(|b| matches!(b, DocBlock::Paragraph { runs, .. }
+            if runs.iter().map(|r| r.text.as_str()).collect::<String>() == "LEFTRIGHT (12)")));
+        assert!(report
+            .doc
+            .blocks
+            .iter()
+            .any(|b| matches!(b, DocBlock::Image { src, .. }
+            if src.starts_with("data:image/png;base64,"))));
+    }
+
+    #[test]
+    fn excluded_markup_and_unrelated_namespaces_do_not_signal_formula_loss() {
+        let doc = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"
+            xmlns:o="urn:schemas-microsoft-com:office:office"
+            xmlns:x="urn:foreign" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+            <w:body>
+                <w:p><w:r><w:t>Ordinary text</w:t></w:r>
+                  <w:del><m:oMath/></w:del>
+                  <mc:AlternateContent><mc:Choice Requires="w"/><mc:Fallback><o:OLEObject Type="Embed" ProgID="Equation.3"/></mc:Fallback></mc:AlternateContent>
+                  <x:oMath/><x:OLEObject Type="Link" ProgID="Equation.DSMT4"/>
+                </w:p>
+            </w:body></w:document>"#;
+        let (_dir, path) = write_test_docx(doc, None, &[]);
+        let profile = crate::style_store::presets::preset_modern_report();
+        let report = inspect_docx_conversion_losses(
+            path.to_str().unwrap(),
+            &profile,
+            &DotxRoleMap::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(report.diagnostics.len(), 1);
+        assert_eq!(report.diagnostics[0].code, "TRACKED_REVISIONS_PRESENT");
     }
 }

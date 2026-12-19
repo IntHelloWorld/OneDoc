@@ -120,6 +120,7 @@ pub fn analyze_docx_styles(
     let parsed_doc =
         parse_document_xml(&doc_xml, &styles, &numbering, &theme, &mut referenced_theme)?;
 
+    warnings.extend(parsed_doc.inline_losses.diagnostics().map(|d| d.message));
     if referenced_theme && !theme.loaded {
         warnings
             .push("样式引用了主题字体，但缺少 word/theme/theme1.xml，已回退为默认字体".to_string());

@@ -8,7 +8,7 @@ use super::theme::{parse_on_off_attr, ThemeInfo};
 use crate::common::xml::{attr_val, local_name_str as local_name};
 use crate::ooxml::spec::twips_to_mm;
 use quick_xml::events::Event;
-use quick_xml::Reader;
+use quick_xml::NsReader;
 
 pub(super) fn parse_document_xml(
     doc_xml: &str,
@@ -17,7 +17,9 @@ pub(super) fn parse_document_xml(
     theme: &ThemeInfo,
     referenced_theme: &mut bool,
 ) -> Result<ParsedDocument, String> {
-    let mut reader = Reader::from_str(doc_xml);
+    let mut reader = NsReader::from_str(doc_xml);
+    let mut depth = 0usize;
+    let mut inline_losses = super::inline_loss::InlineLosses::default();
     let mut buf = Vec::new();
 
     let mut elements: Vec<ParsedBodyElement> = Vec::new();
@@ -42,6 +44,8 @@ pub(super) fn parse_document_xml(
                 let is_start = matches!(ev, Event::Start(_));
                 let local = local_name(e.name().as_ref());
 
+                inline_losses.enter(depth, &local);
+                depth += usize::from(is_start);
                 if local == "del" && is_start {
                     del_depth += 1;
                     buf.clear();
@@ -70,6 +74,7 @@ pub(super) fn parse_document_xml(
                     continue;
                 }
 
+                inline_losses.observe(&reader, e, &local)?;
                 let tbl_depth = table_parser.tbl_depth;
                 if local == "sectPr" && is_start && tbl_depth == 0 {
                     in_sect_pr = true;
@@ -176,6 +181,7 @@ pub(super) fn parse_document_xml(
                 }
             }
             Ok(Event::End(ref e)) => {
+                depth -= 1;
                 let local = local_name(e.name().as_ref());
                 if local == "del" && del_depth > 0 {
                     del_depth -= 1;
@@ -241,5 +247,9 @@ pub(super) fn parse_document_xml(
         buf.clear();
     }
 
-    Ok(ParsedDocument { elements, sections })
+    Ok(ParsedDocument {
+        elements,
+        sections,
+        inline_losses,
+    })
 }

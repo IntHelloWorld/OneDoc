@@ -1,0 +1,178 @@
+use crate::models::StudioConversionDiagnostic;
+use crate::ooxml::spec::W_NS;
+use quick_xml::events::BytesStart;
+use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::NsReader;
+
+const MATH_NS: &[u8] = b"http://schemas.openxmlformats.org/officeDocument/2006/math";
+const OFFICE_NS: &[u8] = b"urn:schemas-microsoft-com:office:office";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    OfficeMath,
+    EmbeddedEquation,
+    LinkedEquation,
+    EmbeddedObject,
+    LinkedObject,
+}
+
+impl Kind {
+    fn warning(self) -> (&'static str, &'static str) {
+        match self {
+            Self::OfficeMath => (
+                "COMPLEX_MATH_OMITTED",
+                "Word 原生公式转为可编辑正文时可能变成普通文字，无法继续按公式编辑。",
+            ),
+            Self::EmbeddedEquation => (
+                "EMBEDDED_EQUATION_OMITTED",
+                "嵌入的旧版公式（如 MathType）不会导入可编辑正文，原有编号可能保留。",
+            ),
+            Self::LinkedEquation => (
+                "LINKED_EQUATION_OMITTED",
+                "链接的旧版公式不会导入可编辑正文，也不会读取链接目标。",
+            ),
+            Self::EmbeddedObject => (
+                "EMBEDDED_OBJECT_OMITTED",
+                "不支持的嵌入对象不会导入可编辑正文。",
+            ),
+            Self::LinkedObject => (
+                "LINKED_OBJECT_OMITTED",
+                "链接对象不会导入可编辑正文，也不会读取链接目标。",
+            ),
+        }
+    }
+}
+
+// Inspect only declared XML metadata. Never resolve a link, open an embedded
+// part or interpret a VML preview as evidence of an editable equation.
+fn classify(
+    reader: &NsReader<&[u8]>,
+    element: &BytesStart<'_>,
+    local: &str,
+) -> Result<Option<Kind>, String> {
+    let in_namespace =
+        |ns| reader.resolve_element(element.name()).0 == ResolveResult::Bound(Namespace(ns));
+    let legacy = match local {
+        "oMath" | "oMathPara" if in_namespace(MATH_NS) => return Ok(Some(Kind::OfficeMath)),
+        "OLEObject" if in_namespace(OFFICE_NS) => true,
+        "objectEmbed" | "objectLink" if in_namespace(W_NS.as_bytes()) => false,
+        _ => return Ok(None),
+    };
+    let mut linked = local == "objectLink";
+    let mut equation = false;
+    for attr in element.attributes() {
+        let attr = attr.map_err(|e| format!("无法解析对象属性: {e}"))?;
+        let (binding, name) = reader.resolve_attribute(attr.key);
+        let is_type = match (legacy, binding, name.as_ref()) {
+            (true, ResolveResult::Unbound, b"Type") => true,
+            (true, ResolveResult::Unbound, b"ProgID") => false,
+            (false, ResolveResult::Bound(Namespace(ns)), b"progId") if ns == W_NS.as_bytes() => {
+                false
+            }
+            _ => continue,
+        };
+        let value = attr
+            .unescape_value()
+            .map_err(|e| format!("无法解析对象属性值: {e}"))?;
+        if is_type {
+            linked = value.eq_ignore_ascii_case("Link");
+        } else {
+            equation = ["Equation.DSMT4", "Equation.3", "Equation.2"]
+                .iter()
+                .any(|id| value.eq_ignore_ascii_case(id));
+        }
+    }
+    Ok(Some(match (equation, linked) {
+        (true, true) => Kind::LinkedEquation,
+        (true, false) => Kind::EmbeddedEquation,
+        (false, true) => Kind::LinkedObject,
+        (false, false) => Kind::EmbeddedObject,
+    }))
+}
+
+struct Loss {
+    kind: Kind,
+    first_child: usize,
+    first_odp: Option<usize>,
+    last_child: usize,
+    affected: usize,
+}
+
+/// Bound the review to one warning per kind. Count distinct affected body
+/// children so a Math paragraph and its nested formula do not count twice.
+#[derive(Default)]
+pub(super) struct InlineLosses {
+    in_body: bool,
+    child: usize,
+    next_odp: usize,
+    current_odp: Option<usize>,
+    losses: Vec<Loss>,
+}
+
+impl InlineLosses {
+    pub(super) fn enter(&mut self, depth: usize, local: &str) {
+        if depth == 1 {
+            self.in_body = local == "body";
+        } else if self.in_body && depth == 2 {
+            self.child += 1;
+            // Only direct paragraphs and tables consume source bookmarks.
+            self.current_odp = matches!(local, "p" | "tbl").then(|| {
+                let index = self.next_odp;
+                self.next_odp += 1;
+                index
+            });
+        }
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        reader: &NsReader<&[u8]>,
+        element: &BytesStart<'_>,
+        local: &str,
+    ) -> Result<(), String> {
+        if !self.in_body || self.child == 0 {
+            return Ok(());
+        }
+        let Some(kind) = classify(reader, element, local)? else {
+            return Ok(());
+        };
+        if let Some(loss) = self.losses.iter_mut().find(|l| l.kind == kind) {
+            if loss.last_child != self.child {
+                loss.last_child = self.child;
+                loss.affected += 1;
+            }
+        } else {
+            self.losses.push(Loss {
+                kind,
+                first_child: self.child,
+                first_odp: self.current_odp,
+                last_child: self.child,
+                affected: 1,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn diagnostics(self) -> impl Iterator<Item = StudioConversionDiagnostic> {
+        self.losses.into_iter().map(|loss| {
+            let (code, message) = loss.kind.warning();
+            let location = if loss.affected == 1 {
+                format!("正文第 {} 项", loss.first_child)
+            } else {
+                format!(
+                    "正文共 {} 项，首处在第 {} 项",
+                    loss.affected, loss.first_child
+                )
+            };
+            StudioConversionDiagnostic {
+                code: code.to_string(),
+                severity: "warning".to_string(),
+                category: "unsupported_construct".to_string(),
+                message: format!("{message}（{location}）"),
+                block_id: None,
+                source_bookmark: loss.first_odp.map(|i| format!("odp{i}")),
+                detail: None,
+            }
+        })
+    }
+}

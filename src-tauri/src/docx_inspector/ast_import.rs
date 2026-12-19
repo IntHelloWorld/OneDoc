@@ -30,6 +30,7 @@ pub(super) struct ImageFallbackTrace {
 }
 
 pub(super) struct ImportedDocxTrace {
+    pub inline_losses: super::inline_loss::InlineLosses,
     pub doc: DocDocument,
     pub doc_xml: String,
     pub elem_count: usize,
@@ -659,6 +660,7 @@ pub(super) fn import_docx_with_trace(
     };
 
     Ok(ImportedDocxTrace {
+        inline_losses: parsed_doc.inline_losses,
         doc,
         doc_xml,
         elem_count: parsed_doc.elements.len(),

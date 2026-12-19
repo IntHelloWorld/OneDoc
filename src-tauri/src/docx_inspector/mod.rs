@@ -9,6 +9,7 @@ mod dotx_recover;
 mod double_numbering;
 mod header_footer;
 mod image_import;
+mod inline_loss;
 mod numbering_parse;
 mod outline;
 mod role_assign;
