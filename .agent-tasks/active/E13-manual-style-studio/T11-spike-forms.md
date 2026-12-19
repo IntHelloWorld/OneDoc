@@ -1,6 +1,6 @@
 # E13-T11 · [spike] Validate the technical report and its forms through Studio
 
-[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T10`, `E13-T37`, `E13-T38`, `E13-T39`, `E13-T40`, `E13-T41`, `E13-T42`, `E13-T43`, `E13-T44`, `E13-T45` · Non-PR investigation
+[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T10`, `E13-T37`, `E13-T38`, `E13-T39`, `E13-T40`, `E13-T41`, `E13-T42`, `E13-T43`, `E13-T44`, `E13-T45`, `E13-T46` · Non-PR investigation
 
 ## Outcome and scope
 

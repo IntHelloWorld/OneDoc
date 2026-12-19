@@ -16,13 +16,14 @@ Run `npm run verify`, update the owning specification and keep evidence in `.age
 
 - **Claimant / Session** — `Codex / paragraph layout`
 - **Claimed At** — `2026-12-19T19:03:10+08:00`
-- **Branch / Base SHA / Worktree** — `task/e13-t45-paragraph-layout` / `1611d32` / isolated authoring worktree
-- **Modified / Uncommitted** — In progress on the task branch.
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Reproduce the difference with an independent example.
-- **Decisions** — Keep the full page acceptance unchanged.
+- **Branch / Base SHA / Worktree** — `main` / `4da29a4` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` on the reviewed task and main. Tier 1 detached Studio reuse, edits, undo and Word comparisons passed for the targeted paragraphs.
+- **Blocker** — None.
+- **Next First Action** — Continue T42, T43 and T46 before the complete T11 checks.
+- **Decisions** — Keep the full report blocked on page 8. Correct an excessive range of italics in the private recipe.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the technical report follow-up.
+- `2026-12-19` — `4da29a4 [feat] apply reusable paragraph layouts to body text and headings`. Detached reuse retained all 26 layouts. Word matched pages 1 through 7, all 24 long table rules and the letter control.
