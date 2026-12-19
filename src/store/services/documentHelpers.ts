@@ -1,3 +1,4 @@
+import { artworkIssue } from "../../lib/artwork/document";
 import { isPlainTextJsonFile } from "../../lib/docUtils";
 import { astToMarkdown } from "../../lib/markdown";
 import { isAbsoluteFsPath, joinFsPath } from "../../lib/pathUtils";
@@ -72,6 +73,8 @@ function serializeDocumentToRawText(
   kind: FileKind | "welcome"
 ): string {
   if (kind !== "txt") return astToMarkdown(doc);
+  const issue = artworkIssue(kind, doc.blocks);
+  if (issue) throw new Error(issue);
   return doc.blocks
     .map((b) => {
       switch (b.type) {

@@ -224,6 +224,10 @@ export function createLintAndExportSlice(
     const state = get();
     if (!canExportLayouts(state, state.document.blocks)) return null;
     if (!isTauriRuntime()) {
+      if (state.document.blocks.some(block => block.type === "paragraph" && block.artwork)) {
+        state.showToast("error", "含静态绘图的 PDF 需要桌面版的 Word 或 LibreOffice 导出引擎");
+        return null;
+      }
       get().triggerPrintFallback();
       const res: PdfExportResult = {
         ok: false,

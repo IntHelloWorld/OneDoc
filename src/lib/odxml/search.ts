@@ -164,6 +164,7 @@ export function searchCurrentDocument(params: {
         break;
       }
       case "paragraph": {
+        if (block.artwork?.kind === "inline") break;
         const text = block.runs.map((r) => r.text).join("");
         const m = findMatch(text);
         if (m && !pushHit(startLine, currentSectionId, currentSectionTitle, text, m)) {

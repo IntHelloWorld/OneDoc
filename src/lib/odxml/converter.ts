@@ -14,6 +14,7 @@ import {
 import { convertTableElement, TableXmlError } from "./tableConverter";
 import { tableLayoutIssue } from "../style/tableLayouts";
 import { paragraphLayoutIssue } from "../style/paragraphLayouts";
+import { artworkIssue } from "../artwork/document";
 import { BlockIdAllocator, checkElementAttributes } from "./normalizer";
 import { blocksToOdXml } from "./serializer";
 import { normalizeDocumentFields } from "../templateFields";
@@ -248,6 +249,7 @@ function convertTopLevelElementsToBlocks(
         id,
         runs: runs.length > 0 ? runs : [{ text: "" }],
       };
+      if (el.artwork !== undefined) pBlock.artwork = el.artwork;
       if (indent !== undefined) pBlock.indent = indent;
       if (align !== undefined) pBlock.align = align;
       const layoutRef = el.attrs.get("layoutref");
@@ -550,6 +552,11 @@ export function parseOdXmlInternal(
   } catch (error) {
     if (!(error instanceof TableXmlError)) throw error;
     return { items: [], warnings, error: error.message, errorLine: error.line };
+  }
+  const drawings = items.filter(({ block }) => block.type === "paragraph" && block.artwork !== undefined);
+  if (drawings.length > 0) {
+    const issue = artworkIssue("od", drawings.map(item => item.block));
+    if (issue) return { items: [], warnings, error: issue };
   }
   return {
     items,

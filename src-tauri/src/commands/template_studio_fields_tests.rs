@@ -644,6 +644,7 @@ fn library_cas_locking_builtin_guard_u3_od_readonly_and_zero_null_wire() {
         id: "doc-u3".to_string(),
         title: "无主文档".to_string(),
         blocks: vec![DocBlock::Paragraph {
+            artwork: None,
             id: "b1".to_string(),
             layout_ref: None,
             runs: vec![TextRun::plain("正文")],

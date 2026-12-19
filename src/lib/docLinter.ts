@@ -61,7 +61,7 @@ export function lintDocument(
         }
         break;
       case "paragraph":
-        if (b.runs.map((r) => r.text).join("").trim() === "") {
+        if (!b.artwork && b.runs.map((r) => r.text).join("").trim() === "") {
           issues.push({
             id: `empty-block-${b.id}`,
             severity: "info",

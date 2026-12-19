@@ -24,6 +24,7 @@ pub(super) enum ActiveBlock {
     },
     Paragraph {
         id: String,
+        artwork: Option<String>,
         layout_ref: Option<String>,
         indent: Option<bool>,
         align: Option<String>,
@@ -89,12 +90,18 @@ impl ActiveBlock {
             }
             ActiveBlock::Paragraph {
                 id,
+                artwork,
                 layout_ref,
                 indent,
                 align,
                 mut inline,
             } => DocBlock::Paragraph {
                 id,
+                artwork: artwork
+                    .as_deref()
+                    .map(crate::models::ParagraphArtwork::parse_odxml)
+                    .transpose()?
+                    .map(Box::new),
                 layout_ref,
                 runs: inline.take_runs(),
                 indent,

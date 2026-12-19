@@ -12,6 +12,7 @@ import {
 import type { DocBlock } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { renderHighlightedText, renderRuns } from "./InlineRenderers";
+import { ArtworkMarker } from "./ParagraphArtworkEditor";
 import { LocalImageView } from "./LocalImageView";
 import { TableContent } from "./TableContent";
 import {
@@ -89,6 +90,7 @@ function BlockContentImpl({
     case "paragraph":
       return (
         <p style={getInlineDiffStyle(block, style)}>
+          {block.artwork && <ArtworkMarker artwork={block.artwork} />}
           {renderRuns(block.runs, highlight)}
         </p>
       );

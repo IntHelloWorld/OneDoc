@@ -48,6 +48,7 @@ fn test_g3_class1_gbt9704_official_document() {
                 numbered: Some(true),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain(
@@ -66,6 +67,7 @@ fn test_g3_class1_gbt9704_official_document() {
                 numbered: Some(true),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p2".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain(

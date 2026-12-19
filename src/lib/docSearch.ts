@@ -137,7 +137,7 @@ export function collectDocumentMatches(
         pushFromText(b.text, b.id, "heading");
         break;
       case "paragraph":
-        pushFromText(b.runs, b.id, "paragraph");
+        if (b.artwork?.kind !== "inline") pushFromText(b.runs, b.id, "paragraph");
         break;
       case "quote":
         pushFromText(b.title, b.id, "quote_title");
@@ -258,6 +258,7 @@ export function applySingleMatchReplace(
           ? withHeadingRuns(b, replaceInRuns(b.runs, match.start, match.end, replacement))
           : { ...b, text: spliceText(b.text) };
       case "paragraph":
+        if (b.artwork?.kind === "inline") return b;
         return {
           ...b,
           runs: replaceInRuns(b.runs, match.start, match.end, replacement),
@@ -429,7 +430,7 @@ export function replaceAllInDocumentBlocks(
         return runs === b.runs ? b : withHeadingRuns(b, runs);
       }
       case "paragraph":
-        return { ...b, runs: repRuns(b.runs) };
+        return b.artwork?.kind === "inline" ? b : { ...b, runs: repRuns(b.runs) };
       case "list":
         return { ...b, items: b.items.map(repRuns) };
       case "quote":

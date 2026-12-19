@@ -23,6 +23,7 @@ pub(super) fn simple_para_doc(
         fields: None,
         updated_at: updated_at.to_string(),
         blocks: vec![DocBlock::Paragraph {
+            artwork: None,
             id: "p1".to_string(),
             layout_ref: None,
             runs: vec![TextRun::plain(text)],

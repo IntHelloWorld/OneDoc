@@ -32,6 +32,7 @@ fn test_ordered_lists_get_distinct_num_ids_with_restart() {
                 ],
             },
             DocBlock::Paragraph {
+                artwork: None,
                 layout_ref: None,
                 id: "p1".to_string(),
                 runs: vec![TextRun::plain("中间分隔段落")],
@@ -473,6 +474,7 @@ fn test_e02_t02_emission_ledger_covers_all_13_blocks_and_special_spans() {
             },
             // 9: Paragraph -> 1 element
             DocBlock::Paragraph {
+                artwork: None,
                 layout_ref: None,
                 id: "p1".to_string(),
                 runs: vec![TextRun::plain("测试段落。")],

@@ -75,6 +75,7 @@ pub(super) fn make_doc(style: &StyleProfile, blocks: Vec<DocBlock>) -> DocDocume
 
 pub(super) fn para_block(id: &str, text: &str) -> DocBlock {
     DocBlock::Paragraph {
+        artwork: None,
         layout_ref: None,
         id: id.to_string(),
         runs: vec![TextRun {

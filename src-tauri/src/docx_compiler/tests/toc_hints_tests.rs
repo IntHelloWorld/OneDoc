@@ -31,6 +31,7 @@ fn make_toc_test_doc(include_toc: bool) -> DocDocument {
             numbered: Some(false),
         },
         DocBlock::Paragraph {
+            artwork: None,
             layout_ref: None,
             id: "p1".to_string(),
             runs: vec![TextRun::plain("正文第一段")],

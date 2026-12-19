@@ -168,6 +168,7 @@ fn open_top_level_block(
             });
             Some(ActiveBlock::Paragraph {
                 id,
+                artwork: attrs.get("artwork").cloned(),
                 layout_ref: attrs.get("layoutRef").cloned(),
                 indent,
                 align,
@@ -313,7 +314,10 @@ fn validate_character_references(xml: &str) -> Result<(), String> {
                 for attr in e.attributes() {
                     let attr = attr.map_err(|e| format!("行内属性无效：{e}"))?;
                     let key = std::str::from_utf8(attr.key.as_ref()).map_err(|e| e.to_string())?;
-                    if typography_key(key).is_some() || super::picture::picture_key(key).is_some() {
+                    if typography_key(key).is_some()
+                        || super::picture::picture_key(key).is_some()
+                        || key.eq_ignore_ascii_case("artwork")
+                    {
                         validate_numeric_references(attr.value.as_ref(), key)?;
                     }
                 }
@@ -350,7 +354,10 @@ pub fn od_xml_to_blocks(xml: &str) -> Result<(Vec<DocBlock>, Vec<String>), Strin
 pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
     let xml = xml.trim_start_matches('\u{feff}');
     if xml.contains("&#")
-        && (xml.contains("<math") || xml.contains("<span") || xml.contains("<figure"))
+        && (xml.contains("<math")
+            || xml.contains("<span")
+            || xml.contains("<figure")
+            || xml.contains("<p"))
     {
         validate_character_references(xml)?;
     }
@@ -404,6 +411,11 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     matches!(active, Some(ActiveBlock::Table(_))),
                 )?;
                 let parent = *parents.last().expect("root context");
+                if attrs.contains_key("artwork")
+                    && (closed_root || !matches!(parent, SpanContext::Document))
+                {
+                    return Err("静态绘图需要位于文档的顶层段落中".into());
+                }
                 if tag == "figure"
                     && (closed_root || !matches!(parent, SpanContext::Document))
                     && super::picture::has_layout(&attrs)
@@ -474,6 +486,11 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                 )?;
                 parse_typography(*parents.last().expect("root context"), &tag, &attrs)?;
 
+                if attrs.contains_key("artwork")
+                    && (closed_root || !matches!(parents.last(), Some(SpanContext::Document)))
+                {
+                    return Err("静态绘图需要位于文档的顶层段落中".into());
+                }
                 if tag == "figure" && super::picture::has_layout(&attrs) {
                     return Err("指定精确版式的 <figure> 必须包含图片".into());
                 }
@@ -611,6 +628,7 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
         return Err("解析 doc.xml 语法错误：存在未闭合的 XML 标签".to_string());
     }
 
+    crate::models::validate_paragraph_artwork(&blocks)?;
     Ok(ParsedOdDocument {
         blocks,
         fields,

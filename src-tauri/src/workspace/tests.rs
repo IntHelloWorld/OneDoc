@@ -374,6 +374,7 @@ fn test_search_workspace_across_supported_types_and_ignores_excluded() {
         fields: None,
         updated_at: "2026-11-27T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
+            artwork: None,
             id: "p1".to_string(),
             layout_ref: None,
             runs: vec![TextRun::plain("核心模块实现了 QuantumTarget 调度器。")],
@@ -495,6 +496,7 @@ fn test_legacy_doc_recognized_as_docx_kind_and_searchable_when_zip_disguised() {
         fields: None,
         updated_at: "2026-12-06T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
+            artwork: None,
             id: "p1".to_string(),
             layout_ref: None,
             runs: vec![TextRun::plain("LegacyDocSearchToken in disguised doc.")],

@@ -32,6 +32,7 @@ fn test_round_trip_style_extraction_and_ast_import() {
                 numbered: Some(true),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("全年核心指标圆满完成。")],

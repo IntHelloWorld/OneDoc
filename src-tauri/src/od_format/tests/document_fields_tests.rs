@@ -67,6 +67,7 @@ fn test_od_xml_fields_codec_prescan_warnings_and_container_roundtrip() {
         fields: Some(raw_fields),
         updated_at: "2026-12-06T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
+            artwork: None,
             id: "p1".to_string(),
             layout_ref: None,
             runs: vec![TextRun::plain("正文内容")],

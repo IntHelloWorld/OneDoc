@@ -1,4 +1,6 @@
+import type { ParagraphArtwork } from "../../types/artwork";
 import type { PictureLayout, RunTypography, XmlNormalizeWarning } from "../../types/document";
+import { parseParagraphArtwork } from "../artwork/validation";
 import { inlineMathError } from "../inlineMath";
 import { isLayoutId } from "../style/headingLayouts";
 import { parsePictureLayout, pictureAttributes, PictureLayoutError } from "./pictureLayout";
@@ -100,6 +102,7 @@ export interface XmlElementNode {
   attrs: Map<string, string>;
   typography?: RunTypography;
   pictureLayout?: PictureLayout;
+  artwork?: ParagraphArtwork;
   children: XmlNode[];
   startLine: number;
   endLine: number;
@@ -370,6 +373,7 @@ export function parseXmlTree(
     let typography: RunTypography | undefined;
     let pictureLayout: PictureLayout | undefined;
     let invalidPictureAttr: string | undefined;
+    let artwork: ParagraphArtwork | undefined;
     let selfClosing = false;
 
     while (pos < len) {
@@ -426,10 +430,10 @@ export function parseXmlTree(
           }
           const rawVal = xml.slice(valStart, pos);
           advance(); // closing quote
-          if (pictureAttr && rawVal.includes("<")) {
+          if ((pictureAttr || attrName === "artwork") && rawVal.includes("<")) {
             return { error: `第 ${attrLine} 行 ${attrName} 含有未转义的字符`, errorLine: attrLine };
           }
-          if ((field || pictureAttr) && invalidScalarReference(rawVal)) {
+          if ((field || pictureAttr || attrName === "artwork") && invalidScalarReference(rawVal)) {
             return { error: `第 ${attrLine} 行 ${attrName} 含无效的数字字符引用`, errorLine: attrLine };
           }
           attrVal = decodeXmlEntities(rawVal, attrLine, warnings);
@@ -452,6 +456,18 @@ export function parseXmlTree(
         };
       }
       if (!hasValue || attrs.has(attrName)) invalidPictureAttr = attrName;
+      if (attrName === "artwork") {
+        if (tagName !== "p" || stack.length !== 1 || stack[0].tag !== "od-doc" ||
+            !hasValue || attrs.has(attrName)) {
+          return { error: `第 ${attrLine} 行 artwork 仅可在顶层段落中使用一次`, errorLine: attrLine };
+        }
+        try {
+          artwork = parseParagraphArtwork(attrVal);
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+          return { error: `第 ${attrLine} 行 artwork 无效，${error.message}`, errorLine: attrLine };
+        }
+      }
       if (attrName === "layoutref" || attrName === "data-layout-ref") {
         const textBlock = attrName === "layoutref";
         const validTag = textBlock ? /^(?:h[1-4]|p)$/.test(tagName) : tagName === "table";
@@ -531,6 +547,7 @@ export function parseXmlTree(
       attrs,
       ...(typography && { typography }),
       ...(pictureLayout && { pictureLayout }),
+      ...(artwork && { artwork }),
       children: [],
       startLine: tagStartLine,
       endLine: line,

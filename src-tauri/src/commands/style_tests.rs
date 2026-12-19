@@ -323,6 +323,7 @@ async fn test_import_dotx_template_word_source_budgets_zip_doc_and_heavy_body_me
         fields: None,
         updated_at: "2026-12-06T00:00:00Z".to_string(),
         blocks: vec![crate::models::DocBlock::Paragraph {
+            artwork: None,
             id: "p1".to_string(),
             layout_ref: None,
             runs: vec![crate::models::TextRun::plain("模板正文")],

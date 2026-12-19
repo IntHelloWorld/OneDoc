@@ -108,6 +108,8 @@ Both `od_write` and `od_edit` check the complete normalized proposal against the
 
 ## 4. `docLinter` Quality Ruleset ([docLinter.ts](../../src/lib/docLinter.ts))
 
+A paragraph carrying static artwork reserves layout space even without visible text. The empty-paragraph rule skips these blocks. Proposals must satisfy the same placement and document budgets as direct edits.
+
 ### 4.1 Score Formula & Data Structure
 
 - Returns `LintReport = { score, issues: LintIssue[], checkedAt, summary: { errors, warnings, infos } }`.

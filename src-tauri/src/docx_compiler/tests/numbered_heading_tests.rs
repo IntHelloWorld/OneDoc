@@ -400,6 +400,7 @@ fn superscript_resets_at_both_boundaries_in_native_profile_and_styleref_runs() {
     let doc = make_doc(
         &style,
         vec![DocBlock::Paragraph {
+            artwork: None,
             layout_ref: None,
             id: "para".into(),
             runs: runs.clone(),

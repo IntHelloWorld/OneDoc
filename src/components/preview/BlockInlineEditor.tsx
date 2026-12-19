@@ -1,6 +1,7 @@
 import type { FileKind } from "../../types/workspace";
 import { useEffect, useRef, useState } from "react";
 import { editTextRuns } from "../../lib/odxml/inlineRuns";
+import { parseInlineRuns } from "../../lib/markdown";
 import { applyRunMark, InlineRunTools } from "./InlineRunTools";
 import { isHeadingLevelManaged } from "../../lib/numbering";
 import {
@@ -11,6 +12,7 @@ import type { DocBlock, TextRun } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import type { Heading } from "../../lib/style/headingLayouts";
 import { equationRows, InlineEquationEditor } from "./InlineEquationEditor";
+import { useParagraphArtworkEditor } from "./ParagraphArtworkEditor";
 import { TableGridEditor } from "./TableGridEditor";
 import {
   getInitialImageEditDraft,
@@ -79,6 +81,8 @@ export function BlockInlineEditor({
   const isParagraph = block.type === "paragraph";
   const layouts = isParagraph ? style.paragraphLayouts ?? [] : style.headingLayouts?.filter(item => item.level === level) ?? [];
   const invalidLayout = isOdDocument && !!layoutRef && !layouts.some(layout => layout.id === layoutRef);
+  const artwork = useParagraphArtworkEditor(block, isOdDocument, !equations && editDraft.length === 0);
+  const blocked = invalidLayout || artwork.blocked;
   const layoutPicker = isOdDocument && (isParagraph || block.type === "heading") && (
     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
       {!isParagraph && (
@@ -116,6 +120,7 @@ export function BlockInlineEditor({
   const commitRows = (runRows: TextRun[][]) => onCommit(block.id, {
     runRows,
     ...(isOdDocument && isParagraph ? { paragraphLayoutRef: layoutRef } : {}),
+    ...(artwork.edit && { artworkEdit: artwork.edit }),
   });
 
   if (equations) {
@@ -123,21 +128,22 @@ export function BlockInlineEditor({
       <InlineEquationEditor
         initial={equations}
         onCancel={onCancel}
-        disabled={invalidLayout}
+        disabled={blocked}
         onSave={commitRows}
       >
         {layoutPicker}
+        {artwork.controls}
       </InlineEquationEditor>
     );
   }
 
   const handleCommit = () => {
-    if (invalidLayout) return;
+    if (blocked) return;
+    if (isParagraph && (typeof draft !== "string" || artwork.edit)) {
+      commitRows([typeof draft === "string" ? parseInlineRuns(draft) : draft]);
+      return;
+    }
     if (typeof draft !== "string") {
-      if (block.type === "paragraph") {
-        commitRows([draft]);
-        return;
-      }
       onCommit(block.id, {
         textDraft: editDraft,
         imageDraft,
@@ -272,9 +278,20 @@ export function BlockInlineEditor({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
+      onKeyDown={e => {
+        if (e.defaultPrevented || e.nativeEvent.isComposing) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onCancel();
+        } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          handleCommit();
+        }
+      }}
       className="no-print my-1.5 p-2.5 rounded-lg bg-white ai-luminous-rim space-y-2"
     >
       {layoutPicker}
+      {artwork.controls}
       {block.type === "heading" && level === block.level &&
         style.numbering.enabled &&
         isHeadingLevelManaged(block.level, style.numbering) &&
@@ -311,7 +328,7 @@ export function BlockInlineEditor({
             </div>
           );
         })()}
-      {fileKind !== "txt" && (block.type === "paragraph" || (isOdDocument && block.type === "heading")) && (
+      {!artwork.lockText && fileKind !== "txt" && (block.type === "paragraph" || (isOdDocument && block.type === "heading")) && (
         <InlineRunTools
           kind={block.type}
           draft={draft}
@@ -322,6 +339,8 @@ export function BlockInlineEditor({
       )}
       <textarea
         ref={textareaRef}
+        disabled={artwork.lockText}
+        hidden={artwork.lockText}
         value={editDraft}
         onChange={(e) => {
           const { value, selectionStart: caret } = e.currentTarget;
@@ -330,13 +349,7 @@ export function BlockInlineEditor({
           setDraft(prev => typeof prev === "string" ? value : editTextRuns(prev, value, { caret, selection }));
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            onCancel();
-          } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-            e.preventDefault();
-            handleCommit();
-          } else if (fileKind !== "txt" && (typeof draft !== "string" || block.type === "paragraph") && (e.ctrlKey || e.metaKey)) {
+          if (fileKind !== "txt" && (typeof draft !== "string" || block.type === "paragraph") && (e.ctrlKey || e.metaKey)) {
             const key = e.key.toLowerCase();
             if (key === "b" || key === "i" || key === "u") {
               e.preventDefault();
@@ -364,7 +377,7 @@ export function BlockInlineEditor({
           <button
             type="button"
             onClick={handleCommit}
-            disabled={invalidLayout}
+            disabled={blocked}
             className="onedoc-cobalt-cta px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-40"
           >
             完成编辑

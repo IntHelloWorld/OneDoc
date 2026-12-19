@@ -1,3 +1,4 @@
+import { artworkIssue } from "../../lib/artwork/document";
 import { replaceAllInDocumentBlocks } from "../../lib/docSearch";
 import {
   collectBaselineBlockIds,
@@ -96,6 +97,11 @@ export function createDocumentSlice(
     // History snapshots contain blocks, while layout definitions live in the current style.
     // Validate before changing either stack or releasing any retained assets.
     const activeStyle = state.getActiveStyle();
+    const artworkError = artworkIssue(state.activeFileKind, target.blocks);
+    if (artworkError) {
+      state.showToast("error", artworkError);
+      return;
+    }
     const norm = normalizeBlocksAgainstProfile(target.blocks, activeStyle, {
       migrateLegacyNum: true,
     });
@@ -276,7 +282,8 @@ export function createDocumentSlice(
 
   updateDocument: (nextDoc, pushUndo = true) => {
     const state = get();
-    const issue = textFileLayoutIssue(state.activeFileKind, nextDoc.blocks);
+    const issue = artworkIssue(state.activeFileKind, nextDoc.blocks)
+      ?? textFileLayoutIssue(state.activeFileKind, nextDoc.blocks);
     if (issue) {
       state.showToast("error", issue);
       return;
@@ -519,7 +526,8 @@ export function createDocumentSlice(
       return false;
     }
 
-    const issue = textFileLayoutIssue(state.activeFileKind, parsed.blocks);
+    const issue = artworkIssue(state.activeFileKind, parsed.blocks)
+      ?? textFileLayoutIssue(state.activeFileKind, parsed.blocks);
     if (issue) {
       state.showToast("error", issue);
       return false;

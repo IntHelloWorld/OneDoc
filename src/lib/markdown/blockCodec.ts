@@ -2,6 +2,7 @@ import type { DocBlock, DocDocument, TextRun } from "../../types/document";
 import { assertNever } from "../assertNever";
 import { hasAnyRunFormatting } from "../odxml/inlineRuns";
 import { textFileLayoutIssue } from "../style/paragraphLayouts";
+import { artworkIssue } from "../artwork/document";
 import { assertMarkdownTypography, parseInlineRuns, runsToMarkdown } from "./inlineRuns";
 
 function uid(prefix = "b"): string {
@@ -550,7 +551,7 @@ export function markdownToAst(
 }
 
 export function astToMarkdown(doc: DocDocument): string {
-  const layoutIssue = textFileLayoutIssue("md", doc.blocks);
+  const layoutIssue = artworkIssue("md", doc.blocks) ?? textFileLayoutIssue("md", doc.blocks);
   if (layoutIssue) throw new Error(layoutIssue);
   const chunks: string[] = [];
   for (const b of doc.blocks) {

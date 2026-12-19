@@ -79,6 +79,7 @@ fn make_doc(id: &str, style: &StyleProfile, text: &str) -> DocDocument {
         style_profile_id: style.id.clone(),
         fields: None,
         blocks: vec![DocBlock::Paragraph {
+            artwork: None,
             id: "p-main".to_string(),
             layout_ref: None,
             runs: vec![TextRun {
@@ -490,6 +491,7 @@ fn redline_editable_unchanged_added_deleted_modified_with_prefix_shift() {
                 numbered: Some(false),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p-del".to_string(),
                 layout_ref: None,
                 runs: vec![plain_run("Removed legacy obligation clause.")],
@@ -497,6 +499,7 @@ fn redline_editable_unchanged_added_deleted_modified_with_prefix_shift() {
                 align: None,
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p-mod".to_string(),
                 layout_ref: None,
                 runs: vec![plain_run("Original threshold value 10 days.")],
@@ -530,6 +533,7 @@ fn redline_editable_unchanged_added_deleted_modified_with_prefix_shift() {
                 numbered: Some(false),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p-mod".to_string(),
                 layout_ref: None,
                 runs: vec![plain_run("Revised threshold value 25 days.")],
@@ -537,6 +541,7 @@ fn redline_editable_unchanged_added_deleted_modified_with_prefix_shift() {
                 align: None,
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p-add".to_string(),
                 layout_ref: None,
                 runs: vec![plain_run("Newly added compliance warranty.")],

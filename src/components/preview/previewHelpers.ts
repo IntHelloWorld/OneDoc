@@ -18,6 +18,7 @@ import type { HeadingNumbering, StyleProfile } from "../../types/style";
 import { headingLayoutCss, paragraphLayoutCss } from "../../lib/style/cssMapper";
 import { resolveHeadingLayout, withHeadingLayout } from "../../lib/style/headingLayouts";
 import { resolveParagraphLayout } from "../../lib/style/paragraphLayouts";
+import type { ArtworkEdit } from "./ParagraphArtworkEditor";
 
 export interface HighlightConfig {
   query: string;
@@ -190,7 +191,7 @@ export function getInlineDiffStyle(
         ...specToCss(style.typography.body, block.indent, block.align),
         ...paragraphLayoutCss(
           resolveParagraphLayout(block.layoutRef, style.paragraphLayouts),
-          block.runs.every(run => !run.text)
+          block.artwork?.kind !== "inline" && block.runs.every(run => !run.text)
         ),
       };
     default:
@@ -241,7 +242,7 @@ export type InlineEditPayload =
         runs?: TextRun[];
       };
     }
-  | { runRows: TextRun[][]; paragraphLayoutRef?: string };
+  | { runRows: TextRun[][]; paragraphLayoutRef?: string; artworkEdit?: ArtworkEdit };
 
 export function initialHeadingDraft(
   heading: HeadingBlock,
@@ -301,6 +302,11 @@ export function applyInlineEditToDocument(
     if ("runRows" in payload) {
       if (item.type === "paragraph" && payload.runRows.length === 1) {
         const next = { ...item, runs: payload.runRows[0] };
+        if (payload.artworkEdit) {
+          if (item !== payload.artworkEdit.original) throw new Error("Artwork edit no longer matches its paragraph");
+          if (payload.artworkEdit.next) next.artwork = payload.artworkEdit.next;
+          else delete next.artwork;
+        }
         if (payload.paragraphLayoutRef === "") delete next.layoutRef;
         else if (payload.paragraphLayoutRef !== undefined) next.layoutRef = payload.paragraphLayoutRef;
         return next;

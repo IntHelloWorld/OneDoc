@@ -66,7 +66,7 @@ Template Studio keeps the unassigned body, temporary reference, source text, boo
 | `title` | `Title` | `<od-title>` (`id?`) | `ttl` | `id`, `text`; primary document title |
 | `subtitle` | `Subtitle` | `<od-subtitle>` (`id?`) | `sub` | `id`, `text`; document subtitle / document code / classification |
 | `heading` | `Heading` | `<h1>`–`<h4>` (`id?`, `numbered?`, `layoutRef?`) + optional `<num>` | `s` | `id`, `level` (`1..4`), `text`, `runs?`, `numPrefix?`, `numbered?` (`true`/`false`), `layoutRef?` (named heading layout ID) |
-| `paragraph` | `Paragraph` | `<p>` (`id?`, `align?`, `indent?`, `layoutRef?`) | `p` | `id`, `layoutRef?`, `runs: TextRun[]`, `indent?`, `align?` (`left\|center\|right\|justify`) |
+| `paragraph` | `Paragraph` | `<p>` (`id?`, `align?`, `indent?`, `layoutRef?`, `artwork?`) | `p` | `id`, `layoutRef?`, `artwork?`, `runs: TextRun[]`, `indent?`, `align?` (`left\|center\|right\|justify`) |
 | `list` | `List` | `<ul>` / `<ol>` (`id?`) + child `<li>` | `l` | `id`, `ordered: boolean`, `items: TextRun[][]` |
 | `quote` | `Quote` | `<blockquote>` (`id?`, `data-variant?`, `data-title?`) | `q` | `id`, `title?`, `text` (newlines encoded as `<br/>`), `variant?` (`note\|warning\|tip`) |
 | `code_block` | `CodeBlock` | `<pre data-lang?><code><![CDATA[...]]></code></pre>` | `c` | `id`, `language?`, `code` (`]]>` split into `]]]]><![CDATA[>`) |
@@ -154,6 +154,15 @@ A reusable native shell may hold a single empty `od:toc` content control before 
    - Sample workspace outputs and all 16 fixtures MUST remain byte-identical across "open → save → reopen → resave" with zero warnings on re-parse.
 
 ---
+
+### Static drawings and wrapping shapes
+
+[ADR-0014](../adr/0014-passive-body-artwork.md) defines the separate passive drawing path. Only a top-level paragraph accepts one `artwork` attribute containing an XML-escaped [ParagraphArtwork](../../src/types/artwork.ts) JSON object. Reject duplicate attributes or keys, nulls, unknown fields, invalid graphics states, unsupported commands and values outside the declared budgets. An item is limited to 256 KiB of UTF-8 JSON at depth 16. It carries no filenames, external references, original metafile or object bytes. Keep it out of template skeletons and snippets, Markdown and plain text. It contributes no entries to `assets/`.
+
+- `kind="inline"` needs its own empty paragraph, positive integer `widthEmu` and `heightEmu` up to 20,116,800, and a `display` with width, height, units per inch and ordered commands. Allow up to eight inline drawings per document. Canvas sides are 1–8,192 units and at most 8,192 pixels at 96 dpi, with 72–2,540 units per inch. Total canvas area is limited to 64 × 2²⁰ units. Count at most 256 drawing operations, 4,096 points, 64 clipped text records, 32 object slots, eight nested saves and 1,024 metafile records per display. Limit drawing work to 64 × 2²⁰ per display and 128 × 2²⁰ per document using stroke-expanded bounding boxes at the larger of logical or 96 dpi sizes.
+- `kind="wrap"` has one or two ordered `shapes`. A document may contain up to 128 of these shapes. Each uses the same extent bounds, signed `xEmu` and `yEmu` offsets from −20,116,800 to 20,116,800 and `zIndex` from 0 to 2,147,483,647. Ordinary editable text can follow.
+
+The [standalone reader](../../src/lib/artwork/reader.ts) accepts placeable WMF up to 256 KiB. The only recognized escape is a tightly framed legacy comment with function 15 and marker `0xffffffff`. Allow at most 64 such records totaling 2,048 bytes including framing. Discard comments before creating the command list. The [validated model](../../src-tauri/src/models/artwork/mod.rs) represents supported geometry, graphics state, monochrome patterns and clipped GB2312 Han labels with spaces and advances. Word export generates a new metafile. This format does not extend ordinary image sources or native template validation.
 
 ### Explicit picture placement
 

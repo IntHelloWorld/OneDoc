@@ -116,6 +116,9 @@ export function diceSimilarity(a: string, b: string): number {
 
 export function pairSimilarityScore(a: DocBlock, b: DocBlock): number | null {
   if (a.type !== b.type) return null;
+  // An inline drawing and a blank paragraph both have empty text but distinct identities.
+  if (a.type === "paragraph" && b.type === "paragraph" &&
+      (a.artwork?.kind === "inline") !== (b.artwork?.kind === "inline")) return null;
   const threshold =
     a.type === "heading" && b.type === "heading" && a.level === b.level
       ? 0.3

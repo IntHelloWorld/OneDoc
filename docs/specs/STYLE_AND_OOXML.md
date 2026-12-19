@@ -145,6 +145,10 @@ A profile can define 1–32 `tableLayouts`. Each layout needs a unique `id` matc
 
 A named layout replaces preset table decoration. Preserve mapped native styles, use the profile's table text roles for unmapped typography and format empty paragraph marks. A specific cell alignment takes precedence over column alignment. Tables without a reference follow the existing renderer.
 
+#### Static drawing paragraphs
+
+[Paragraph artwork](./OD_FORMAT_AND_ODXML.md#static-drawings-and-wrapping-shapes) retains a single body ledger entry and ordinary paragraph style precedence. A new `image/x-wmf` part and internal image relationship carry the validated inline display. Transparent rectangles precede runs, use column and paragraph offsets, sit outside cells and reserve space above and below. Neither form emits an embedding. Changing an artwork paragraph requires ordinary DOCX export. Browser printing cannot render the display. PDF export requires Word or LibreOffice.
+
 #### Editable picture placement
 
 An image can carry [explicit picture placement](./OD_FORMAT_AND_ODXML.md#explicit-picture-placement). Both Word assemblers emit the specified dimensions for the drawing extent and the picture transform, even when the supplied aspect ratio differs from the raster. By default use `wp:inline` without an anchor and `wp:anchor` with one. For legacy Word resampling, `legacyVml` requests a new type 75 shape with point sizes and fixed-point crops. The writer generates its own shape and internal relationship from typed values. Express offsets in EMU, preserve the selected alignment bases and wrap, and use one internal image relationship. Emit cropping and monochrome effects on the blip without rewriting the raster bytes.

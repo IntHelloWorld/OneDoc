@@ -187,6 +187,7 @@ pub(super) fn emit_body_fragment_with_mode(
     field_cache_hints: Option<&FieldCacheHints>,
 ) -> Result<(BodyFragment, EmissionLedger), String> {
     crate::models::validate_heading_ids(&doc.blocks)?;
+    crate::models::validate_paragraph_artwork(&doc.blocks)?;
     style.validate_layouts()?;
     style.validate_layout_references(&doc.blocks)?;
     crate::models::validate_picture_layouts(&doc.blocks)?;

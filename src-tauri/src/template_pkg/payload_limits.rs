@@ -22,7 +22,7 @@ pub fn validate_blocks_pure_text_table(
             DocBlock::Title { .. }
             | DocBlock::Subtitle { .. }
             | DocBlock::Heading { .. }
-            | DocBlock::Paragraph { .. }
+            | DocBlock::Paragraph { artwork: None, .. }
             | DocBlock::List { .. }
             | DocBlock::Quote { .. }
             | DocBlock::CodeBlock { .. }
@@ -31,7 +31,10 @@ pub fn validate_blocks_pure_text_table(
             | DocBlock::PageBreak { .. }
             | DocBlock::Toc { .. }
             | DocBlock::SectionBreak { .. } => {}
-            DocBlock::Image { .. } => {
+            DocBlock::Image { .. }
+            | DocBlock::Paragraph {
+                artwork: Some(_), ..
+            } => {
                 return Err(format!("{IMAGE_BLOCK_REJECT_ERR}（{context_label}）"));
             }
         }

@@ -414,6 +414,7 @@ fn test_e02_t06_native_shell_styleref_diff_patch_preserves_snaptogrid_and_kinsok
         updated_at: "2026-12-05T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Paragraph {
+                artwork: None,
                 layout_ref: None,
                 id: "p1".to_string(),
                 runs: vec![
@@ -745,6 +746,7 @@ fn test_e04_t04_native_shell_compile_passes_doc_fields_automatically() {
         fields: Some(fields),
         updated_at: "2026-12-06T00:00:00Z".to_string(),
         blocks: vec![DocBlock::Paragraph {
+            artwork: None,
             layout_ref: None,
             id: "p1".to_string(),
             runs: vec![TextRun::plain("正文测试")],

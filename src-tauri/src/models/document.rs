@@ -1,4 +1,6 @@
-use super::{parse_inline_math, MathKind, PictureLayout, RunTypography, TableGrid};
+use super::{
+    parse_inline_math, MathKind, ParagraphArtwork, PictureLayout, RunTypography, TableGrid,
+};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -197,6 +199,12 @@ pub enum DocBlock {
             deserialize_with = "super::heading_layout::deserialize_layout_ref"
         )]
         layout_ref: Option<String>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "super::run_typography::present"
+        )]
+        artwork: Option<Box<ParagraphArtwork>>,
         runs: Vec<TextRun>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         indent: Option<bool>,
@@ -366,6 +374,8 @@ impl Serialize for DocBlock {
             .map_err(serde::ser::Error::custom)?;
         self.check_picture_width()
             .map_err(serde::ser::Error::custom)?;
+        validate_paragraph_artwork(std::slice::from_ref(self))
+            .map_err(serde::ser::Error::custom)?;
         Self::serialize(self, serializer)
     }
 }
@@ -381,6 +391,8 @@ impl<'de> Deserialize<'de> for DocBlock {
             .map_err(serde::de::Error::custom)?;
         block
             .check_picture_width()
+            .map_err(serde::de::Error::custom)?;
+        validate_paragraph_artwork(std::slice::from_ref(&block))
             .map_err(serde::de::Error::custom)?;
         Ok(block)
     }
@@ -407,4 +419,28 @@ pub struct FieldCacheHints {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_pages: Option<usize>,
     pub converged: bool,
+}
+
+pub(crate) fn validate_paragraph_artwork(blocks: &[DocBlock]) -> Result<(), String> {
+    for block in blocks {
+        if let DocBlock::Paragraph {
+            artwork: Some(art),
+            runs,
+            ..
+        } = block
+        {
+            if matches!(art.as_ref(), ParagraphArtwork::Inline { .. })
+                && runs.iter().any(|r| !r.text.is_empty() || r.math.is_some())
+            {
+                return Err("行内静态绘图需要单独的空段落".into());
+            }
+        }
+    }
+    super::artwork::validate_artwork_budget(blocks.iter().filter_map(|block| {
+        if let DocBlock::Paragraph { artwork, .. } = block {
+            artwork.as_deref()
+        } else {
+            None
+        }
+    }))
 }

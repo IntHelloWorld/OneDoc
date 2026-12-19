@@ -222,6 +222,18 @@ pub(super) fn read_attrs(
     for attr in e.attributes() {
         let attr = attr.map_err(|err| format!("doc.xml 元素 <{tag}> 的属性无效：{err}"))?;
         let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
+        if key.eq_ignore_ascii_case("artwork") {
+            if depth != 2 || tag != "p" || attr.value.contains(&b'<') {
+                return Err("artwork 仅可在顶层段落使用，属性值必须转义".into());
+            }
+            let value = attr
+                .unescape_value()
+                .map_err(|err| format!("静态绘图属性无效：{err}"))?;
+            if map.insert("artwork".into(), value.into_owned()).is_some() {
+                return Err("静态绘图属性重复".into());
+            }
+            continue;
+        }
         if let Some(name) = super::picture::picture_key(&key) {
             if tag != "figure" || depth != 2 {
                 return Err(format!("图片属性 {name} 仅可用于顶层 <figure>"));

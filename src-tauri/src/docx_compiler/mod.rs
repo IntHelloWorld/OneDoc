@@ -1,3 +1,4 @@
+mod artwork;
 mod assembler;
 mod block_emitters;
 mod body_emitter;

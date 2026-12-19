@@ -113,7 +113,18 @@ pub fn export_pdf_with_shell(
     style.validate_layouts()?;
     style.validate_layout_references(&doc.blocks)?;
     crate::models::validate_picture_layouts(&doc.blocks)?;
+    crate::models::validate_paragraph_artwork(&doc.blocks)?;
+    let needs_native = doc.blocks.iter().any(|b| {
+        matches!(
+            b,
+            crate::models::DocBlock::Paragraph {
+                artwork: Some(_),
+                ..
+            }
+        )
+    });
     let abs_pdf = match to_abs_no_verbatim(&output_path) {
+        Err(e) if needs_native => return Err(e.to_string()),
         Ok(p) => p,
         Err(_) => return Ok(fallback_print_result()),
     };
@@ -139,6 +150,7 @@ pub fn export_pdf_with_shell(
             od_assets.as_ref(),
             native_shell,
         ),
+        PdfEngineKind::HeadlessBrowser if needs_native => None,
         PdfEngineKind::HeadlessBrowser => try_headless_browser_pdf(
             doc,
             style,
@@ -151,5 +163,8 @@ pub fn export_pdf_with_shell(
         return Ok(res);
     }
 
+    if needs_native {
+        return Err("含静态绘图的 PDF 需要可用的 Word 或 LibreOffice 导出引擎".into());
+    }
     Ok(fallback_print_result())
 }

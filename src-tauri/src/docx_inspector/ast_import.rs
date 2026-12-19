@@ -346,6 +346,7 @@ pub(super) fn import_docx_with_trace(
                             let id = id_alloc.next("p");
                             elem_to_block_id.insert(el_idx - 1, id.clone());
                             blocks.push(DocBlock::Paragraph {
+                                artwork: None,
                                 id,
                                 layout_ref: None,
                                 runs,
@@ -518,6 +519,7 @@ pub(super) fn import_docx_with_trace(
                         .entry(el_idx)
                         .or_insert_with(|| bid.clone());
                     blocks.push(DocBlock::Paragraph {
+                        artwork: None,
                         id: bid,
                         layout_ref: None,
                         runs: cap_runs,
@@ -530,6 +532,7 @@ pub(super) fn import_docx_with_trace(
                 // Clear dangling pending_table_caption if a non-table paragraph appears
                 if let Some((_, dangling_runs, dangling_align)) = pending_table_caption.take() {
                     blocks.push(DocBlock::Paragraph {
+                        artwork: None,
                         id: id_alloc.next("p"),
                         layout_ref: None,
                         runs: dangling_runs,
@@ -645,6 +648,7 @@ pub(super) fn import_docx_with_trace(
                                 .entry(el_idx)
                                 .or_insert_with(|| bid.clone());
                             blocks.push(DocBlock::Paragraph {
+                                artwork: None,
                                 id: bid,
                                 layout_ref: None,
                                 runs: cleaned_runs,
@@ -660,6 +664,7 @@ pub(super) fn import_docx_with_trace(
 
     if let Some((_, dangling_runs, dangling_align)) = pending_table_caption.take() {
         blocks.push(DocBlock::Paragraph {
+            artwork: None,
             id: id_alloc.next("p"),
             layout_ref: None,
             runs: dangling_runs,

@@ -3,7 +3,7 @@ use super::media_renderer::{emit_image_block, emit_toc_block, HeadingPreview};
 use super::sections::SectionGeometry;
 use super::style_builder::{write_run, RoleFormatting};
 use super::table_renderer::emit_table_block;
-use crate::models::{DocBlock, FieldCacheHints, StyleProfile, TextRun};
+use crate::models::{DocBlock, FieldCacheHints, ParagraphArtwork, StyleProfile, TextRun};
 use crate::numbering::{plan::heading_display_runs, ComputedHeadingDisplay};
 use crate::ooxml::color::{clean_hex, has_visible_color};
 use crate::ooxml::spec::pt_to_eighth_pt;
@@ -95,24 +95,48 @@ pub(super) fn emit_block(
             indent,
             align,
             layout_ref,
+            artwork,
             ..
-        } => push_raw_element(elements, |w| {
-            start_el(w, "w:p", &[])?;
+        } => {
             let role = RoleFormatting::new(mode, style, "body", "Normal")
                 .with_paragraph_layout(layout_ref.as_deref())?;
-            role.paragraph(w, *indent, align.as_deref())?;
-            // An authored blank uses the mark in pPr as its sole font source.
-            let named_blank = layout_ref.is_some()
-                && runs
-                    .iter()
-                    .all(|run| run.text.is_empty() && run.math.is_none() && !run.has_text_style());
-            if runs.is_empty() && layout_ref.is_none() {
-                role.run(w, &TextRun::plain(""))?;
-            } else if !named_blank {
-                role.runs(w, runs)?;
-            }
-            end_el(w, "w:p")
-        }),
+            let anchors = match artwork.as_deref() {
+                Some(ParagraphArtwork::Inline {
+                    display,
+                    width_emu,
+                    height_emu,
+                }) => {
+                    elements.push(super::artwork::inline(
+                        &role,
+                        *indent,
+                        align.as_deref(),
+                        display,
+                        (*width_emu, *height_emu),
+                        images,
+                        next_doc_pr_id,
+                    )?);
+                    return Ok(());
+                }
+                Some(ParagraphArtwork::Wrap { shapes }) => shapes.as_slice(),
+                None => &[],
+            };
+            push_raw_element(elements, |w| {
+                start_el(w, "w:p", &[])?;
+                role.paragraph(w, *indent, align.as_deref())?;
+                super::artwork::write_wrap(w, anchors, next_doc_pr_id)?;
+                // An authored blank uses the mark in pPr as its sole font source.
+                let named_blank = layout_ref.is_some()
+                    && runs.iter().all(|run| {
+                        run.text.is_empty() && run.math.is_none() && !run.has_text_style()
+                    });
+                if runs.is_empty() && layout_ref.is_none() {
+                    role.run(w, &TextRun::plain(""))?;
+                } else if !named_blank {
+                    role.runs(w, runs)?;
+                }
+                end_el(w, "w:p")
+            })
+        }
         DocBlock::List { ordered, items, .. } => {
             let num_id = if *ordered {
                 let id = *next_ordered_num_id;

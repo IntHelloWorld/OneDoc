@@ -412,6 +412,7 @@ mod tests {
             fields: None,
             updated_at: "2026-11-30T00:00:00Z".to_string(),
             blocks: vec![DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun {

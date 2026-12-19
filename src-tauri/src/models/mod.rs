@@ -1,3 +1,4 @@
+mod artwork;
 mod document;
 mod fixed_zone_fields;
 mod heading_layout;
@@ -14,6 +15,7 @@ mod table_grid;
 mod table_layout;
 pub mod template_studio;
 
+pub use artwork::{DrawingDisplay, ParagraphArtwork, WrapShape};
 pub use document::*;
 pub use fixed_zone_fields::*;
 pub use heading_layout::*;

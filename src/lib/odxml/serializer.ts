@@ -4,6 +4,7 @@ import { assertNever } from "../assertNever";
 import { assertHeadingRuns } from "../headingRuns";
 import { InlineMathError, parseInlineMath } from "../inlineMath";
 import { isSafeImageSrc } from "../imagePolicy";
+import { artworkJson, assertParagraphArtwork } from "../artwork/document";
 import { isSafeColorValue } from "../style/color";
 import { isLayoutId } from "../style/headingLayouts";
 import { resolveTableGrid, splitCellParagraphs } from "../tableGrid";
@@ -180,6 +181,7 @@ function serializeBlock(
           block.indent !== undefined ? String(block.indent) : undefined,
         ],
         ["layoutRef", block.layoutRef],
+        ["artwork", block.artwork === undefined ? undefined : artworkJson(block.artwork)],
       ]);
       return `  <p${attrs}>${serializeRuns(
         block.runs,
@@ -406,6 +408,7 @@ export function serializeBlocksWithLineMap(
   blocks: DocBlock[],
   options?: SerializeOdXmlOptions
 ): SerializeOdXmlResult {
+  assertParagraphArtwork(blocks);
   const lineMap = new Map<string, [number, number]>();
   const fieldsChunk = serializeFieldsBlock(options?.fields);
   if (blocks.length === 0) {

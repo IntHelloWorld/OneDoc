@@ -45,6 +45,7 @@ fn paragraph_layout_redline_keeps_text_edits_but_rejects_format_changes_before_w
                 indent: None,
                 align: None,
                 layout_ref: layout.map(str::to_owned),
+                artwork: None,
             },
         ],
     };
@@ -102,6 +103,7 @@ fn math(expression: &str) -> TextRun {
 
 fn paragraph(id: &str, runs: Vec<TextRun>) -> DocBlock {
     DocBlock::Paragraph {
+        artwork: None,
         id: id.into(),
         layout_ref: None,
         runs,
@@ -466,4 +468,41 @@ fn named_grid_first_insertion_keeps_the_proposed_text_role_and_adjacent_content(
     assert!(separator.ends_with("<w:rPr><w:vanish/></w:rPr></w:pPr>"));
     assert!(tail.contains("tail"));
     assert_eq!(xml.matches("<w:vanish").count(), 1);
+}
+
+#[test]
+fn artwork_changes_never_replace_or_drop_unchanged_drawing_runs() {
+    let style = preset_gov_gbt9704();
+    let dir = TempTestDir::new("artwork_redline");
+    let path = dir.path().join("art.docx");
+    let make = |x: i32| {
+        DocDocument {
+        id:"doc".into(),title:"Drawing".into(),style_profile_id:style.id.clone(),fields:None,updated_at:String::new(),
+        blocks:vec![serde_json::from_value(serde_json::json!({"type":"paragraph","id":"p","runs":[{"text":"Host"}],"artwork":{"kind":"wrap","shapes":[{"xEmu":x,"yEmu":0,"widthEmu":40000,"heightEmu":50000,"zIndex":1}]}})).unwrap()]
+    }
+    };
+    let original = make(0);
+    let export = |proposed: &DocDocument| {
+        export_docx_redline(
+            &original,
+            proposed,
+            &style,
+            &path.to_string_lossy(),
+            None,
+            None,
+        )
+    };
+    export(&original).unwrap();
+    let before = fs::read(&path).unwrap();
+    let mut archive = ZipArchive::new(File::open(&path).unwrap()).unwrap();
+    let mut xml = String::new();
+    archive
+        .by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert!(xml.contains("w10:wrap"));
+    drop(archive);
+    assert!(export(&make(100)).unwrap_err().contains("静态绘图"));
+    assert_eq!(fs::read(&path).unwrap(), before);
 }

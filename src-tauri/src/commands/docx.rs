@@ -200,6 +200,7 @@ mod tests {
                     numbered: None,
                 },
                 DocBlock::Paragraph {
+                    artwork: None,
                     id: "p1".to_string(),
                     layout_ref: None,
                     runs: vec![TextRun {

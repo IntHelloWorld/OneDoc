@@ -140,6 +140,8 @@ For a retained native contents field, the source scanner supplies temporary cach
 
 [Inline equations](../adr/0013-inline-office-math.md) share the text-run sequence. The interactive editor uses MathML and Word export emits native Office Math. Acceptance distinguishes editability from visual equality. The legacy reader uses the pure Rust `cfb` crate in strict read mode on a size-limited in-memory buffer. Only decoded equation text leaves the reader.
 
+[Passive artwork](../adr/0014-passive-body-artwork.md) stays in typed paragraph data. Pure Rust `encoding_rs` handles the restricted GBK round trip for labels in freshly encoded display media. No native metafile decoder is called on imported bytes.
+
 [DocumentCanvas.tsx](../../src/components/canvas/DocumentCanvas.tsx) routes the active document according to file kind and `ViewMode` (`"preview" | "docx_preview" | "split" | "source"`) across three complementary rendering channels (design rationale in [ADR-0003](../adr/0003-dual-channel-preview-architecture.md)):
 
 ```mermaid

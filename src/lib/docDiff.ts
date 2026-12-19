@@ -151,8 +151,8 @@ function getBlockPlainTextForInlineDiff(b: DocBlock): string | null {
       // A plain-text diff would hide styling changes. Show both rendered headings.
       return b.runs ? null : b.text;
     case "paragraph":
-      // A text diff would hide changes to raised text and local typography.
-      if (b.runs.some((run) => run.superscript || run.typography)) return null;
+      // Show both rendered paragraphs when placement or formatting may change.
+      if (b.artwork || b.runs.some((run) => run.superscript || run.typography)) return null;
       return b.runs.map((r) => r.text).join("");
     case "quote":
       return b.text;

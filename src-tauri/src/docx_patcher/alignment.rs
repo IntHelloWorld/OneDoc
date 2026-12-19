@@ -413,6 +413,21 @@ pub(super) fn validate_tracked_run_edits(
         if (precise_image(before) || precise_image(after)) && (modified || before != after) {
             return Err(format!("无法导出红线修订：{side}第 {} 个内容块涉及精确版式图片变动。请改用普通 DOCX 导出。", index + 1));
         }
+        let artwork = |b: Option<&DocBlock>| {
+            matches!(
+                b,
+                Some(DocBlock::Paragraph {
+                    artwork: Some(_),
+                    ..
+                })
+            )
+        };
+        if (artwork(before) || artwork(after)) && (before != after || modified) {
+            return Err(format!(
+                "无法导出红线修订：{side}第 {} 个段落涉及静态绘图变动。请改用普通 DOCX 导出。",
+                index + 1
+            ));
+        }
         let grid = |b: Option<&DocBlock>| matches!(b, Some(DocBlock::Table { grid: Some(_), .. }));
         if grid(before) != grid(after) {
             return Err(format!("无法导出红线修订：{side}第 {} 个内容块增删或替换了网格表格。请改用普通 DOCX 导出。", index + 1));

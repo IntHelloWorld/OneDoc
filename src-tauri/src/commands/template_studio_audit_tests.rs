@@ -39,6 +39,7 @@ fn mode_b_split_confirmation_and_leak_audit_work() {
         title: "文档".to_string(),
         style_profile_id: base_entry.id.clone(),
         blocks: vec![DocBlock::Paragraph {
+            artwork: None,
             id: "p1".to_string(),
             layout_ref: None,
             runs: vec![TextRun::plain("内容")],
@@ -185,6 +186,7 @@ fn mode_b_split_confirmation_and_leak_audit_work() {
                 numbered: None,
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("段落")],

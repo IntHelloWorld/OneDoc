@@ -225,6 +225,7 @@ pub fn golden_doc_document() -> DocDocument {
                 numbered: Some(true),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![

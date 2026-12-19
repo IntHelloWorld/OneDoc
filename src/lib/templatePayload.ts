@@ -87,7 +87,6 @@ export function validateBlocksForTemplatePayload(
       case "title":
       case "subtitle":
       case "heading":
-      case "paragraph":
       case "list":
       case "quote":
       case "code_block":
@@ -95,6 +94,11 @@ export function validateBlocksForTemplatePayload(
       case "section_break":
       case "divider":
       case "page_break":
+        break;
+      case "paragraph":
+        if (block.artwork !== undefined) {
+          return `模板初始内容与常用内容不支持静态绘图和绕排框（${contextLabel}）`;
+        }
         break;
       case "table":
         try {
@@ -168,6 +172,7 @@ function cloneBlockWithId(block: DocBlock, id: string): DocBlock {
         ...block,
         id,
         runs: cloneRuns(block.runs),
+        ...(block.artwork && { artwork: structuredClone(block.artwork) }),
       };
     case "list":
       return {
@@ -272,6 +277,8 @@ export function extractStructureOnlySkeleton(
         kept.push(block);
         break;
       case "paragraph":
+        if (includeProseAndTables && block.artwork === undefined) kept.push(block);
+        break;
       case "list":
       case "quote":
       case "code_block":

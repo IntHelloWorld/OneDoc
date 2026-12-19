@@ -9,6 +9,7 @@ pub const BUILTIN_EXEMPLAR_VERSION: &str = "v1";
 
 fn p_block(id: &str, text: &str) -> DocBlock {
     DocBlock::Paragraph {
+        artwork: None,
         layout_ref: None,
         id: id.to_string(),
         runs: vec![TextRun::plain(text)],

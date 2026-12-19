@@ -86,6 +86,7 @@ fn test_render_document_html_produces_valid_print_markup() {
                 numbered: None,
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("正文内容。")],
@@ -144,6 +145,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                 numbered: Some(true),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![
@@ -164,6 +166,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                 align: Some("left".to_string()),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p-empty".to_string(),
                 layout_ref: None,
                 runs: vec![],
@@ -481,6 +484,7 @@ fn test_html_renderer_boundaries_align_sanitization_width_toc_and_stale_heading_
                 numbered: None,
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p-empty".to_string(),
                 layout_ref: None,
                 runs: Vec::new(),

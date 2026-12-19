@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { isSafeImageSrc } from "../../lib/imagePolicy";
+import { artworkIssue } from "../../lib/artwork/document";
 import { isHeadingLevelManaged } from "../../lib/numbering";
 import { readLocalImageDataUri } from "../../lib/tauri/documentApi";
 import { isTauriRuntime, pickImageFile } from "../../lib/tauri/runtime";
@@ -129,10 +130,17 @@ export function usePreviewBlockActions() {
         payload,
         state.effectiveStyle.numbering
       );
+      if ("runRows" in payload && payload.artworkEdit) {
+        const issue = artworkIssue(state.activeFileKind, nextDoc.blocks);
+        if (issue) {
+          showToast("error", issue);
+          return;
+        }
+      }
       updateDocument(nextDoc, true);
       setEditingTarget(null);
     },
-    [updateDocument]
+    [updateDocument, showToast]
   );
 
   const handleOpenHeadingContextMenu = useCallback(

@@ -78,6 +78,8 @@ In the body typography panel, `ParagraphLayoutsEditor` stages one definition or 
 
 Precise picture dimensions and placement are authored in ODXML. `LocalImageView` approximates crop, filters and bounded horizontal placement in reading order. Its metadata editor preserves the layout and directs authors to the source pane for precise edits. Named picture hosts participate in reference validation, history and layout deletion checks. Word determines actual wrapping and anchor placement.
 
+In an empty `.od` paragraph, `BlockInlineEditor` uses `useParagraphArtworkEditor` to read a user-selected standalone display into a local draft. Only a validated command list and placement enter document history. Editing or removing the picture leaves the original file untouched. `ArtworkMarker` displays its size in the approximate preview. Wrapping geometry is edited through ODXML. The store checks the combined artwork budget during edits, history restoration and change review.
+
 ---
 
 ### Template Studio

@@ -31,6 +31,7 @@ fn test_export_docx_redline_produces_ins_and_del() {
                 text: "智能办公系统建设方案".to_string(),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "b2".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("一期投资预算为五百万元人民币。")],
@@ -38,6 +39,7 @@ fn test_export_docx_redline_produces_ins_and_del() {
                 align: None,
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "b3".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("旧版冗余条款应当予以删除。")],
@@ -58,6 +60,7 @@ fn test_export_docx_redline_produces_ins_and_del() {
                 text: "智能办公系统建设方案".to_string(),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "b2".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("一期投资预算为八百万元人民币，含税。")],
@@ -65,6 +68,7 @@ fn test_export_docx_redline_produces_ins_and_del() {
                 align: None,
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "b4".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("新增风险控制与合规审计章节。")],
@@ -153,6 +157,7 @@ fn test_export_docx_redline_leading_section_break_and_toc() {
                 numbered: None,
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain(body_text)],
@@ -288,6 +293,7 @@ fn test_od3b_export_docx_redline_embeds_od_assets_images() {
         updated_at: "2026-11-29T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("初版方案描述。")],
@@ -719,6 +725,7 @@ fn redline_refuses_to_flatten_changed_heading_runs_and_retains_unchanged_ones() 
                     numbered: None,
                 },
                 DocBlock::Paragraph {
+                    artwork: None,
                     id: "p1".into(),
                     layout_ref: None,
                     runs: vec![TextRun::plain(text)],

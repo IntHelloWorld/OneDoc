@@ -1,3 +1,4 @@
+mod artwork_tests;
 mod bookmarks_tests;
 mod elements_and_ledger_tests;
 mod field_emitter_tests;

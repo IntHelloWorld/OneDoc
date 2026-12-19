@@ -122,6 +122,7 @@ pub(super) fn try_document_to_od_xml(
         }
     }
 
+    crate::models::validate_paragraph_artwork(blocks)?;
     let mut out = String::with_capacity(blocks.len() * 128 + normalized_fields.len() * 64 + 64);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     out.push_str("<od-doc version=\"1\">\n");
@@ -185,6 +186,7 @@ pub(super) fn try_document_to_od_xml(
                 out.push_str(&format!("</h{}>\n", lvl));
             }
             DocBlock::Paragraph {
+                artwork,
                 layout_ref,
                 runs,
                 indent,
@@ -204,6 +206,10 @@ pub(super) fn try_document_to_od_xml(
                 if let Some(id) = layout_ref {
                     crate::models::validate_layout_id(id)?;
                     out.push_str(&format!(" layoutRef=\"{}\"", escape_xml_attr(id)));
+                }
+                if let Some(art) = artwork {
+                    let json = serde_json::to_string(art).map_err(|e| e.to_string())?;
+                    out.push_str(&format!(" artwork=\"{}\"", escape_xml_attr(&json)));
                 }
                 out.push('>');
                 out.push_str(&serialize_runs_xml(runs)?);

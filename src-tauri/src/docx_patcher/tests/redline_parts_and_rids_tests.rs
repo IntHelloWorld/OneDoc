@@ -30,6 +30,7 @@ fn test_e02_t02_redline_proposed_section_break_custom_hf_closes_all_rids_and_par
                 max_level: Some(2),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("基准正文第一段。")],
@@ -47,6 +48,7 @@ fn test_e02_t02_redline_proposed_section_break_custom_hf_closes_all_rids_and_par
         updated_at: "2026-12-05T00:01:00Z".to_string(),
         blocks: vec![
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("修订正文第一段。")],
@@ -65,6 +67,7 @@ fn test_e02_t02_redline_proposed_section_break_custom_hf_closes_all_rids_and_par
                 label: Some("第二节".to_string()),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p2".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("第二节正文。")],
@@ -83,6 +86,7 @@ fn test_e02_t02_redline_proposed_section_break_custom_hf_closes_all_rids_and_par
                 label: Some("第三节".to_string()),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p3".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("第三节附录。")],
@@ -206,6 +210,7 @@ fn test_e02_t02_redline_single_section_break_header_collision_toc_and_numbering_
                 label: Some("末尾节".to_string()),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p-tail".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("末尾横版内容。")],

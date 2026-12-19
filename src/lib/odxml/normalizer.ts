@@ -5,6 +5,7 @@ import type {
 } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { assertNever } from "../assertNever";
+import { assertParagraphArtwork } from "../artwork/document";
 import { assertHeadingRuns, withHeadingPrefix, withHeadingRuns } from "../headingRuns";
 import { resolveTableGrid } from "../tableGrid";
 import {
@@ -107,6 +108,7 @@ export function normalizeBlocksAgainstProfile(
   profile: StyleProfile,
   opts?: NormalizeAgainstProfileOptions
 ): NormalizeAgainstProfileResult {
+  assertParagraphArtwork(blocks);
   const migrateLegacyNum = opts?.migrateLegacyNum ?? true;
   const expectedNumbers =
     migrateLegacyNum && profile.numbering.enabled
@@ -319,7 +321,7 @@ const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
   h3: new Set(["id", "numbered", "layoutref"]),
   h4: new Set(["id", "numbered", "layoutref"]),
   num: new Set([]),
-  p: new Set(["id", "align", "indent", "layoutref"]),
+  p: new Set(["id", "align", "indent", "layoutref", "artwork"]),
   ul: new Set(["id"]),
   ol: new Set(["id"]),
   li: new Set([]),

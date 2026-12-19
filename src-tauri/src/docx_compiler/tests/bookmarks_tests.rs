@@ -152,6 +152,7 @@ fn build_all_13_blocks_doc() -> DocDocument {
                 numbered: Some(true),
             },
             DocBlock::Paragraph {
+                artwork: None,
                 layout_ref: None,
                 id: "p1".to_string(),
                 runs: vec![TextRun::plain("Body paragraph text.")],
@@ -232,6 +233,7 @@ fn build_all_13_blocks_doc() -> DocDocument {
                 label: None,
             },
             DocBlock::Paragraph {
+                artwork: None,
                 layout_ref: None,
                 id: "p_after_sec".to_string(),
                 runs: vec![TextRun::plain("Landscape section body")],

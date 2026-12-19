@@ -212,6 +212,7 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
         description: Some("标准审批".to_string()),
         blocks: vec![
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("同意按计划实施。")],
@@ -279,6 +280,7 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
     };
     for bad_skel_block in [
         DocBlock::Paragraph {
+            artwork: None,
             id: "p-bad".to_string(),
             layout_ref: None,
             runs: vec![TextRun::plain("正文段落")],
@@ -347,6 +349,7 @@ fn test_single_custom_xml_skeleton_snippets_roundtrip_and_image_rejection() {
         title: "超长片段".to_string(),
         description: None,
         blocks: vec![DocBlock::Paragraph {
+            artwork: None,
             id: "ph".to_string(),
             layout_ref: None,
             runs: vec![TextRun::plain("x".repeat(270 * 1024))],

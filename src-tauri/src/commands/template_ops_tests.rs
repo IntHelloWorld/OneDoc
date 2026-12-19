@@ -240,6 +240,7 @@ fn test_update_payload_and_save_document_as_dotx_template_strips_values() {
         title: "标准落款".to_string(),
         description: None,
         blocks: vec![DocBlock::Paragraph {
+            artwork: None,
             id: "p-1".to_string(),
             layout_ref: None,
             runs: vec![TextRun::plain("特此报告。")],
@@ -292,6 +293,7 @@ fn test_update_payload_and_save_document_as_dotx_template_strips_values() {
         title: "机密合同".to_string(),
         style_profile_id: base_entry.id.clone(),
         blocks: vec![DocBlock::Paragraph {
+            artwork: None,
             id: "cp1".to_string(),
             layout_ref: None,
             runs: vec![TextRun::plain("绝密客户商业金额 999999 元")],

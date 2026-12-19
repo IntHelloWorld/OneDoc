@@ -223,6 +223,7 @@ fn test_od_recovery_save_after_external_delete_with_fallback_assets_preserves_by
         updated_at: "2026-11-29T00:00:00Z".to_string(),
         blocks: vec![
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain("初始正文")],

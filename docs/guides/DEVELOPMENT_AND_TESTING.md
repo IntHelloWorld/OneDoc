@@ -267,3 +267,7 @@ Before archiving a milestone affecting core architecture, IPC, editor canvas, st
 - **Rust `cargo clippy` formatting or lint failure:** Run `cargo fmt --manifest-path src-tauri/Cargo.toml` and clear every warning reported by `npm run check:rust`.
 - **`npm run check:docs` reports `AUTO-GEN` drift:** Verify source and spec prose agree, run `node scripts/verify-docs.mjs --write` to update managed blocks, and re-run `npm run check:docs` read-only.
 - **PowerShell 5.1 quoting issues with inline Node scripts:** Write multi-line scripts to a scratch ESM file or pipe via standard input to `node --input-type=module` rather than passing nested double quotes inline.
+
+### Static drawing verification
+
+Exercise the standalone reader with generated geometry, clipped labels, malformed records and budget boundaries. Run `cargo test --manifest-path src-tauri/Cargo.toml --lib artwork` and `npx vitest run src/lib/artwork src/components/preview/__tests__/paragraphArtwork.test.tsx`. On the desktop, select a local display in an empty paragraph, resize it, reopen the saved document and verify Word placement after repagination. Check the package for a new internal image relationship and absence of object payloads. A size marker in the approximate view cannot verify native output.

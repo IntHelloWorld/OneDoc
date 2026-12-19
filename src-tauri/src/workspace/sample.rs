@@ -36,6 +36,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 numbered: None,
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "s-p1".to_string(),
                 layout_ref: None,
                 runs: vec![
@@ -140,6 +141,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 numbered: None,
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "g-p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain(
@@ -158,6 +160,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 numbered: None,
             },
             DocBlock::Paragraph {
+                artwork: None,
                 id: "g-p2".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun::plain(

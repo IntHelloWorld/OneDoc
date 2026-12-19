@@ -1,3 +1,4 @@
+import type { ParagraphArtwork } from "./artwork";
 import type {
   DocStyleOverrides,
   DotxTemplateEntry,
@@ -107,6 +108,8 @@ export type DocBlock =
       type: "paragraph";
       id: string;
       runs: TextRun[];
+      /** A standalone inline display or wrapping shapes before this paragraph's text. */
+      artwork?: ParagraphArtwork;
       indent?: boolean;
       align?: "left" | "center" | "right" | "justify";
       layoutRef?: string;

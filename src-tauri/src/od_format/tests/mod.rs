@@ -1,3 +1,4 @@
+mod artwork_tests;
 mod container_and_template_tests;
 mod document_fields_tests;
 mod heading_layout_tests;

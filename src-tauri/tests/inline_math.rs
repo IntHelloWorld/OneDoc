@@ -28,6 +28,7 @@ fn inline_math_native_roundtrip_preserves_order_scripts_tabs_and_number() {
         updated_at: "2026-12-19T03:00:00Z".into(),
         fields: None,
         blocks: vec![DocBlock::Paragraph {
+            artwork: None,
             id: "p1".into(),
             layout_ref: None,
             runs: runs.clone(),

@@ -191,6 +191,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
             heading(3, "三级标题", Some("1.")),
             heading(4, "四级标题不入三级目录", Some("（1）")),
             DocBlock::Paragraph {
+                artwork: None,
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![

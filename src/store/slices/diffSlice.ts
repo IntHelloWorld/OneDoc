@@ -1,3 +1,4 @@
+import { artworkIssue } from "../../lib/artwork/document";
 import { tableGridIssue, TableGridError } from "../../lib/tableGrid";
 import { isEditableDocumentKind } from "../../lib/docUtils";
 import {
@@ -51,6 +52,18 @@ function canAcceptChanges(state: AppState, blocks: DocDocument["blocks"]): boole
   return false;
 }
 
+function validArtworkChange(
+  state: AppState,
+  next: DocDocument["blocks"],
+  remaining?: DocDocument["blocks"],
+): boolean {
+  const issue = artworkIssue(state.activeFileKind, next) ??
+    (remaining && artworkIssue(state.activeFileKind, remaining));
+  if (!issue) return true;
+  state.showToast("error", issue);
+  return false;
+}
+
 export function createDiffSlice(
   set: StoreSet,
   get: StoreGet,
@@ -65,6 +78,8 @@ export function createDiffSlice(
     const activeStyle = state.getActiveStyle();
     const nextTitle = newTitle?.trim() || cur.title;
 
+    const artworkError = artworkIssue(state.activeFileKind, proposedBlocks);
+    if (artworkError) return artworkError;
     let norm;
     try {
       norm = normalizeBlocksAgainstProfile(proposedBlocks, activeStyle, { migrateLegacyNum: true });
@@ -139,6 +154,7 @@ export function createDiffSlice(
     const diff = state.pendingDiff;
     if (!diff) return;
     const { nextBase, remaining } = resolveDiffEntry(diff, key, true);
+    if (!validArtworkChange(state, nextBase, remaining?.proposedBlocks)) return;
     const nextRemaining =
       remaining && diff.proposedFields !== undefined
         ? { ...remaining, proposedFields: diff.proposedFields }
@@ -205,6 +221,7 @@ export function createDiffSlice(
     const diff = state.pendingDiff;
     if (!diff) return;
     const { nextBase, remaining } = resolveDiffEntry(diff, key, false);
+    if (!validArtworkChange(state, nextBase, remaining?.proposedBlocks)) return;
     const nextRemaining =
       remaining && diff.proposedFields !== undefined
         ? { ...remaining, proposedFields: diff.proposedFields }
@@ -264,6 +281,7 @@ export function createDiffSlice(
     const cur = state.document;
     const activeStyle = state.getActiveStyle();
     const resolvedBlocks = resolveAcceptAllDiffs(diff);
+    if (!validArtworkChange(state, resolvedBlocks)) return;
     const norm = normalizeBlocksAgainstProfile(resolvedBlocks, activeStyle, {
       migrateLegacyNum: true,
     });

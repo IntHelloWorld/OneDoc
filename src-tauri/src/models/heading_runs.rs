@@ -75,6 +75,7 @@ pub(super) fn deserialize_blocks<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Vec<DocBlock>, D::Error> {
     let blocks = Vec::<DocBlock>::deserialize(d)?;
     validate_heading_ids(&blocks).map_err(serde::de::Error::custom)?;
+    super::validate_paragraph_artwork(&blocks).map_err(serde::de::Error::custom)?;
     Ok(blocks)
 }
 

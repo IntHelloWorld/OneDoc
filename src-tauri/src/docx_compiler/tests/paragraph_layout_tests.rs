@@ -48,6 +48,7 @@ fn style_with_layouts() -> StyleProfile {
 
 fn paragraph(id: &str, layout: Option<&str>, text: &str) -> DocBlock {
     DocBlock::Paragraph {
+        artwork: None,
         id: id.to_string(),
         layout_ref: layout.map(str::to_string),
         indent: None,
