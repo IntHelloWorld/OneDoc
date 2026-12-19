@@ -114,7 +114,7 @@ fn build_zone_test_dotx(style: &StyleProfile) -> Vec<u8> {
     let doc_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\" xmlns:wp=\"{WP_NS}\" xmlns:a=\"{A_NS}\" xmlns:pic=\"{PIC_NS}\" xmlns:mc=\"{MC_NS}\" mc:Ignorable=\"w14\">\
-<w:body>{body}</w:body></w:document>"
+<w:background w:color=\"A0DDEE\"/><w:body>{body}</w:body></w:document>"
     );
     let doc_rels = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -294,6 +294,8 @@ fn redline_4zone_isolation_policies_ids_part_rels_and_custom_xml() {
         .starts_with("customxml/")));
 
     let doc_prop = read_file_zip_str(&out_prop, "word/document.xml");
+    assert_eq!(doc_prop.matches("<w:background").count(), 1);
+    assert!(doc_prop.contains(r#"<w:background w:color="A0DDEE"/><w:body>"#));
     assert_eq!(doc_prop.matches("FIXED_REDHEAD").count(), 1);
     assert_eq!(doc_prop.matches("FIXED_SIGNOFF_TABLE").count(), 1);
     assert!(doc_prop.contains("Beta Project"));
@@ -355,6 +357,7 @@ fn redline_4zone_isolation_policies_ids_part_rels_and_custom_xml() {
     let mut zip_base = ZipArchive::new(File::open(&out_base).unwrap()).unwrap();
     assert_redline_part_references_closed(&mut zip_base, "use_base");
     let doc_base = read_file_zip_str(&out_base, "word/document.xml");
+    assert!(doc_base.contains(r#"<w:background w:color="A0DDEE"/><w:body>"#));
     assert!(doc_base.contains("Alpha Project"));
     assert!(doc_base.contains("Base Seal Corp"));
     assert!(!doc_base.contains("Proposed Seal Corp"));
@@ -452,6 +455,7 @@ xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\
     assert!((0..zip_builtin.len())
         .all(|i| zip_builtin.name_for_index(i) != Some("docProps/custom.xml")));
     let builtin_xml = read_file_zip_str(&out_builtin, "word/document.xml");
+    assert!(!builtin_xml.contains("<w:background"));
     assert!(builtin_xml.contains("<w:del") && builtin_xml.contains("<w:ins"));
 }
 

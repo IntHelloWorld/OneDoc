@@ -620,6 +620,7 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
     write_slotted_body_sections_to_writer(
         &mut w,
         &doc_attr_refs,
+        shell.background,
         &body_attr_refs,
         &plan.prefix_elements,
         &body.sections,

@@ -42,6 +42,7 @@ pub struct SanitizedRel {
 #[derive(Debug, Clone)]
 pub struct SanitizedDotxShell {
     pub doc_root_attrs: Vec<(String, String)>,
+    pub background: Option<super::SolidBackground>,
     pub body_attrs: Vec<(String, String)>,
     pub prefix_xml: String,
     pub suffix_xml: String,
@@ -756,6 +757,7 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
 
     let mut shell = SanitizedDotxShell {
         doc_root_attrs,
+        background: super::background::read_background(doc_xml)?,
         body_attrs,
         prefix_xml,
         suffix_xml,

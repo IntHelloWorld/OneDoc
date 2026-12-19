@@ -212,6 +212,9 @@ fn serialize_semantic_rels(shell: &SanitizedDotxShell) -> Vec<u8> {
 pub fn compute_shell_hash(shell: &SanitizedDotxShell) -> String {
     let mut parts: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     parts.insert("__hash_version__".to_string(), b"v2".to_vec());
+    if let Some(background) = shell.background {
+        parts.insert("__background__".to_string(), background.xml().into_bytes());
+    }
 
     if let Some(ref s) = shell.styles_xml {
         parts.insert(

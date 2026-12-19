@@ -93,6 +93,7 @@ fn assemble_document_xml(
 pub(super) fn write_slotted_body_sections_to_writer(
     w: &mut quick_xml::Writer<Cursor<Vec<u8>>>,
     doc_root_attrs: &[(&str, &str)],
+    background: Option<crate::template_pkg::SolidBackground>,
     body_attrs: &[(&str, &str)],
     prefix_elements: &[String],
     sections: &[BodySection],
@@ -104,6 +105,11 @@ pub(super) fn write_slotted_body_sections_to_writer(
 ) -> Result<(), String> {
     write_xml_decl(w)?;
     start_el(w, "w:document", doc_root_attrs)?;
+    if let Some(fill) = background {
+        w.get_mut()
+            .write_all(fill.xml().as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
     start_el(w, "w:body", body_attrs)?;
 
     for raw in prefix_elements {

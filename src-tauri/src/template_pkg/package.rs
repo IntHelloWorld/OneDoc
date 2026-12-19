@@ -292,6 +292,10 @@ pub(super) fn assemble_dotx_zip_entries(
     }
     let body_open = format_open_tag("w:body", &shell.body_attrs);
     let doc_open = format_open_tag("w:document", &doc_attrs);
+    let background = shell
+        .background
+        .map(super::SolidBackground::xml)
+        .unwrap_or_default();
     let has_fixed_zones = shell.slot_meta.kind != TemplateSlotKind::StyleOnly
         || !shell.prefix_xml.is_empty()
         || !shell.suffix_xml.is_empty();
@@ -312,7 +316,7 @@ pub(super) fn assemble_dotx_zip_entries(
         format!("<w:p/>{}", shell.sect_pr_xml)
     };
     let doc_xml = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>{doc_open}{body_open}{body_inner}</w:body></w:document>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>{doc_open}{background}{body_open}{body_inner}</w:body></w:document>"
     );
     entries.insert(
         "word/document.xml".to_string(),
@@ -518,6 +522,7 @@ pub fn build_builtin_dotx_from_parts_with_payload(
             ("xmlns:r".to_string(), R_NS.to_string()),
         ],
         body_attrs: Vec::new(),
+        background: None,
         prefix_xml: String::new(),
         suffix_xml: String::new(),
         slot_sect_pr_xml: seed.sect_pr_xml.clone(),

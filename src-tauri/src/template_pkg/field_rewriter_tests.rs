@@ -58,6 +58,7 @@ fn make_shell(
     let has_suffix = !suffix_body.is_empty();
     SanitizedDotxShell {
         doc_root_attrs: Vec::new(),
+        background: None,
         body_attrs: Vec::new(),
         prefix_xml: if has_prefix {
             format!("<w:body xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\" xmlns:v=\"urn:schemas-microsoft-com:vml\">{prefix_body}</w:body>")

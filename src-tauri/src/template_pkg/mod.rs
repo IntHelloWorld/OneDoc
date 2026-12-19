@@ -1,5 +1,6 @@
 pub mod attach_align;
 mod attach_anchors;
+mod background;
 pub mod body_regions;
 pub mod body_sanitize;
 pub mod body_structure;
@@ -34,6 +35,7 @@ pub mod xml_doc_parts;
 pub mod xml_meta;
 pub mod xml_sanitize;
 
+pub use background::SolidBackground;
 pub use body_regions::SlotExtractionRequest;
 pub use body_structure::{inspect_docx_body_structure_bytes, inspect_docx_body_structure_file};
 pub use cas_lock::{

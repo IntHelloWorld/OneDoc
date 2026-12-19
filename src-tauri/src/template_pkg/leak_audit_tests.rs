@@ -63,6 +63,7 @@ fn minimal_shell_with_fixed_hf_image(fields: Vec<TemplateFieldDef>) -> Sanitized
 
     SanitizedDotxShell {
         doc_root_attrs: vec![],
+        background: None,
         body_attrs: vec![],
         prefix_xml: r#"<w:p><w:r><w:t>机密内部报告</w:t></w:r></w:p>"#.to_string(),
         suffix_xml: String::new(),
