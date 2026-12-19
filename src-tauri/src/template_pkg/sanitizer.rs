@@ -99,9 +99,7 @@ fn is_unsafe_rel_type(rel_type: &str) -> bool {
     let lower = rel_type.to_ascii_lowercase();
     is_diagram_rel_type(rel_type)
         || lower.ends_with("/vbaproject")
-        || lower.ends_with("/control")
-        || lower.ends_with("/oleobject")
-        || lower.ends_with("/package")
+        || super::embedded_objects::is_object_relation(rel_type)
         || lower.ends_with("/attachedtemplate")
         || lower.ends_with("/subdocument")
         || lower.ends_with("/afchunk")
@@ -134,7 +132,7 @@ pub(super) fn is_dangerous_entry_name(name: &str) -> Option<&'static str> {
         Some("VBA 宏工程")
     } else if lower.contains("activex") {
         Some("ActiveX 控件")
-    } else if lower.starts_with("word/embeddings/") {
+    } else if super::embedded_objects::is_embedding_path(name) {
         Some("OLE 内嵌对象")
     } else if lower.starts_with("word/diagrams/") {
         Some("SmartArt 图示部件")
@@ -399,8 +397,11 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
     let mut seen_danger_labels = HashSet::new();
     let mut entry_map: HashMap<String, Vec<u8>> = HashMap::new();
     let mut available_entries: HashSet<String> = HashSet::new();
-    let managed = existing_meta.is_some()
-        && limits.max_entries == MAX_DOTX_ENTRIES
+    let managed = existing_meta.is_some() && limits.max_entries == MAX_DOTX_ENTRIES;
+    if managed {
+        super::embedded_objects::validate_managed_parts(&entries)?;
+    }
+    let validate_all_vectors = managed
         && matches!(
             mode,
             SlotExtractionRequest::AutoCompat | SlotExtractionRequest::AutoStrict
@@ -790,6 +791,6 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
         diagnostics,
         warnings,
     };
-    native_vector::validate_retained(&shell, &entry_map, managed)?;
+    native_vector::validate_retained(&shell, &entry_map, validate_all_vectors)?;
     Ok(shell)
 }

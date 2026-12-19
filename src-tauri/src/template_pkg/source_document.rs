@@ -1,6 +1,7 @@
 use super::body_regions::{inspect_raw_body_child, parse_raw_body_children, BodyChildInfo};
 use super::body_structure::{source_positions, SourcePosition};
 use super::body_structure_diag::{compute_section_semantics, SectionSemanticsPlan};
+use super::embedded_objects::OLE2_MAGIC;
 use super::hf_sections::{parse_doc_rels_xml, source_hf_scopes};
 use super::sanitizer::source_docx_zip_limits;
 use super::xml_doc_parts::{
@@ -17,8 +18,6 @@ use quick_xml::Reader;
 use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
 use zip::ZipArchive;
-
-const OLE2_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 /// Immutable source facts shared by the tree and the format inspector. These
 /// coordinates precede field rewrites, section pruning and PDF staging.

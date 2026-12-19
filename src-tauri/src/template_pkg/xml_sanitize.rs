@@ -111,15 +111,14 @@ pub(super) fn is_unsafe_link_target(target: &str) -> bool {
 }
 
 pub(super) fn should_skip_subtree_tag(local: &str) -> bool {
+    if super::embedded_objects::is_object_tag(local.as_bytes()) {
+        return true;
+    }
     matches!(
         local,
         "vbaProject"
-            | "object"
-            | "control"
             | "altChunk"
             | "subDoc"
-            | "oleObject"
-            | "ocx"
             | "del"
             | "moveFrom"
             | "comment"

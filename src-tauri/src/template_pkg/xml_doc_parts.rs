@@ -74,6 +74,14 @@ pub fn collect_hf_rel_targets(rels_xml: &str) -> (HashSet<String>, HashSet<Strin
     (headers, footers)
 }
 
+fn skip_font_subtree(local: &str) -> bool {
+    super::embedded_objects::is_object_tag(local.as_bytes())
+        || matches!(
+            local,
+            "embedRegular" | "embedBold" | "embedItalic" | "embedBoldItalic"
+        )
+}
+
 /// Sanitizes `word/fontTable.xml`, stripping `<w:embedRegular/Bold/Italic/BoldItalic>` `.odttf`
 /// references while extracting all declared font names into `fonts`.
 pub fn sanitize_font_table_xml(xml: &str) -> Result<(String, Vec<String>), String> {
@@ -97,10 +105,7 @@ pub fn sanitize_font_table_xml(xml: &str) -> Result<(String, Vec<String>), Strin
                     continue;
                 }
                 let local = local_name_str(e.name().as_ref());
-                if matches!(
-                    local.as_str(),
-                    "embedRegular" | "embedBold" | "embedItalic" | "embedBoldItalic"
-                ) {
+                if skip_font_subtree(&local) {
                     skip_depth = 1;
                     buf.clear();
                     continue;
@@ -123,10 +128,7 @@ pub fn sanitize_font_table_xml(xml: &str) -> Result<(String, Vec<String>), Strin
                     continue;
                 }
                 let local = local_name_str(e.name().as_ref());
-                if matches!(
-                    local.as_str(),
-                    "embedRegular" | "embedBold" | "embedItalic" | "embedBoldItalic"
-                ) {
+                if skip_font_subtree(&local) {
                     buf.clear();
                     continue;
                 }

@@ -197,16 +197,15 @@ where
 
     let mut saw_od_hash_mismatch = false;
     if let Some(od_bytes) = load_od_dotx()? {
-        if let Ok(entry) = read_dotx_entry_from_bytes(&od_bytes) {
-            if entry.id == target_id {
-                match expected_hash.as_deref() {
-                    None => return Ok(Some(od_bytes)),
-                    Some(exp) if entry.shell_hash.eq_ignore_ascii_case(exp) => {
-                        return Ok(Some(od_bytes));
-                    }
-                    Some(_) => {
-                        saw_od_hash_mismatch = true;
-                    }
+        let entry = read_dotx_entry_from_bytes(&od_bytes)?;
+        if entry.id == target_id {
+            match expected_hash.as_deref() {
+                None => return Ok(Some(od_bytes)),
+                Some(exp) if entry.shell_hash.eq_ignore_ascii_case(exp) => {
+                    return Ok(Some(od_bytes));
+                }
+                Some(_) => {
+                    saw_od_hash_mismatch = true;
                 }
             }
         }
@@ -339,14 +338,13 @@ where
     // (1) Embedded .od matching target_id AND exp_rev (and expected_shell_hash if set)
     if let Some(od_bytes) = load_od_dotx()? {
         if compute_template_revision(&od_bytes).eq_ignore_ascii_case(&norm_rev) {
-            if let Ok(entry) = read_dotx_entry_from_bytes(&od_bytes) {
-                if entry.id == valid_id
-                    && expected_hash
-                        .as_deref()
-                        .is_none_or(|eh| entry.shell_hash.eq_ignore_ascii_case(eh))
-                {
-                    return Ok(Some(od_bytes));
-                }
+            let entry = read_dotx_entry_from_bytes(&od_bytes)?;
+            if entry.id == valid_id
+                && expected_hash
+                    .as_deref()
+                    .is_none_or(|eh| entry.shell_hash.eq_ignore_ascii_case(eh))
+            {
+                return Ok(Some(od_bytes));
             }
         }
     }

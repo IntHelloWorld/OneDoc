@@ -29,6 +29,7 @@ pub fn build_editable_docx_from_dotx(dotx_bytes: &[u8]) -> Result<Vec<u8>, Strin
         ZipArchive::new(Cursor::new(dotx_bytes)).map_err(|e| format!("无效的 .dotx 归档: {e}"))?;
     let entries = read_archive_ordered_entries_safely(&mut zip, ".dotx", dotx_zip_limits())?;
 
+    super::embedded_objects::validate_managed_parts(&entries)?;
     let mut out = Cursor::new(Vec::new());
     {
         let mut writer = ZipWriter::new(&mut out);
