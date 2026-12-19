@@ -1,6 +1,6 @@
 # E13-T10 · [spike] Validate three academic layouts through Studio
 
-[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26` · Non-PR investigation
+[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26`, `E13-T27`, `E13-T28`, `E13-T29` · Non-PR investigation
 
 ## Outcome and scope
 
@@ -30,16 +30,24 @@ This investigation has no product commit. Run `npm run verify` for Tier 0 and ex
 
 T14 through T18 depend on the last satisfied prerequisite, T09. T19 and T20 follow the T18 artwork investigation. Repeat all affected journeys and the letter after shared changes. Keep T11 through T13 gated on T10.
 
+### Recheck after T26 on `26208d6`
+
+The course paper, academic report and letter now pass unchanged-content comparison (16 pages in total). Word verified 43 native links in the first illustrated document and 45 after the author, header title, heading text and body length changed. The second document repaginated from 20 to 23 pages. The four headers used the new value. The selected author field, two figures, table, inline native equation and numbering survived a fresh reopen.
+
+**No-Go.** The author approved an independent reference for this case alone. It changes only the original table of contents and legacy equation. Word refreshed 43 items from the current outline and verified every printed page and target. The single Office Math structure was independently transcribed against both original encodings and the rendered marks. A package review verified the scope, including unchanged sections, comments and other fields. The reference and manifest stay local under `.agent-acceptance/2026-12-19-E13-T26/reference/`.
+
+The same 20-page export was compared against both stable 18-page references. The unmodified report records 2,546,663 changed pixels in common pages, and the approved reference records 2,578,541. There are also two extra pages. Both reports first differ on the cover in 5,654 pixels in the title area. Pages two through four match. The updated contents starts 2.5 points too high. The semantic import retained 94 blocks but omitted blank paragraphs. The approved comparison is `.agent-acceptance/2026-12-19-E13-T10/word-Xz8w2y/report.json`. See T26 for the unmodified report. Keep both verdicts. T27, T28 and T29 cover the remaining work.
+
 ## 接力现场（Handoff，暂停时覆盖写）
 
 - **Claimant / Session** — `Codex / academic acceptance`
 - **Claimed At** — `2026-12-19T11:11:58+08:00`
-- **Branch / Base SHA / Worktree** — `main` / `1499f2c` / main checkout
+- **Branch / Base SHA / Worktree** — `main` / `26208d6` / main checkout
 - **Modified / Uncommitted** — None outside task records. Private evidence in `.agent-acceptance/2026-12-19-E13-T10/`.
-- **Last Green Command** — `npm run verify` on clean `1499f2c`. Course paper passed the repeated Word and reuse checks.
-- **Blocker** — The academic report now matches. The illustrated thesis still needs live contents and full Word comparison including converted math and figures.
-- **Next First Action** — Verify the complete illustrated template with changed content, then compare all pages in Word and record remaining differences.
-- **Decisions** — Keep T10 open. The abbreviated illustrated diagnostic is not a substitute for the full Word and reuse tests.
+- **Last Green Command** — `npm run verify` on `26208d6` and 88 of 88 Word navigation checks.
+- **Blocker** — Both 18-page Word references differ from the 20-page illustration export on the cover and from the contents onward.
+- **Next First Action** — T27 first. Reproduce two TITLE results and a shared native header title. Preserve the author binding and compare both full references again.
+- **Decisions** — For this case alone, use the independently audited Word contents and math reference as the strict equality gate. Keep the original report.
 
 ## 进度日志（追加写）
 
@@ -55,3 +63,4 @@ T14 through T18 depend on the last satisfied prerequisite, T09. T19 and T20 foll
 - `2026-12-19` — T17 restored list inheritance. The report still differs by 36,024 pixels in total. T25 tracks the two remaining heading bands. Both control documents stayed exact.
 - `2026-12-19` — T16 restored the complete report contents page. The remaining difference is 3,454 pixels on page five. The author chose a live contents rebuild and change notices for the illustrated case. T26 covers its separate multi-paragraph field.
 - `2026-12-19` — T25 eliminated the final academic report heading and label drift. Word compared every pixel of the five-page report, three-page letter and eight-page course paper with zero differences. Six updated links resolved in the longer report. See `.agent-acceptance/2026-12-19-E13-T25/report.md`.
+- `2026-12-19` — Verified T26 and prepared an independent reference from the original with only Word contents and native math updated. Both strict reports are still No-Go. Split cover, contents geometry and complete body replay into T27 through T29.

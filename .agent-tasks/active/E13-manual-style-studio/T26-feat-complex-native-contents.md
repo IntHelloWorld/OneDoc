@@ -14,15 +14,16 @@ Include targeted tests and the owning specifications. Run `npm run verify`, demo
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Prove the outer field can be replaced without losing its surrounding section breaks or retaining any orphaned row.
-- **Decisions** — Use the current headings and flag the changed entries. Keep a separate strict comparison against the original Word pages.
+- **Claimant / Session** — `Codex / E13 linked contents`
+- **Claimed At** — `2026-12-19T13:20:59+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `26208d6` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` on branch and main. Tier 1 Studio, detached import, fresh reopen and Word navigation passed.
+- **Blocker** — None.
+- **Next First Action** — Continue T10 using the independently checked Word reference. Preserve the unmodified comparison separately.
+- **Decisions** — Use current live headings for verified complete contents fields. Preserve an itemized source-only review and reject unresolved retained references.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the measured differences in E13-T16. The author requested live regeneration and an itemized change notice.
+- `2026-12-19` — Landed `26208d6 [feat] rebuild multi-paragraph Word contents and review stale links`. The 94-block and 144-block drafts had 43 and 45 correct Word links. The original comparison remains separate and failed (18 versus 20 pages). The letter and course paper remained exact. See `.agent-acceptance/2026-12-19-E13-T26/`.

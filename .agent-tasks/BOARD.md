@@ -26,8 +26,11 @@
 | `E13-T23` | `为正文增加可保存、可编辑的行内原生公式` | `[feat]` | `DONE` | `E13-T22` | `c779934 [feat] edit inline Office Math through ODXML and native Word conversion` | [T23](./active/E13-manual-style-studio/T23-feat-inline-office-math.md) |
 | `E13-T24` | `按经确认的导出方式处理旧版 MathType 行内公式` | `[feat]` | `DONE` | `E13-T23` | `f7c568f [feat] convert supported inline MathType equations to native Office Math` | [T24](./active/E13-manual-style-studio/T24-feat-legacy-equation-import.md) |
 | `E13-T25` | `为同级标题单独设置段距与原生悬挂缩进` | `[feat]` | `DONE` | `E13-T17` | `31c632c [feat] apply reusable heading layout variants to individual headings` | [T25](./active/E13-manual-style-studio/T25-feat-heading-layout-controls.md) |
-| `E13-T26` | `重建跨段目录与原生分页引用` | `[feat]` | `TODO` | `E13-T16` | - | [T26](./active/E13-manual-style-studio/T26-feat-complex-native-contents.md) |
-| `E13-T10` | `三份论文制模验收，验证封面、目录与图文` | `[spike]` | `BLOCKED` | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26` | `Word fidelity / T26 and full illustrated document` | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
+| `E13-T26` | `重建跨段目录与原生分页引用` | `[feat]` | `DONE` | `E13-T16` | `26208d6 [feat] rebuild multi-paragraph Word contents and review stale links` | [T26](./active/E13-manual-style-studio/T26-feat-complex-native-contents.md) |
+| `E13-T27` | `为冲突的 Word 标题域单独绑定填写项` | `[feat]` | `TODO` | `E13-T26` | - | [T27](./active/E13-manual-style-studio/T27-feat-independent-title-fields.md) |
+| `E13-T28` | `复现 Word 刷新后的目录行距与制表位` | `[fix]` | `TODO` | `E13-T26` | - | [T28](./active/E13-manual-style-studio/T28-fix-native-contents-spacing.md) |
+| `E13-T29` | `按完整图文稿复核正文分页和公式位置` | `[spike]` | `TODO` | `E13-T26` | - | [T29](./active/E13-manual-style-studio/T29-spike-illustrated-body-layout.md) |
+| `E13-T10` | `三份论文制模验收，验证封面、目录与图文` | `[spike]` | `BLOCKED` | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24`, `E13-T25`, `E13-T26`, `E13-T27`, `E13-T28`, `E13-T29` | `Word fidelity / T27 to T29` | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
 | `E13-T11` | `技术报告与复杂表单验收，验证合并单元格、底纹和图形` | `[spike]` | `TODO` | `E13-T10` | - | [T11](./active/E13-manual-style-studio/T11-spike-forms.md) |
 | `E13-T12` | `标书与申报书制模验收，验证长文档与跨节排版` | `[spike]` | `TODO` | `E13-T11` | - | [T12](./active/E13-manual-style-studio/T12-spike-tender-proposal.md) |
 | `E13-T13` | `跨层回归与七份 DOCX 的 Word 一致性复验` | `[test]` | `TODO` | `E13-T12` | - | [T13](./active/E13-manual-style-studio/T13-test-workflow-regression.md) |
