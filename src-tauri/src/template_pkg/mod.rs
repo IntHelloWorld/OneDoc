@@ -22,6 +22,7 @@ mod native_vector;
 pub mod net_budget;
 pub mod package;
 pub mod payload_limits;
+mod rebindable_title;
 mod rels_prune;
 pub mod sanitizer;
 mod sect_pr_preserve;

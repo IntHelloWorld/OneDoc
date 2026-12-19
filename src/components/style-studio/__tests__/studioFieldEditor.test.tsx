@@ -319,3 +319,60 @@ describe("fixed content in the current segment", () => {
     expect((byId("edit-footer-0-0") as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe("individual Word title results", () => {
+  const title = { kind: "rebindable_title", text: "旧值", label: "TITLE", charStart: 2, charEnd: 4 };
+  const source = () => paragraph("🙂 旧值!", { lockedSpans: [title] });
+
+  it("requires a complete source result and explicit confirmation with a separate key", async () => {
+    const view = viewOf(source());
+    const { onApplyFieldPlan } = editor(view);
+    click("rebind-title-prefix-0-2");
+    expect(screen.getByRole("note").textContent).toContain("页眉");
+    fireEvent.click(screen.getByText("取消"));
+    expect(onApplyFieldPlan).not.toHaveBeenCalled();
+    click("rebind-title-prefix-0-2");
+    change("manual-label-input", "封面");
+    change("manual-key-input", "Title");
+    expect(blocked()).toBe(true);
+    change("manual-key-input", "cover");
+    await act(async () => { click("manual-apply-btn"); });
+    expect(onApplyFieldPlan).toHaveBeenCalledWith({
+      ops: [{
+        action: "mark", part: "prefix", paraIndex: 0, sourceChildIdx: 2, charStart: 2,
+        charEnd: 4, expectedSelectedText: "旧值", occurrenceIndex: 0, fieldKey: "cover",
+      }],
+      labels: [{ fieldKey: "cover", label: "封面" }],
+    });
+  });
+
+  it("prevents crossing a title and keeps other complex fields, stale text and headers locked", () => {
+    const para = source();
+    for (const [start, end] of [[1, 4], [2, 3], [2, 5]]) {
+      expect(typeof selectFieldSpot(viewOf(para), empty, para, start, end)).toBe("string");
+    }
+    for (const other of [
+      { ...para, text: "🙂 新值!" },
+      { ...para, zone: "header" as const, part: "word/header1.xml" },
+      { ...para, lockedSpans: [{ ...title, kind: "complex_field" }] },
+      { ...para, lockedSpans: [title, { ...title, kind: "bookmark" }] },
+    ]) {
+      expect(typeof selectFieldSpot(viewOf(other), empty, other, 2, 4)).toBe("string");
+    }
+  });
+
+  it("can undo an unsaved binding without losing its original title occurrence", async () => {
+    const view = viewOf(paragraph("🙂 {{cover}}!"));
+    view.sourceParagraphs = [source()];
+    const { onApplyFieldPlan } = editor(view, {
+      ops: [{ action: "mark", part: "prefix", paraIndex: 0, sourceChildIdx: 2,
+        charStart: 2, charEnd: 4, expectedSelectedText: "旧值", occurrenceIndex: 0, fieldKey: "cover" }],
+      labels: [],
+    });
+    expect(screen.queryByTestId("fz-rebind-title-prefix-0-2")).toBeNull();
+    click("edit-prefix-0-2");
+    click("remove-start");
+    await act(async () => { click("manual-apply-btn"); });
+    expect(onApplyFieldPlan).toHaveBeenCalledWith(empty);
+  });
+});

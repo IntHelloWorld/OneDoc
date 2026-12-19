@@ -28,10 +28,21 @@ export const fieldSpotId = (s: FieldSpot) => `${id(s.para)}::${s.charStart}`;
 const same = (a: Span, b: Span) => a.charStart === b.charStart && a.charEnd === b.charEnd;
 const overlaps = (a: Span, b: Span) => a.charStart < b.charEnd && a.charEnd > b.charStart;
 
+export function isTitleResult(para: FixedZoneParaItem, span: Span): boolean {
+  if ((para.zone !== "prefix" && para.zone !== "suffix") || para.part !== para.zone) return false;
+  const locks = para.lockedSpans.filter(item => overlaps(item, span));
+  return locks.length === 1 && locks[0].kind === "rebindable_title" && same(locks[0], span)
+    && locks[0].text === Array.from(para.text).slice(span.charStart, span.charEnd).join("");
+}
+
 function protectedSelection(view: FixedZoneTextView, para: FixedZoneParaItem, span: Span) {
   const reason = fieldLockReason(para, view);
   if (reason) return reason;
   const lock = para.lockedSpans.find(item => overlaps(item, span));
+  if (lock?.kind === "rebindable_title") {
+    if (isTitleResult(para, span)) return;
+    return "只能将完整的标题域改为填写项，请使用该段下方的按钮。";
+  }
   if (lock) return `选区包含受保护的${lock.label}，请仅选择普通文字。`;
 }
 
@@ -157,7 +168,8 @@ function operation(spot: FieldSpot, fieldKey: string, replacement?: string): Fix
     fieldKey,
     ...(replacement !== undefined ? { action: "replace" as const, replacementText: replacement }
       : spot.savedKey ? { action: "rename" as const }
-        : charStart === charEnd ? { action: "insertCell" as const } : {}),
+        : isTitleResult(para, spot) ? { action: "mark" as const }
+          : charStart === charEnd ? { action: "insertCell" as const } : {}),
   };
 }
 
@@ -200,6 +212,9 @@ export function prepareFieldEdit(
     return { ops, labels };
   }
   const { fieldKey, label } = edit;
+  if (fieldKey.toLowerCase() === "title" && targets.some(item => isTitleResult(item.para, item))) {
+    return "此处已关联 Word 文档标题，请为独立填写项使用其他键名。";
+  }
   if (!label.trim() || /[\u0000-\u001F\u007F-\u009F\uFFFE\uFFFF]/u.test(label)) {
     return "名称不能为空或含控制字符。";
   }

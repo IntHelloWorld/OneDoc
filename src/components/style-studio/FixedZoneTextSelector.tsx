@@ -12,7 +12,7 @@ import {
   paraKeyOf,
   ZONE_LABELS,
 } from "./fixedZoneSelectorModel";
-import { buildFieldIndex, fieldSpotId, selectFieldSpot, type FieldSpot } from "./studioFieldMutations";
+import { buildFieldIndex, fieldSpotId, isTitleResult, selectFieldSpot, type FieldSpot } from "./studioFieldMutations";
 import { revealFieldCard, StudioFieldEditor } from "./StudioFieldEditor";
 import type { TargetHighlightState } from "./useStudioFixedZoneFields";
 
@@ -193,8 +193,12 @@ export function FixedZoneTextSelector({
           const inTable = tableCells.includes(para);
           const isEditing = selected && selected.para === para;
           const sync = linkedScopeText(view, para);
+          const locks = para.lockedSpans.filter(lock =>
+            !current.some(item => item.charStart === lock.charStart && isTitleResult(para, item)));
+          const titles = locks.filter(lock => isTitleResult(para, lock));
           const segments = buildParaSegments({
             ...para,
+            lockedSpans: locks,
             existingTokens: current.filter(s => s.literal.length).map(s => ({
               charStart: s.charStart, charEnd: s.charEnd, fieldKey: s.current!.fieldKey, rawToken: s.literal,
             })),
@@ -250,7 +254,20 @@ export function FixedZoneTextSelector({
                   ))}
                 </div>
               ) : <p className="text-slate-500">{para.inTableCell ? "空单元格" : "空段落"}</p>}
-              {writable && !current.length && !fieldPlan.ops.some(op => paraKeyOf(op.part, op.paraIndex) === key) &&
+              {writable && titles.map(title => (
+                <button
+                  key={title.charStart}
+                  type="button"
+                  data-testid={`fz-rebind-title-${para.part}-${para.paraIndex}-${title.charStart}`}
+                  onClick={() => select(selectFieldSpot(view, fieldPlan, para, title.charStart, title.charEnd))}
+                  className="flex w-full items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2 py-1.5 text-left text-xs text-blue-800 hover:border-blue-400"
+                >
+                  <Pencil size={12} className="shrink-0" />
+                  <span className="min-w-0 truncate" title={title.text}>「{title.text}」</span>
+                  <span className="shrink-0">改为独立填写项</span>
+                </button>
+              ))}
+              {writable && !titles.length && !current.length && !fieldPlan.ops.some(op => paraKeyOf(op.part, op.paraIndex) === key) &&
                 (para.text || para.insertableCell) && (
                   <button
                     type="button"
@@ -265,7 +282,7 @@ export function FixedZoneTextSelector({
                 const token = item.current!;
                 const exact = isTargeted && highlight.charStart === token.charStart;
                 const title = groups.find(g => g.fieldKey === token.fieldKey)?.label;
-                const locked = para.lockedSpans.some(l => item.charStart < l.charEnd && item.charEnd > l.charStart);
+                const locked = locks.some(l => item.charStart < l.charEnd && item.charEnd > l.charStart);
                 return (
                   <button
                     key={fieldSpotId(item)}

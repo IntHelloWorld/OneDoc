@@ -125,9 +125,11 @@ fn extract_anchor_occurrences(
             for span in &rec.locked_spans {
                 let label_lower = span.label.to_ascii_lowercase();
                 let key_lower = field.key.to_ascii_lowercase();
-                if matches!(span.kind.as_str(), "fld_simple" | "complex_field")
-                    && (label_lower.contains(&key_lower)
-                        || (field.source_kind == "core_property" && label_lower == key_lower))
+                if matches!(
+                    span.kind.as_str(),
+                    "fld_simple" | "complex_field" | super::rebindable_title::KIND
+                ) && (label_lower.contains(&key_lower)
+                    || (field.source_kind == "core_property" && label_lower == key_lower))
                 {
                     matched_span = true;
                     out.push(FieldAnchorOccurrence {

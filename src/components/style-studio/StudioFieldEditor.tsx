@@ -10,6 +10,7 @@ import {
 import {
   countNonOverlappingOccurrencesBefore,
   fieldSpotId,
+  isTitleResult,
   prepareFieldEdit,
   type FieldIndex,
   type FieldSpot,
@@ -139,6 +140,11 @@ export function StudioFieldEditor({
             </button>
           )}
         </div>
+        {isTitleResult(spot.para, spot) && !originalKey && (
+          <p className="rounded-md bg-white px-2 py-1.5 text-slate-700" role="note">
+            此处当前跟随 Word 文档标题。应用后仅此处使用所选填写项，页眉及其他标题域仍保持原关联。
+          </p>
+        )}
         {peers.length > 1 && (
           <fieldset className="flex flex-wrap gap-x-3 gap-y-1">
             <legend className="sr-only">修改范围</legend>

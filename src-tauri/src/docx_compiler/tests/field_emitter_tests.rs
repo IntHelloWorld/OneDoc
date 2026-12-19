@@ -337,3 +337,64 @@ fn t5_inline_sdt_and_hyperlink_fields_native_and_static() {
     assert!(doc_static.contains("Bid Portal"));
     assert!(doc_static.contains("SDT-2026-42"));
 }
+
+#[test]
+fn independent_cover_fields_leave_running_titles_on_the_shared_word_property() {
+    use crate::models::{FixedZoneFieldAction, FixedZoneFieldRewriteOp};
+    use crate::template_pkg::field_rewriter::apply_field_rewrites_to_shell;
+    let field = |text: &str| {
+        format!(
+            r#"<w:p><w:fldSimple w:instr=" TITLE "><w:r><w:rPr><w:b/></w:rPr><w:t>{text}</w:t></w:r></w:fldSimple></w:p>"#
+        )
+    };
+    let body = format!("{}{}<w:p/><w:sectPr/>", field("First"), field("Other"));
+    let header = format!(r#"<w:hdr xmlns:w="{W_NS}">{}</w:hdr>"#, field("Header"));
+    let data = write_test_dotx(&[
+        ("word/document.xml", wrap_document_xml(&body).as_bytes()),
+        ("word/header1.xml", header.as_bytes()),
+        ("word/header2.xml", header.as_bytes()),
+    ]);
+    let shell = crate::template_pkg::sanitize_source_word_bytes_with_mode(
+        &data,
+        SlotExtractionRequest::user_range(2, 3),
+    )
+    .unwrap();
+    let mark = |index, text: &str, key: &str| FixedZoneFieldRewriteOp {
+        part: "prefix".into(),
+        para_index: index,
+        action: Some(FixedZoneFieldAction::Mark),
+        source_child_idx: Some(index),
+        replacement_text: None,
+        char_start: 0,
+        char_end: text.chars().count(),
+        occurrence_index: 0,
+        expected_selected_text: text.into(),
+        field_key: key.into(),
+    };
+    let changed = apply_field_rewrites_to_shell(
+        &shell,
+        &[mark(0, "First", "line_a"), mark(1, "Other", "line_b")],
+        &[],
+    )
+    .unwrap();
+    for (first, second, shared) in [("Alpha", "Beta", "One"), ("Delta", "Gamma", "Two")] {
+        let values = BTreeMap::from([
+            ("line_a".into(), first.into()),
+            ("line_b".into(), second.into()),
+            ("title".into(), shared.into()),
+        ]);
+        let rendered = crate::docx_compiler::field_emitter::apply_fixed_zone_fields(
+            &changed.new_shell,
+            Some(&values),
+            FieldOutputMode::NativeDocProperty,
+        )
+        .unwrap();
+        assert!(rendered.prefix_xml.contains(first) && rendered.prefix_xml.contains(second));
+        assert!(!rendered.prefix_xml.contains(shared));
+        assert_eq!(rendered.headers.len(), 2);
+        for xml in rendered.headers.values() {
+            assert!(xml.contains("TITLE") && xml.contains(shared));
+            assert!(!xml.contains(first) && !xml.contains(second));
+        }
+    }
+}

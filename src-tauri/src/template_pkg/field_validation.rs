@@ -150,6 +150,16 @@ pub(super) fn validate_op_in_record(
         .iter()
         .find(|s| s.char_start < end && s.char_end > start)
     {
+        if lock.kind == super::super::rebindable_title::KIND
+            && op.action == Some(Action::Mark)
+            && lock.char_start == start
+            && lock.char_end == end
+        {
+            if op.field_key.eq_ignore_ascii_case("title") {
+                return Err("请为此处的独立填写项指定与 Word 标题属性不同的字段键".into());
+            }
+            return Ok(());
+        }
         return Err(format!(
             "选区包含受保护的{}（{}），不支持跨区自动改写，请仅选择纯文本范围或使用「在 Word 中微调固定区」",
             lock.label, lock.kind

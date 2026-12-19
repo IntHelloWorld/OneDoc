@@ -593,3 +593,38 @@ fn bookmark_aliases_cannot_redirect_a_link_or_leave_half_of_a_removed_pair() {
     assert!(!shell.suffix_xml.contains("bookmarkStart"));
     assert!(!shell.suffix_xml.contains("bookmarkEnd"));
 }
+
+#[test]
+fn prefix_contents_consolidation_preserves_original_title_and_post_field_addresses() {
+    let title =
+        r#"<w:p><w:fldSimple w:instr=" TITLE "><w:r><w:t>Cache</w:t></w:r></w:fldSimple></w:p>"#;
+    let body = format!("{title}{FIELD}{title}{REST}");
+    let input = prefix_package(&body);
+    let zone = StudioZoneSelection::UserTopLevelRange {
+        start_child_idx: 7,
+        end_child_idx_exclusive: 8,
+        excluded_ranges: Vec::new(),
+    };
+    let shell =
+        sanitize_source_word_bytes_with_mode(&input, SlotExtractionRequest::from(&zone)).unwrap();
+    let view = crate::template_pkg::fixed_zone_view::build_fixed_zone_text_view_with_context(
+        &shell,
+        "studio_session",
+        Some("test"),
+        None,
+        None,
+        None,
+        true,
+        None,
+        Some(&input),
+        Some(&zone),
+    )
+    .unwrap();
+    let positions: Vec<_> = view
+        .paragraphs
+        .iter()
+        .filter(|p| p.text == "Cache")
+        .map(|p| p.source_child_idx)
+        .collect();
+    assert_eq!(positions, [Some(1), Some(5)]);
+}

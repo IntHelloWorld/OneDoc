@@ -1,5 +1,5 @@
 use super::field_markers::scan_template_fields;
-use super::fixed_zone_para::{build_para_record, InternalParaRecord, ParaSegment};
+use super::fixed_zone_para::{InternalParaRecord, ParaSegment};
 use super::fixed_zone_view::merge_field_diagnostics;
 use super::fixed_zone_walk::{collect_story_para_records, walk_or_rewrite_story, WalkCtx};
 use super::sanitizer::SanitizedDotxShell;
@@ -334,6 +334,7 @@ fn rewrite_para_items(
     walk: &WalkCtx,
     para_idx: usize,
     items: Vec<XmlRunSeqItem>,
+    original: Option<&str>,
     para_rws: &[&PlannedSpanRewrite],
 ) -> Result<String, String> {
     if para_rws.is_empty() {
@@ -344,20 +345,49 @@ fn rewrite_para_items(
         return Ok(out);
     }
 
-    let rec = build_para_record(
-        &walk.part,
-        &walk.zone,
-        walk.tc_depth > 0,
-        &walk.alt_stack,
-        para_idx,
-        items,
-    );
+    let rec = walk.paragraph(para_idx, items, original);
+    if rec
+        .segments
+        .iter()
+        .any(|s| matches!(s, ParaSegment::RebindableTitle { .. }))
+    {
+        // An unwrapped field can join two formerly independent text slices.
+        let mut edits = Vec::with_capacity(para_rws.len());
+        for rw in para_rws {
+            let (b_start, b_end) = char_range_to_byte_range(&rec.text, rw.char_start, rw.char_end)?;
+            edits.push(ByteRewrite {
+                b_start,
+                b_end,
+                token: &rw.token,
+            });
+        }
+        field_validation::validate_marker_boundaries(&rec.text, &edits)?;
+    }
     let mut out = String::new();
     let mut matched_count = 0usize;
 
     for seg in &rec.segments {
         match seg {
             ParaSegment::LeadingRaw(raw) | ParaSegment::LockedRaw(raw) => out.push_str(raw),
+            ParaSegment::RebindableTitle {
+                char_start,
+                char_end,
+                raw,
+                run_prefix,
+            } => {
+                if let Some(rw) = para_rws
+                    .iter()
+                    .find(|rw| rw.char_start == *char_start && rw.char_end == *char_end)
+                {
+                    out.push_str(run_prefix);
+                    out.push_str(r#"<w:t xml:space="preserve">"#);
+                    out.push_str(&escape_xml_text(&rw.token));
+                    out.push_str("</w:t></w:r>");
+                    matched_count += 1;
+                } else {
+                    out.push_str(raw);
+                }
+            }
             ParaSegment::EditableSlice {
                 char_start,
                 char_end,
@@ -412,7 +442,7 @@ fn rewrite_story_xml(
                 }
             }
         }
-        rewrite_para_items(walk, para_idx, items, &para_rws)
+        rewrite_para_items(walk, para_idx, items, original, &para_rws)
     })?;
     if !by_para.is_empty() {
         return Err("未完整改写所选段落，已回滚本次修改".into());

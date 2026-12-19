@@ -18,6 +18,12 @@ pub(crate) enum ParaSegment {
         items: Vec<XmlRunSeqItem>,
     },
     LockedRaw(String),
+    RebindableTitle {
+        char_start: usize,
+        char_end: usize,
+        raw: String,
+        run_prefix: String,
+    },
 }
 
 #[derive(Debug, Clone)]

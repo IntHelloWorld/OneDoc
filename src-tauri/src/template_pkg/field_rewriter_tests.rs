@@ -16,6 +16,9 @@ use zip::ZipWriter;
 #[path = "field_transactions_tests.rs"]
 mod field_transactions_tests;
 
+#[path = "rebindable_title_tests.rs"]
+mod rebindable_title_tests;
+
 fn select(
     para: &crate::models::FixedZoneParaItem,
     text: &str,

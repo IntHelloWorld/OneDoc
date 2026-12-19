@@ -280,6 +280,7 @@ struct SourceSectionScan {
 fn resolve_source_sections(
     source_bytes: &[u8],
     zone_selection: Option<&StudioZoneSelection>,
+    has_prefix_toc: bool,
 ) -> Result<SourceSectionScan, String> {
     let limits = source_docx_zip_limits();
     let mut archive = ZipArchive::new(Cursor::new(source_bytes))
@@ -399,11 +400,27 @@ fn resolve_source_sections(
         }
     };
 
+    // The verified prefix TOC occupies one empty SDT in the shell. It
+    // has no editable paragraph, but still consumes one root position.
+    let toc = if has_prefix_toc {
+        let styles =
+            read_zip_text_entry_optional(&mut archive, "word/styles.xml", limits.max_entry_bytes)?;
+        super::native_toc::inspect_prefix(&infos, &doc_xml, styles.as_deref())?
+            .map(|toc| toc.range)
+            .filter(|r| r.end <= slot_start && !is_excluded[r.clone()].iter().any(|v| *v))
+    } else {
+        None
+    };
     let mut prefix_positions = Vec::new();
     let mut kept_has_unclosed = false;
     for idx in 0..slot_start {
         let info = &infos[idx];
-        if !is_excluded[idx] {
+        if let Some(range) = toc.as_ref().filter(|r| r.contains(&idx)) {
+            if idx == range.start {
+                prefix_positions.push(None);
+                kept_has_unclosed = true;
+            }
+        } else if !is_excluded[idx] {
             if is_fixed_root(&info.local_root) {
                 prefix_positions.push(Some(positions[idx].clone()));
             }
@@ -681,7 +698,11 @@ pub(super) fn build_shell_source_context(
 ) -> Result<ShellSourceContext, String> {
     let shell_even_odd = parse_even_and_odd_headers(shell.settings_xml.as_deref());
     let scan = match source_bytes {
-        Some(bytes) => resolve_source_sections(bytes, zone_selection)?,
+        Some(bytes) => resolve_source_sections(
+            bytes,
+            zone_selection,
+            shell.prefix_xml.contains(super::PREFIX_TOC_ANCHOR),
+        )?,
         None => SourceSectionScan {
             sections: collect_shell_sections_fallback(shell),
             prefix_positions: Vec::new(),

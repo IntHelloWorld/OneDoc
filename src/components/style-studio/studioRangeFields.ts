@@ -7,6 +7,7 @@ import type {
   TemplateFieldDef,
 } from "../../types/style";
 
+import { isTitleResult } from "./studioFieldMutations";
 import type { DocxBodyStructureReport } from "../../types/studioCompare";
 
 interface Suspended {
@@ -138,7 +139,8 @@ export function planRangeFields(
     }
     const target = group?.[position];
     if (!target || group?.length !== count || !sameCell(paragraph, target) ||
-        paragraph.text !== target.text || paragraph.insertableCell !== target.insertableCell) {
+        paragraph.text !== target.text || paragraph.insertableCell !== target.insertableCell ||
+        isTitleResult(paragraph, op) !== isTitleResult(target, op)) {
       throw Error("填写项「" + op.fieldKey + "」的位置无法核实，已保留原范围。");
     }
     if (inactive) restored.push(addressOf(item));

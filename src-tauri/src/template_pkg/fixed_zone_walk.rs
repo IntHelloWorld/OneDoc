@@ -34,6 +34,8 @@ pub(crate) struct WalkCtx {
     pub(crate) part: String,
     pub(crate) zone: String,
     next_para_idx: usize,
+    title_offsets: std::collections::HashSet<usize>,
+    title_para: Option<usize>,
     next_alt_idx: usize,
     next_table_idx: usize,
     next_top_level_idx: usize,
@@ -55,6 +57,8 @@ impl WalkCtx {
             part: part.to_string(),
             zone: zone.to_string(),
             next_para_idx: 0,
+            title_offsets: Default::default(),
+            title_para: None,
             next_alt_idx: 0,
             next_table_idx: 0,
             next_top_level_idx: 0,
@@ -69,6 +73,28 @@ impl WalkCtx {
             scope_order: Vec::new(),
             records: Vec::new(),
         }
+    }
+
+    pub(super) fn paragraph(
+        &self,
+        index: usize,
+        items: Vec<XmlRunSeqItem>,
+        original: Option<&str>,
+    ) -> InternalParaRecord {
+        let mut rec = build_para_record(
+            &self.part,
+            &self.zone,
+            self.tc_depth > 0,
+            &self.alt_stack,
+            index,
+            items,
+        );
+        if self.title_para == Some(index) {
+            if let Some(inner) = original {
+                super::rebindable_title::classify(&mut rec, inner);
+            }
+        }
+        rec
     }
 
     fn alloc_para_idx(&mut self) -> usize {
@@ -125,6 +151,9 @@ pub(crate) fn walk_or_rewrite_story<F>(
 where
     F: FnMut(&WalkCtx, usize, Vec<XmlRunSeqItem>, Option<&str>) -> Result<String, String>,
 {
+    if matches!(ctx.zone.as_str(), "prefix" | "suffix") {
+        ctx.title_offsets = super::rebindable_title::safe_paragraphs(xml)?;
+    }
     walk_or_rewrite_fragment_dyn(xml, ctx, on_para)
 }
 
@@ -179,13 +208,19 @@ fn walk_paragraph(
     on_para: ParaCallback<'_>,
 ) -> Result<String, String> {
     ctx.frag_depth += 1;
+    let title_candidate = ctx.title_para == Some(para_idx)
+        && (inner.contains("fldChar") || inner.contains("fldSimple"));
     let mut nested_changed = false;
     let mut nested = |frag: &str| {
         let xml = walk_or_rewrite_fragment_dyn(frag, ctx, on_para)?;
         nested_changed |= xml != frag;
         Ok(xml)
     };
-    let items = parse_seq_container_with(inner, &mut nested);
+    let items = if title_candidate {
+        super::rebindable_title::parse_candidate(inner, &mut nested)
+    } else {
+        parse_seq_container_with(inner, &mut nested)
+    };
     ctx.frag_depth -= 1;
     on_para(ctx, para_idx, items?, (!nested_changed).then_some(inner))
 }
@@ -224,6 +259,9 @@ fn walk_or_rewrite_fragment_dyn(
                         let end = advance_to_matching_end(&mut reader, &mut buf)?;
                         let raw_p = &xml[pos_before..end];
                         let para_idx = ctx.alloc_para_idx();
+                        if ctx.frag_depth == 0 && ctx.title_offsets.contains(&pos_before) {
+                            ctx.title_para = Some(para_idx);
+                        }
                         ctx.register_para_in_scopes(para_idx);
                         if let Some((open_tag, inner, close_tag)) = split_open_inner_close(raw_p) {
                             let new_inner = walk_paragraph(inner, ctx, para_idx, on_para)?;
@@ -636,15 +674,8 @@ pub(super) fn collect_sourced_para_records(
 ) -> Result<Vec<InternalParaRecord>, String> {
     let mut ctx = WalkCtx::new(part, zone);
     let mut captured: Vec<InternalParaRecord> = Vec::new();
-    let _ = walk_or_rewrite_story(xml, &mut ctx, &mut |walk, para_idx, items, _| {
-        let mut rec = build_para_record(
-            &walk.part,
-            &walk.zone,
-            walk.tc_depth > 0,
-            &walk.alt_stack,
-            para_idx,
-            items,
-        );
+    let _ = walk_or_rewrite_story(xml, &mut ctx, &mut |walk, para_idx, items, original| {
+        let mut rec = walk.paragraph(para_idx, items, original);
         rec.top_level_item_idx = walk.active_top_level_idx;
         rec.insertable_cell = walk.single_cell_para == Some(para_idx)
             && rec.text.is_empty()

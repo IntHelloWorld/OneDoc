@@ -75,6 +75,18 @@ describe("fixed field safety during manual zoning", () => {
     expect(plan.next.ops).toEqual([op("second", 1), op("company", 0, header.part)]);
   });
 
+  it("preserves an explicit title binding and rejects a same-text literal at the new position", () => {
+    const title = { kind: "rebindable_title", text: "____", label: "TITLE", charStart: 0, charEnd: 4 };
+    const field = { ...para(5, 1, 0), lockedSpans: [title] };
+    const mark = { ...op("cover", 1), action: "mark" as const, sourceChildIdx: 5 };
+    const before = { ...marks, ops: [mark] };
+    const source = view(para(4, 0, 0), field);
+    const next = zone(1, 5);
+    const rebased = planRangeFields(before, source, next, view({ ...field, paraIndex: 0 }));
+    expect(rebased.next.ops).toEqual([{ ...mark, paraIndex: 0 }]);
+    expect(() => planRangeFields(before, source, next, view(para(5, 0, 0)))).toThrow("位置无法核实");
+  });
+
   it("suspends a removed row and its label and restores only the original occurrence", () => {
     const label = { fieldKey: "lost", label: "Invoice" };
     const moved = planRangeFields({ ...marks, labels: [label] }, from, zone(1, 5), to);

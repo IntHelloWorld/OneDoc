@@ -57,7 +57,7 @@ const REL_FONT_TABLE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable";
 const REL_THEME: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
 
-const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+pub(super) const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const PKG_CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 const PKG_RELS_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
