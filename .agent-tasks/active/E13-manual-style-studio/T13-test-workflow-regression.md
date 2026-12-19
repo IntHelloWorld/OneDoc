@@ -24,12 +24,12 @@ Before Epic archival complete Tier 2 with the live WebView2 walkthrough, recordi
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
+- **Claimant / Session** — `Codex / final regression and acceptance`
+- **Claimed At** — `2026-12-19T21:22:25+08:00`
+- **Branch / Base SHA / Worktree** — `task/e13-t13-workflow-regression` / `5b99cdd` / isolated task worktree
+- **Modified / Uncommitted** — In progress on the test branch.
+- **Last Green Command** — `npm run verify` on `5b99cdd`.
+- **Blocker** — None.
 - **Next First Action** — Build a regression matrix from the recorded decisions, map each defect to portable coverage and identify missing tests.
 - **Decisions** — Portable verification and real Word acceptance are separate gates. Both are required for archival.
 
@@ -37,3 +37,4 @@ Before Epic archival complete Tier 2 with the live WebView2 walkthrough, recordi
 
 - `2026-12-18` — Retained workflow regression and added full-corpus acceptance on a shared final revision.
 - `2026-12-19` — Require all six retained DOCX documents in the final comparison and reuse run. The visual criteria and Tier 2 checks are unchanged.
+- `2026-12-19` — Started portable cross-layer regressions, final comparisons and the independent desktop walkthrough.

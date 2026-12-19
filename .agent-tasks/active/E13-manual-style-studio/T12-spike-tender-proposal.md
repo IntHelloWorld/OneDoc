@@ -22,20 +22,23 @@ This investigation has no product commit. Run `npm run verify` for Tier 0 and ex
 
 ## Findings and decision
 
-Record the tested revision, environment, observed result, first failure if any, Go/No-Go decision and follow-up task IDs here. Omit document contents, filenames, hashes and machine-specific paths.
+**Go for T13 on `5b99cdd`.** On the Windows desktop, two independent Microsoft Word renders of each unchanged source were stable. The detached proposal and tender exports matched all 33 and 75 full pages respectively with zero changed pixels. The first comparison had failed on linked sections, page color and residual glyph positioning. T48 through T51 fixed these issues and provided a deliberate blank value distinct from restoring the field token.
+
+Both masters were audited and reopened without an exemplar. The changed proposal grew to 36 pages and the tender to 77. Reopened editable documents preserved the chosen values and named layouts. The proposal retained its 21 sections and the tender retained eight, including native stories, list references and protected bookmarks. Master and source integrity checks passed. Earlier exports still matched all 30 pages on this build. A single contiguous writing range covers each case. No new E12 dependency is required.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
 - **Claimant / Session** — `Codex / long documents`
 - **Claimed At** — `2026-12-19T20:25:10+08:00`
-- **Branch / Base SHA / Worktree** — `main` / `a252deb` / main checkout
-- **Modified / Uncommitted** — Private acceptance only.
-- **Last Green Command** — `npm run verify` on `a252deb` and protected-structure checks on both masters.
-- **Blocker** — The proposal and tender both have stable sources and equal page counts but differ on export.
-- **Next First Action** — Restore native section links and solid page color. Give authors a way to leave a field blank and identify the remaining glyph differences.
+- **Branch / Base SHA / Worktree** — `main` / `5b99cdd` / main checkout
+- **Modified / Uncommitted** — None. Private acceptance only.
+- **Last Green Command** — `npm run verify` and desktop and Word comparisons on `5b99cdd`.
+- **Blocker** — None.
+- **Next First Action** — Repeat all six detached journeys on the final test revision.
 - **Decisions** — One continuous editable region per template still covers the intended writing. Retain all original pages and check every pixel.
 
 ## 进度日志（追加写）
 
 - `2026-12-18` — Added tender and proposal acceptance across protected structures and section transitions.
 - `2026-12-19` — No-Go on the first detached comparison. The proposal replaces linked stories and restarts numbering, and its page color is lost. An empty fixed field can be expressed in ODXML but the form only restores the placeholder. The tender differs by 15 pixels on four pages. Both changed documents and all masters are saved locally.
+- `2026-12-19` — Go after T48 through T51. Both full exports, both expanded documents and the four earlier export checks passed.
