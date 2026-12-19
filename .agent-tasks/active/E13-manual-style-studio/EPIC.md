@@ -35,7 +35,14 @@ An author can start with an ordinary DOCX, build a template in Style Studio, put
 | [E13-T29](./T29-spike-illustrated-body-layout.md) | `E13-T26` | `[spike]` Reconcile illustrated body flow with the independent reference |
 | [E13-T36](./T36-test-word-corpus.md) | `E13-T01` | `[test]` Enforce six DOCX inputs in the Word comparison runner |
 | [E13-T10](./T10-spike-academic.md) | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T25`, `E13-T36` | `[spike]` Validate the academic report and course paper through Studio |
-| [E13-T11](./T11-spike-forms.md) | `E13-T10` | `[spike]` Validate the technical report and its forms through Studio |
+| [E13-T37](./T37-fix-table-header-ink.md) | `E13-T10` | `[fix]` Keep authored header text visible without a table fill |
+| [E13-T38](./T38-feat-heading-runs.md) | `E13-T10` | `[feat]` Preserve inline formatting within editable headings |
+| [E13-T39](./T39-feat-script-position.md) | `E13-T10` | `[feat]` Allow superscript text in body runs |
+| [E13-T40](./T40-feat-table-grid.md) | `E13-T10` | `[feat]` Represent merged and offset cells on an editable grid |
+| [E13-T41](./T41-feat-table-layout.md) | `E13-T40` | `[feat]` Retain explicit table dimensions and cell styling |
+| [E13-T42](./T42-feat-picture-layout.md) | `E13-T10` | `[feat]` Keep picture extents, cropping and floating placement |
+| [E13-T43](./T43-feat-passive-artwork.md) | `E13-T10` | `[feat]` Reproduce the passive drawing without activating its object |
+| [E13-T11](./T11-spike-forms.md) | `E13-T10`, `E13-T37`, `E13-T38`, `E13-T39`, `E13-T40`, `E13-T41`, `E13-T42`, `E13-T43` | `[spike]` Validate the technical report and its forms through Studio |
 | [E13-T12](./T12-spike-tender-proposal.md) | `E13-T11` | `[spike]` Validate the tender and research proposal through Studio |
 | [E13-T13](./T13-test-workflow-regression.md) | `E13-T12` | `[test]` Lock in workflow regressions and repeat all six Word comparisons |
 

@@ -1,6 +1,6 @@
 # E13-T11 · [spike] Validate the technical report and its forms through Studio
 
-[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T10` · Non-PR investigation
+[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T10`, `E13-T37`, `E13-T38`, `E13-T39`, `E13-T40`, `E13-T41`, `E13-T42`, `E13-T43` · Non-PR investigation
 
 ## Outcome and scope
 
@@ -20,19 +20,24 @@ This investigation has no product commit. Run `npm run verify` for Tier 0 and ex
 
 ## Findings and decision
 
-Record the tested revision, environment, observed result, first failure if any, Go/No-Go decision and follow-up task IDs here. Omit document contents, filenames, hashes and machine-specific paths.
+**No-Go** on `ab07636`. The desktop journey used an audited template, a fresh library with the source detached and independently reopened documents. Microsoft Word `16.0.20813.20006` reproduced all 14 reference pages exactly across two renders at 144 dpi. The diagnostic export matched pages 1–6. The first visible change was mixed formatting on the first writable heading on page 7. The export had 15 pages and 2,036,947 differing pixels on the 14 comparable pages. The changed document reached 20 pages with the expected page number restart. A further new document opened with the title blank.
+
+- Seven fixed tables retained all 77 cells, including the correct change and restoration of one of two identical title values. Fixed borders, four lines, two equation fields, five sections and three footer parts survived.
+- The diagnostic re-entry preserved all 139 body cell texts. It could not express merged and staggered cells, cell paragraphs, superscripts, local heading italics or all picture layout. Two pictures retained their bytes with incorrect heights. One passive drawing was unavailable. The incomplete diagnostic cannot satisfy the original-content gate.
+- A separate no-fill grid trial emitted white lettering on all 19 unshaded header cells. T37 owns this export defect. T38–T43 cover the remaining observed text, grid, styling and drawing gaps. Recheck spacing after tables and the blank header reference during the rerun.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Map the actual editable and fixed parts of each form, including the exact cell coordinates and story locks.
-- **Decisions** — A requirement to preserve a complex fixed table does not automatically imply a new editable table model.
+- **Claimant / Session** — `Codex / E13 technical report`
+- **Claimed At** — `2026-12-19T15:27:32+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `ab07636` / main checkout
+- **Modified / Uncommitted** — Private evidence under `.agent-acceptance/2026-12-19-E13-T11/`. No changes to the source or exported documents.
+- **Last Green Command** — `npm run verify` passed. The original reference was stable.
+- **Blocker** — First difference on page 7 and one extra page. Complete T37–T43 and repeat the Word and reuse gates.
+- **Next First Action** — Start with the isolated no-fill header test in T37. Repeat T11 from an unmodified source after the repairs.
+- **Decisions** — Keep T12 pending. Preserve the verified fixed forms and address the editable body independently.
 
 ## 进度日志（追加写）
 
 - `2026-12-18` — Added technical report acceptance with focused checks for form fields and complex tables.
+- `2026-12-19` — Blocked on first technical report run. Split T37–T43.
