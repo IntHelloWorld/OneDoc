@@ -192,12 +192,17 @@ export function useSplitSync({
       };
     };
 
+    // Clearing a retired viewer resets its scrollTop while the parent may
+    // still own its old listener or an already scheduled animation frame.
+    const isCurrentSlot = () =>
+      pdfSurfaceRef.current?.getScrollContainer() === pdfScrollEl;
+
     const onEditorScroll = () => {
-      if (isLockedAgainst("editor")) return;
+      if (!isCurrentSlot() || isLockedAgainst("editor")) return;
       if (editorRafRef.current !== null) return;
       editorRafRef.current = requestAnimationFrame(() => {
         editorRafRef.current = null;
-        if (isLockedAgainst("editor")) return;
+        if (!isCurrentSlot() || isLockedAgainst("editor")) return;
         const { knots, pdfMaxScrollY } = computeKnots();
         const target = clampScrollTarget(
           mapEditorYToPdfY(knots, editorScrollEl.scrollTop),
@@ -210,11 +215,11 @@ export function useSplitSync({
     };
 
     const onPdfScroll = () => {
-      if (isLockedAgainst("pdf")) return;
+      if (!isCurrentSlot() || isLockedAgainst("pdf")) return;
       if (pdfRafRef.current !== null) return;
       pdfRafRef.current = requestAnimationFrame(() => {
         pdfRafRef.current = null;
-        if (isLockedAgainst("pdf")) return;
+        if (!isCurrentSlot() || isLockedAgainst("pdf")) return;
         const { knots, editorMaxScrollY } = computeKnots();
         const target = clampScrollTarget(
           mapPdfYToEditorY(knots, pdfScrollEl.scrollTop),

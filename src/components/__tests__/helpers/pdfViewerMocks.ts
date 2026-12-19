@@ -1,11 +1,21 @@
 import { vi } from "vitest";
 
+const RenderingStates = { INITIAL: 0, RUNNING: 1, PAUSED: 2, FINISHED: 3 };
+
+interface MockPageView {
+  id: number;
+  div: HTMLDivElement;
+  renderingState: number;
+}
+
 export interface MockViewerInstance {
   container: HTMLDivElement;
   viewer: {
     currentScale: number;
     currentScaleValue: string;
     currentPageNumber: number;
+    getPageView: (index: number) => MockPageView;
+    update: () => void;
   };
   l10nArg: unknown;
   currentScale: number;
@@ -22,6 +32,7 @@ export interface MockViewerInstance {
 
 export interface MockPdfDocument {
   numPages: number;
+  pendingPages?: readonly number[];
   loadingTask: { destroy: () => Promise<void> };
   getOutline?: () => Promise<Array<Record<string, unknown>> | null>;
   getDestinations?: () => Promise<
@@ -193,22 +204,20 @@ export function createPdfJsViewerModuleMock() {
     on(
       name: string,
       fn: (evt: Record<string, unknown>) => void,
-      options?: { once?: boolean }
+      options?: { once?: boolean; signal?: AbortSignal }
     ) {
+      if (options?.signal?.aborted) return;
       let set = this.listeners.get(name);
       if (!set) {
         set = new Set();
         this.listeners.set(name, set);
       }
-      if (options?.once) {
-        const wrapper = (evt: Record<string, unknown>) => {
-          set?.delete(wrapper);
-          fn(evt);
-        };
-        set.add(wrapper);
-      } else {
-        set.add(fn);
-      }
+      const listener = options?.once ? (evt: Record<string, unknown>) => {
+        set.delete(listener);
+        fn(evt);
+      } : fn;
+      set.add(listener);
+      options?.signal?.addEventListener("abort", () => set.delete(listener), { once: true });
     }
 
     off(name: string, fn: (evt: Record<string, unknown>) => void) {
@@ -247,6 +256,8 @@ export function createPdfJsViewerModuleMock() {
     currentScale = 1;
     currentScaleValue = "page-width";
     currentPageNumber = 1;
+    onePageRendered = Promise.resolve();
+    #pages: MockPageView[] = [];
     #l10nArg: unknown;
     #docs: unknown[] = [];
 
@@ -275,8 +286,27 @@ export function createPdfJsViewerModuleMock() {
       });
     }
 
-    setDocument(doc: { numPages: number } | null) {
+    getPageView(index: number) {
+      return this.#pages[index];
+    }
+
+    _getVisiblePages() {
+      // Each mock page occupies the same 800 CSS pixels as its canvas.
+      const top = this.container.scrollTop;
+      const bottom = top + (this.container.clientHeight || 800);
+      const views = this.#pages
+        .filter(({ id }) => id * 800 > top && (id - 1) * 800 < bottom)
+        .map(view => ({ id: view.id, view }));
+      return { views };
+    }
+
+    update() {
+      this.eventBus.dispatch("updateviewarea", { source: this });
+    }
+
+    setDocument(doc: MockPdfDocument | null) {
       this.#docs.push(doc);
+      this.#pages = [];
       if (!doc) {
         this.viewer.innerHTML = "";
         return;
@@ -291,6 +321,11 @@ export function createPdfJsViewerModuleMock() {
         canvas.width = 600;
         canvas.height = 800;
         pageEl.appendChild(canvas);
+        this.#pages.push({
+          id: p,
+          div: pageEl,
+          renderingState: doc.pendingPages?.includes(p) ? RenderingStates.RUNNING : RenderingStates.FINISHED,
+        });
         pageEls.push(pageEl);
       }
       this.viewer.replaceChildren(...pageEls);
@@ -312,6 +347,7 @@ export function createPdfJsViewerModuleMock() {
 
   return {
     EventBus: MockEventBus,
+    RenderingStates,
     FindState: {
       FOUND: 0,
       NOT_FOUND: 1,

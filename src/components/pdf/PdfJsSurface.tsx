@@ -3,6 +3,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -37,6 +38,7 @@ import {
   type PdfZoomMode,
   type ViewerSlot,
 } from "./pdfSurfaceHelpers";
+import { trackStandbyPaint } from "./standbyViewport";
 import "./pdf-surface.css";
 
 export {
@@ -130,6 +132,7 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
     const readyPdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
     const layoutMapRef = useRef<LayoutMap | null>(null);
     const desiredScaleRef = useRef<PdfZoomMode>(scaleMode);
+    const paintRef = useRef<ReturnType<typeof trackStandbyPaint> | null>(null);
     const visibleRef = useRef(visible);
     visibleRef.current = visible;
     const disableTextSelectionRef = useRef(disableTextSelection);
@@ -145,6 +148,30 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
     };
 
     const [activeSlot, setActiveSlot] = useState<0 | 1>(0);
+    const retiredSlotRef = useRef<{
+      slot: ViewerSlot;
+      document: pdfjsLib.PDFDocumentProxy | null;
+      gen: number;
+    } | null>(null);
+
+    // A frame requested immediately after setState can precede the React
+    // commit. Only retire a slot once the DOM has hidden it.
+    useLayoutEffect(() => {
+      const retired = retiredSlotRef.current;
+      retiredSlotRef.current = null;
+      if (!retired) return;
+      requestAnimationFrame(() => {
+        const { slot, document, gen } = retired;
+        if (
+          loadGenRef.current === gen &&
+          slotsRef.current[activeSlotRef.current] !== slot &&
+          slot.containerEl.getAttribute("aria-hidden") === "true" &&
+          slot.pdfDocument === document
+        ) {
+          clearSlotDocument(slot);
+        }
+      });
+    }, [activeSlot]);
 
     const callbacksRef = useRef({
       onLayoutMapChange,
@@ -347,14 +374,14 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
       });
 
       let cancelled = false;
+      const paintController = new AbortController();
 
       const runLoad = async () => {
-        const task = pdfjsLib.getDocument({
-          url: resolvePdfSourceUrl(pdfPath),
-        });
-        loadingTaskRef.current = task;
-
+        let paint: ReturnType<typeof trackStandbyPaint> | undefined;
+        let candidate: pdfjsLib.PDFDocumentProxy | undefined;
         try {
+          const task = pdfjsLib.getDocument({ url: resolvePdfSourceUrl(pdfPath) });
+          loadingTaskRef.current = task;
           const pdfDoc = await task.promise;
           if (cancelled || loadGenRef.current !== gen) {
             destroyPdfDocument(pdfDoc);
@@ -375,6 +402,11 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
             { once: true }
           );
 
+          if (useStandby) {
+            candidate = pdfDoc;
+            paint = trackStandbyPaint(targetSlot, paintController.signal);
+            paintRef.current = paint;
+          }
           targetSlot.linkService.setDocument(pdfDoc, null);
           targetSlot.viewer.setDocument(pdfDoc);
 
@@ -404,34 +436,62 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
             return;
           }
 
-          while (
+          const layoutChanged = () =>
             (callbacksRef.current.onLayoutMapChange ||
               layoutOptionsRef.current.blockIds !== undefined ||
               layoutOptionsRef.current.external) &&
             (!hasExtracted ||
               layoutOptionsRef.current.blockIds !== extractedOpts.blockIds ||
-              layoutOptionsRef.current.external !== extractedOpts.external)
-          ) {
-            const nextOpts = layoutOptionsRef.current;
-            resolvedLayout = await extractLayoutMap(
-              pdfDoc,
-              buildLayoutExtractOpts(nextOpts.blockIds, nextOpts.external)
-            ).catch(() => null);
-            if (cancelled || loadGenRef.current !== gen) {
-              if (targetSlot.pdfDocument === pdfDoc) clearSlotDocument(targetSlot);
+              layoutOptionsRef.current.external !== extractedOpts.external);
+
+          for (;;) {
+            if (layoutChanged()) {
+              const nextOpts = layoutOptionsRef.current;
+              resolvedLayout = await extractLayoutMap(
+                pdfDoc,
+                buildLayoutExtractOpts(nextOpts.blockIds, nextOpts.external)
+              ).catch(() => null);
+              if (cancelled || loadGenRef.current !== gen) {
+                if (targetSlot.pdfDocument === pdfDoc) clearSlotDocument(targetSlot);
+                return;
+              }
+              extractedOpts = nextOpts;
+              hasExtracted = true;
+              continue;
+            }
+            if (!paint || !prevSlot) break;
+
+            const { scrollTop, scrollLeft } = prevSlot.containerEl;
+            const width = targetSlot.containerEl.clientWidth;
+            const scale = desiredScaleRef.current;
+            // Live editing keeps an offscreen PDF sized for pagination. Only
+            // suspend hidden panes whose layout has actually collapsed.
+            const canRender = () => visibleRef.current ||
+              (targetSlot.containerEl.clientWidth > 0 && targetSlot.containerEl.clientHeight > 0);
+            const painted = await paint.wait(canRender(), () => {
+              applyScaleToViewer(targetSlot.viewer, scale);
+              restoreStandbyScrollPosition(
+                prevSlot,
+                targetSlot,
+                layoutMapRef.current,
+                resolvedLayout
+              );
+            });
+            if (cancelled || loadGenRef.current !== gen || targetSlot.pdfDocument !== pdfDoc) {
               return;
             }
-            extractedOpts = nextOpts;
-            hasExtracted = true;
-          }
-
-          if (useStandby && prevSlot) {
-            restoreStandbyScrollPosition(
-              prevSlot,
-              targetSlot,
-              layoutMapRef.current,
-              resolvedLayout
-            );
+            if (
+              painted &&
+              canRender() &&
+              targetSlot.containerEl.clientWidth === width &&
+              desiredScaleRef.current === scale &&
+              !layoutChanged() &&
+              prevSlot.containerEl.scrollTop === scrollTop &&
+              prevSlot.containerEl.scrollLeft === scrollLeft
+            ) {
+              retiredSlotRef.current = { slot: prevSlot, document: prevSlot.pdfDocument, gen };
+              break;
+            }
           }
 
           readyPdfDocRef.current = pdfDoc;
@@ -463,19 +523,6 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
           });
           callbacksRef.current.onFirstVisualReady?.();
 
-          if (useStandby && prevSlot && prevSlot !== targetSlot) {
-            const previousDoc = prevSlot.pdfDocument;
-            requestAnimationFrame(() => {
-              if (
-                loadGenRef.current === gen &&
-                activeSlotRef.current !== prevActiveIdx &&
-                prevSlot.pdfDocument === previousDoc
-              ) {
-                clearSlotDocument(prevSlot);
-              }
-            });
-          }
-
           const trimmedQuery = prevSearchQueryRef.current.trim();
           if (trimmedQuery) {
             targetSlot.eventBus.dispatch("find", {
@@ -496,6 +543,16 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
             updating: false,
             error: `加载 PDF 渲染表面失败: ${msg}`,
           });
+        } finally {
+          if (paintRef.current === paint) paintRef.current = null;
+          paint?.stop();
+          if (
+            candidate &&
+            targetSlot.pdfDocument === candidate &&
+            activeSlotRef.current !== targetIdx
+          ) {
+            clearSlotDocument(targetSlot);
+          }
         }
       };
 
@@ -503,6 +560,7 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
 
       return () => {
         cancelled = true;
+        paintController.abort();
       };
     }, [pdfPath, resetKey, reloadNonce]);
 
@@ -548,6 +606,7 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
     // Apply zoom/fit-width changes to active viewer and re-fit when becoming visible.
     useEffect(() => {
       desiredScaleRef.current = scaleMode;
+      paintRef.current?.invalidate();
       const slot = slotsRef.current[activeSlotRef.current];
       if (!slot?.pdfDocument || !visible) return;
       applyScaleToViewer(slot.viewer, scaleMode);

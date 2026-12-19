@@ -6,6 +6,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
@@ -68,6 +69,7 @@ import { blockBookmarkName } from "../../lib/pdf/layoutMap";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { useAppStore } from "../../store/useAppStore";
 import type { DocDocument } from "../../types/document";
+import { useSplitSync } from "../canvas/useSplitSync";
 import { DocumentCanvas } from "../canvas/DocumentCanvas";
 import { LiveOdDocxPreview } from "../canvas/LiveOdDocxPreview";
 import { DocxPreviewPane } from "../docx/DocxPreviewPane";
@@ -474,6 +476,37 @@ describe("DocumentCanvas split upgrade, bidirectional sync, page lines, stale ba
       },
       { timeout: 3000 }
     );
+  });
+
+  it("ignores queued scroll events from a retired PDF slot without rewinding the editor", () => {
+    const editor = document.createElement("div");
+    editor.scrollTop = 146;
+    const previous = document.createElement("div");
+    const current = document.createElement("div");
+    const surface: PdfJsSurfaceHandle = {
+      getScrollContainer: () => previous,
+      measureAnchors: vi.fn(() => ({ anchors: [], maxScrollY: 4000 })),
+      scrollToBlock: vi.fn(), scrollToPage: vi.fn(), scrollToPageRatio: vi.fn(),
+      getViewportPagePosition: vi.fn(),
+    };
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(fn => frames.push(fn));
+    renderHook(() => useSplitSync({
+      viewMode: "split", splitRightTab: "truth", isTruthMode: true,
+      syncScrollEnabled: true, editorScrollEl: editor, pdfScrollEl: previous,
+      pdfSurfaceRef: { current: surface }, selectedBlockIds: [],
+      scrollToBlockId: null, toggleBlockSelection: vi.fn(), requestScrollToBlock: vi.fn(),
+    }));
+
+    fireEvent.scroll(previous);
+    expect(frames).toHaveLength(1);
+    // The slot is cleared before the parent has rebound the scroll listeners.
+    surface.getScrollContainer = () => current;
+    act(() => frames.shift()!(100));
+    fireEvent.scroll(previous);
+    act(() => frames.splice(0).forEach(fn => fn(120)));
+    expect(editor.scrollTop).toBe(146);
+    expect(surface.measureAnchors).not.toHaveBeenCalled();
   });
 
   it("drives bidirectional rAF scroll sync with 140ms anti-loop lock, sync toggle, PDF click-to-editor, and page-break jump", async () => {
