@@ -4,7 +4,7 @@ use super::ooxml_patch::{
 };
 use super::sections::SectionHeaderFooterRefs;
 use crate::common::xml::{attr_val, local_name_bytes};
-use crate::models::{StyleProfile, TemplateSlotFlowMode};
+use crate::models::{StyleProfile, TemplateSlotFlowMode, TemplateSlotKind};
 use crate::ooxml::spec::{CT_FOOTER, CT_HEADER, REL_FOOTER, REL_HEADER, W_NS};
 use crate::template_pkg::{SanitizedDotxShell, SanitizedRel};
 use quick_xml::events::Event;
@@ -22,16 +22,22 @@ pub(super) struct SlotAssemblyPlan {
     pub(super) trailing_sect_pr: String,
 }
 
-pub(super) fn split_top_level_elements(fragment: &str) -> Result<Vec<String>, String> {
-    if fragment.trim().is_empty() {
-        return Ok(Vec::new());
-    }
+#[derive(PartialEq, Eq)]
+enum SectionTail {
+    NoBreak,
+    AtBreak,
+    FixedContent,
+}
+
+fn split_top_level_elements(fragment: &str) -> Result<(Vec<String>, SectionTail), String> {
     let mut reader = Reader::from_str(fragment);
     let mut buf = Vec::new();
     let mut depth = 0usize;
     let mut cur_start: Option<usize> = None;
     let mut cur_is_sect = false;
     let mut out = Vec::new();
+    let mut tail = SectionTail::NoBreak;
+    let mut nested_story_depth = None;
 
     loop {
         let pos_before = reader.buffer_position() as usize;
@@ -39,6 +45,25 @@ pub(super) fn split_top_level_elements(fragment: &str) -> Result<Vec<String>, St
             .read_event_into(&mut buf)
             .map_err(|e| format!("固定区 XML 解析失败: {e}"))?;
         let pos_after = reader.buffer_position() as usize;
+
+        // A block control can wrap both a closing paragraph and the next section.
+        // Count actual blocks in order, excluding table cells and text boxes.
+        match &ev {
+            Event::Start(e) | Event::Empty(e) if nested_story_depth.is_none() => {
+                match local_name_bytes(e.name().as_ref()) {
+                    b"tc" | b"txbxContent" if matches!(ev, Event::Start(_)) => {
+                        nested_story_depth = Some(depth + 1);
+                    }
+                    b"sectPr" => tail = SectionTail::AtBreak,
+                    b"p" | b"tbl" if tail == SectionTail::AtBreak => {
+                        tail = SectionTail::FixedContent;
+                    }
+                    _ => {}
+                }
+            }
+            Event::End(_) if nested_story_depth == Some(depth) => nested_story_depth = None,
+            _ => {}
+        }
 
         match ev {
             Event::Eof => break,
@@ -78,7 +103,7 @@ pub(super) fn split_top_level_elements(fragment: &str) -> Result<Vec<String>, St
         }
         buf.clear();
     }
-    Ok(out)
+    Ok((out, tail))
 }
 
 fn find_direct_inline_sect_pr_span(el_xml: &str) -> Option<(usize, usize)> {
@@ -393,16 +418,27 @@ where
         &mut BTreeMap<String, String>,
     ) -> Result<SectionHeaderFooterRefs, String>,
 {
-    let prefix_elements = split_top_level_elements(prefix_xml)?;
-    let mut suffix_elements = split_top_level_elements(suffix_xml)?;
+    let (prefix_elements, prefix_tail) = split_top_level_elements(prefix_xml)?;
+    let (mut suffix_elements, _) = split_top_level_elements(suffix_xml)?;
 
-    let prefix_has_section = prefix_elements
-        .iter()
-        .any(|el| find_direct_inline_sect_pr_span(el).is_some());
-    let prefix_is_indep = shell.slot_meta.has_prefix
-        && shell.slot_meta.prefix_flow == Some(TemplateSlotFlowMode::IndependentPage);
-    let need_hf_anti_bleed = shell.slot_meta.has_prefix && (prefix_has_section || prefix_is_indep);
-    let force_pg_start_1 = prefix_is_indep;
+    // A manual range can follow fixed pages in the same native section.
+    // A page break changes flow, but does not end that section's linked stories.
+    let independent_page =
+        shell.slot_meta.prefix_flow == Some(TemplateSlotFlowMode::IndependentPage);
+    let (need_hf_anti_bleed, force_pg_start_1) = match prefix_tail {
+        _ if !shell.slot_meta.has_prefix => (false, false),
+        SectionTail::NoBreak => (independent_page, independent_page),
+        _ if shell.managed_slot_meta().kind != TemplateSlotKind::UserSelectedRange => {
+            // Automatic slots retain the direct-paragraph boundary rule.
+            let isolate = independent_page
+                || prefix_elements
+                    .iter()
+                    .any(|el| find_direct_inline_sect_pr_span(el).is_some());
+            (isolate, independent_page)
+        }
+        SectionTail::AtBreak => (true, independent_page),
+        SectionTail::FixedContent => (false, false),
+    };
 
     let base_slot_sect_pr = if !shell.slot_sect_pr_xml.trim().is_empty() {
         shell.slot_sect_pr_xml.as_str()
