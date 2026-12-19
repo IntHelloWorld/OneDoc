@@ -28,16 +28,17 @@ Add targeted tests and run `npm run verify` plus Tier 1 in `npm run tauri dev`. 
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Trace one manually authored range, role and fixed field through template save, export, fresh import and document creation.
-- **Decisions** — Save the authored template independently of preview freshness. Keep library, template export and document-only actions distinct.
+- **Claimant / Session** — `Codex / E13 clean template delivery`
+- **Claimed At** — `2026-12-19T10:37:00+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `cce6e5b` / main checkout
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on the task branch and main. Independent review and Tier 1 passed.
+- **Blocker** — None.
+- **Next First Action** — Repeat the government letter journey on the landed revision in T09.
+- **Decisions** — Use the installed revision for audit and export. Keep copies and document-only saves pinned to the selected shell. Reopen without an attached source and require explicit review for divergent replacement.
 
 ## 进度日志（追加写）
 
 - `2026-12-13` — Scoped E13-T08 from design 08 and the manual authoring brief.
 - `2026-12-18` — Moved style editing to T06 and placed detached template reuse before case acceptance.
+- `2026-12-19` — `cce6e5b [feat] deliver clean Studio templates and pin independent document exports`. Full verification passed with 554 frontend, 33 Sidecar, 53 integration and 332 Rust tests plus RPC smoke. Two prior runs exposed an intermittent Sidecar file lock interop test. Isolated and full reruns passed without a Sidecar change. Tier 1 exercised stale save, attachment cancellation, an independent export audit, import in a fresh profile, field deletion and undo, copy, rename and deletion. The three-page letter matched two stable Word references with zero pixel differences. Changed content grew to four pages and shortened to two with independent fields and unchanged embedded templates. Separate native tests verified TOC links, merged cells and pictures. Recorded 54 PNGs and 884 transition frames. See `.agent-acceptance/2026-12-19-E13-T08/report.md`.
