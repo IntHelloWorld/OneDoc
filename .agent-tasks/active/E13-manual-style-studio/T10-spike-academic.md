@@ -1,6 +1,6 @@
 # E13-T10 · [spike] Validate three academic layouts through Studio
 
-[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20` · Non-PR investigation
+[E13-manual-style-studio](./EPIC.md) · Depends on `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T18`, `E13-T19`, `E13-T20`, `E13-T21`, `E13-T22`, `E13-T23`, `E13-T24` · Non-PR investigation
 
 ## Outcome and scope
 
