@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { isSafeImageSrc } from "../../lib/imagePolicy";
 import { artworkIssue } from "../../lib/artwork/document";
 import { isHeadingLevelManaged } from "../../lib/numbering";
+import { resolveParagraphLayout } from "../../lib/style/paragraphLayouts";
 import { readLocalImageDataUri } from "../../lib/tauri/documentApi";
 import { isTauriRuntime, pickImageFile } from "../../lib/tauri/runtime";
 import { useAppStore } from "../../store/useAppStore";
@@ -124,6 +125,15 @@ export function usePreviewBlockActions() {
   const handleCommitEdit = useCallback(
     (blockId: string, payload: InlineEditPayload) => {
       const state = useAppStore.getState();
+      if ("pageBreakEdit" in payload) {
+        const { original, layoutRef } = payload.pageBreakEdit;
+        if (state.activeFileKind !== "od" || state.document.id !== docId || state.pendingDiff ||
+            state.document.blocks.find(block => block.id === blockId) !== original ||
+            (layoutRef && !resolveParagraphLayout(layoutRef, state.effectiveStyle.paragraphLayouts))) {
+          showToast("error", "分页符或版式已变更，请重新打开编辑。");
+          return;
+        }
+      }
       const nextDoc = applyInlineEditToDocument(
         state.document,
         blockId,
@@ -140,7 +150,7 @@ export function usePreviewBlockActions() {
       updateDocument(nextDoc, true);
       setEditingTarget(null);
     },
-    [updateDocument, showToast]
+    [docId, updateDocument, showToast]
   );
 
   const handleOpenHeadingContextMenu = useCallback(

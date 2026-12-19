@@ -45,6 +45,30 @@ it("edits blank mark settings and explicit leading without leaking intermediate 
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it.each(["on", "off", ""])("edits a mark weight %s independently of its font settings", value => {
+  const onChange = vi.fn();
+  const initial = { ...layout, mark: { sizeHalfPt: 23 } };
+  render(<ParagraphLayoutsEditor layouts={[initial]} headings={[]} blocks={[]} onChange={onChange} />);
+  fireEvent.click(button("编辑段落版式 窄行"));
+  change("段落标记加粗", "on");
+  change("段落标记加粗", value);
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(button("保存段落版式"));
+  expect(onChange.mock.calls[0][0]).toStrictEqual([value ? { ...initial, endMarkBold: value === "on" } : initial]);
+});
+
+it("protects a paragraph layout used only on a page break", () => {
+  const onChange = vi.fn();
+  render(<ParagraphLayoutsEditor layouts={[layout]} headings={[]} onChange={onChange}
+    blocks={[{ type: "page_break", id: "pb", layoutRef: layout.id }]} />);
+  expect(button("删除段落版式 窄行").disabled).toBe(true);
+  fireEvent.click(button("批量编辑段落版式"));
+  change("段落版式 JSON 数组", JSON.stringify([{ ...layout, id: "other" }]));
+  expect(button("保存全部段落版式").disabled).toBe(true);
+  expect(screen.getByRole("status").textContent).toContain("正在使用");
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it("uses the paragraph rules as a base for a heading without requiring duplicate metric overrides", () => {
   const onChange = vi.fn();
   render(<HeadingLayoutsEditor level={2} paragraphs={[layout]} layouts={[]} blocks={[]} onChange={onChange} />);

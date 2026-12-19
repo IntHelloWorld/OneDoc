@@ -164,7 +164,7 @@ export type DocBlock =
       label?: string;
     }
   | { type: "divider"; id: string; style?: "solid" | "double_red" }
-  | { type: "page_break"; id: string };
+  | { type: "page_break"; id: string; layoutRef?: string };
 
 export interface DocDocument {
   id: string;

@@ -235,9 +235,12 @@ function renderHtmlBlockPreview(
           {block.title || "目录"}
         </div>
       );
+    case "page_break": {
+      const layout = resolveParagraphLayout(block.layoutRef, style.paragraphLayouts);
+      return wrapBlock(<hr className="my-2 border-slate-200" style={layout && paragraphLayoutCss(layout, true)} />);
+    }
     case "section_break":
     case "divider":
-    case "page_break":
       return wrapBlock(
         <hr className="my-2 border-slate-200" />
       );

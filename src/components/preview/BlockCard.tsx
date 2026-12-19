@@ -67,9 +67,10 @@ function BlockCardImpl({
   onJumpToHeading,
 }: BlockCardProps) {
   const isOdDocument = fileKind === "od";
-  const canInlineEdit = isEditableBlock(block) && (block.type !== "table" || isOdDocument);
+  const canInlineEdit = isEditableBlock(block) && (isOdDocument || (block.type !== "table" && block.type !== "page_break"));
+  const usesParagraphLayout = block.type === "paragraph" || block.type === "page_break";
   const layout = block.type === "heading" ? resolveHeadingLayout(block, style.headingLayouts)
-    : block.type === "paragraph" ? resolveParagraphLayout(block.layoutRef, style.paragraphLayouts) : undefined;
+    : usesParagraphLayout ? resolveParagraphLayout(block.layoutRef, style.paragraphLayouts) : undefined;
   const headingExcluded =
     block.type === "heading"
       ? isHeadingExcludedFromNumbering(block, style.numbering)
@@ -167,7 +168,7 @@ function BlockCardImpl({
 
           <div className="h-3.5 w-px bg-[rgba(15,23,42,0.08)] mx-0.5" />
 
-          {isOdDocument && (block.type === "heading" || block.type === "paragraph") && (
+          {isOdDocument && (block.type === "heading" || usesParagraphLayout) && (
             <button
               type="button"
               onClick={() => onBeginEdit(block.id)}
@@ -241,9 +242,9 @@ function BlockCardImpl({
           标题版式 “{block.layoutRef}” 已删除或级别不符，请双击标题重新选择。
         </div>
       )}
-      {isOdDocument && block.type === "paragraph" && block.layoutRef !== undefined && !layout && !isEditing && (
+      {isOdDocument && usesParagraphLayout && block.layoutRef !== undefined && !layout && !isEditing && (
         <div role="alert" className="no-print text-xs text-amber-800">
-          段落版式 “{block.layoutRef}” 已删除，请双击段落重新选择。
+          段落版式 “{block.layoutRef}” 已删除，请双击{block.type === "page_break" ? "分页符" : "段落"}重新选择。
         </div>
       )}
       {isEditing ? (

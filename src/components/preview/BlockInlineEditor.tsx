@@ -75,17 +75,19 @@ export function BlockInlineEditor({
     return () => input.removeEventListener("beforeinput", rememberSelection);
   }, [initialDraft]);
   const [level, setLevel] = useState<Heading["level"]>(block.type === "heading" ? block.level : 1);
-  const [layoutRef, setLayoutRef] = useState(
-    block.type === "heading" || block.type === "paragraph" ? block.layoutRef ?? "" : ""
-  );
+  const [originalBreak] = useState(block.type === "page_break" ? block : undefined);
   const isParagraph = block.type === "paragraph";
-  const layouts = isParagraph ? style.paragraphLayouts ?? [] : style.headingLayouts?.filter(item => item.level === level) ?? [];
+  const usesParagraphLayout = isParagraph || block.type === "page_break";
+  const [layoutRef, setLayoutRef] = useState(
+    block.type === "heading" || usesParagraphLayout ? block.layoutRef ?? "" : ""
+  );
+  const layouts = usesParagraphLayout ? style.paragraphLayouts ?? [] : style.headingLayouts?.filter(item => item.level === level) ?? [];
   const invalidLayout = isOdDocument && !!layoutRef && !layouts.some(layout => layout.id === layoutRef);
   const artwork = useParagraphArtworkEditor(block, isOdDocument, !equations && editDraft.length === 0);
   const blocked = invalidLayout || artwork.blocked;
-  const layoutPicker = isOdDocument && (isParagraph || block.type === "heading") && (
+  const layoutPicker = isOdDocument && (usesParagraphLayout || block.type === "heading") && (
     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-      {!isParagraph && (
+      {block.type === "heading" && (
         <label className="flex items-center gap-1.5">
           标题级别
           <select className="rounded-md border border-slate-200 bg-white p-1.5"
@@ -98,19 +100,20 @@ export function BlockInlineEditor({
         </label>
       )}
       <label className="flex min-w-0 items-center gap-1.5">
-        <span className="shrink-0">{isParagraph ? "段落版式" : "标题版式"}</span>
+        <span className="shrink-0">{usesParagraphLayout ? "段落版式" : "标题版式"}</span>
         <select className="min-w-0 max-w-52 rounded-md border border-slate-200 bg-white p-1.5"
+          autoFocus={block.type === "page_break"}
           value={layoutRef} aria-invalid={invalidLayout} onChange={e => setLayoutRef(e.target.value)}>
-          <option value="">{isParagraph ? "继承正文格式" : `继承 H${level} 格式`}</option>
+          <option value="">{block.type === "page_break" ? "默认分页符" : isParagraph ? "继承正文格式" : `继承 H${level} 格式`}</option>
           {invalidLayout && <option disabled value={layoutRef}>版式失效</option>}
           {layouts.map(l => <option key={l.id} value={l.id}>
-            {l.name}{isParagraph && layouts.some(other => other.id !== l.id && other.name === l.name) && ` (${l.id})`}
+            {l.name}{usesParagraphLayout && layouts.some(other => other.id !== l.id && other.name === l.name) && ` (${l.id})`}
           </option>)}
         </select>
       </label>
       {invalidLayout ? (
         <span role="alert" className="text-amber-800">
-          {isParagraph ? "段落版式已删除，请重新选择。" : "版式已删除或与标题级别不符，请重新选择。"}
+          {usesParagraphLayout ? "段落版式已删除，请重新选择。" : "版式已删除或与标题级别不符，请重新选择。"}
         </span>
       ) : !layouts.length && (
         <span className="text-[11px] text-slate-500">可在样式工作室的「字体与段落」中添加版式。</span>
@@ -122,6 +125,13 @@ export function BlockInlineEditor({
     ...(isOdDocument && isParagraph ? { paragraphLayoutRef: layoutRef } : {}),
     ...(artwork.edit && { artworkEdit: artwork.edit }),
   });
+
+  if (originalBreak !== undefined && (!isOdDocument || originalBreak !== block)) {
+    return <div role="alert" className="no-print p-2 text-xs text-amber-800">
+      分页符已变更，请重新打开编辑。
+      <button type="button" className="ml-2 text-blue-700" onClick={onCancel}>取消</button>
+    </div>;
+  }
 
   if (equations) {
     return (
@@ -139,6 +149,10 @@ export function BlockInlineEditor({
 
   const handleCommit = () => {
     if (blocked) return;
+    if (originalBreak) {
+      onCommit(block.id, { pageBreakEdit: { original: originalBreak, layoutRef } });
+      return;
+    }
     if (isParagraph && (typeof draft !== "string" || artwork.edit)) {
       commitRows([typeof draft === "string" ? parseInlineRuns(draft) : draft]);
       return;
@@ -337,7 +351,7 @@ export function BlockInlineEditor({
           onInsertEquation={isOdDocument && block.type === "paragraph" ? setEquations : undefined}
         />
       )}
-      <textarea
+      {!originalBreak && <textarea
         ref={textareaRef}
         disabled={artwork.lockText}
         hidden={artwork.lockText}
@@ -361,7 +375,7 @@ export function BlockInlineEditor({
         rows={Math.min(8, Math.max(2, Math.ceil(editDraft.length / 45)))}
         autoFocus
         className="w-full text-sm text-[#0F172A] bg-[#FAFBFC] border border-[rgba(15,23,42,0.08)] rounded-lg p-2.5 outline-none focus:bg-white focus:border-[#2563EB] leading-relaxed resize-none transition-colors duration-150"
-      />
+      />}
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-[11px] text-[#94A3B8] select-none">
           Ctrl+Enter 保存 · Esc 取消

@@ -280,6 +280,13 @@ pub enum DocBlock {
     },
     PageBreak {
         id: String,
+        #[serde(
+            default,
+            rename = "layoutRef",
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "super::heading_layout::deserialize_layout_ref"
+        )]
+        layout_ref: Option<String>,
     },
     Image {
         id: String,

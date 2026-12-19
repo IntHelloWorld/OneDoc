@@ -122,7 +122,7 @@ function serializeBlock(
   const includeIds = options?.includeIds ?? false;
   const profile = options?.profile;
   const stripDefaults = Boolean(profile);
-  if ((block.type === "heading" || block.type === "paragraph") &&
+  if ((block.type === "heading" || block.type === "paragraph" || block.type === "page_break") &&
       block.layoutRef !== undefined && !isLayoutId(block.layoutRef)) {
     throw new Error("版式标识 layoutRef 无效");
   }
@@ -387,7 +387,7 @@ function serializeBlock(
     }
 
     case "page_break": {
-      const attrs = attrsToString([idPair(block.id)]);
+      const attrs = attrsToString([idPair(block.id), ["layoutRef", block.layoutRef]]);
       return `  <od-page-break${attrs} />`;
     }
 

@@ -40,6 +40,7 @@ function propertyIssue(key: string, value: unknown): string | null {
     case "textAlignment":
       return typeof value === "string" && ["auto", "baseline", "center", "top", "bottom"].includes(value)
         ? null : "文字对齐方式无效";
+    case "endMarkBold":
     case "keepNext":
     case "keepLines":
     case "snapToGrid":
@@ -101,9 +102,9 @@ export function resolveParagraphLayout(
   return layouts?.find(layout => layout.id === layoutRef);
 }
 
-/** A picture may name its host paragraph even when the drawing is the only run. */
+/** Standalone breaks and pictures may also name their host paragraph. */
 export function paragraphLayoutRef(block: DocBlock): string | undefined {
-  if (block.type === "paragraph") return block.layoutRef;
+  if (block.type === "paragraph" || block.type === "page_break") return block.layoutRef;
   if (block.type === "image") return block.layout?.paragraphLayoutRef;
 }
 
@@ -115,7 +116,8 @@ export function paragraphLayoutIssue(
   for (const block of blocks) {
     const ref = paragraphLayoutRef(block);
     if (ref !== undefined && !resolveParagraphLayout(ref, layouts)) {
-      const target = block.type === "image" ? "图片引用的段落版式" : "段落版式";
+      const target = block.type === "image" ? "图片引用的段落版式"
+        : block.type === "page_break" ? "分页符引用的段落版式" : "段落版式";
       return `${target} “${ref}” 不存在，${remedy}`;
     }
   }
@@ -146,7 +148,8 @@ export function textFileLayoutIssue(kind: FileKind | "welcome", blocks: readonly
     return "Markdown 和纯文本无法保留图片的精确版式和同段文字，请使用 .od 文档。";
   }
   if (blocks.some(block =>
-    ((block.type === "paragraph" || block.type === "heading") && block.layoutRef !== undefined)
+    paragraphLayoutRef(block) !== undefined
+    || (block.type === "heading" && block.layoutRef !== undefined)
     || (block.type === "table" && block.grid?.layoutRef !== undefined)
   )) return "当前文件无法保留版式引用，请在 .od 文档中使用。";
 }

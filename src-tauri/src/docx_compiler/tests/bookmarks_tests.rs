@@ -211,6 +211,7 @@ fn build_all_13_blocks_doc() -> DocDocument {
             },
             DocBlock::PageBreak {
                 id: "pb1".to_string(),
+                layout_ref: None,
             },
             DocBlock::Image {
                 id: "img1".to_string(),

@@ -51,7 +51,7 @@ pub fn block_ids(doc: &DocDocument) -> Vec<&str> {
             | DocBlock::CodeBlock { id, .. }
             | DocBlock::Table { id, .. }
             | DocBlock::Divider { id, .. }
-            | DocBlock::PageBreak { id }
+            | DocBlock::PageBreak { id, .. }
             | DocBlock::Image { id, .. }
             | DocBlock::Toc { id, .. }
             | DocBlock::SectionBreak { id, .. } => id.as_str(),

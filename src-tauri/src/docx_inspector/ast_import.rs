@@ -89,7 +89,7 @@ fn block_summary_info(block: &DocBlock) -> (&str, &'static str, Option<String>) 
                 .or_else(|| (!headers.is_empty()).then(|| headers.join(" / "))),
         ),
         DocBlock::Divider { id, .. } => (id.as_str(), "divider", None),
-        DocBlock::PageBreak { id } => (id.as_str(), "page_break", None),
+        DocBlock::PageBreak { id, .. } => (id.as_str(), "page_break", None),
         DocBlock::Image {
             id, caption, alt, ..
         } => (
@@ -394,12 +394,12 @@ pub(super) fn import_docx_with_trace(
 
                 if let Some(ref img) = p.image {
                     if let Some((loaded, code)) = loaded_images.get(&img.rid) {
+                        let bid = id_alloc.next("img");
+                        elem_to_block_id
+                            .entry(el_idx)
+                            .or_insert_with(|| bid.clone());
                         match loaded {
                             LoadedImage::DataUri(data_uri) => {
-                                let bid = id_alloc.next("img");
-                                elem_to_block_id
-                                    .entry(el_idx)
-                                    .or_insert_with(|| bid.clone());
                                 blocks.push(DocBlock::Image {
                                     id: bid,
                                     src: data_uri.clone(),
@@ -417,10 +417,6 @@ pub(super) fn import_docx_with_trace(
                                     }
                                     _ => reason.clone(),
                                 };
-                                let bid = id_alloc.next("img");
-                                elem_to_block_id
-                                    .entry(el_idx)
-                                    .or_insert_with(|| bid.clone());
                                 image_fallbacks.push(ImageFallbackTrace {
                                     block_id: Some(bid.clone()),
                                     category: "image_fallback",
@@ -447,7 +443,10 @@ pub(super) fn import_docx_with_trace(
                     elem_to_block_id
                         .entry(el_idx)
                         .or_insert_with(|| bid.clone());
-                    blocks.push(DocBlock::PageBreak { id: bid });
+                    blocks.push(DocBlock::PageBreak {
+                        id: bid,
+                        layout_ref: None,
+                    });
                     continue;
                 }
                 if p.text.is_empty() {

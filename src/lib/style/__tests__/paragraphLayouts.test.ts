@@ -130,7 +130,67 @@ describe("named paragraph layouts", () => {
     expect(detectTemplateUpgradeConflicts(both, base, removed)).toEqual([]);
   });
 
-  it("restricts layoutRef to top-level paragraphs and headings without dropping unresolved IDs", () => {
+  it("keeps paragraph mark weight independent of visible text and explicit false distinct from inheritance", () => {
+    for (const endMarkBold of [false, true]) {
+      const marked = { id: "line", name: "Line", endMarkBold };
+      const profile = { ...base, paragraphLayouts: [marked] };
+      expect(validateStyleProfile(profile)).toBeNull();
+      expect(applyStyleOverrides(base, diffStyleToOverrides(base, profile)).effective).toStrictEqual(profile);
+      expect(paragraphLayoutCss(marked, true).fontWeight).toBe(endMarkBold ? "bold" : "normal");
+      expect(paragraphLayoutCss(marked)).not.toHaveProperty("fontWeight");
+      expect(headingLayoutCss(heading, [{ ...layout, endMarkBold }])).not.toHaveProperty("fontWeight");
+    }
+    expect(paragraphLayoutCss(layout, true)).not.toHaveProperty("fontWeight");
+    for (const endMarkBold of [null, 0, "false", [], {}]) {
+      expect(validateParagraphLayouts([{ ...layout, endMarkBold }])).toContain("endMarkBold");
+    }
+    expect(validateParagraphLayouts([{ ...layout, mark: { bold: true } }])).toBeTruthy();
+  });
+
+  it("round trips an assigned page break next to a plain one without implicitly styling its neighbors", () => {
+    const blocks: DocBlock[] = [
+      { type: "page_break", id: "pb1" },
+      { type: "page_break", id: "pb2", layoutRef: layout.id },
+    ];
+    expect(normalizeBlocksAgainstProfile(blocks, style).blocks).toBe(blocks);
+    const xml = blocksToOdXml(blocks, { profile: style });
+    expect(xml).toContain('<od-page-break />\n  <od-page-break layoutRef="eq_line" />');
+    expect(odXmlToBlocks(xml, { profile: style })).toMatchObject({ blocks, normalizedXml: xml, warnings: [] });
+    expect(odXmlToBlocks(blocksToOdXml(blocks, { includeIds: true })).blocks).toStrictEqual(blocks);
+    expect(cloneBlocksWithFreshIds(blocks)[1]).toMatchObject({ type: "page_break", layoutRef: layout.id });
+    expect(documentLayoutIssue(blocks, style)).toBeNull();
+    expect(documentLayoutIssue(blocks, base)).toContain("分页符");
+    expect(odXmlToBlocks(xml, { profile: base })).toMatchObject({
+      blocks, normalizedXml: xml,
+      warnings: [expect.objectContaining({ kind: "unresolved-paragraph-layout", blockId: "pb2", detail: layout.id })],
+    });
+    expect(() => astToMarkdown({ id: "d", title: "", styleProfileId: base.id, blocks, updatedAt: "" })).toThrow(".od");
+  });
+
+  it("rejects content in authored page breaks and preserves legacy parsing for unassigned ones", () => {
+    const parse = (inner: string, attr = ' layoutRef="line"') =>
+      odXmlToBlocks('<od-doc version="1"><od-page-break' + attr + '>' + inner + '</od-page-break></od-doc>');
+    for (const text of [
+      "x", "&#65;", "&#160;", "&amp;", "<![CDATA[x]]>", "<br/>", "<p></p>",
+      '<!DOCTYPE od-doc>', '<?xml version="1.0"?>',
+    ]) {
+      expect(parse(text).error).toContain("layoutRef");
+    }
+    expect(parse(" \r\n&#32;<![CDATA[\t]]><!-- empty --><?note data?>").blocks)
+      .toMatchObject([{ type: "page_break", layoutRef: "line" }]);
+    expect(parse("legacy", "").blocks).toMatchObject([{ type: "page_break" }]);
+  });
+
+  it("rejects malformed and misplaced page break layout references", () => {
+    for (const input of [
+      '<od-page-break layoutRef=""/>', '<od-page-break layoutRef="a b"/>', '<od-page-break layoutRef/>',
+      '<od-page-break layoutRef="a" layoutref="b"/>', '<p><od-page-break layoutRef="x"/></p>',
+      '<od-page-break layoutRef="' + "a".repeat(65) + '"/>',
+    ]) expect(odXmlToBlocks(`<od-doc version="1">${input}</od-doc>`).error).toContain("layoutRef");
+    expect(() => blocksToOdXml([{ type: "page_break", id: "a", layoutRef: "bad ref" }])).toThrow("layoutRef");
+  });
+
+  it("restricts layoutRef to supported top-level blocks without dropping unresolved IDs", () => {
     const wrap = (xml: string) => odXmlToBlocks(`<od-doc version="1">${xml}</od-doc>`, { profile: base });
     const broken = wrap('<p layoutRef="missing"/>');
     expect(broken.blocks[0]).toMatchObject({ layoutRef: "missing", runs: [{ text: "" }] });

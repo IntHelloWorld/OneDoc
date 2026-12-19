@@ -305,7 +305,10 @@ fn compact_separator_stays_visible_before_page_and_section_breaks() {
         &style,
         vec![
             table("first", "narrow"),
-            DocBlock::PageBreak { id: "page".into() },
+            DocBlock::PageBreak {
+                id: "page".into(),
+                layout_ref: None,
+            },
             para_block("next", "Next page"),
             table("second", "narrow"),
             serde_json::from_value(json!({"type":"section_break","id":"section"})).unwrap(),

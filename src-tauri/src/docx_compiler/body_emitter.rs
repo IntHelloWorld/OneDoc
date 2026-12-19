@@ -155,7 +155,7 @@ fn doc_block_meta(block: &DocBlock) -> (&str, &'static str) {
         DocBlock::CodeBlock { id, .. } => (id, "code_block"),
         DocBlock::Table { id, .. } => (id, "table"),
         DocBlock::Divider { id, .. } => (id, "divider"),
-        DocBlock::PageBreak { id } => (id, "page_break"),
+        DocBlock::PageBreak { id, .. } => (id, "page_break"),
         DocBlock::Image { id, .. } => (id, "image"),
         DocBlock::Toc { id, .. } => (id, "toc"),
         DocBlock::SectionBreak { id, .. } => (id, "section_break"),

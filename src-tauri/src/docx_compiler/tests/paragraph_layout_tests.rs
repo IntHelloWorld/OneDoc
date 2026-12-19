@@ -68,6 +68,117 @@ fn paragraphs(xml: &str) -> Vec<&str> {
         .collect()
 }
 
+fn page_break(id: &str, layout: Option<&str>) -> DocBlock {
+    DocBlock::PageBreak {
+        id: id.into(),
+        layout_ref: layout.map(str::to_owned),
+    }
+}
+
+fn check_break_marks(bytes: &[u8], bold: bool, full_mark: bool) {
+    let xml = read_docx_part(bytes, "word/document.xml");
+    let paragraphs = paragraphs(&xml);
+    let first = paragraphs
+        .iter()
+        .position(|p| p.contains(">Visible</w:t>"))
+        .unwrap();
+    let p = &paragraphs[first..];
+    let (props, visible) = p[1].split_once("</w:pPr>").unwrap();
+    assert_eq!(visible, p[0].split_once("</w:pPr>").unwrap().1);
+    assert!(!visible.contains("Mark &amp; Co"));
+    assert_eq!(p[2], format!("{props}</w:pPr>"));
+    let (break_props, run) = p[3].split_once("</w:pPr>").unwrap();
+    assert_eq!(props, break_props);
+    assert!(props.contains(r#"w:line="360" w:lineRule="exact""#));
+    let mark = &props[props.find("<w:rPr>").unwrap()..];
+    let weight = if bold {
+        "<w:b/><w:bCs/>"
+    } else {
+        r#"<w:b w:val="0"/><w:bCs w:val="0"/>"#
+    };
+    assert!(mark.contains(weight), "{mark}");
+    assert!(mark.contains(r#"w:ascii="Mark &amp; Co""#));
+    assert!(mark.contains(r#"<w:sz w:val="19"/><w:szCs w:val="19"/>"#));
+    assert!(mark.contains(r#"<w:snapToGrid w:val="1"/>"#));
+    assert_eq!(mark.contains("<w:color"), full_mark);
+    assert_eq!(run, format!(r#"<w:r>{mark}<w:br w:type="page"/></w:r>"#));
+    assert_eq!(p[4], r#"<w:r><w:br w:type="page"/></w:r>"#);
+}
+
+#[test]
+fn page_break_and_paragraph_marks_share_geometry_and_weight_without_changing_text_or_ledger() {
+    for bold in [false, true] {
+        let mut style = style_with_layouts();
+        style.typography.body.bold = !bold;
+        style.paragraph_layouts.as_mut().unwrap()[0].end_mark_bold = Some(bold);
+        let doc = make_doc(
+            &style,
+            vec![
+                paragraph("plain", None, "Visible"),
+                paragraph("named", Some("equation"), "Visible"),
+                paragraph("blank", Some("equation"), ""),
+                page_break("styled-break", Some("equation")),
+                page_break("plain-break", None),
+            ],
+        );
+        let (bytes, ledger) = compile_docx_with_ledger(&doc, &style, None, None).unwrap();
+        assert_eq!(ledger.spans.len(), 5);
+        assert_eq!(ledger.spans[3].kind, "page_break");
+        assert_eq!(ledger.spans[3].block_id, "styled-break");
+        assert_eq!(ledger.spans[3].elem_range, 3..4);
+        assert_eq!(ledger.spans[3].anchor_elem, Some(3));
+        assert_eq!(ledger.spans[4].elem_range, 4..5);
+        check_break_marks(&bytes, bold, false);
+        for (template, full_mark) in [
+            (
+                compile_builtin_dotx_bytes(&style, "builtin_preset").unwrap(),
+                false,
+            ),
+            (manual_template(&style), true),
+        ] {
+            let (_, entry) = validate_managed_odtpl_bytes(&template).unwrap();
+            assert_eq!(entry.profile.paragraph_layouts, style.paragraph_layouts);
+            let bytes = compile_docx_bytes_with_native_shell(
+                &doc,
+                &entry.profile,
+                &template,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            check_break_marks(&bytes, bold, full_mark);
+        }
+    }
+}
+
+#[test]
+fn page_break_weight_alone_is_sparse_and_unknown_layout_blocks_export() {
+    let mut style = style_with_layouts();
+    style.paragraph_layouts = Some(
+        serde_json::from_value(json!([
+            {"id":"reset","name":"Reset", "endMarkBold":false}
+        ]))
+        .unwrap(),
+    );
+    let doc = make_doc(&style, vec![page_break("b", Some("reset"))]);
+    let bytes = compile_docx_bytes(&doc, &style).unwrap();
+    let xml = read_docx_part(&bytes, "word/document.xml");
+    let reset = r#"<w:rPr><w:b w:val="0"/><w:bCs w:val="0"/></w:rPr>"#;
+    assert_eq!(paragraphs(&xml)[0].matches(reset).count(), 2);
+
+    let doc = make_doc(&style, vec![page_break("b", Some("missing"))]);
+    assert!(compile_docx_bytes(&doc, &style)
+        .unwrap_err()
+        .contains("missing"));
+    let template = manual_template(&style);
+    assert!(
+        compile_docx_bytes_with_native_shell(&doc, &style, &template, None, None, None)
+            .unwrap_err()
+            .contains("missing")
+    );
+}
+
 #[test]
 fn exact_line_overrides_direct_alignment_and_indent_without_moving_neighbors_or_anchors() {
     let style = style_with_layouts();

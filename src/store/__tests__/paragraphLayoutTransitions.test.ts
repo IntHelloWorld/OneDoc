@@ -79,6 +79,35 @@ describe("paragraph layout transitions", () => {
     expect(cleared.result?.entry.profile).not.toHaveProperty("paragraphLayouts");
   });
 
+  it("retains an unresolved page break for repair and refuses to save the broken reference", async () => {
+    const { state, store, document } = await setup();
+    const broken = { ...document, blocks: [{ type: "page_break", id: "pb", layoutRef: "removed" } as const] };
+    store.setState({ document: broken, isDirty: true });
+    expect(await state().saveActiveFile()).toBe(false);
+    expect(state().toast?.text).toContain("removed");
+    expect(state().document).toBe(broken);
+    expect(state().isDirty).toBe(true);
+  });
+
+  it("prevents a stale page break assignment from entering history or losing its template dependency", async () => {
+    const { state, store } = await setup();
+    const page: DocBlock = { type: "page_break", id: "pb", layoutRef: layout.id };
+    expect(state().applyAgentProposal("分页", [page])).toBeNull();
+    expect(state().applyStyleToCurrentDoc(base)).toBe(true);
+    const pending = state();
+    state().acceptAllDiffs();
+    expect(state().pendingDiff).toBe(pending.pendingDiff);
+    expect(state().document).toBe(pending.document);
+    expect(state().undoStack).toBe(pending.undoStack);
+    store.setState({ pendingDiff: null });
+    expect(state().applyStyleToCurrentDoc(style)).toBe(true);
+    expect(state().insertTemplateSnippet({ ...snippet, blocks: [page] })).toBe(true);
+    const before = state();
+    expect(state().switchDocumentTemplate(BUILTIN_STYLE_PRESETS[0].id, { keepOverrides: false })).toBe(false);
+    expect(state().document).toBe(before.document);
+    expect(state().undoStack).toBe(before.undoStack);
+  });
+
   it("rejects missing and stale Agent assignments before revision and history changes", async () => {
     const { state } = await setup();
     const before = state();

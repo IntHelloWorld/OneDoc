@@ -50,6 +50,50 @@ afterEach(() => {
 });
 
 describe("explicit paragraph assignments", () => {
+  it("assigns, undoes and clears a page break layout without offering a text editor", () => {
+    const page = { type: "page_break", id: "p1" } as const;
+    const { assign, card, edit } = setup(page);
+    const before = state().document.blocks;
+    const ui = edit();
+    expect(ui.queryByRole("textbox")).toBeNull();
+    fireEvent.change(ui.getByLabelText("段落版式"), { target: { value: layout.id } });
+    fireEvent.keyDown(ui.getByRole("combobox"), { ctrlKey: true, key: "Enter" });
+    const styled = { ...page, layoutRef: layout.id };
+    expect(state().document.blocks).toStrictEqual([styled, before[1]]);
+    expect(state().odDocXml).toContain('<od-page-break layoutRef="eq" />');
+    const marker = within(card()).getByText("分页符 · 公式行");
+    expect(marker.parentElement?.style.lineHeight).toBe("21pt");
+    expect(marker.parentElement?.style.fontSize).toBe("9.5pt");
+    act(() => state().undo());
+    expect(state().document.blocks).toStrictEqual(before);
+    act(() => state().redo());
+    expect(state().document.blocks[0]).toStrictEqual(styled);
+    assign("");
+    expect(state().document.blocks).toStrictEqual(before);
+    expect(state().odDocXml).toContain("<od-page-break />");
+  });
+
+  it("requires repair of a missing break layout and blocks an edit after the target changes", () => {
+    const page = { type: "page_break", id: "p1", layoutRef: "missing" } as const;
+    const { edit, card } = setup(page);
+    expect(within(card()).getByRole("alert").textContent).toContain("missing");
+    const ui = edit();
+    expect((ui.getByText("完成编辑") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(ui.getByLabelText("段落版式"), { target: { value: layout.id } });
+    const replacement = { type: "page_break", id: "p1" } as const;
+    act(() => useAppStore.setState({ document: { ...state().document, blocks: [replacement] } }));
+    expect(ui.getByRole("alert").textContent).toContain("分页符已变更");
+    expect(ui.queryByText("完成编辑")).toBeNull();
+    fireEvent.click(ui.getByText("取消"));
+    expect(state().document.blocks[0]).toBe(replacement);
+  });
+
+  it.each(["txt", "md"] as const)("does not edit page break layouts in %s", kind => {
+    const ui = setup({ type: "page_break", id: "p1" }, kind).edit();
+    expect(ui.queryByLabelText("段落版式")).toBeNull();
+    expect(ui.queryByText("完成编辑")).toBeNull();
+  });
+
   it("assigns only the chosen paragraph and restores direct alignment, indentation and runs after reset", () => {
     const { assign, card } = setup(paragraph);
     const before = state().document;

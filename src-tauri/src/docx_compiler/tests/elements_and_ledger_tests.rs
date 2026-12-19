@@ -439,6 +439,7 @@ fn test_e02_t02_emission_ledger_covers_all_13_blocks_and_special_spans() {
             // 5: PageBreak -> 1 element
             DocBlock::PageBreak {
                 id: "pb1".to_string(),
+                layout_ref: None,
             },
             // 6: Non-leading SectionBreak -> 1 inline sectPr paragraph
             DocBlock::SectionBreak {

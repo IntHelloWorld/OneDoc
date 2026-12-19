@@ -5,14 +5,15 @@ import { Choice, Field, Flag, Metric, nonempty, setField, type Edit } from "./La
 
 type Line = NonNullable<ParagraphLayout["line"]>;
 
-function MarkFields({ value, onChange }: Edit<RunTypography>) {
+function MarkFields({ value, onChange, bold }: Edit<RunTypography> & { bold: Edit<boolean | undefined> }) {
+  const count = Object.keys(value).length + Number(bold.value !== undefined);
   const bind = <K extends keyof RunTypography>(key: K) => ({
     value: value[key], onChange: (next: RunTypography[K]) => onChange(setField(value, key, next)),
   });
   return (
     <details className="rounded-lg border border-slate-200 px-3 py-2">
-      <summary className="cursor-pointer font-medium">段落标记字体 · {Object.keys(value).length} 项</summary>
-      <p className="my-2 leading-5 text-slate-500">用于段尾标记和空段。正文文字使用角色字体或选区字体。</p>
+      <summary className="cursor-pointer font-medium">段落标记字体 · {count} 项</summary>
+      <p className="my-2 leading-5 text-slate-500">用于段尾标记、空段和独立分页符。正文文字使用角色字体或选区字体。</p>
       <div className="grid grid-cols-2 gap-2">
         {([["eastAsia", "中文字体"], ["ascii", "西文字体 (ASCII)"], ["hAnsi", "扩展西文字体 (hAnsi)"]] as const)
           .map(([key, label]) => <Field key={key} label={label}>
@@ -22,6 +23,7 @@ function MarkFields({ value, onChange }: Edit<RunTypography>) {
         <Choice label="字体提示" choices={{ default: "默认", eastAsia: "东亚文字" }} {...bind("hint")} />
         <Metric label="标记字号（半磅）" min={2} max={400} {...bind("sizeHalfPt")} />
         <Metric label="标记字距（缇）" min={-31680} {...bind("spacingTwips")} />
+        <Flag label="段落标记加粗" {...bold} />
         <Flag label="标记与网格对齐" {...bind("snapToGrid")} />
       </div>
     </details>
@@ -80,7 +82,8 @@ export function ParagraphFields({ value, onChange, tabs, onTabs }:
           onChange={e => onTabs(e.target.value)} />
       </Field></div>
     </details>
-    <MarkFields value={value.mark ?? {}} onChange={v => bind("mark").onChange(nonempty(v))} />
+    <MarkFields value={value.mark ?? {}} onChange={v => bind("mark").onChange(nonempty(v))}
+      bold={bind("endMarkBold")} />
     <details className="rounded-lg border border-slate-200 px-3 py-2">
       <summary className="cursor-pointer font-medium">分页、文字对齐和间距</summary>
       <div className="mt-3 grid grid-cols-2 gap-2">

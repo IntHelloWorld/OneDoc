@@ -58,6 +58,7 @@ export function isEditableBlock(b: DocBlock): boolean {
     b.type === "subtitle" ||
     b.type === "heading" ||
     b.type === "paragraph" ||
+    b.type === "page_break" ||
     (b.type === "table" && b.grid !== undefined) ||
     (b.type === "list" && b.items.some((item) => item.some((r) => r.math))) ||
     b.type === "quote" ||
@@ -228,6 +229,7 @@ export function isHeadingExcludedFromNumbering(
 }
 
 export type InlineEditPayload =
+  | { pageBreakEdit: { original: Extract<DocBlock, { type: "page_break" }>; layoutRef: string } }
   | { tableEdit: {
       original: Extract<DocBlock, { type: "table" }>;
       table: Extract<DocBlock, { type: "table" }>;
@@ -293,6 +295,13 @@ export function applyInlineEditToDocument(
   let nextTitle = doc.title;
   const nextBlocks = doc.blocks.map((item) => {
     if (item.id !== blockId) return item;
+    if ("pageBreakEdit" in payload) {
+      if (item !== payload.pageBreakEdit.original) throw new Error("Page break edit no longer matches its block");
+      const next = { ...item };
+      if (payload.pageBreakEdit.layoutRef) next.layoutRef = payload.pageBreakEdit.layoutRef;
+      else delete next.layoutRef;
+      return next;
+    }
     if ("tableEdit" in payload) {
       if (item !== payload.tableEdit.original || item.id !== payload.tableEdit.table.id) {
         throw new Error("Table edit no longer matches its block");

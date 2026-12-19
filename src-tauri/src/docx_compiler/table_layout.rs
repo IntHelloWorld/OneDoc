@@ -1,7 +1,7 @@
 //! Direct formatting for named, reusable table layouts. Keep unspecified
 //! edges and switches absent so that Word can still inherit native styles.
 use super::paragraph_layout::Layout;
-use super::style_builder::write_cell_mark;
+use super::style_builder::write_mark_rpr;
 use crate::models::{Borders, CellStyle, Margins, TableLayout, TextStyleSpec};
 use crate::ooxml::spec::map_align;
 use crate::ooxml::xml_writer::{end_el, start_el, write_empty};
@@ -162,7 +162,7 @@ pub(super) fn write_cell_paragraph(
         write_empty(w, "w:jc", &[("w:val", map_align(align))])?;
     }
     let weight = cell.end_mark_bold.filter(|_| last_paragraph);
-    write_cell_mark(w, spec, weight)?;
+    write_mark_rpr(w, spec, weight, None)?;
     end_el(w, "w:pPr")
 }
 

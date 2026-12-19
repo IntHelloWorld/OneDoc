@@ -97,6 +97,14 @@ fn write_grid_row(
     Ok(())
 }
 
+fn write_layout_ref(out: &mut String, layout_ref: Option<&str>) -> Result<(), String> {
+    if let Some(id) = layout_ref {
+        crate::models::validate_layout_id(id)?;
+        out.push_str(&format!(" layoutRef=\"{}\"", escape_xml_attr(id)));
+    }
+    Ok(())
+}
+
 pub fn blocks_to_od_xml(blocks: &[DocBlock]) -> String {
     document_to_od_xml(blocks, None)
 }
@@ -169,10 +177,7 @@ pub(super) fn try_document_to_od_xml(
                     None => "",
                 };
                 out.push_str(&format!("  <h{lvl}{num_attr}"));
-                if let Some(id) = layout_ref {
-                    crate::models::validate_layout_id(id)?;
-                    out.push_str(&format!(" layoutRef=\"{}\"", escape_xml_attr(id)));
-                }
+                write_layout_ref(&mut out, layout_ref.as_deref())?;
                 out.push('>');
                 if let Some(prefix) = num_prefix.as_deref().filter(|p| !p.trim().is_empty()) {
                     out.push_str(&format!("<num>{}</num>", escape_xml_text(prefix)));
@@ -203,10 +208,7 @@ pub(super) fn try_document_to_od_xml(
                         if *ind { "true" } else { "false" }
                     ));
                 }
-                if let Some(id) = layout_ref {
-                    crate::models::validate_layout_id(id)?;
-                    out.push_str(&format!(" layoutRef=\"{}\"", escape_xml_attr(id)));
-                }
+                write_layout_ref(&mut out, layout_ref.as_deref())?;
                 if let Some(art) = artwork {
                     let json = serde_json::to_string(art).map_err(|e| e.to_string())?;
                     out.push_str(&format!(" artwork=\"{}\"", escape_xml_attr(&json)));
@@ -488,8 +490,10 @@ pub(super) fn try_document_to_od_xml(
                 }
                 out.push_str(" />\n");
             }
-            DocBlock::PageBreak { .. } => {
-                out.push_str("  <od-page-break />\n");
+            DocBlock::PageBreak { layout_ref, .. } => {
+                out.push_str("  <od-page-break");
+                write_layout_ref(&mut out, layout_ref.as_deref())?;
+                out.push_str(" />\n");
             }
         }
     }

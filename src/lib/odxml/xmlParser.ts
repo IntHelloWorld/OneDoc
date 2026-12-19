@@ -239,6 +239,12 @@ export function parseXmlTree(
     if (stack.at(-1)?.tag === "math" && !xml.startsWith("</", pos)) {
       return { error: `第 ${line} 行 <math> 内只允许公式文本`, errorLine: line };
     }
+    // Declarations disappear during generic recovery. Reject them before checking the break's children.
+    const parent = stack.at(-1);
+    if (parent?.tag === "od-page-break" && parent.attrs.has("layoutref") &&
+        /^<(?:!doctype|\?xml(?:\s|\?))/i.test(xml.slice(pos, pos + 9))) {
+      return { error: `第 ${line} 行带 layoutRef 的分页符内不能包含声明`, errorLine: line };
+    }
 
     // Comments: <!-- ... -->
     if (xml.startsWith("<!--", pos)) {
@@ -339,6 +345,10 @@ export function parseXmlTree(
         };
       }
       top.endLine = line;
+      if (top.tag === "od-page-break" && top.attrs.has("layoutref") &&
+          top.children.some(child => child.kind === "element" || /[^\t\n\r ]/.test(child.text))) {
+        return { error: `第 ${top.startLine} 行带 layoutRef 的分页符内不能包含文字或子元素`, errorLine: top.startLine };
+      }
       if (top.pictureLayout) {
         const issue = figureStructureIssue(top);
         if (issue) return { error: `第 ${top.startLine} 行${issue}`, errorLine: top.startLine };
@@ -469,11 +479,11 @@ export function parseXmlTree(
         }
       }
       if (attrName === "layoutref" || attrName === "data-layout-ref") {
-        const textBlock = attrName === "layoutref";
-        const validTag = textBlock ? /^(?:h[1-4]|p)$/.test(tagName) : tagName === "table";
+        const tableRef = attrName === "data-layout-ref";
+        const validTag = tableRef ? tagName === "table" : /^(?:h[1-4]|p|od-page-break)$/.test(tagName);
         if (!validTag || stack.length !== 1 || stack[0].tag !== "od-doc" ||
             !hasValue || !isLayoutId(attrVal) || attrs.has(attrName)) {
-          const target = textBlock ? "layoutRef 仅可在顶层标题或段落" : "data-layout-ref 仅可在顶层表格";
+          const target = tableRef ? "data-layout-ref 仅可在顶层表格" : "layoutRef 仅可在顶层标题、段落或分页符";
           return {
             error: `第 ${attrLine} 行 ${target}使用一次，值须为 1–64 位英文字母、数字、短横线或下划线`,
             errorLine: attrLine,

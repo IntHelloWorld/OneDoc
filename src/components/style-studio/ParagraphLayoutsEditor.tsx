@@ -79,7 +79,7 @@ function CollectionForm({ onClose, ...props }: Props & { onClose: () => void }) 
     <ModalDialog open onClose={onClose} closeOnBackdropClick={false} size="lg" layer="stacked" ariaLabel="批量编辑段落版式">
       <div className="space-y-3 p-5 text-xs text-slate-700">
         <h3 className="text-sm font-semibold text-slate-900">批量编辑段落版式</h3>
-        <p>保存会替换全部段落版式。正文和标题按版式标识引用，已使用的标识必须保留。</p>
+        <p>保存会替换全部段落版式。请保留正文、分页符、图片和标题已使用的版式标识。</p>
         <textarea aria-label="段落版式 JSON 数组" className="h-[45vh] w-full rounded-lg border border-slate-200 p-3 font-mono"
           spellCheck={false} value={source} onChange={e => setSource(e.target.value)} />
         <div className="flex items-center gap-2">
@@ -109,7 +109,7 @@ export function ParagraphLayoutsEditor(props: Props) {
         <Plus className="size-3.5" />新建段落版式
       </button>
     </div>
-    <p className="text-[11px] leading-4 text-slate-500">双击正文段落选择版式，也可用作标题版式的基础。</p>
+    <p className="text-[11px] leading-4 text-slate-500">双击正文段落或分页符选择版式，也可用作标题版式的基础。</p>
     <div className="max-h-64 overflow-y-auto">
       {layouts.map(layout => {
         const used = isUsed(props, layout.id);
@@ -123,7 +123,7 @@ export function ParagraphLayoutsEditor(props: Props) {
           </button>
           <button type="button" className="rounded p-1.5 text-slate-500 hover:text-rose-700 disabled:opacity-40"
             aria-label={`删除段落版式 ${layout.name}`} disabled={used}
-            title={used ? "请先解除正文、常用内容或标题中的引用" : "删除版式"}
+            title={used ? "请先解除正文、分页符、图片、常用内容或标题中的引用" : "删除版式"}
             onClick={() => onChange(layouts.filter(entry => entry.id !== layout.id))}>
             <Trash2 className="size-3.5" />
           </button>

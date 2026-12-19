@@ -351,7 +351,7 @@ const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
     "label",
   ]),
   hr: new Set(["id", "data-style"]),
-  "od-page-break": new Set(["id"]),
+  "od-page-break": new Set(["id", "layoutref"]),
   b: new Set([]),
   strong: new Set([]),
   i: new Set([]),

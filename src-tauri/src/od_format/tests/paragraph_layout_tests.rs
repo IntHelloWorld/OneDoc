@@ -92,6 +92,103 @@ fn paragraph_layout_odxml_decodes_both_empty_forms_and_keeps_direct_options() {
 }
 
 #[test]
+fn page_break_layout_round_trips_both_forms_and_rejects_content_only_when_styled() {
+    let xml = concat!(
+        r#"<od-doc><od-page-break layoutRef="body"/>"#,
+        r#"<od-page-break layoutref="space"> &#32;<![CDATA[ ]]><!-- gap -->"#,
+        "\t\r\n</od-page-break><od-page-break>legacy</od-page-break><p>After</p></od-doc>"
+    );
+    let (blocks, warnings) = od_xml_to_blocks(xml).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(blocks.len(), 4);
+    let normalized = blocks_to_od_xml(&blocks);
+    assert!(normalized.contains(concat!(
+        "  <od-page-break layoutRef=\"body\" />\n",
+        "  <od-page-break layoutRef=\"space\" />\n",
+        "  <od-page-break />\n  <p>After</p>"
+    )));
+    assert_eq!(od_xml_to_blocks(&normalized).unwrap().0, blocks);
+    let wire = json!(blocks);
+    assert_eq!(wire[0]["type"], "page_break");
+    assert_eq!(wire[0]["layoutRef"], "body");
+    assert!(wire[2].get("layoutRef").is_none());
+    assert_eq!(
+        serde_json::from_value::<Vec<DocBlock>>(wire).unwrap(),
+        blocks
+    );
+    for id in [json!(null), json!(true), json!(""), json!("a/b")] {
+        let bad = json!({"type":"page_break","id":"b","layoutRef":id});
+        assert!(serde_json::from_value::<DocBlock>(bad).is_err());
+    }
+    for bad in [
+        r#"<od-page-break layoutRef=""/>"#,
+        r#"<od-page-break layoutRef="a/b"/>"#,
+        r#"<od-page-break layoutRef="a" layoutref="b"/>"#,
+        r#"<p><od-page-break layoutRef="body"/></p>"#,
+        r#"<od-page-break layoutRef="body">text</od-page-break>"#,
+        r#"<od-page-break layoutRef="body">&#160;</od-page-break>"#,
+        r#"<od-page-break layoutRef="body"><![CDATA[text]]></od-page-break>"#,
+        r#"<od-page-break layoutRef="body"><p/></od-page-break>"#,
+        r#"<od-page-break layoutRef="body"><b></b></od-page-break>"#,
+    ] {
+        assert!(
+            od_xml_to_blocks(&format!("<od-doc>{bad}</od-doc>")).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn page_break_layout_and_mark_weight_survive_save_and_block_a_missing_reference() {
+    let dir = TempTestDir::new("page-break-layout");
+    let path = dir.path().join("break.od");
+    let base = preset_modern_report();
+    let mut doc = simple_para_doc("doc", "Report", &base.id, "2026-12-19T00:00:00Z", "body");
+    let xml =
+        r#"<od-doc><od-page-break layoutRef="reset"/><od-page-break layoutRef="bold"/></od-doc>"#;
+    doc.blocks = od_xml_to_blocks(xml).unwrap().0;
+    let layouts = json!([
+        {"id":"reset", "name":"Reset", "endMarkBold":false},
+        {"id":"bold", "name":"Bold", "endMarkBold":true},
+    ]);
+    let change = BTreeMap::from([("/paragraphLayouts".into(), layouts.clone())]);
+    let (style, warnings) = apply_style_overrides(&base, &change).unwrap();
+    assert!(warnings.is_empty());
+    assert_eq!(json!(style.paragraph_layouts), layouts);
+    style.validate_layout_references(&doc.blocks).unwrap();
+    assert!(base
+        .validate_layout_references(&doc.blocks)
+        .unwrap_err()
+        .contains("reset"));
+    let saved = write_od_file(&path, &doc, &base, &change, None).unwrap();
+    let loaded = read_od_file(&path).unwrap();
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    assert_eq!(loaded.document.blocks, doc.blocks);
+    assert_eq!(loaded.doc_overrides, change);
+    let before = std::fs::read(&path).unwrap();
+    assert!(write_od_file(&path, &doc, &base, &BTreeMap::new(), None).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    // A damaged package can be opened for repair without dropping the breaks.
+    write_raw_od_zip(
+        &path,
+        CompressionMethod::Stored,
+        &[
+            (
+                "manifest.json",
+                &serde_json::to_vec(&saved.manifest).unwrap(),
+            ),
+            ("style.json", &serde_json::to_vec(&base).unwrap()),
+            ("doc.xml", xml.as_bytes()),
+        ],
+    );
+    let loaded = read_od_file(&path).unwrap();
+    assert!(loaded.error.is_none());
+    assert_eq!(loaded.document.blocks, doc.blocks);
+    assert!(loaded.warnings.iter().any(|w| w.contains("reset")));
+}
+
+#[test]
 fn paragraph_layout_rejects_invalid_fields_at_profile_and_override_boundaries() {
     let base = preset_modern_report();
     let mut wire = serde_json::to_value(&base).unwrap();
@@ -142,6 +239,9 @@ fn paragraph_layout_rejects_invalid_fields_at_profile_and_override_boundaries() 
         ("mark", json!({"sizeHalfPt":401})),
         ("mark", json!({"ascii":"A;"})),
         ("mark", json!({"bold":true})),
+        ("endMarkBold", json!(null)),
+        ("endMarkBold", json!(1)),
+        ("endMarkBold", json!("false")),
         ("xml", json!("<p/>")),
     ] {
         let mut item = json!({"id":"a","name":"Example","keepNext":false});

@@ -107,7 +107,10 @@ fn parse_void_top_level_block(
         }
         "od-page-break" => {
             let id = ids.alloc(attrs.get("id").map(String::as_str), "pb", warnings);
-            Some(DocBlock::PageBreak { id })
+            Some(DocBlock::PageBreak {
+                id,
+                layout_ref: attrs.get("layoutRef").cloned(),
+            })
         }
         _ => None,
     }
@@ -331,6 +334,28 @@ fn validate_character_references(xml: &str) -> Result<(), String> {
     }
 }
 
+/// Styled breaks must remain one standalone block. Consume a paired form
+/// here so its content cannot be discarded or promoted to sibling blocks.
+fn read_empty_page_break(reader: &mut Reader<&[u8]>) -> Result<(), String> {
+    let whitespace = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .all(|&b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    };
+    loop {
+        match reader
+            .read_event()
+            .map_err(|err| format!("分页符解析失败: {err}"))?
+        {
+            Event::End(e) if e.name().as_ref() == b"od-page-break" => return Ok(()),
+            Event::Comment(_) | Event::PI(_) => {}
+            Event::Text(t) if whitespace(t.unescape().map_err(|e| e.to_string())?.as_bytes()) => {}
+            Event::CData(t) if whitespace(t.as_ref()) => {}
+            _ => return Err("指定版式的分页符不能包含文字或子元素".into()),
+        }
+    }
+}
+
 fn read_equation(reader: &mut Reader<&[u8]>) -> Result<String, String> {
     let mut text = String::new();
     loop {
@@ -423,7 +448,15 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                     return Err("指定精确版式的 <figure> 必须直接位于 <od-doc> 中".into());
                 }
                 let typography = parse_typography(parent, &tag, &attrs)?;
-                parents.push(parent.child(&tag));
+                if tag == "od-page-break" && attrs.contains_key("layoutRef") {
+                    if closed_root || !matches!(parent, SpanContext::Document) {
+                        return Err("指定版式的分页符必须直接位于 <od-doc> 中".into());
+                    }
+                    read_empty_page_break(&mut reader)?;
+                    depth -= 1;
+                } else {
+                    parents.push(parent.child(&tag));
+                }
 
                 if !seen_root {
                     if tag == "od-doc" {
@@ -486,6 +519,12 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                 )?;
                 parse_typography(*parents.last().expect("root context"), &tag, &attrs)?;
 
+                if tag == "od-page-break"
+                    && attrs.contains_key("layoutRef")
+                    && (closed_root || !matches!(parents.last(), Some(SpanContext::Document)))
+                {
+                    return Err("指定版式的分页符必须直接位于 <od-doc> 中".into());
+                }
                 if attrs.contains_key("artwork")
                     && (closed_root || !matches!(parents.last(), Some(SpanContext::Document)))
                 {

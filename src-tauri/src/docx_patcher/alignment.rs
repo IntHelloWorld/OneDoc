@@ -165,7 +165,7 @@ pub(super) fn summarize_block(
             display_text: String::new(),
             has_caption: false,
         },
-        DocBlock::PageBreak { id } => BlockSummary {
+        DocBlock::PageBreak { id, .. } => BlockSummary {
             id: id.clone(),
             kind: "page_break".to_string(),
             level: 1,
@@ -303,6 +303,14 @@ fn marked_block(block: &DocBlock, marked: fn(&TextRun) -> bool) -> Option<Marked
     }
 }
 
+// A page break is not text. A paragraph-mark revision cannot track the break run.
+fn styled_break(block: &DocBlock) -> Option<&str> {
+    if let DocBlock::PageBreak { layout_ref, .. } = block {
+        return layout_ref.as_deref();
+    }
+    None
+}
+
 // Matched paragraphs retain the base w:pPr, even when the text is unchanged.
 // Track text edits only when this cannot drop a new layout assignment.
 #[derive(PartialEq)]
@@ -399,6 +407,12 @@ pub(super) fn validate_tracked_run_edits(
             AlignedBlock::Added(pi) => (None, Some(&proposed[pi]), "修订版", pi),
         };
         let modified = matches!(entry, AlignedBlock::Modified(..));
+        if before.and_then(styled_break) != after.and_then(styled_break) {
+            return Err(format!(
+                "无法导出红线修订：{side}第 {} 个内容块涉及分页符段落版式变动。请改用普通 DOCX 导出以保留格式。",
+                index + 1
+            ));
+        }
         // Image alignment only compares caption/alt. Reusing the old XML
         // after a placement, raster or host-text edit would discard the edit.
         let precise_image = |b: Option<&DocBlock>| {

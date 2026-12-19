@@ -164,6 +164,17 @@ function convertTopLevelElementsToBlocks(
   const idAlloc = new BlockIdAllocator(declaredIds, opts?.existingIds);
   const results: ParsedBlockWithLines[] = [];
 
+  function readParagraphLayout(el: XmlElementNode, block: Extract<DocBlock, { type: "paragraph" | "page_break" }>) {
+    const ref = el.attrs.get("layoutref");
+    if (ref === undefined) return;
+    block.layoutRef = ref;
+    if (!opts?.profile) return;
+    const issue = paragraphLayoutIssue([block], opts.profile.paragraphLayouts);
+    if (issue) warnings.push({
+      kind: "unresolved-paragraph-layout", line: el.startLine, blockId: block.id, detail: ref, message: issue,
+    });
+  }
+
   for (const el of elements) {
     const tag = el.tag;
 
@@ -252,15 +263,7 @@ function convertTopLevelElementsToBlocks(
       if (el.artwork !== undefined) pBlock.artwork = el.artwork;
       if (indent !== undefined) pBlock.indent = indent;
       if (align !== undefined) pBlock.align = align;
-      const layoutRef = el.attrs.get("layoutref");
-      if (layoutRef !== undefined) pBlock.layoutRef = layoutRef;
-      if (opts?.profile && layoutRef !== undefined) {
-        const issue = paragraphLayoutIssue([pBlock], opts.profile.paragraphLayouts);
-        if (issue) warnings.push({
-          kind: "unresolved-paragraph-layout", line: el.startLine, blockId: id,
-          detail: layoutRef, message: issue,
-        });
-      }
+      readParagraphLayout(el, pBlock);
       results.push({ block: pBlock, startLine: el.startLine, endLine: el.endLine });
       continue;
     }
@@ -462,11 +465,9 @@ function convertTopLevelElementsToBlocks(
         warnings
       );
       checkElementAttributes(el, warnings, id);
-      results.push({
-        block: { type: "page_break", id },
-        startLine: el.startLine,
-        endLine: el.endLine,
-      });
+      const block: DocBlock = { type: "page_break", id };
+      readParagraphLayout(el, block);
+      results.push({ block, startLine: el.startLine, endLine: el.endLine });
       continue;
     }
 

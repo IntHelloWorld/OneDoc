@@ -250,6 +250,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
             },
             DocBlock::PageBreak {
                 id: "pb1".to_string(),
+                layout_ref: None,
             },
             DocBlock::SectionBreak {
                 id: "sb1".to_string(),

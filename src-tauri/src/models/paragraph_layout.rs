@@ -247,6 +247,13 @@ pub struct ParagraphLayout {
         deserialize_with = "present"
     )]
     pub mark: Option<RunTypography>,
+    /// Weight of the paragraph mark, independent of visible text runs.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub end_mark_bold: Option<bool>,
 }
 layout_object!(ParagraphLayout);
 
@@ -307,6 +314,7 @@ impl ParagraphLayout {
             self.overflow_punct,
             self.auto_space_de,
             self.auto_space_dn,
+            self.end_mark_bold,
         ];
         if distances.iter().all(Option::is_none)
             && flags.iter().all(Option::is_none)
@@ -394,6 +402,10 @@ impl StyleProfile {
             {
                 resolve_heading_layout(self.layouts(), *level, id)?;
             } else if let DocBlock::Paragraph {
+                layout_ref: Some(id),
+                ..
+            }
+            | DocBlock::PageBreak {
                 layout_ref: Some(id),
                 ..
             } = block

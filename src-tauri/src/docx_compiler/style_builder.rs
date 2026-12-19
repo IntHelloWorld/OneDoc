@@ -29,12 +29,13 @@ pub(super) fn write_rpr_from_spec(
     )
 }
 
-/// A cell-end override applies to both script weights. A native binding
-/// supplies every other property, including the weight of ordinary marks.
-pub(super) fn write_cell_mark(
+/// A mark override applies to both script weights. With a native binding,
+/// keep every unedited property inherited from the paragraph style.
+pub(super) fn write_mark_rpr(
     w: &mut Writer<Cursor<Vec<u8>>>,
     spec: Option<&TextStyleSpec>,
     weight: Option<bool>,
+    properties: Option<&RunTypography>,
 ) -> Result<(), String> {
     if let Some(role) = spec {
         return write_profile_rpr(
@@ -43,13 +44,18 @@ pub(super) fn write_cell_mark(
             Some(weight.unwrap_or(role.bold)),
             Some(role.italic),
             None,
-            None,
+            properties,
             weight.is_some(),
         );
     }
-    if let Some(bold) = weight {
+    if weight.is_some() || properties.is_some() {
         start_el(w, "w:rPr", &[])?;
-        write_bold_pair(w, bold)?;
+        write_fonts(w, properties, None, None)?;
+        if let Some(bold) = weight {
+            write_bold_pair(w, bold)?;
+        }
+        write_snap(w, properties)?;
+        write_metrics(w, properties, None)?;
         end_el(w, "w:rPr")?;
     }
     Ok(())
@@ -184,6 +190,18 @@ impl<'a> RoleFormatting<'a> {
 
     pub(super) fn has_native_heading_style(&self) -> bool {
         self.native_heading.is_some()
+    }
+
+    /// A standalone page break has no visible run. Word measures both its
+    /// break and paragraph mark, so give them identical formatting.
+    pub(super) fn break_run_properties(
+        &self,
+        w: &mut Writer<Cursor<Vec<u8>>>,
+    ) -> Result<(), String> {
+        self.layout.write_mark(
+            w,
+            (self.native && self.bound_id.is_none()).then_some(self.spec),
+        )
     }
 
     pub(super) fn paragraph(
@@ -343,23 +361,10 @@ fn write_profile_ppr(
         spec.size_pt,
         Some(override_align.unwrap_or(&spec.align)),
     )?;
-    if let Some(role) = manual {
-        if let Some(level) = role.outline_level {
-            write_empty(w, "w:outlineLvl", &[("w:val", &level.to_string())])?;
-        }
-        // Word uses the paragraph mark's font metrics even when the body is empty.
-        write_profile_rpr(
-            w,
-            spec,
-            Some(spec.bold),
-            Some(spec.italic),
-            None,
-            layout.mark(),
-            false,
-        )?;
-    } else {
-        layout.write_sparse_mark(w)?;
+    if let Some(level) = manual.and_then(|role| role.outline_level) {
+        write_empty(w, "w:outlineLvl", &[("w:val", &level.to_string())])?;
     }
+    layout.write_mark(w, manual.map(|role| role.spec))?;
     end_el(w, "w:pPr")
 }
 
@@ -455,7 +460,7 @@ fn write_bound_ppr(
         body_size_pt,
         sparse_align,
     )?;
-    layout.write_sparse_mark(w)?;
+    layout.write_mark(w, None)?;
     end_el(w, "w:pPr")
 }
 

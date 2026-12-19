@@ -1,6 +1,5 @@
-use super::run_properties::{write_fonts, write_metrics, write_snap};
-use super::style_builder::line_spacing_attributes;
-use crate::models::{HeadingLayout, ParagraphLayout, RunTypography, TextStyleSpec};
+use super::style_builder::{line_spacing_attributes, write_mark_rpr};
+use crate::models::{HeadingLayout, ParagraphLayout, TextStyleSpec};
 use crate::ooxml::color::{clean_hex, has_visible_color};
 use crate::ooxml::spec::{map_align, pt_to_twips};
 use crate::ooxml::xml_writer::{end_el, start_el, write_empty};
@@ -227,18 +226,16 @@ impl<'a> Layout<'a> {
         Ok(())
     }
 
-    pub(super) fn mark(self) -> Option<&'a RunTypography> {
-        self.paragraph.and_then(|l| l.mark.as_ref())
-    }
-
-    pub(super) fn write_sparse_mark(self, w: &mut XmlWriter) -> Result<(), String> {
-        if let Some(mark) = self.mark() {
-            start_el(w, "w:rPr", &[])?;
-            write_fonts(w, Some(mark), None, None)?;
-            write_snap(w, Some(mark))?;
-            write_metrics(w, Some(mark), None)?;
-            end_el(w, "w:rPr")?;
-        }
-        Ok(())
+    pub(super) fn write_mark(
+        self,
+        w: &mut XmlWriter,
+        spec: Option<&TextStyleSpec>,
+    ) -> Result<(), String> {
+        write_mark_rpr(
+            w,
+            spec,
+            self.paragraph.and_then(|l| l.end_mark_bold),
+            self.paragraph.and_then(|l| l.mark.as_ref()),
+        )
     }
 }

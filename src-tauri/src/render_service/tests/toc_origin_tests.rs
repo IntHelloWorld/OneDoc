@@ -121,6 +121,7 @@ async fn measures_the_retained_restart_again_after_repagination() {
                 1,
                 DocBlock::PageBreak {
                     id: "new-page".into(),
+                    layout_ref: None,
                 },
             );
         }

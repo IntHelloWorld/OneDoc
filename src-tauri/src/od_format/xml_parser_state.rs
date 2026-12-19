@@ -300,8 +300,8 @@ pub(super) fn read_attrs(
             continue;
         }
         if key.eq_ignore_ascii_case("layoutRef") {
-            if depth != 2 || !matches!(tag, "p" | "h1" | "h2" | "h3" | "h4") {
-                return Err("layoutRef 仅可用于正文顶层段落或标题".into());
+            if depth != 2 || !matches!(tag, "p" | "h1" | "h2" | "h3" | "h4" | "od-page-break") {
+                return Err("layoutRef 仅可用于正文顶层段落、标题或分页符".into());
             }
             crate::models::validate_layout_id(&val)?;
             if map.insert("layoutRef".to_string(), val).is_some() {

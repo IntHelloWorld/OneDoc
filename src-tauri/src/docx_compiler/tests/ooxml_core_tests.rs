@@ -132,6 +132,7 @@ fn test_compile_docx_produces_valid_ooxml_parts() {
             },
             DocBlock::PageBreak {
                 id: "b9".to_string(),
+                layout_ref: None,
             },
         ],
     };

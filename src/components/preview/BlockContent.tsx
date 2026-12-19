@@ -2,6 +2,8 @@ import { memo } from "react";
 import { SeparatorHorizontal } from "lucide-react";
 import { assertNever } from "../../lib/assertNever";
 import { headingRunsForDisplay } from "../../lib/headingRuns";
+import { paragraphLayoutCss } from "../../lib/style/cssMapper";
+import { resolveParagraphLayout } from "../../lib/style/paragraphLayouts";
 import {
   buildFontFamily,
   getHeadingDisplayPrefix,
@@ -274,16 +276,19 @@ function BlockContentImpl({
         />
       );
 
-    case "page_break":
+    case "page_break": {
+      const layout = resolveParagraphLayout(block.layoutRef, style.paragraphLayouts);
       return (
-        <div className="my-6 flex items-center gap-3 select-none">
+        <div className="my-6 flex items-center gap-3 select-none"
+          style={layout && paragraphLayoutCss(layout, true)}>
           <div className="flex-1 border-t border-dashed border-[#CBD5E1]" />
           <span className="text-[10px] font-medium tracking-wide text-[#64748B] px-2.5 py-0.5 bg-[#F2F4F7] border border-[rgba(15,23,42,0.08)] rounded-full">
-            分页符
+            分页符{layout && ` · ${layout.name}`}
           </span>
           <div className="flex-1 border-t border-dashed border-[#CBD5E1]" />
         </div>
       );
+    }
 
     default:
       return assertNever(block);

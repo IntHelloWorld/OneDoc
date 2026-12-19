@@ -346,9 +346,22 @@ pub(super) fn emit_block(
                 end_el(w, "w:p")
             })
         }
-        DocBlock::PageBreak { .. } => push_raw_element(elements, |w| {
+        DocBlock::PageBreak { layout_ref, .. } => push_raw_element(elements, |w| {
+            let role = layout_ref
+                .as_deref()
+                .map(|id| {
+                    RoleFormatting::new(mode, style, "body", "Normal")
+                        .with_paragraph_layout(Some(id))
+                })
+                .transpose()?;
             start_el(w, "w:p", &[])?;
+            if let Some(role) = &role {
+                role.paragraph(w, None, None)?;
+            }
             start_el(w, "w:r", &[])?;
+            if let Some(role) = &role {
+                role.break_run_properties(w)?;
+            }
             write_empty(w, "w:br", &[("w:type", "page")])?;
             end_el(w, "w:r")?;
             end_el(w, "w:p")

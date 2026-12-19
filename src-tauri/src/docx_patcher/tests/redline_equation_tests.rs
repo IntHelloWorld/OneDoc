@@ -83,6 +83,63 @@ fn paragraph_layout_redline_keeps_text_edits_but_rejects_format_changes_before_w
 }
 
 #[test]
+fn styled_page_break_redline_requires_unchanged_assignment_before_write() {
+    let dir = TempTestDir::new("redline_styled_break");
+    let path = dir.path().join("out.docx");
+    let mut style = preset_gov_gbt9704();
+    style.paragraph_layouts = Some(
+        serde_json::from_value(serde_json::json!([
+            {"id":"turn","name":"Turn","beforeTwips":147,"endMarkBold":true},
+            {"id":"other","name":"Other","beforeTwips":22}
+        ]))
+        .unwrap(),
+    );
+    let doc = |id: &str, layout: Option<&str>| DocDocument {
+        id: "breaks".into(),
+        title: "Breaks".into(),
+        style_profile_id: style.id.clone(),
+        fields: None,
+        updated_at: "2026-12-19T00:00:00Z".into(),
+        blocks: vec![
+            paragraph("intro", vec![TextRun::plain("Intro")]),
+            DocBlock::PageBreak {
+                id: id.into(),
+                layout_ref: layout.map(str::to_owned),
+            },
+        ],
+    };
+    let export = |old: &DocDocument, new: &DocDocument| {
+        export_docx_redline(old, new, &style, &path.to_string_lossy(), None, None)
+    };
+    let base = doc("b", Some("turn"));
+    let mut absent = base.clone();
+    absent.blocks.pop();
+    fs::write(&path, b"original").unwrap();
+    for other in [
+        doc("b", Some("other")),
+        doc("fresh", Some("other")),
+        doc("b", None),
+        absent,
+    ] {
+        for (old, new) in [(&base, &other), (&other, &base)] {
+            assert!(export(old, new).unwrap_err().contains("分页符段落版式"));
+            assert_eq!(fs::read(&path).unwrap(), b"original");
+        }
+    }
+    export(&base, &doc("fresh", Some("turn"))).unwrap();
+    let mut zip = ZipArchive::new(File::open(&path).unwrap()).unwrap();
+    let mut xml = String::new();
+    zip.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert_valid_xml(&xml, "redline styled break");
+    assert_eq!(xml.matches(r#"w:before="147""#).count(), 1);
+    assert_eq!(xml.matches(r#"<w:br w:type="page""#).count(), 1);
+    assert!(!xml.contains("<w:ins ") && !xml.contains("<w:del "));
+}
+
+#[test]
 fn run_typography_only_edits_stop_redline_before_writing() {
     let dir = TempTestDir::new("redline_fonts");
     let path = dir.path().join("out.docx");

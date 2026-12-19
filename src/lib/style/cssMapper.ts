@@ -180,6 +180,7 @@ export function paragraphLayoutCss(layout?: ParagraphLayout, blank = false): CSS
   }
   // A paragraph mark can size an empty line. It never formats the visible text runs.
   if (blank && layout.mark?.sizeHalfPt !== undefined) css.fontSize = `${layout.mark.sizeHalfPt / 2}pt`;
+  if (blank && layout.endMarkBold !== undefined) css.fontWeight = layout.endMarkBold ? "bold" : "normal";
   return css;
 }
 

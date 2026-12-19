@@ -168,6 +168,7 @@ fn test_od_xhtml_roundtrip_all_blocks_and_num_tag() {
         },
         DocBlock::PageBreak {
             id: "pb1".to_string(),
+            layout_ref: None,
         },
     ];
 

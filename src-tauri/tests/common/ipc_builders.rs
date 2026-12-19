@@ -312,6 +312,7 @@ pub fn golden_doc_document() -> DocDocument {
             },
             DocBlock::PageBreak {
                 id: "pb1".to_string(),
+                layout_ref: None,
             },
             DocBlock::SectionBreak {
                 id: "sb1".to_string(),

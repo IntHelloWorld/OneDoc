@@ -113,8 +113,13 @@ fn anchored_picture_and_literal_text_move_as_one_paragraph_before_caption() {
         .unwrap();
     assert_eq!(media, STANDARD.decode(COLOR_PNG).unwrap());
 
-    doc.blocks
-        .insert(0, DocBlock::PageBreak { id: "break".into() });
+    doc.blocks.insert(
+        0,
+        DocBlock::PageBreak {
+            id: "break".into(),
+            layout_ref: None,
+        },
+    );
     let (bytes, ledger) = compile_docx_with_ledger(&doc, &style, None, None).unwrap();
     let after = read_docx_part(&bytes, "word/document.xml");
     assert_eq!(ledger.spans[1].elem_range, 1..3);

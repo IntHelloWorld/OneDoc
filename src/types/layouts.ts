@@ -29,6 +29,8 @@ export interface ParagraphLayout {
   autoSpaceDN?: boolean;
   fill?: string;
   tabStopsTwips?: number[];
+  /** Overrides only the paragraph mark and a standalone page-break run. */
+  endMarkBold?: boolean;
   mark?: RunTypography;
 }
 

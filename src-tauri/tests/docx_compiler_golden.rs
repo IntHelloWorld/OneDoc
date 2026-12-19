@@ -173,6 +173,7 @@ fn test_g2_all_13_blocks_multisection_images_toc_and_zip_manifest_golden() {
             },
             DocBlock::PageBreak {
                 id: "pb1".to_string(),
+                layout_ref: None,
             },
             // Section 1: Portrait body with explicit empty header/footer clear + decimal restart at 1
             DocBlock::SectionBreak {
