@@ -14,16 +14,17 @@ Pair the change with targeted regression tests and the owning specification. Run
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — `-`
-- **Claimed At** — `-`
-- **Branch / Base SHA / Worktree** — `-`
-- **Modified / Uncommitted** — `-`
-- **Last Green Command** — `-`
-- **Blocker** — `-`
-- **Next First Action** — Bind the legacy reader to validated document relationships after T23.
-- **Decisions** — Prioritize native editable Word equations. Convert supported legacy MathType expressions to that representation afterward. Do not choose a static fallback.
+- **Claimant / Session** — `Codex / E13 equations`
+- **Claimed At** — `2026-12-19T12:52:34+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `f7c568f` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` on branch and main. Tier 1 two fresh documents, separate Word edits and reopens, native equation and letter regression controls passed.
+- **Blocker** — None.
+- **Next First Action** — Continue T17 and T16. Keep the full illustrated template test open in T10.
+- **Decisions** — Convert supported inline Equation.DSMT4 records to native Office Math after strict validation. Do not activate or carry the embedded object. Warn about font, width and baseline changes.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Split from the equation investigation in E13-T20.
 - `2026-12-19` — The author chose editable native Word math first and legacy MathType compatibility second. Keep pixel evidence separate.
+- `2026-12-19` — Landed `f7c568f [feat] convert supported inline MathType equations to native Office Math`. The converted expression, its whitespace and its number survived. Word edited both x and z to y. The isolated modern-report control differed by 1,236 ink pixels after alignment at 144 dpi. See `.agent-acceptance/2026-12-19-E13-T24/`.

@@ -37,8 +37,8 @@ T14 through T18 depend on the last satisfied prerequisite, T09. T19 and T20 foll
 - **Branch / Base SHA / Worktree** — `main` / `1499f2c` / main checkout
 - **Modified / Uncommitted** — None outside task records. Private evidence in `.agent-acceptance/2026-12-19-E13-T10/`.
 - **Last Green Command** — `npm run verify` on clean `1499f2c`. Course paper passed the repeated Word and reuse checks.
-- **Blocker** — Linked contents, numbered headings and the illustrated paper body including its inline equation remain open.
-- **Next First Action** — Resolve native contents and numbered layout in T16 and T17. Address equation losses and validate the chosen conversion path separately.
+- **Blocker** — Native linked contents, numbered heading layout and the original illustrated thesis still require complete Word comparisons.
+- **Next First Action** — Measure the numbered heading delta after T17 and rebuild the linked academic contents in T16. Repeat the full illustrated workflow with the editable expression. Keep original section transitions and confirm every target.
 - **Decisions** — Keep T10 open. The abbreviated illustrated diagnostic is not a substitute for the full Word and reuse tests.
 
 ## 进度日志（追加写）
@@ -51,3 +51,4 @@ T14 through T18 depend on the last satisfied prerequisite, T09. T19 and T20 foll
 - `2026-12-19` — T15 fixed printed numbers in the existing editable entries. Misaligned tabs and missing linked entries remain. The new comparison counts 45,122 changed pixels. The letter and calibrated course paper remain exact.
 - `2026-12-19` — T19 restored the native fixed drawing in both reopened documents. A matched all first four pages. B differed there only in the intended author rectangle. Both contained shortened diagnostic bodies.
 - `2026-12-19` — T20 proved Word can edit a bounded conversion, but OneDoc loses the formula and the native appearance differs. Keep the full comparison and reuse gates.
+- `2026-12-19` — T21 through T24 landed. The desktop preserved an editable radical, superscript and number in both exports, and Word reopened both edits. Conversion changes typography. The isolated diagnostic differs by 1,236 aligned ink pixels. It does not satisfy the full-document gate.
