@@ -14,14 +14,15 @@ Verify the six local fingerprints and the missing case. Test undersized and over
 
 - **Claimant / Session** — `Codex / acceptance scope`
 - **Claimed At** — `2026-12-19T15:17:26+08:00`
-- **Branch / Base SHA / Worktree** — `main` / `a980d85` / main checkout. The merged local `task/e13-t36-word-corpus` ref is retained until the push succeeds.
-- **Modified / Uncommitted** — Runner committed locally. The revised private inventory and withdrawn inputs are outside Git.
-- **Last Green Command** — `npm run verify` on the task branch and main. `npm run compare:word -- --all --check-inputs` verified six inputs. The three withdrawn IDs were rejected.
-- **Blocker** — The SSH connection closed during `git fetch origin` before publication. Remote operations stopped under Section 4.3 of the task protocol.
-- **Next First Action** — After SSH access returns, verify the outgoing commits, fast-forward ancestry and full gate at the current HEAD. Push main, remove the landed task branch and record T36 and T10 completion.
+- **Branch / Base SHA / Worktree** — `main` / `a980d85` / main checkout
+- **Modified / Uncommitted** — None. Landed, pushed and removed the task branch.
+- **Last Green Command** — `npm run verify` passed on branch and main. `npm run compare:word -- --all --check-inputs` verified six original fingerprints.
+- **Blocker** — None.
+- **Next First Action** — Follow the retained case order. Run all six comparisons and reuse journeys on the final revision in T13.
 - **Decisions** — The full inventory contains six DOCX documents. Preserve the original comparison threshold.
 
 ## 进度日志（追加写）
 
 - `2026-12-19` — Scoped the acceptance change at the author's request.
 - `2026-12-19` — `a980d85 [test] require six DOCX files for Word acceptance` passed independent review, both full gates and local inventory checks. Fast-forwarded locally. Publication awaits SSH access. Evidence in `.agent-acceptance/2026-12-19-E13-T36/`.
+- `2026-12-19` — Landed `a980d85 [test] require six DOCX files for Word acceptance`. Full gates and independent review passed. The six required files verified, all three withdrawn IDs were unavailable and the converted technical document remained selectable. See `.agent-acceptance/2026-12-19-E13-T36/`.

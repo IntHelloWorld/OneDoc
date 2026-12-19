@@ -30,8 +30,8 @@
 | `E13-T27` | `为冲突的 Word 标题域单独绑定填写项` | `[feat]` | `DONE` | `E13-T26` | `0520dc1 [feat] bind individual Word title results to independent fields` | [T27](./active/E13-manual-style-studio/T27-feat-independent-title-fields.md) |
 | `E13-T28` | `复现 Word 刷新后的目录行距与制表位` | `[fix]` | `DONE` | `E13-T26` | `ff3ca2e [fix] honor refreshed Word contents spacing and tab stops` | [T28](./active/E13-manual-style-studio/T28-fix-native-contents-spacing.md) |
 | `E13-T29` | `按完整图文稿复核正文分页和公式位置` | `[spike]` | `DONE` | `E13-T26` | `Spike / No-Go for illustrated replay` | [T29](./active/E13-manual-style-studio/T29-spike-illustrated-body-layout.md) |
-| `E13-T36` | `将 Word 验收清单与对比工具统一为六份 DOCX` | `[test]` | `BLOCKED` | `E13-T01` | `task/e13-t36-word-corpus` | [T36](./active/E13-manual-style-studio/T36-test-word-corpus.md) |
-| `E13-T10` | `学术报告和课程论文制模验收，验证封面、目录和复用` | `[spike]` | `BLOCKED` | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T25`, `E13-T36` | `Verify revised scope / T36` | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
+| `E13-T36` | `将 Word 验收清单与对比工具统一为六份 DOCX` | `[test]` | `DONE` | `E13-T01` | `a980d85 [test] require six DOCX files for Word acceptance` | [T36](./active/E13-manual-style-studio/T36-test-word-corpus.md) |
+| `E13-T10` | `学术报告和课程论文制模验收，验证封面、目录和复用` | `[spike]` | `DONE` | `E13-T09`, `E13-T14`, `E13-T15`, `E13-T16`, `E13-T17`, `E13-T25`, `E13-T36` | `Spike / Go for T11 on retained cases` | [T10](./active/E13-manual-style-studio/T10-spike-academic.md) |
 | `E13-T11` | `技术报告与复杂表单验收，验证合并单元格、底纹和图形` | `[spike]` | `TODO` | `E13-T10` | - | [T11](./active/E13-manual-style-studio/T11-spike-forms.md) |
 | `E13-T12` | `标书与申报书制模验收，验证长文档与跨节排版` | `[spike]` | `TODO` | `E13-T11` | - | [T12](./active/E13-manual-style-studio/T12-spike-tender-proposal.md) |
 | `E13-T13` | `跨层回归与六份 DOCX 的 Word 一致性复验` | `[test]` | `TODO` | `E13-T12` | - | [T13](./active/E13-manual-style-studio/T13-test-workflow-regression.md) |

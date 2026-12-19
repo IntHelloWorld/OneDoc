@@ -48,11 +48,11 @@ The same 20-page export was compared against both stable 18-page references. The
 - **Claimant / Session** — `Codex / academic acceptance`
 - **Claimed At** — `2026-12-19T11:11:58+08:00`
 - **Branch / Base SHA / Worktree** — `main` / `a980d85` / main checkout
-- **Modified / Uncommitted** — None outside task records. Private evidence in `.agent-acceptance/2026-12-19-E13-T10/`.
-- **Last Green Command** — `npm run verify` on `a980d85`. Both retained case fingerprints match the Word reports from `ff3ca2e`.
-- **Blocker** — Only publication of T36 is pending. The withdrawn case no longer gates the two retained cases.
-- **Next First Action** — Once T36 is published and recorded, close the retained cases and proceed to T11 with the technical DOCX.
-- **Decisions** — Go for the two retained cases under the revised scope. Keep the historical illustrated-paper verdict and repeat all six cases at T13.
+- **Modified / Uncommitted** — None outside task records. Previous Word evidence retained locally.
+- **Last Green Command** — `npm run verify` on `a980d85`. Both retained case fingerprints match the verified Word reports from `ff3ca2e`.
+- **Blocker** — None for the two retained cases.
+- **Next First Action** — Proceed to T11 with the technical DOCX. Confirm its original recipe identity before selecting the editable range.
+- **Decisions** — Go for T11 under the revised scope. Keep the illustrated paper failure as historical evidence. Repeat both retained cases in T13.
 
 ## 进度日志（追加写）
 
@@ -72,3 +72,4 @@ The same 20-page export was compared against both stable 18-page references. The
 - `2026-12-19` — T27 matched all four opening pages. T28 matched every contents baseline and right edge. T29 retained both full comparisons and ruled out a new T28 regression in the extended document. No-Go. Follow T30 through T35, keeping T11 through T13 gated.
 - `2026-12-19` — The author withdrew the illustrated paper. Its historical failure is excluded from the two retained verdicts. T36 updates the runner.
 - `2026-12-19` — Verified the retained source identities against T28 and reviewed T10 and T25 reuse evidence. Both cases pass. Formal closure awaits publication of T36.
+- `2026-12-19` — Verified the two retained source identities against T28 and reviewed their detached reuse evidence from T10 and T25. T36 passed the revised input checks. Go for T11.
