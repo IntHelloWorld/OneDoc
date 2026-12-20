@@ -1,11 +1,11 @@
 ---
 name: task
 description: >-
-  Run large, multi-step, or milestone-scoped development through OneDoc's task
-  board workflow with automatic Swarm multi-agent orchestration. Use when
-  invoked via /task or when the user asks to plan, expand, claim, implement,
-  land, or archive a substantial feature, refactor, or Epic tracked in
-  `.agent-tasks/`.
+  Manage large, multi-step, or milestone-scoped OneDoc work through the task
+  board. Coordinate implementation using the multi-agent collaboration
+  mechanisms available in the current harness. Use when invoked via /task or
+  when the user asks to plan, expand, claim, implement, land, or archive a
+  substantial feature, refactor, or Epic tracked in `.agent-tasks/`.
 ---
 
 # OneDoc Task Board Development (`/task`)
@@ -55,28 +55,26 @@ not invent parallel conventions):
        acceptance has passed, then archive via `git mv` and update
        `.agent-tasks/BOARD.md` per `.agent-tasks/README.md` Sections 4-5.
 
-2. **Enable Swarm Multi-Agent Orchestration (Mandatory on Implementation)**
-   Whenever `/task` enters implementation (single or multiple subtasks), you
-   **MUST** explicitly enable and use the `swarm` tool to coordinate execution
-   as a shared-board team:
-   - **Bootstrap coordinator**: title the swarm (`swarm` `action: "title"`),
-     load the `swarm_pane` skill before briefing and adding the first workers,
-     and keep this session in the main checkout as the **sole `.agent-tasks/`
-     writer** per `.agent-tasks/README.md` Section 3.2.
-   - **Spawn isolated authors**: add code-authoring workers via `swarm`
-     (`action: "add"`, `workspace: "share"`) for each active/parallelizable
-     subtask. Include the subtask spec path, target `task/<id>-<slug>` branch,
-     any post-baseline constraints, verification expectations, and an explicit
-     reminder that `.agent-tasks/` is read-only for workers (never committed on
-     non-`main` branches).
-   - **Spawn reviewers / helpers**: add read-only reviewer, verifier, or
-     research workers (`workspace: "inherit"`) as needed to satisfy the
-     independent review requirement in [AGENTS.md](../../../AGENTS.md).
-   - **Respect coordination boundaries**: keep review/rework discussion on the
-     swarm board (not in `T0Y-*.md`), serialize shared hotspot edits per
-     [AGENTS.md](../../../AGENTS.md), and **always integrate/land a worker's
-     branch into the main checkout before calling `swarm` `action: "kill"`**
-     (killing permanently deletes its `share`/`branch` workspace).
+2. **Coordinate implementation through the current harness**
+
+   For one or more subtasks, **use the multi-agent collaboration mechanisms
+   available in the current harness**. Select the available tools for delegation,
+   communication and review automatically. On resume, reassess any tooling
+   blocker in the handoff. A missing tool or companion skill from another
+   harness does not require approval or block work when equivalent capabilities
+   are available.
+
+   - Keep the coordinator in the main checkout as the **sole writer of
+     `.agent-tasks/`** per `.agent-tasks/README.md` Section 3.2.
+   - Assign each implementation subtask to an author on its own
+     `task/<id>-<slug>` branch. For parallel authors, use isolated workspaces
+     provided by the harness or create separate Git worktrees. Give each
+     author the spec path, branch, workspace, changes since the baseline,
+     verification requirements and a reminder that `.agent-tasks/` is read-only.
+   - Assign independent read-only review per [AGENTS.md](../../../AGENTS.md).
+     Delegate research and verification as needed. Keep review and rework
+     discussions in the harness communication channels and serialize edits
+     to shared hotspots.
 
 3. **Execute Subtasks on Task Branches**
    - Claim active subtasks in `.agent-tasks/BOARD.md` and update `Handoff` in
@@ -100,11 +98,11 @@ not invent parallel conventions):
 5. **Land, Clean Up Workers & Branches, & Mark `DONE` / Handoff**
    - Integrate verified `task/*` branches onto `main` via rebase and
      `--ff-only`, push `main` per `.agent-tasks/README.md` Section 4.3 (or
-     invoke `/push`), immediately delete the merged local `task/<id>-<slug>`
-     branch (`git branch -d`) and any remote `origin/task/<id>-<slug>` ref
-     (`git push origin --delete`), and only then `kill` finished workers whose
-     changes are safely landed along with deleting their merged local
-     `swarm-*` branch refs.
+     invoke `/push`). After the push succeeds, confirm each author's work has
+     landed and its workspace is clean before releasing workers or removing
+     task worktrees. Immediately delete the merged local `task/<id>-<slug>`
+     branch (`git branch -d`), its remote ref if pushed (`git push origin
+     --delete`) and any merged temporary branches created for this task.
    - Record the landed `<sha7> <subject>` in `.agent-tasks/BOARD.md` and the
      subtask progress log via an isolated `chore(tasks)` commit on `main`.
    - When pausing or blocking across sessions, overwrite the subtask `Handoff`
