@@ -10,6 +10,7 @@ Specify stable anchors, versioned rendering and hit confidence, conflict resolut
 
 ## Acceptance
 
+- Account for the [observed workflows](./T02-spike-authoring-cases.md#workflow-exit-checks) and [measured selection limits](./T01-spike-page-targets.md#measurements-and-release-budgets). Distinguish structural hints from safe insertion points, and test older readers against indispensable capabilities before permitting a new writing format.
 - Walk the proposed contract through save, reopen without the source, empty-start writing, sample stripping, undo, external changes and a rejected unsafe edit. Show which existing decisions remain in force. Get independent review and record an explicit decision before dependent code work.
 - Resolve any No-Go findings by revising downstream scopes and dependencies before closing. Keep current API and format reference tables accurate. This PR contains documentation only.
 

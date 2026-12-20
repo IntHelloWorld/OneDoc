@@ -10,6 +10,7 @@ Create independent cells and bindings using approved fixed labels and formatting
 
 ## Acceptance
 
+- Rehearse both observed form shapes with synthetic data. Insert before a merged summary and before two consecutive totals. Preserve the summary cells and distinguish these jobs from independent new tables.
 - Append several rows until the table spans another page. Edit distinct values, undo and redo, reopen the detached document and verify layout and cell identity in Word. Verify the master and original table pattern stay unchanged.
 - Test duplicate labels, stale row targets, a protected footer, invalid insertion positions and forbidden structural changes. Confirm a rejected operation leaves no partially inserted cells or bindings.
 

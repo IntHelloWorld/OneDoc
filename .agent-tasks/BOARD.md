@@ -5,8 +5,8 @@
 | ID | 任务名称与摘要 | 类型 | 状态 | 依赖 | 认领 / 分支 | 详情 |
 | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
 | `E14` | **`当前主线 · 在 Word 真实页面上制模`** · `默认可写，按段落固定，区分完整示例和新建文档，保持六份 DOCX 零像素差异` | Epic | `TODO` | `E13` | - | [EPIC.md](./active/E14-direct-template-authoring/EPIC.md) |
-| `E14-T01` | `验证真实 Word 页面定位、跨页选择和长文档性能` | `[spike]` | `TODO` | `E13` | - | [T01](./active/E14-direct-template-authoring/T01-spike-page-targets.md) |
-| `E14-T02` | `核对真实模板的制模步骤、示例用途与多正文需求` | `[spike]` | `TODO` | `E13` | - | [T02](./active/E14-direct-template-authoring/T02-spike-authoring-cases.md) |
+| `E14-T01` | `验证真实 Word 页面定位、跨页选择和长文档性能` | `[spike]` | `DONE` | `E13` | `Spike / Go for guarded targets` | [T01](./active/E14-direct-template-authoring/T01-spike-page-targets.md) |
+| `E14-T02` | `核对真实模板的制模步骤、示例用途与多正文需求` | `[spike]` | `DONE` | `E13` | `Spike / Go for E12 contract` | [T02](./active/E14-direct-template-authoring/T02-spike-authoring-cases.md) |
 | `E14-T03` | `评审模板内容、示例隔离和页面定位契约` | `[docs]` | `TODO` | `E14-T01`, `E14-T02` | - | [T03](./active/E14-direct-template-authoring/T03-docs-authoring-contract.md) |
 | `E14-T04` | `普通内容默认可写，直接保存并脱离原稿重开` | `[feat]` | `TODO` | `E14-T03` | - | [T04](./active/E14-direct-template-authoring/T04-feat-editable-master.md) |
 | `E14-T05` | `按需渲染真实 Word 页面，标识版本与过期结果` | `[feat]` | `TODO` | `E14-T03` | - | [T05](./active/E14-direct-template-authoring/T05-feat-word-pages.md) |
@@ -30,4 +30,4 @@
 | `E14-T23` | `锁定制模、复用、示例隔离与 Agent 编辑回归` | `[test]` | `TODO` | `E14-T21`, `E14-T22` | - | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
 | `E14-T24` | `实机完成六份制模、脱离原稿复用和 Word 零像素验收` | `[spike]` | `TODO` | `E14-T23` | - | [T24](./active/E14-direct-template-authoring/T24-spike-desktop-acceptance.md) |
 | `E05` | **`按需补齐文档表达能力`** · `根据 E13 实测缺口拆分编号、表格、图文等任务，近似预览独立评估` | Epic | `PLANNING` | `E02-T01`, `E02-T06`, `E03`, `E04`, `E08` | - | [EPIC.md](./active/E05-rich-content-and-fallback/EPIC.md) |
-| `E12` | **`多正文区全栈升级`** · `真实制模需要多个独立可写区时再展开，先评审专项 ADR` | Epic | `PLANNING` | `E11` | - | [EPIC.md](./active/E12-multi-body-regions-fullstack/EPIC.md) |
+| `E12` | **`多正文区全栈升级`** · `已确认固定说明前后需独立写作，展开后先评审专项 ADR` | Epic | `PLANNING` | `E11`, `E14-T02` | - | [EPIC.md](./active/E12-multi-body-regions-fullstack/EPIC.md) |

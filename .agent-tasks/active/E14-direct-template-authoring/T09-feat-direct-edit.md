@@ -10,6 +10,7 @@ Preserve unrelated formatting, breaks, assets, captions and anchors. Commit one 
 
 ## Acceptance
 
+- Reproduce a second space hitting its neighbor and a centered picture whose caret is in the margin. A drawn symbol alone cannot authorize a write. Offer the verified owning paragraph and let the author explicitly place the caret in the focused editor.
 - With repeated text and Chinese input, edit one occurrence, undo and redo, then insert enough earlier content to move the target to another page. Reject the old hit, remap and select the same logical content again.
 - Test image replacement, table cell editing, object removal and undo after reflow. Persist and reopen the result, inspect actual Word output and confirm safety diagnostics for unsupported objects.
 

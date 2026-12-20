@@ -4,14 +4,14 @@
 
 ## Outcome and scope
 
-Use the real separated-writing case from T02. E12 owns any new multi-body migration, dedicated approved ADR, format capabilities, write routing, compiler and redline integration. Consume its verified contract here. Never ship a second apparent target against a single-slot engine. Keep E12 independent of E14 completion.
+Use the [separated-writing case](./T02-spike-authoring-cases.md#decision-on-protected-interior-writing). Keep the numbered directions fixed while growing the preceding narrative and the following set of entries independently, within one section. E12 owns any new multi-body migration, dedicated approved ADR, format capabilities, write routing, compiler and redline integration. Consume its verified contract here. Never ship a second apparent target against a single-slot engine. Keep E12 independent of E14 completion.
 
 Fix the statement in the paragraph strip. Derive legal editing targets internally and keep the UI continuous. Preserve one selection gesture and no required region names. Reopen a detached document and independently revise content on both sides without moving the protected material in document order.
 
 ## Acceptance
 
 - Test human editing, Agent targeting, a mixed replacement crossing the fixed material, section changes, undo, reflow, save/reopen, Word export and tracked export under the approved contract. Check old single-body templates retain their behavior.
-- If T02 does not establish a case for E12, revise this spec and its board dependencies at that decision before implementation. Document the supported behavior and test the refused unsupported action. Avoid silently weakening the product requirement or bypassing ADR review.
+- Verify the two independent targets survive reordering on either side, selective Agent edits and recovery. A legacy single-slot reader must refuse the incompatible document before mutation. Verify that a new section alone creates no target.
 
 Tier 1. Run `npm run verify` and exercise the affected path in `npm run tauri dev`. Keep lossless screenshots, transition frames and error logs local. Confirm zero unexpected console, page or IPC errors.
 

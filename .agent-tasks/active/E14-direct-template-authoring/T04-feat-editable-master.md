@@ -10,6 +10,7 @@ Keep the source read-only. Validate package bindings, revision checks, asset lim
 
 ## Acceptance
 
+- Preserve every supported source child, including blank paragraphs, native contents and picture relationships. Prove any structure-preserving conversion. A diagnostic import that skipped a table or supplied an empty image placeholder cannot authorize a save.
 - Round-trip a short letter, headings with a table and an image, empty content and an existing template through the same pathways the UI will use. Move away the reference, create two documents, edit just one and verify independence. Check that ordinary text survives by default.
 - Exercise invalid references, interrupted writes, stale master revisions, unsupported active content and unsupported mixed structures. Require no partial replacement. Check the unmodified profile-less fixtures and native-shell output.
 

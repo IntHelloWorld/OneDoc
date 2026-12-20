@@ -10,6 +10,7 @@ Map paragraph and cell endings, tabs, spaces, manual line and page breaks, secti
 
 ## Acceptance
 
+- Apply the [measured gates](./T01-spike-page-targets.md#measurements-and-release-budgets) per layout. Retest unguarded and guarded hits at disjoint positions, including the fill edge. Start with a 2.5 pt cell uncertainty band on the studied layouts and include device rounding and measured layout uncertainty. Refuse unbounded errors. Verify centered single-picture paragraphs against PDF objects. Require independent evidence for space hits, and withhold contiguous spaces, field terminators and off-page hints.
 - Use independent controls from T01 and new deterministic fixtures for repeated words, merged or empty cells, drawings, inline pictures and discontinuous fields. Record wrong and unresolved hits separately and enforce the coverage thresholds. No nearest-neighbor writes across uncertain edges.
 - Verify position-to-target and target-to-fragments at multiple zooms on desktop. Invalidate old mappings on reflow, render replacement and document or view switches. No stale rectangle can authorize a mutation.
 
