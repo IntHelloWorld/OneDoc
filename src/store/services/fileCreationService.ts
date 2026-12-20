@@ -123,15 +123,26 @@ export function createFileCreationActions(
     };
 
     const allStyles = before.getAllStyles();
+    const detachedWriting = !requestedTplId && !explicit && before.activeNativeTemplate?.sourceKind === "direct_writing";
     const matchedNativeDotx =
       explicit ??
       (kind === "od" && requestedTplId
         ? before.dotxTemplates.find((d) => d.id === requestedTplId) ?? null
-        : kind === "od" && !requestedTplId && before.activeNativeTemplate?.id === before.activeStyleId
+        : kind === "od" && !detachedWriting && before.activeNativeTemplate?.id === before.activeStyleId
         ? before.activeNativeTemplate
         : null);
+    const direct = matchedNativeDotx?.sourceKind === "direct_master";
+    if (direct && (!willWriteToDisk || !matchedNativeDotx.templateRevision || !matchedNativeDotx.shellHash)) {
+      before.showToast("error", "请在桌面端打开工作区，并从模板库选择已保存的模板版本。");
+      return false;
+    }
+    if (matchedNativeDotx?.sourceKind === "direct_writing") {
+      before.showToast("error", "请从模板库选择原模板，文档内的快照仅供当前文档使用。");
+      return false;
+    }
     const baseStyle =
       matchedNativeDotx?.profile ??
+      (detachedWriting ? BUILTIN_STYLE_PRESETS[0] : undefined) ??
       (requestedTplId ? allStyles.find((s) => s.id === requestedTplId) : undefined) ??
       allStyles.find((s) => s.id === before.activeStyleId) ??
       before.templateSnapshot ??
@@ -151,7 +162,9 @@ export function createFileCreationActions(
       title: docTitle,
       styleProfileId: templateSnap.id,
       updatedAt: new Date().toISOString(),
-      blocks: buildTemplateInitialBlocks({
+      // The native creation transaction alone projects direct content and gives
+      // each document fresh identities. Never copy a library or preview object.
+      blocks: direct ? [] : buildTemplateInitialBlocks({
         title: docTitle,
         profile: templateSnap,
         fullTemplate: kind === "od" && slot !== undefined && slot.kind !== "styleOnly",
@@ -196,6 +209,7 @@ export function createFileCreationActions(
               execute: () =>
                 writeOdFile(fullPath, newDoc, templateSnap, {}, ws, null, null, {
                   createNew: true,
+                  ...(direct ? { directAuthoring: true } : {}),
                   ...nativeWriteExtra,
                 }),
             });
@@ -203,15 +217,21 @@ export function createFileCreationActions(
             if (!verifyReadyToActivateCreatedFile(candidateName, true)) {
               return false;
             }
+            const writing = saved.writingTemplate;
+            if (direct !== Boolean(writing) || (direct && (writing?.sourceKind !== "direct_writing" ||
+                writing.id !== templateSnap.id || writing.profile.id !== writing.id ||
+                !writing.templateRevision || !writing.shellHash || !saved.diskRevision ||
+                saved.document.id !== newDoc.id || saved.document.styleProfileId !== writing.id ||
+                !saved.document.blocks.length))) {
+              throw Error("新建文档缺少匹配的写作快照，未切换当前文档。");
+            }
+            const activeSnapshot = writing ? cloneStyleProfile(writing.profile) : templateSnap;
             const savedNorm = normalizeBlocksAgainstProfile(
               saved.document.blocks,
-              templateSnap,
+              activeSnapshot,
               { migrateLegacyNum: true }
             );
-            const reconciled = reconcileBlockIds(
-              newDoc.blocks,
-              savedNorm.blocks
-            );
+            const reconciled = direct ? savedNorm.blocks : reconcileBlockIds(newDoc.blocks, savedNorm.blocks);
             const savedFields = normalizeDocumentFields(
               saved.document.fields ?? newDoc.fields
             );
@@ -222,7 +242,7 @@ export function createFileCreationActions(
               ...(savedFields ? { fields: savedFields } : {}),
             };
             const finalSavedXml = serializeBlocksWithLineMap(reconciled, {
-              profile: templateSnap,
+              profile: activeSnapshot,
               ...(savedFields ? { fields: savedFields } : {}),
             }).xml;
             const historyPatch = ctx.historyManager.clear();
@@ -234,13 +254,14 @@ export function createFileCreationActions(
               activeFileSyncUncertain: false,
               document: finalSavedDoc,
               rawText: "",
-              activeStyleId: templateSnap.id,
-              templateSnapshot: templateSnap,
-              activeNativeTemplate: matchedNativeDotx,
+              activeStyleId: activeSnapshot.id,
+              templateSnapshot: activeSnapshot,
+              activeNativeTemplate: writing ?? matchedNativeDotx,
               pendingClearDotxOnSave: false,
               docOverrides: {},
-              effectiveStyle: templateSnap,
+              effectiveStyle: activeSnapshot,
               odManifest: saved.manifest,
+              odDiskRevision: saved.diskRevision,
               odDocXml: finalSavedXml,
               odAssets: transitionOdAssets(state.odAssets, saved.assets),
               odCorruptError: null,
@@ -292,6 +313,7 @@ export function createFileCreationActions(
           docOverrides: {},
           effectiveStyle: templateSnap,
           odManifest: null,
+          odDiskRevision: undefined,
           odDocXml: canonicalNewXml,
           odAssets: transitionOdAssets(state.odAssets, null),
           odCorruptError: null,
@@ -355,6 +377,7 @@ export function createFileCreationActions(
           docOverrides: {},
           effectiveStyle: templateSnap,
           odManifest: null,
+          odDiskRevision: undefined,
           odDocXml: fileOdXml,
           odAssets: transitionOdAssets(state.odAssets, null),
           odCorruptError: null,
@@ -399,6 +422,7 @@ export function createFileCreationActions(
         docOverrides: {},
         effectiveStyle: templateSnap,
         odManifest: null,
+        odDiskRevision: undefined,
         odDocXml: fileOdXml,
         odAssets: transitionOdAssets(state.odAssets, null),
         odCorruptError: null,
@@ -512,6 +536,7 @@ export function createFileCreationActions(
         document: nextDoc,
         rawText: "",
         odManifest: null,
+        odDiskRevision: undefined,
         odDocXml: canonicalXml,
         odAssets: transitionOdAssets(prev.odAssets, null),
         odCorruptError: null,

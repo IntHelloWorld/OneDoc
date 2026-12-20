@@ -12,6 +12,7 @@ import {
 import { diffStyleToOverrides, validateStyleProfile } from "../../lib/style";
 import { hasSharedStyleOverridesForFixedZones } from "../../lib/templateFields";
 import type { StudioEntryIntent, TemplateStudioMode } from "../../store/types";
+import type { StudioZoningController } from "./useStudioZoning";
 import type { DocBlock } from "../../types/document";
 import type {
   DotxRoleMap,
@@ -44,6 +45,55 @@ export interface ProfileSelectionOptionsLike {
   skeletonBlocks?: DocBlock[];
   snippets?: TemplateSnippet[];
   roleMap?: DotxRoleMap;
+}
+
+// A base provides formatting. Its sample stories and description are not
+// part of the Word source. Preserve explicitly authored text and leave the
+// underlying legacy draft intact if the author later chooses a range.
+export function directDraftProfile(draft: StyleProfile, base: StyleProfile): StyleProfile {
+  const hf = draft.headerFooter;
+  const inherited = base.headerFooter;
+  const headerFooter = { ...hf };
+  if (JSON.stringify(hf) === JSON.stringify(inherited)) {
+    headerFooter.showHeader = false;
+    headerFooter.headerBorderBottom = false;
+    headerFooter.showFooter = false;
+    headerFooter.showPageNumber = false;
+    delete headerFooter.differentFirstPage;
+    delete headerFooter.differentOddEven;
+  }
+  if (hf.headerText === inherited.headerText) headerFooter.headerText = "";
+  if (hf.footerText === inherited.footerText) headerFooter.footerText = "";
+  if (hf.evenHeaderText === inherited.evenHeaderText) delete headerFooter.evenHeaderText;
+  if (hf.firstPageHeaderText === inherited.firstPageHeaderText) delete headerFooter.firstPageHeaderText;
+  if (hf.firstPageFooterText === inherited.firstPageFooterText) delete headerFooter.firstPageFooterText;
+  const description = draft.description === base.description ? "" : draft.description;
+  return { ...draft, description, headerFooter };
+}
+
+/** An unfinished legacy selection must never be interpreted as a choice to keep all content. */
+export function resolveAuthoringSave(
+  intent: StudioEntryIntent,
+  isNew: boolean,
+  libraryEntry: DotxTemplateEntry | undefined,
+  zoning: StudioZoningController,
+  hasLegacyPayload: boolean,
+) {
+  const directMaster = libraryEntry?.sourceKind === "direct_master";
+  const fresh = intent === "from_exemplar" && isNew && !zoning.zoneSelection;
+  const directAuthoring = directMaster || fresh;
+  const issue = directMaster && zoning.zoneSelection
+    ? "现有可写模板不能改用正文插槽。请新建模板。"
+    : fresh && (zoning.pendingStart !== null || zoning.pendingEnd !== null)
+    ? "请完成或取消正文范围。"
+    : fresh && zoning.excludedRanges.length
+    ? "请先恢复已排除内容，或选择正文范围。"
+    : fresh && !zoning.report
+    ? zoning.error ?? "请等待范文结构解析完成。"
+    : directAuthoring && hasLegacyPayload
+    ? "保留全文时无法另设初始大纲或常用内容，请清除这些设置或选择正文范围。"
+    : undefined;
+  return { directMaster, directAuthoring, issue };
 }
 
 export function resolveProfileSelectionPlan(

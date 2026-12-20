@@ -13,6 +13,7 @@ export interface OdPreviewKeyParams {
   assetsKey?: string;
   nativeTemplateId?: string | null;
   nativeShellHash?: string | null;
+  nativeTemplateRevision?: string;
   headingNumberingMode?: string | null;
 }
 
@@ -72,14 +73,15 @@ export function buildAssetsCacheKey(
 
 /**
  * Build canonical preview cache key:
- * `${odPath}|${docContentVersion}|${styleVersion}|${assetsKey}[|${nativeTemplateId}|${headingNumberingMode}]`
+ * `${odPath}|${docContentVersion}|${styleVersion}|${assetsKey}[|${nativeTemplateId}[@shellHash[@revision]]|${headingNumberingMode}]`
  */
 export function buildOdPreviewCacheKey(params: OdPreviewKeyParams): string {
   const pathPart = normalizePathKey(params.odPath);
   const assetsPart = params.assetsKey ?? buildAssetsCacheKey(params.assets);
   const baseKey = `${pathPart}|${params.docContentVersion}|${params.styleVersion}|${assetsPart}`;
   const nativePart = params.nativeTemplateId?.trim() || "";
-  const hashPart = params.nativeShellHash?.trim() || "";
+  const hashPart = (params.nativeShellHash?.trim() || "") +
+    (params.nativeTemplateRevision ? "@" + params.nativeTemplateRevision : "");
   const modePart = params.headingNumberingMode?.trim() || "";
   if (!nativePart && !hashPart && !modePart) return baseKey;
   return hashPart
@@ -92,14 +94,17 @@ async function defaultCompilePreviewBytes(
 ): Promise<Uint8Array> {
   const nativeTemplateId = req.nativeTemplateId?.trim() || undefined;
   const nativeShellHash = req.nativeShellHash?.trim() || undefined;
+  const nativeTemplateRevision = req.nativeTemplateRevision;
   const headingNumberingMode = req.headingNumberingMode?.trim() || undefined;
   const opts =
     nativeTemplateId !== undefined ||
     nativeShellHash !== undefined ||
+    nativeTemplateRevision !== undefined ||
     headingNumberingMode !== undefined
       ? {
           ...(nativeTemplateId ? { nativeTemplateId } : {}),
           ...(nativeShellHash ? { nativeShellHash } : {}),
+          ...(nativeTemplateRevision ? { nativeTemplateRevision } : {}),
           ...(headingNumberingMode ? { headingNumberingMode } : {}),
         }
       : undefined;

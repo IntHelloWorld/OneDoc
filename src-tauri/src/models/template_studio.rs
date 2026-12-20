@@ -132,6 +132,10 @@ pub struct SharedStyleSplitInfo {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StudioTemplateSaveRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_disk_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_authoring: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_field_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_id: Option<String>,
@@ -330,6 +334,8 @@ pub struct DocxBodyStructureReport {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StudioTemplateSaveResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_revision: Option<String>,
     pub entry: DotxTemplateEntry,
     pub applied_to_library: bool,
     pub upgraded_current_document: bool,

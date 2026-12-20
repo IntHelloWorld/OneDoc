@@ -219,6 +219,7 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
       rec,
       [
         "path",
+        "diskRevision",
         "manifest",
         "document",
         "docXml",
@@ -230,6 +231,7 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
       "od_package_payload.json"
     );
     const dto = rec as unknown as OdPackagePayload satisfies OdPackagePayload;
+    expect(dto.diskRevision).toBe("a".repeat(64));
     expect(dto.manifest.format).toBe("onedoc-document");
     expect(dto.manifest.schemaVersion).toBe(1);
     expect(typeof dto.docXml).toBe("string");
@@ -394,7 +396,7 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
       assertAllowedKeys(
         rec,
         ["docId", "xml", "savedAt"],
-        ["path", "baseUpdatedAt", "editRevision"],
+        ["path", "baseUpdatedAt", "editRevision", "diskRevision"],
         `recovery_draft[${i}]`
       );
       const dto = rec as unknown as RecoveryDraft satisfies RecoveryDraft;
@@ -409,6 +411,7 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
     const second = assertRecord(items[1], "recovery_draft[1]");
     expect("path" in first).toBe(true);
     expect("baseUpdatedAt" in first).toBe(true);
+    expect(first.diskRevision).toBe("a".repeat(64));
     expect("editRevision" in first).toBe(true);
     expect("path" in second).toBe(false);
     expect("baseUpdatedAt" in second).toBe(false);

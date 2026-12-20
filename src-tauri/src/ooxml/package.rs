@@ -19,8 +19,11 @@ pub enum ImageReadOutcome {
     ReadError,
 }
 
+trait PackageReader: Read + std::io::Seek + Send {}
+impl<T: Read + std::io::Seek + Send> PackageReader for T {}
+
 pub struct DocxPackage {
-    archive: ZipArchive<File>,
+    archive: ZipArchive<Box<dyn PackageReader>>,
     total_xml_read: u64,
     total_image_read: u64,
     total_object_read: u64,
@@ -29,6 +32,14 @@ pub struct DocxPackage {
 impl DocxPackage {
     pub fn open(path: &str) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| format!("无法打开文件 {path}: {e}"))?;
+        Self::from_reader(Box::new(file))
+    }
+
+    pub(crate) fn from_snapshot(bytes: &[u8]) -> Result<Self, String> {
+        Self::from_reader(Box::new(std::io::Cursor::new(bytes.to_vec())))
+    }
+
+    fn from_reader(file: Box<dyn PackageReader>) -> Result<Self, String> {
         let archive = ZipArchive::new(file).map_err(|e| format!("无效的 .docx 压缩包: {e}"))?;
         Ok(Self {
             archive,

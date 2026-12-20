@@ -1,5 +1,6 @@
 pub mod attach_align;
 mod attach_anchors;
+pub(crate) mod authoring;
 mod background;
 pub mod body_regions;
 pub mod body_sanitize;

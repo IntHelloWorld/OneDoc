@@ -692,6 +692,7 @@ pub fn validate_template_dotx_bytes(bytes: &[u8]) -> Result<(), String> {
         return Err("安全拦截：模板包体积超过 8 MiB 上限".to_string());
     }
     let shell = sanitize_dotx_bytes(bytes)?;
+    super::authoring::check_writing(bytes, &shell)?;
     let Some(ref meta) = shell.existing_meta else {
         return Err("无效的 .odtpl / .dotx 模板：缺少 OneDoc 受管 customXml 元数据".to_string());
     };
@@ -706,6 +707,7 @@ pub fn validate_managed_odtpl_bytes(
         return Err("安全拦截：导入 .odtpl 模板文件超过 8 MiB 上限".to_string());
     }
     let shell = sanitize_dotx_bytes(bytes)?;
+    super::authoring::check_writing(bytes, &shell)?;
     let entry = dotx_entry_from_shell(
         &shell,
         "该文件缺少 OneDoc 受管模板元数据；若这是普通 Word 文档或母版，请使用「从 Word 制作模板」导入",
@@ -716,6 +718,7 @@ pub fn validate_managed_odtpl_bytes(
 
 pub fn read_dotx_entry_from_bytes(bytes: &[u8]) -> Result<DotxTemplateEntry, String> {
     let shell = sanitize_dotx_bytes(bytes)?;
+    super::authoring::check_writing(bytes, &shell)?;
     dotx_entry_from_shell(
         &shell,
         "模板包缺少 urn:onedoc:template 元数据，需要重新导入分析",
@@ -745,6 +748,11 @@ pub fn save_dotx_template(
     validate_template_id(template_id)?;
     validate_template_dotx_bytes(bytes)?;
     let target = templates_dir.join(format!("{template_id}.dotx"));
+    if let Some(old) = load_dotx_bytes(templates_dir, template_id)? {
+        if super::authoring::is_master(&old)? {
+            return Err("不能用旧版母版替换可编辑模板".into());
+        }
+    }
     atomic_write(&target, bytes)
 }
 
@@ -759,7 +767,7 @@ pub fn delete_dotx_template(
         }
         let bytes = verify_disk_template_cas(templates_dir, template_id, Some(expected_revision))?
             .ok_or(TEMPLATE_CAS_CONFLICT_MSG)?;
-        if read_dotx_entry_from_bytes(&bytes)?.id != template_id {
+        if super::authoring::library_entry(&bytes)?.id != template_id {
             return Err(TEMPLATE_CAS_CONFLICT_MSG.into());
         }
         let target = templates_dir.join(format!("{template_id}.dotx"));

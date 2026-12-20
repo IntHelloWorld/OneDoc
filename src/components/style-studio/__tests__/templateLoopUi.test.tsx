@@ -269,6 +269,33 @@ describe("E04-T05 Template Reuse Loop UI & terminology constraints", () => {
     expect(req.includeSnippets).toHaveLength(1);
   });
 
+  it("requires a fresh selection when a library master changes before New", async () => {
+    const master = { ...makeTemplateEntry(false), sourceKind: "direct_master", templateRevision: "master-1" };
+    const writing = { ...master, sourceKind: "direct_writing", templateRevision: "writing-1" };
+    const create = vi.fn(async () => true);
+    useAppStore.setState({
+      workspacePath: "C:/ws", dotxTemplates: [master], activeNativeTemplate: writing, createNewDocumentFile: create,
+    });
+    render(<FileTreeSidebar />);
+    fireEvent.click(screen.getByTitle("新建文档"));
+    const select = screen.getByLabelText("选择新建模板");
+    expect(select.textContent).toContain("默认内置样式");
+    expect(select.textContent).toContain("含可编辑全文");
+    fireEvent.change(select, { target: { value: master.id } });
+    const input = screen.getByPlaceholderText("输入文档名称...");
+    fireEvent.change(input, { target: { value: "Letter" } });
+    const newer = { ...master, templateRevision: "master-2" };
+    act(() => useAppStore.setState({ dotxTemplates: [newer] }));
+    expect(select.textContent).toContain("模板已变更");
+    fireEvent.click(screen.getByRole("button", { name: "创建" }));
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(create).not.toHaveBeenCalled();
+    fireEvent.change(select, { target: { value: newer.id } });
+    fireEvent.click(screen.getByRole("button", { name: "创建" }));
+    expect(create).toHaveBeenCalledWith("Letter", "od", { templateId: newer.id, nativeEntry: newer });
+    await waitFor(() => expect(screen.queryByLabelText("选择新建模板")).toBeNull());
+  });
+
   it("renders PageAndHeaderTab StudioOutlineSkeletonSection, FileTreeSidebar template picker, FixedZonePreviewBand, CanvasBanners, and InsertToolbar snippets", () => {
     const entry = makeTemplateEntry();
     const startEditSpy = vi.fn(async () => null);

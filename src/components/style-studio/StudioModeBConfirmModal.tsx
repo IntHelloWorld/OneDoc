@@ -28,6 +28,7 @@ import { ModalDialog } from "../common/ModalDialog";
 
 export interface StudioModeBConfirmModalProps {
   open: boolean;
+  directAuthoring?: boolean;
   forceCopy?: boolean;
   previewStale?: boolean;
   replacementReview?: string;
@@ -77,6 +78,7 @@ export function StudioModeBConfirmModal(props: StudioModeBConfirmModalProps) {
 }
 
 function StudioModeBConfirmModalBody({
+  directAuthoring,
   forceCopy = false,
   previewStale,
   replacementReview,
@@ -131,8 +133,7 @@ function StudioModeBConfirmModalBody({
   const [retryAction, setRetryAction] = useState(savePostAction);
   const requiresReview = Boolean(replacementReview && (!saveAsNew || upgradeCurrentDocument));
   const blocked = submitting || (requiresReview && !reviewed);
-  const lockApplyToLibrary =
-    (hasStructuralChanges && !saveAsNew) || mustCreateNew || saveAsNew;
+  const lockApplyToLibrary = directAuthoring || hasStructuralChanges || mustCreateNew || saveAsNew;
 
   const isSharedStyleConflict = Boolean(
     errorMsg?.includes("[SHARED_STYLE_CONFLICT]")
@@ -166,16 +167,25 @@ function StudioModeBConfirmModalBody({
       const revision = source ? source.templateRevision : expectedRevision;
       const nativeId = source ? source.id : sourceNativeTemplateId;
       const shellHash = source ? source.shellHash : sourceNativeShellHash;
-      const req: StudioTemplateSaveRequest = {
+      const target = {
         ...(!saveAsNew && templateId ? { templateId } : {}),
         ...(!saveAsNew && revision ? { expectedRevision: revision } : {}),
         name: cleanName,
         ...(description.trim() ? { description: description.trim() } : {}),
         category: saveAsNew ? "custom" : category || "custom",
         effectiveProfile,
+        ...(headingNumberingMode ? { headingNumberingMode } : {}),
+        ...(studioSessionId && applyToLibrary ? { sessionId: studioSessionId, expectedFieldRevision: fieldRevision } : {}),
+      };
+      const req: StudioTemplateSaveRequest = directAuthoring ? {
+        ...target,
+        directAuthoring: true,
+        applyToLibrary: true,
+        upgradeCurrentDocument: false,
+      } : {
+        ...target,
         ...(baseProfile ? { baseProfile } : {}),
         ...(roleMap ? { roleMap } : {}),
-        ...(headingNumberingMode ? { headingNumberingMode } : {}),
         ...(headings.length > 0
           ? { skeleton: { version: 1, blocks: headings } }
           : { clearSkeleton: true }),
@@ -190,7 +200,6 @@ function StudioModeBConfirmModalBody({
         ...(nativeId ? { sourceNativeTemplateId: nativeId } : {}),
         ...(shellHash ? { sourceNativeShellHash: shellHash } : {}),
         ...(!studioSessionId && sourceFilePath?.trim() ? { sourceFilePath: sourceFilePath.trim() } : {}),
-        ...(studioSessionId && applyToLibrary ? { sessionId: studioSessionId, expectedFieldRevision: fieldRevision } : {}),
         ...(zoneSelection ? { zoneSelection } : {}),
         ...(nextDocOverrides ? { nextDocOverrides } : {}),
       };
@@ -273,7 +282,12 @@ function StudioModeBConfirmModalBody({
             </div>
           )}
 
-          {hasStructuralChanges && !saveAsNew && (
+          {directAuthoring && (
+            <p className="rounded-lg bg-blue-50 px-3 py-2 text-blue-900 leading-5">
+              模板将保留全部文字、表格和图片。每份新文档都可独立编辑这些内容。请先核对其中的个人信息。
+            </p>
+          )}
+          {!directAuthoring && hasStructuralChanges && !saveAsNew && (
             <div className="p-3 rounded-xl bg-[#FEF3C7]/75 border border-[#FDE68A] text-[#92400E] text-[11.5px] leading-relaxed">
               检测到结构性修改（填写项、正文范围、初始大纲、常用内容、模板名称或跨模板切换），已锁定勾选「更新本机模板库」，您可独立决定是否同步升级当前文档。
             </div>
@@ -335,7 +349,7 @@ function StudioModeBConfirmModalBody({
               </div>
             </label>
 
-            <label
+            {!directAuthoring && <label
               className={`flex items-start gap-2.5 p-3 rounded-xl border ${
                 !canUpgradeCurrentDoc
                   ? "bg-[#FAFBFC] border-[rgba(15,23,42,0.06)] opacity-55 cursor-not-allowed"
@@ -359,7 +373,7 @@ function StudioModeBConfirmModalBody({
                     : "当前工作区未打开可升级的 .od 文档，仅保存到本机模板库。"}
                 </p>
               </div>
-            </label>
+            </label>}
           </div>
 
           {errorMsg && (

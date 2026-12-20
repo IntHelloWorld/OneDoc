@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { buildOdPreviewCacheKey } from "../../lib/odPreviewController";
 import { cloneStyleProfile, BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import type { DocDocument } from "../../types/document";
 import type { DotxTemplateEntry, StudioTemplateSaveRequest, TemplateReloadDiff } from "../../types/style";
@@ -13,6 +14,10 @@ const bridge = vi.hoisted(() => ({
   listDotxTemplates: vi.fn(),
   pickWorkspaceFolder: vi.fn(),
   writeOdFile: vi.fn(),
+  readOdFile: vi.fn(),
+  loadRecoveryDraft: vi.fn(),
+  saveRecoveryDraft: vi.fn(),
+  clearRecoveryDraft: vi.fn(),
   pickSaveDocxPath: vi.fn(),
   pickSavePdfPath: vi.fn(),
   exportDocx: vi.fn(),
@@ -46,6 +51,9 @@ function entry(revision: string): DotxTemplateEntry {
 
 const original = entry("first");
 const saved = entry("saved");
+const master = { ...original, sourceKind: "direct_master", templateRevision: "master" };
+const writing = { ...original, sourceKind: "direct_writing", templateRevision: "writing" };
+const node = { name: "b.od", path: "C:/ws/b.od", relativePath: "b.od", isDir: false, kind: "od" } as const;
 const session = {
   sessionId: "copy", templateId: original.id, templateName: original.name,
   baseShellHash: original.shellHash, editCopyPath: "C:/ws/copy.dotx",
@@ -80,6 +88,157 @@ beforeEach(() => {
   bridge.writeOdFile.mockImplementation(async (path: string, document: DocDocument) => ({
     path, document, manifest: {}, assets: {}, warnings: [],
   }));
+});
+
+describe("Direct masters and writing snapshots", () => {
+  it("keeps a writing snapshot independent on reopen, same-hash reimport and upgrade", async () => {
+    useAppStore.setState({ dotxTemplates: [master] });
+    bridge.readOdFile.mockResolvedValue({
+      path: node.path, document: { ...store().document, id: "b" }, docXml: store().odDocXml,
+      templateSnapshot: original.profile, nativeTemplate: writing, diskRevision: "disk",
+      manifest: { docId: "b" }, assets: {}, warnings: [],
+    });
+    await store().openFileNode(node);
+    expect(store().activeNativeTemplate).toBe(writing);
+    expect(store().odDiskRevision).toBe("disk");
+    const replacement = { ...master, templateRevision: "reinstalled" };
+    bridge.importDotxTemplate.mockResolvedValue(replacement);
+    bridge.listDotxTemplates.mockResolvedValue([replacement]);
+    expect(await store().importDotxTemplateDialog("C:/ws/master.odtpl")).toBe(replacement);
+    expect(store().activeNativeTemplate).toBe(writing);
+    expect(store().templateUpgradeBanner).toBeNull();
+    expect(store().pendingDoubleNumbering).toBeNull();
+    expect(store().switchDocumentTemplate(master.id)).toBe(false);
+    useAppStore.setState({ templateUpgradeBanner: {
+      templateId: master.id, templateName: master.name, conflicts: [], dotxEntry: master,
+    } });
+    expect(store().syncUpgradedTemplate()).toBe(false);
+    expect(await store().installEmbeddedTemplate()).toBeNull();
+    expect((await store().commitStudioTemplateSave({ ...request, activeOdPath: node.path })).result).toBeNull();
+    expect(bridge.saveStudioTemplate).not.toHaveBeenCalled();
+    expect(store().activeNativeTemplate).toBe(writing);
+  });
+
+  it("refuses to open or recover an authoring package embedded as a writing snapshot", async () => {
+    bridge.readOdFile.mockResolvedValue({ nativeTemplate: master });
+    await store().openFileNode(node);
+    expect(store().activeNativeTemplate).toBe(original);
+    expect(store().toast?.text).toContain("写作快照");
+    expect(bridge.loadRecoveryDraft).not.toHaveBeenCalled();
+  });
+
+  it("binds default New to a built-in style and never promotes the current detached snapshot", async () => {
+    useAppStore.setState({ dotxTemplates: [master], activeNativeTemplate: writing });
+    expect(await store().createNewDocumentFile("test", "od", { nativeEntry: writing })).toBe(false);
+    expect(bridge.writeOdFile).not.toHaveBeenCalled();
+    expect(await store().createNewDocumentFile("blank")).toBe(true);
+    const args = bridge.writeOdFile.mock.calls[0];
+    expect(args[2].id).toBe(BUILTIN_STYLE_PRESETS[0].id);
+    expect(args.at(-1)).toEqual({ createNew: true });
+    expect(store().activeNativeTemplate).toBeNull();
+  });
+
+  it("refuses to fabricate ordinary blocks on missing workspace or invalid creation response", async () => {
+    useAppStore.setState({ dotxTemplates: [master], workspacePath: null });
+    expect(await store().createNewDocumentFile("test", "od", { templateId: master.id })).toBe(false);
+    expect(bridge.writeOdFile).not.toHaveBeenCalled();
+    useAppStore.setState({ workspacePath: "C:/ws" });
+    expect(await store().createNewDocumentFile("test", "od", { templateId: master.id })).toBe(false);
+    expect(bridge.writeOdFile.mock.calls[0][1].blocks).toEqual([]);
+    expect(store().activeNativeTemplate).toBe(original);
+    expect(store().toast?.text).toContain("写作快照");
+  });
+
+  it("advances both committed revisions while keeping newer edits dirty", async () => {
+    useAppStore.setState({ activeNativeTemplate: writing, odDiskRevision: "disk1" });
+    bridge.writeOdFile.mockImplementation(async (path: string, document: DocDocument) => {
+      const next = bridge.writeOdFile.mock.calls.length + 1;
+      if (next === 2) store().updateDocumentField("year", "2030");
+      return {
+        path, document, manifest: {}, assets: {}, warnings: [], diskRevision: "disk" + next,
+        writingTemplate: { ...writing, templateRevision: "writing" + next },
+      };
+    });
+    store().updateDocumentField("year", "2029");
+    expect(await store().saveActiveFile()).toBe(true);
+    expect(bridge.writeOdFile.mock.calls[0].at(-1)).toMatchObject({
+      expectedDiskRevision: "disk1", nativeTemplateRevision: "writing",
+    });
+    expect(store().document.fields?.year).toBe("2030");
+    expect(store().isDirty).toBe(true);
+    expect(store().odDiskRevision).toBe("disk2");
+    expect(store().activeNativeTemplate?.templateRevision).toBe("writing2");
+    expect(await store().saveActiveFile()).toBe(true);
+    expect(bridge.writeOdFile.mock.calls[1].at(-1)).toMatchObject({
+      expectedDiskRevision: "disk2", nativeTemplateRevision: "writing2",
+    });
+    expect(store().odDiskRevision).toBe("disk3");
+    expect(store().isDirty).toBe(false);
+  });
+
+  it("recreates a deleted document exclusively without borrowing the old source", async () => {
+    useAppStore.setState({ odDiskRevision: "old", activeFileDeletedOnDisk: true, isDirty: true });
+    bridge.writeOdFile.mockImplementationOnce(async (path: string, document: DocDocument) => ({
+      path, document, manifest: {}, assets: {}, warnings: [], diskRevision: "fresh",
+    }));
+    expect(await store().saveActiveFile()).toBe(true);
+    const write = bridge.writeOdFile.mock.calls[0];
+    expect(write[5]).toBeNull();
+    expect(write[7]).not.toHaveProperty("expectedDiskRevision");
+    expect(store().odDiskRevision).toBe("fresh");
+    expect(store().activeFileDeletedOnDisk).toBe(false);
+  });
+
+  it("uses the reviewed disk revision for a Studio upgrade", async () => {
+    useAppStore.setState({ odDiskRevision: "disk1" });
+    bridge.saveStudioTemplate.mockResolvedValue({
+      entry: saved, appliedToLibrary: true, upgradedCurrentDocument: true,
+      warnings: [], headerFooterLocked: false, splitRoles: [], diskRevision: "disk2",
+    });
+    expect((await store().commitStudioTemplateSave(request)).result?.entry).toBe(saved);
+    expect(bridge.saveStudioTemplate).toHaveBeenCalledWith({ ...request, expectedDiskRevision: "disk1" });
+    expect(store().odDiskRevision).toBe("disk2");
+  });
+
+  it("records recovery against the opened bytes and preserves a draft from a different revision", async () => {
+    const pending = {
+      path: node.path, docId: "b", diskRevision: "old", xml: "<draft/>", savedAt: "2026-01-01T00:00:00Z",
+    };
+    bridge.loadRecoveryDraft.mockResolvedValue(pending);
+    bridge.readOdFile.mockResolvedValue({
+      path: node.path, document: { ...store().document, id: "b" }, docXml: store().odDocXml,
+      templateSnapshot: original.profile, diskRevision: "new", assets: {}, warnings: [],
+      manifest: { docId: "b", updatedAt: "2026-02-01T00:00:00Z" },
+    });
+    useAppStore.setState({ dotxTemplates: [master] });
+    await store().openFileNode(node);
+    expect(store().activeNativeTemplate).toBeNull();
+    const opened = store().document;
+    store().restoreOdRecoveryDraft();
+    expect(store().document).toBe(opened);
+    expect(store().pendingOdRecoveryDraft).toBe(pending);
+    expect(store().toast?.text).toContain("文件版本不一致");
+    expect(bridge.clearRecoveryDraft).not.toHaveBeenCalled();
+    useAppStore.setState({ odCorruptError: "invalid", odDocXml: "<doc" });
+    store().flushOdRecoveryDraft();
+    await vi.waitFor(() => expect(bridge.saveRecoveryDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ docId: "b", path: node.path, diskRevision: "new", xml: "<doc" })
+    ));
+  });
+
+  it("pins document preview and export to the exact writing revision", async () => {
+    const base = { odPath: node.path, docContentVersion: 1, styleVersion: 1,
+      nativeTemplateId: writing.id, nativeShellHash: writing.shellHash };
+    expect(buildOdPreviewCacheKey({ ...base, nativeTemplateRevision: "writing" }))
+      .not.toBe(buildOdPreviewCacheKey({ ...base, nativeTemplateRevision: "writing2" }));
+    useAppStore.setState({ activeNativeTemplate: writing, dotxTemplates: [master] });
+    bridge.pickSaveDocxPath.mockResolvedValue("C:/out.docx");
+    bridge.exportDocx.mockResolvedValue("C:/out.docx");
+    await store().exportActiveDocx();
+    expect(bridge.exportDocx.mock.calls[0].at(-1)).toMatchObject({
+      nativeTemplateId: writing.id, nativeShellHash: writing.shellHash, nativeTemplateRevision: "writing",
+    });
+  });
 });
 
 describe("Studio delivery owns the selected document and package revision", () => {

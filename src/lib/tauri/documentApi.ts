@@ -23,6 +23,8 @@ export async function writeOdFile(
   fallbackAssets?: Record<string, string> | null,
   opts?: {
     createNew?: boolean;
+    directAuthoring?: true;
+    expectedDiskRevision?: string;
     nativeTemplateId?: string;
     nativeShellHash?: string;
     nativeTemplateRevision?: string;
@@ -45,6 +47,7 @@ export async function writeOdFile(
   };
   if (opts?.createNew) {
     return invoke<OdSaveResult>("create_od_file", {
+      ...(opts.directAuthoring ? { directAuthoring: true } : {}),
       path,
       doc,
       templateSnapshot,
@@ -54,6 +57,7 @@ export async function writeOdFile(
     });
   }
   return invoke<OdSaveResult>("write_od_file", {
+    ...(opts?.expectedDiskRevision !== undefined ? { expectedDiskRevision: opts.expectedDiskRevision } : {}),
     path,
     doc,
     templateSnapshot,
@@ -65,31 +69,43 @@ export async function writeOdFile(
   });
 }
 
-export async function compileOdPreviewBase64(
-  doc: DocDocument,
-  style: StyleProfile,
-  odPath?: string | null,
-  workspaceRoot?: string | null,
-  opts?: {
-    nativeTemplateId?: string;
-    nativeShellHash?: string;
-    headingNumberingMode?: string;
-  }
-): Promise<string> {
-  return invoke<string>("compile_od_preview_base64", {
-    doc,
-    style,
-    odPath: odPath ?? null,
-    workspaceRoot: workspaceRoot ?? null,
+interface NativeExportOptions {
+  nativeTemplateId?: string;
+  nativeShellHash?: string;
+  nativeTemplateRevision?: string;
+  headingNumberingMode?: string;
+}
+
+function nativeExportParams(opts?: NativeExportOptions) {
+  return {
     ...(opts?.nativeTemplateId !== undefined
       ? { nativeTemplateId: opts.nativeTemplateId }
       : {}),
     ...(opts?.nativeShellHash !== undefined
       ? { nativeShellHash: opts.nativeShellHash }
       : {}),
+    ...(opts?.nativeTemplateRevision !== undefined
+      ? { nativeTemplateRevision: opts.nativeTemplateRevision }
+      : {}),
     ...(opts?.headingNumberingMode !== undefined
       ? { headingNumberingMode: opts.headingNumberingMode }
       : {}),
+  };
+}
+
+export async function compileOdPreviewBase64(
+  doc: DocDocument,
+  style: StyleProfile,
+  odPath?: string | null,
+  workspaceRoot?: string | null,
+  opts?: NativeExportOptions
+): Promise<string> {
+  return invoke<string>("compile_od_preview_base64", {
+    doc,
+    style,
+    odPath: odPath ?? null,
+    workspaceRoot: workspaceRoot ?? null,
+    ...nativeExportParams(opts),
   });
 }
 
@@ -117,11 +133,7 @@ export async function exportDocx(
   outputPath: string,
   workspaceRoot?: string | null,
   odPath?: string | null,
-  opts?: {
-    nativeTemplateId?: string;
-    nativeShellHash?: string;
-    headingNumberingMode?: string;
-  }
+  opts?: NativeExportOptions
 ): Promise<string> {
   return invoke<string>("export_docx", {
     doc,
@@ -129,15 +141,7 @@ export async function exportDocx(
     outputPath,
     workspaceRoot: workspaceRoot ?? null,
     odPath: odPath ?? null,
-    ...(opts?.nativeTemplateId !== undefined
-      ? { nativeTemplateId: opts.nativeTemplateId }
-      : {}),
-    ...(opts?.nativeShellHash !== undefined
-      ? { nativeShellHash: opts.nativeShellHash }
-      : {}),
-    ...(opts?.headingNumberingMode !== undefined
-      ? { headingNumberingMode: opts.headingNumberingMode }
-      : {}),
+    ...nativeExportParams(opts),
   });
 }
 
@@ -148,11 +152,7 @@ export async function exportDocxRedline(
   outputPath: string,
   author?: string,
   odPath?: string | null,
-  opts?: {
-    nativeTemplateId?: string;
-    nativeShellHash?: string;
-    headingNumberingMode?: string;
-  }
+  opts?: NativeExportOptions
 ): Promise<string> {
   return invoke<string>("export_docx_redline", {
     baseDoc,
@@ -161,15 +161,7 @@ export async function exportDocxRedline(
     outputPath,
     author: author ?? null,
     odPath: odPath ?? null,
-    ...(opts?.nativeTemplateId !== undefined
-      ? { nativeTemplateId: opts.nativeTemplateId }
-      : {}),
-    ...(opts?.nativeShellHash !== undefined
-      ? { nativeShellHash: opts.nativeShellHash }
-      : {}),
-    ...(opts?.headingNumberingMode !== undefined
-      ? { headingNumberingMode: opts.headingNumberingMode }
-      : {}),
+    ...nativeExportParams(opts),
   });
 }
 
@@ -180,11 +172,7 @@ export async function exportPdf(
   workspaceRoot?: string | null,
   htmlContent?: string | null,
   odPath?: string | null,
-  opts?: {
-    nativeTemplateId?: string;
-    nativeShellHash?: string;
-    headingNumberingMode?: string;
-  }
+  opts?: NativeExportOptions
 ): Promise<PdfExportResult> {
   return invoke<PdfExportResult>("export_pdf", {
     doc,
@@ -193,15 +181,7 @@ export async function exportPdf(
     workspaceRoot: workspaceRoot ?? null,
     htmlContent: htmlContent ?? null,
     odPath: odPath ?? null,
-    ...(opts?.nativeTemplateId !== undefined
-      ? { nativeTemplateId: opts.nativeTemplateId }
-      : {}),
-    ...(opts?.nativeShellHash !== undefined
-      ? { nativeShellHash: opts.nativeShellHash }
-      : {}),
-    ...(opts?.headingNumberingMode !== undefined
-      ? { headingNumberingMode: opts.headingNumberingMode }
-      : {}),
+    ...nativeExportParams(opts),
   });
 }
 

@@ -1,4 +1,5 @@
 pub mod agent;
+mod authoring;
 pub mod document;
 pub mod docx;
 pub mod od;

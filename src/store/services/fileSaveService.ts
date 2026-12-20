@@ -18,7 +18,7 @@ import {
   evaluateSaveCommit,
   type SaveWriteIntent,
 } from "../../lib/workspace";
-import type { DocDocument } from "../../types/document";
+import type { DocDocument, OdSaveResult } from "../../types/document";
 import type {
   AppState,
   StoreGet,
@@ -43,6 +43,33 @@ import { storeEvents } from "./storeEvents";
 
 export type FileSaveActions = Pick<AppState, "saveActiveFile">;
 
+function savedRevisionPatch(
+  saved: OdSaveResult,
+  written: AppState,
+  latest: AppState
+): Pick<AppState, "odDiskRevision"> & Partial<Pick<AppState, "activeNativeTemplate">> {
+  const current = latest.activeNativeTemplate;
+  const projected = saved.writingTemplate;
+  const source = written.activeNativeTemplate;
+  if (source?.sourceKind === "direct_writing" && source.id === written.templateSnapshot.id) {
+    if (projected?.sourceKind !== "direct_writing" || projected.id !== source.id ||
+        projected.profile.id !== source.id || !projected.templateRevision ||
+        !projected.shellHash || !saved.diskRevision) {
+      throw Error("保存结果缺少文档对应的写作快照，请重新打开文档。");
+    }
+    if (current?.sourceKind === "direct_writing" && current.id === source.id &&
+        current.templateRevision === source.templateRevision) {
+      return {
+        odDiskRevision: saved.diskRevision,
+        activeNativeTemplate: current === source ? projected : {
+          ...current, templateRevision: projected.templateRevision, shellHash: projected.shellHash,
+        },
+      };
+    }
+  }
+  return { odDiskRevision: saved.diskRevision };
+}
+
 function nativeSaveOptions(
   state: AppState,
   templateId: string
@@ -50,14 +77,26 @@ function nativeSaveOptions(
   // Saves may adopt a newer revision while queued. Check the actual revision being written.
   const issue = documentLayoutIssue(state.document.blocks, state.effectiveStyle);
   if (issue) throw new Error(issue);
+  const expectedDiskRevision = state.activeFilePath && !state.activeFileDeletedOnDisk
+    ? state.odDiskRevision : undefined;
   const active = state.activeNativeTemplate;
   if (active?.id !== templateId) {
-    return state.pendingClearDotxOnSave ? { nativeTemplateId: "" } : undefined;
+    if (!state.pendingClearDotxOnSave && !expectedDiskRevision) return undefined;
+    return {
+      ...(expectedDiskRevision ? { expectedDiskRevision } : {}),
+      ...(state.pendingClearDotxOnSave ? { nativeTemplateId: "" } : {}),
+    };
+  }
+  if (active.sourceKind === "direct_master" ||
+      (active.sourceKind === "direct_writing" && !active.templateRevision)) {
+    throw new Error("缺少已核验的文档模板快照，请重新打开文档。");
   }
   const choice = active.doubleNumbering?.recommendedChoice;
   return {
     nativeTemplateId: active.id,
     nativeShellHash: active.shellHash,
+    ...(expectedDiskRevision ? { expectedDiskRevision } : {}),
+    ...(active.sourceKind === "direct_writing" ? { nativeTemplateRevision: active.templateRevision } : {}),
     ...(choice === "native" || choice === "suppress"
       ? { nativeHeadingNumberingMode: choice }
       : {}),
@@ -181,7 +220,8 @@ export function createFileSaveActions(
             const writeAssets = canUpgrade ? beforeWrite.odAssets : initialAssets;
 
             try {
-              const writeOpts = nativeSaveOptions(canUpgrade ? beforeWrite : afterPick, writeTemplate.id);
+              const written = canUpgrade ? beforeWrite : afterPick;
+              const writeOpts = nativeSaveOptions(written, writeTemplate.id);
               const saved = await writeOdFile(
                 savePath,
                 writeDoc,
@@ -194,6 +234,7 @@ export function createFileSaveActions(
               );
               const fileName = getBaseName(saved.path);
               const latest = get();
+              const revisionPatch = savedRevisionPatch(saved, written, latest);
               const commit = evaluateSaveCommit(
                 {
                   targetPath: saved.path,
@@ -249,6 +290,7 @@ export function createFileSaveActions(
                     activeFileSyncUncertain: false,
                     document: nextDoc,
                     odManifest: saved.manifest,
+                    ...revisionPatch,
                     odDocXml: nextXml,
                     odAssets: reconcileSavedOdAssets(
                       state.odAssets,
@@ -279,6 +321,7 @@ export function createFileSaveActions(
                     activeFileDeletedOnDisk: false,
                     activeFileSyncUncertain: false,
                     odManifest: saved.manifest,
+                    ...revisionPatch,
                     odAssets: reconcileSavedOdAssets(
                       latest.odAssets,
                       saved.assets,
@@ -399,19 +442,21 @@ export function createFileSaveActions(
             initialDeleted || (canUpgrade && beforeWrite.activeFileDeletedOnDisk);
 
           try {
-            const writeOpts = nativeSaveOptions(canUpgrade ? beforeWrite : stateAtStart, writeTemplate.id);
+            const written = canUpgrade ? beforeWrite : stateAtStart;
+            const writeOpts = nativeSaveOptions(written, writeTemplate.id);
             const saved = await writeOdFile(
               targetPath,
               writeDoc,
               writeTemplate,
               writeOverrides,
               writeWs,
-              targetPath,
+              written.activeFileDeletedOnDisk ? null : targetPath,
               writeAssets,
               ...(writeOpts ? [writeOpts] : [])
             );
 
             const latest = get();
+            const revisionPatch = savedRevisionPatch(saved, written, latest);
             const commit = evaluateSaveCommit(
               {
                 targetPath,
@@ -444,6 +489,7 @@ export function createFileSaveActions(
               if (saved.docXml === latest.odDocXml && assetsUnchanged) {
                 set({
                   odManifest: saved.manifest,
+                  ...revisionPatch,
                   odCorruptError: null,
                   pendingOdRecoveryDraft: null,
                   activeFileDeletedOnDisk: false,
@@ -491,6 +537,7 @@ export function createFileSaveActions(
                 set({
                   document: nextDoc,
                   odManifest: saved.manifest,
+                  ...revisionPatch,
                   odDocXml: nextXml,
                   odAssets: nextAssets,
                   odCorruptError: null,
@@ -517,6 +564,7 @@ export function createFileSaveActions(
               // pendingOdRecoveryDraft & active recovery timer/drafts!
               set({
                 odManifest: saved.manifest,
+                ...revisionPatch,
                 odAssets: reconcileSavedOdAssets(
                   latest.odAssets,
                   saved.assets,

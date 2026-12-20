@@ -30,6 +30,9 @@ function stripUndefinedFields(
   if (request.nativeShellHash !== undefined) {
     clean.nativeShellHash = request.nativeShellHash;
   }
+  if (request.nativeTemplateRevision !== undefined) {
+    clean.nativeTemplateRevision = request.nativeTemplateRevision;
+  }
   if (request.headingNumberingMode !== undefined) {
     clean.headingNumberingMode = request.headingNumberingMode;
   }

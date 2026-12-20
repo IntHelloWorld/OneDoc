@@ -103,6 +103,11 @@ fn mode_b_split_confirmation_and_leak_audit_work() {
     );
     let mut req_b = default_save_req(Some(base_entry.id.clone()), None, "仅文档升级", prof_b);
     req_b.apply_to_library = false;
+    req_b.expected_disk_revision = Some(
+        crate::od_format::read_od_file(&od_path)
+            .unwrap()
+            .disk_revision,
+    );
     req_b.upgrade_current_document = true;
     req_b.active_od_path = Some(od_path.to_string_lossy().to_string());
     req_b.next_doc_overrides = Some(overrides);
@@ -131,6 +136,11 @@ fn mode_b_split_confirmation_and_leak_audit_work() {
         prof_c,
     );
     req_c.apply_to_library = true;
+    req_c.expected_disk_revision = Some(
+        crate::od_format::read_od_file(&od_path)
+            .unwrap()
+            .disk_revision,
+    );
     req_c.upgrade_current_document = true;
     req_c.active_od_path = Some(od_path.to_string_lossy().to_string());
     let res_c = save_studio_template_inner(&templates_dir, req_c).unwrap();
@@ -287,6 +297,11 @@ fn mode_b_split_confirmation_and_leak_audit_work() {
         builtin_prof,
     );
     req_builtin_b.apply_to_library = false;
+    req_builtin_b.expected_disk_revision = Some(
+        crate::od_format::read_od_file(&builtin_od)
+            .unwrap()
+            .disk_revision,
+    );
     req_builtin_b.upgrade_current_document = true;
     req_builtin_b.active_od_path = Some(builtin_od.to_string_lossy().to_string());
     save_studio_template_inner(&templates_dir, req_builtin_b).unwrap();
@@ -388,6 +403,7 @@ fn zero_null_dto_serialization_and_l1_template_pkg_dag_invariant() {
         .unwrap(),
         serde_json::to_string(&default_save_req(None, None, "t", preset_gov_gbt9704())).unwrap(),
         serde_json::to_string(&StudioTemplateSaveResult {
+            disk_revision: None,
             entry: template_pkg::read_dotx_entry_from_bytes(
                 &template_pkg::build_builtin_dotx_from_parts(
                     docx_compiler::build_builtin_shell_seed(&preset_gov_gbt9704()).unwrap(),

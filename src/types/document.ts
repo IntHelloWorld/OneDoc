@@ -232,6 +232,7 @@ export interface OdManifest {
 }
 
 export interface OdPackagePayload {
+  diskRevision?: string;
   path: string;
   manifest: OdManifest;
   document: DocDocument;
@@ -245,6 +246,8 @@ export interface OdPackagePayload {
 }
 
 export interface OdSaveResult {
+  diskRevision?: string;
+  writingTemplate?: DotxTemplateEntry;
   path: string;
   manifest: OdManifest;
   docXml: string;
@@ -339,6 +342,7 @@ export interface FontCheckResult {
 }
 
 export interface RecoveryDraft {
+  diskRevision?: string;
   path?: string;
   docId: string;
   xml: string;
@@ -392,6 +396,7 @@ export interface RenderDocxPdfRequest {
   odPath?: string;
   nativeTemplateId?: string;
   nativeShellHash?: string;
+  nativeTemplateRevision?: string;
   headingNumberingMode?: string;
   markup?: RenderMarkupMode;
   fields?: RenderFieldsMode;

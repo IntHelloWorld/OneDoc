@@ -123,6 +123,16 @@ pub(super) fn save_studio_request(
         return Err("草稿会话仅支持另存为新模板或指定模板及版本后保存到库".into());
     }
     manager.with_fields(sid, rev, |fields| {
+        if request.direct_authoring == Some(true) {
+            return super::authoring::save(templates_dir, fields, request);
+        }
+        if fields
+            .library
+            .as_ref()
+            .is_some_and(|lib| lib.info.ordinary_blocks.is_some())
+        {
+            return Err("直接制模不能另存为旧版母版".into());
+        }
         let shell = fields.current(request.zone_selection.as_ref())?;
         if let Some(source) = &fields.library {
             let info = &source.info;
@@ -171,6 +181,9 @@ fn save_studio_template_with_override_inner(
     request: StudioTemplateSaveRequest,
     override_shell: Option<template_pkg::SanitizedDotxShell>,
 ) -> Result<StudioTemplateSaveResult, String> {
+    if request.direct_authoring == Some(true) {
+        return Err("直接制模需要有效的原文或模板库会话".into());
+    }
     if !request.apply_to_library && !request.upgrade_current_document {
         return Err("请至少选择「保存到模板库」或「升级当前文档」之一".to_string());
     }
@@ -246,6 +259,9 @@ fn save_studio_template_with_override_inner(
             return Err(format!("未找到待升级的 .od 文档: {od_str}"));
         }
         let payload = od_format::read_od_file(p)?;
+        if request.expected_disk_revision.as_ref() != Some(&payload.disk_revision) {
+            return Err("[OD_REVISION_CONFLICT] 文档已变更，请重新打开后再升级模板".into());
+        }
         if let Some(error) = &payload.error {
             return Err(format!("请修复当前文档的 doc.xml 后重试：{error}"));
         }
@@ -551,17 +567,20 @@ fn save_studio_template_with_override_inner(
         (clean_bytes, entry, outcome)
     };
 
-    if let Some((ref od_path, ref od_payload)) = od_snapshot_pair {
-        upgrade_od_file_with_embedded_template(
+    let disk_revision = if let Some((ref od_path, ref od_payload)) = od_snapshot_pair {
+        Some(upgrade_od_file_with_embedded_template(
             od_path,
             od_payload,
             &entry,
             &clean_bytes,
             &next_overrides,
-        )?;
-    }
+        )?)
+    } else {
+        None
+    };
 
     Ok(StudioTemplateSaveResult {
+        disk_revision,
         warnings: outcome.warnings,
         header_footer_locked: outcome.header_footer_locked,
         split_roles: outcome.split_roles,

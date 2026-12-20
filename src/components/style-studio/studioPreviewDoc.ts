@@ -109,6 +109,7 @@ function buildSpecimenBlocks(): DocBlock[] {
 export function buildStudioPreviewDocument(opts: {
   variant: StudioPreviewVariant;
   profile: StyleProfile;
+  ordinaryBlocks?: DocBlock[];
   skeletonBlocks: readonly DocBlock[];
   fullTemplate: boolean;
 }): DocDocument {
@@ -116,7 +117,7 @@ export function buildStudioPreviewDocument(opts: {
   const title = profile.name.trim() || "新建文档";
   const blocks = variant === "specimen"
     ? buildSpecimenBlocks()
-    : buildTemplateInitialBlocks({ title, profile, fullTemplate, skeletonBlocks, purpose: "preview" });
+    : opts.ordinaryBlocks ?? buildTemplateInitialBlocks({ title, profile, fullTemplate, skeletonBlocks, purpose: "preview" });
 
   return {
     id: "studio-preview-doc",

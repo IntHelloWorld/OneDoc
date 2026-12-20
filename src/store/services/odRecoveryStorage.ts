@@ -49,7 +49,8 @@ export function saveOdRecoveryDraftNow(
   docId: string,
   xml: string,
   baseUpdatedAt?: string,
-  editRevision?: number
+  editRevision?: number,
+  diskRevision?: string
 ): Promise<OdRecoveryDraft | null> {
   if (!isTauriRuntime()) return Promise.resolve(null);
   const trimmedDocId = docId.trim();
@@ -62,6 +63,7 @@ export function saveOdRecoveryDraftNow(
     xml,
     savedAt: new Date().toISOString(),
     ...(baseUpdatedAt ? { baseUpdatedAt } : {}),
+    ...(diskRevision !== undefined ? { diskRevision } : {}),
     ...(editRevision !== undefined ? { editRevision } : {}),
   };
 
@@ -173,7 +175,8 @@ export function scheduleOdRecoveryDraft(get: () => AppState): void {
         latest.document.id,
         latest.odDocXml,
         latest.odManifest?.updatedAt ?? latest.document.updatedAt,
-        latest.editRevision
+        latest.editRevision,
+        latest.odDiskRevision
       );
     }
   }, 500);

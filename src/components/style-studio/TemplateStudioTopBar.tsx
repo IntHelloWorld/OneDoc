@@ -33,6 +33,9 @@ import {
 export { STRUCTURAL_LOCK_TOOLTIP } from "./styleStudioHelpers";
 
 export interface TemplateStudioTopBarProps {
+  directAuthoring?: boolean;
+  directMaster?: boolean;
+  directWriting?: boolean;
   history?: Pick<ReturnType<typeof useStudioHistory>, "undo" | "redo" | "canUndo" | "canRedo">;
   baseId?: string;
   onChooseBase?: (profile: StyleProfile) => void;
@@ -79,6 +82,7 @@ export interface TemplateStudioTopBarProps {
 }
 
 export function TemplateStudioTopBar({
+  directAuthoring, directMaster, directWriting,
   history, baseId, onChooseBase,
   entryIntent,
   draftName,
@@ -295,6 +299,7 @@ export function TemplateStudioTopBar({
             <button
               type="button"
               onClick={onSwitchToMaster}
+              disabled={directWriting && !customTemplates.some(t => t.id === activeTemplateId && t.sourceKind === "direct_master")}
               data-testid="studio-switch-to-master-btn"
               className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-[12px] font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -302,6 +307,8 @@ export function TemplateStudioTopBar({
               <span>转入编辑模板母版</span>
             </button>
           </>
+        ) : directMaster ? (
+          <span className="text-xs text-blue-700">新建后可编辑全文</span>
         ) : (
           <>
             <button
@@ -356,7 +363,8 @@ export function TemplateStudioTopBar({
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={primarySaveDisabled}
+                    disabled={directWriting || primarySaveDisabled}
+                    title={directWriting ? "请转入编辑模板母版来更新模板库。" : undefined}
                     onClick={() => runMoreAction(() => onOpenSaveWorkflow())}
                     data-testid="studio-more-save-to-library"
                     className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 disabled:opacity-50 cursor-pointer"
@@ -377,8 +385,8 @@ export function TemplateStudioTopBar({
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={Boolean(validationError)}
-                    title={validationError ?? undefined}
+                    disabled={directWriting || Boolean(validationError)}
+                    title={directWriting ? "此文档没有固定区，请在分享前核对全文。" : validationError ?? undefined}
                     onClick={() => runMoreAction(onOpenLeakAuditInspect)}
                     data-testid="studio-more-leak-audit"
                     className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
@@ -435,8 +443,8 @@ export function TemplateStudioTopBar({
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={Boolean(validationError)}
-                    title={validationError ?? undefined}
+                    disabled={directAuthoring || Boolean(validationError)}
+                    title={directAuthoring ? "可写模板保留全部内容，请在分享前核对全文。" : validationError ?? undefined}
                     onClick={() => runMoreAction(onOpenLeakAuditInspect)}
                     data-testid="studio-more-leak-audit"
                     className="w-full px-3 py-2 text-left text-[12px] text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"

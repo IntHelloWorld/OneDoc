@@ -47,7 +47,18 @@ pub(super) fn read_archive_entries_safely<R: Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
     filter: impl Fn(&str) -> bool,
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    zip_read_archive_entries_safely(archive, ".od", ZipLimits::default_archive(), filter)
+    let mut entries =
+        zip_read_archive_entries_safely(archive, ".od", ZipLimits::default_archive(), |name| {
+            name == "template.dotx" || filter(name)
+        })?;
+    // Partial reads (search, assets for export) are also writing-document
+    // boundaries. Never let a private master through an omitted ZIP member.
+    if !filter("template.dotx") {
+        if let Some(bytes) = entries.remove("template.dotx") {
+            crate::template_pkg::validate_template_dotx_bytes(&bytes)?;
+        }
+    }
+    Ok(entries)
 }
 
 fn decode_fallback_asset_bytes(asset_key: &str, raw: &str) -> Result<Vec<u8>, String> {

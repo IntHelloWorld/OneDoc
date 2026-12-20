@@ -66,6 +66,11 @@ export function filterDocumentOverrides(overrides: DocStyleOverrides): DocStyleO
   return out;
 }
 
+export function canRefreshLegacyShell(current: DotxTemplateEntry | null, entry: DotxTemplateEntry) {
+  return current?.id === entry.id && current.shellHash === entry.shellHash &&
+    current.sourceKind !== "direct_writing" && entry.sourceKind !== "direct_master";
+}
+
 export function computeTemplateUpgradeBanner(
   snapshot: StyleProfile,
   overrides: DocStyleOverrides,
@@ -75,6 +80,9 @@ export function computeTemplateUpgradeBanner(
   currentDocFields?: Record<string, string>
 ): TemplateUpgradeBanner | null {
   const matchedDotx = dotxTemplates?.find((d) => d.id === snapshot.id);
+  // A library master and its detached v2 writing snapshot deliberately share
+  // a template ID. Their package revisions and purposes are never interchangeable.
+  if (matchedDotx?.sourceKind === "direct_master" || currentNativeTemplate?.sourceKind === "direct_writing") return null;
   const installed = allStyles.find((s) => s.id === snapshot.id) ?? matchedDotx?.profile;
   if (!installed) return null;
 

@@ -339,20 +339,21 @@ pub(super) fn upgrade_od_file_with_embedded_template(
     entry: &DotxTemplateEntry,
     clean_bytes: &[u8],
     next_overrides: &BTreeMap<String, serde_json::Value>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let opts = OdWriteOptions {
         existing_or_workspace_root: od_path.parent(),
         source_od_path: None,
         fallback_assets: None,
         create_new: false,
     };
-    od_format::write_od_file_with_template(
+    let result = od_format::write_reviewed_od(
         od_path,
         &od_payload.document,
         &entry.profile,
         next_overrides,
         &opts,
         OdTemplateDotxWrite::Embed(clean_bytes),
+        Some(&od_payload.disk_revision),
     )?;
-    Ok(())
+    Ok(result.disk_revision)
 }

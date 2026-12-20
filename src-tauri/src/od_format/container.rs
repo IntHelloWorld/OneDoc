@@ -26,7 +26,8 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
-    let file = File::open(path).map_err(|e| format!("无法打开 .od 文件: {e}"))?;
+    let mut file = File::open(path).map_err(|e| format!("无法打开 .od 文件: {e}"))?;
+    let disk_revision = super::revision::fingerprint(&mut file)?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("无效的 .od 压缩包: {e}"))?;
     let entries = read_archive_entries_safely(&mut archive, |_| true)?;
 
@@ -37,6 +38,17 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
         .map_err(|e| format!("解析 manifest.json 失败: {e}"))?;
     if manifest.format != OD_FORMAT || manifest.schema_version < 1 {
         return Err("无效的 .od 文件：manifest 格式或版本不匹配".to_string());
+    }
+
+    let native_template: Option<DotxTemplateEntry> = entries
+        .get("template.dotx")
+        .map(|bytes| read_dotx_entry_from_bytes(bytes))
+        .transpose()?;
+    if native_template.as_ref().is_some_and(|entry| {
+        entry.source_kind == crate::template_pkg::authoring::WRITING
+            && entry.id != manifest.template_id
+    }) {
+        return Err("内嵌写作版式与文档标识不符".into());
     }
 
     let style_bytes = entries
@@ -93,17 +105,6 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
         }
     }
 
-    let native_template: Option<DotxTemplateEntry> = match entries.get("template.dotx") {
-        Some(bytes) => match read_dotx_entry_from_bytes(bytes) {
-            Ok(entry) => Some(entry),
-            Err(err) => {
-                warnings.push(format!("忽略损坏的内嵌母版 template.dotx: {err}"));
-                None
-            }
-        },
-        None => None,
-    };
-
     let document = DocDocument {
         id: manifest.doc_id.clone(),
         title: manifest.title.clone(),
@@ -114,6 +115,7 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
     };
 
     Ok(OdPackagePayload {
+        disk_revision,
         path: path.to_string_lossy().to_string(),
         manifest,
         document,
@@ -222,6 +224,61 @@ pub fn write_od_file_with_template(
     doc_overrides: &BTreeMap<String, serde_json::Value>,
     options: &OdWriteOptions<'_>,
     template_dotx: OdTemplateDotxWrite<'_>,
+) -> Result<OdSaveResult, String> {
+    publish(
+        path,
+        doc,
+        template_snapshot,
+        doc_overrides,
+        options,
+        template_dotx,
+        None,
+    )
+}
+
+/// Every editor write, including a Studio upgrade, must come from the
+/// acknowledged revision. Separate destinations require exclusive creation.
+pub(crate) fn write_reviewed_od(
+    path: &Path,
+    doc: &DocDocument,
+    template_snapshot: &StyleProfile,
+    doc_overrides: &BTreeMap<String, serde_json::Value>,
+    options: &OdWriteOptions<'_>,
+    template_dotx: OdTemplateDotxWrite<'_>,
+    expected_disk_revision: Option<&str>,
+) -> Result<OdSaveResult, String> {
+    let _lock = super::revision::WRITE_LOCK
+        .lock()
+        .map_err(|_| "文档写入锁不可用")?;
+    let review = super::revision::Review::new(
+        path,
+        options.source_od_path,
+        &doc.id,
+        expected_disk_revision,
+    )?;
+    let opts = OdWriteOptions {
+        create_new: review.create_new(),
+        ..*options
+    };
+    publish(
+        path,
+        doc,
+        template_snapshot,
+        doc_overrides,
+        &opts,
+        template_dotx,
+        Some(review),
+    )
+}
+
+fn publish(
+    path: &Path,
+    doc: &DocDocument,
+    template_snapshot: &StyleProfile,
+    doc_overrides: &BTreeMap<String, serde_json::Value>,
+    options: &OdWriteOptions<'_>,
+    template_dotx: OdTemplateDotxWrite<'_>,
+    review: Option<super::revision::Review>,
 ) -> Result<OdSaveResult, String> {
     let existing_or_workspace_root = options.existing_or_workspace_root;
     let source_od_path = options.source_od_path;
@@ -362,19 +419,25 @@ pub fn write_od_file_with_template(
             ];
             let mut found = None;
             for cand in candidates.into_iter().flatten() {
-                if let Ok(Some(bytes)) = load_od_template_dotx(cand) {
-                    if let Ok(entry) = read_dotx_entry_from_bytes(&bytes) {
-                        if entry.id == snapshot_norm.id {
-                            found = Some(bytes);
-                            break;
-                        }
+                if let Some(bytes) = load_od_template_dotx(cand)? {
+                    if read_dotx_entry_from_bytes(&bytes)?.id == snapshot_norm.id {
+                        found = Some(bytes);
+                        break;
                     }
                 }
             }
             found
         }
     };
+    let mut writing_template = None;
     if let Some(dotx_bytes) = embedded_dotx_bytes {
+        let entry = read_dotx_entry_from_bytes(&dotx_bytes)?;
+        if entry.source_kind == crate::template_pkg::authoring::WRITING {
+            if entry.id != snapshot_norm.id {
+                return Err("内嵌写作版式与文档标识不符".into());
+            }
+            writing_template = Some(entry);
+        }
         zip_entries.insert(
             "template.dotx".to_string(),
             (dotx_bytes, CompressionMethod::Stored),
@@ -403,6 +466,9 @@ pub fn write_od_file_with_template(
             .map_err(|e| format!("封装 .od 压缩包失败: {e}"))?;
     }
 
+    if let Some(review) = review {
+        review.recheck()?;
+    }
     if options.create_new {
         write_exclusive_new_file(path, cursor.get_ref())?;
     } else {
@@ -415,6 +481,8 @@ pub fn write_od_file_with_template(
         .collect();
 
     Ok(OdSaveResult {
+        disk_revision: super::revision::fingerprint(&mut cursor)?,
+        writing_template,
         path: path.to_string_lossy().to_string(),
         manifest,
         doc_xml,

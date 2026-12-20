@@ -388,6 +388,7 @@ async fn prefix_toc_measures_both_library_and_detached_documents_without_a_toc_b
                 TocConvergenceSource {
                     od_path: detached.then(|| od.to_str().unwrap()),
                     native_shell_hash: Some(&hash),
+                    native_template_revision: None,
                     ..Default::default()
                 },
             )

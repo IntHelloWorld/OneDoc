@@ -260,6 +260,7 @@ pub(super) struct OdCompileSource {
     pub(super) od_path: Option<String>,
     pub(super) native_template_id: Option<String>,
     pub(super) native_shell_hash: Option<String>,
+    pub(super) native_template_revision: Option<String>,
     pub(super) heading_numbering_mode: Option<String>,
     pub(super) field_cache_hints: Option<FieldCacheHints>,
     pub(super) toc_probe: Option<Arc<OnceLock<NativeTocOrigin>>>,
@@ -340,6 +341,7 @@ pub(super) fn validate_render_request(
                 od_path: req.od_path,
                 native_template_id: req.native_template_id,
                 native_shell_hash: req.native_shell_hash,
+                native_template_revision: req.native_template_revision,
                 heading_numbering_mode: req.heading_numbering_mode,
                 field_cache_hints: None,
                 toc_probe: None,
@@ -403,6 +405,7 @@ pub(super) async fn prepare_docx_bytes_offloaded(
             let od_c = inner.od_path.clone();
             let native_id_c = inner.native_template_id.clone();
             let native_hash_c = inner.native_shell_hash.clone();
+            let revision_c = inner.native_template_revision.clone();
             let heading_mode_c = inner.heading_numbering_mode.clone();
             let hints_c = inner.field_cache_hints.clone();
             let toc_probe = inner.toc_probe.clone();
@@ -416,11 +419,12 @@ pub(super) async fn prepare_docx_bytes_offloaded(
                     Some(p) if p.is_file() => Some(od_format::load_od_assets_map(p)?),
                     _ => None,
                 };
-                let native_dotx = template_pkg::resolve_native_shell_bytes_pinned(
+                let native_dotx = template_pkg::resolve_native_shell_bytes_by_revision(
                     templates_dir.as_deref(),
                     &style_c.id,
                     native_id_c.as_deref(),
                     native_hash_c.as_deref(),
+                    revision_c.as_deref(),
                     || match od_file.as_deref().filter(|p| p.is_file()) {
                         Some(p) => od_format::load_od_template_dotx(p),
                         None => Ok(None),

@@ -116,7 +116,7 @@ pub fn document_to_od_xml(
     try_document_to_od_xml(blocks, fields).expect("invalid internal document")
 }
 
-pub(super) fn try_document_to_od_xml(
+pub(crate) fn try_document_to_od_xml(
     blocks: &[DocBlock],
     fields: Option<&BTreeMap<String, String>>,
 ) -> Result<String, String> {

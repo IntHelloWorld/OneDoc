@@ -297,7 +297,8 @@ export function useStyleStudioDraft() {
   // Populate Header/Footer fixed-zone lock info automatically for Word native templates.
   useEffect(() => {
     const seq = ++hfAuditSeqRef.current;
-    if (!previewTemplate || !isTauriRuntime()) {
+    if (!previewTemplate || previewTemplate.sourceKind === "direct_master" ||
+        previewTemplate.sourceKind === "direct_writing" || !isTauriRuntime()) {
       setHeaderFooterLock(undefined);
       return;
     }
@@ -318,6 +319,7 @@ export function useStyleStudioDraft() {
   }, [
     auditStudioTemplateLeak, showToast, previewOdPath,
     previewTemplate?.id,
+    previewTemplate?.sourceKind,
     previewTemplate?.shellHash,
   ]);
 

@@ -1,5 +1,6 @@
 [
   {
+    "diskRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "path": "/workspace/demo/report.od",
     "docId": "doc-ipc-golden-01",
     "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<od-doc version=\"1\">\n  <od-title>未保存恢复草稿</od-title>\n</od-doc>\n",

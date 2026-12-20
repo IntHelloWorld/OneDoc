@@ -315,6 +315,7 @@ fn check_docx(path: &Path, entry: &DotxTemplateEntry, client: &str, other: &str,
         &entry.id,
         Some(&entry.id),
         Some(&entry.shell_hash),
+        None,
         Some(path),
     )
     .unwrap()

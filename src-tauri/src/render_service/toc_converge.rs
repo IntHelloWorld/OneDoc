@@ -15,6 +15,7 @@ pub struct TocConvergenceSource<'a> {
     pub od_path: Option<&'a str>,
     pub native_template_id: Option<&'a str>,
     pub native_shell_hash: Option<&'a str>,
+    pub native_template_revision: Option<&'a str>,
     pub heading_numbering_mode: Option<&'a str>,
 }
 
@@ -238,12 +239,14 @@ impl RenderServiceManager {
         let style_id = style.id.clone();
         let native_id = source.native_template_id.map(str::to_owned);
         let hash = source.native_shell_hash.map(str::to_owned);
+        let revision = source.native_template_revision.map(str::to_owned);
         tokio::task::spawn_blocking(move || -> Result<bool, String> {
-            let bytes = template_pkg::resolve_native_shell_bytes_pinned(
+            let bytes = template_pkg::resolve_native_shell_bytes_by_revision(
                 templates_dir.as_deref(),
                 &style_id,
                 native_id.as_deref(),
                 hash.as_deref(),
+                revision.as_deref(),
                 || match od.as_deref().filter(|p| p.is_file()) {
                     Some(p) => od_format::load_od_template_dotx(p),
                     None => Ok(None),
@@ -288,6 +291,7 @@ impl RenderServiceManager {
             od_path: source.od_path.map(ToOwned::to_owned),
             native_template_id: source.native_template_id.map(ToOwned::to_owned),
             native_shell_hash: source.native_shell_hash.map(ToOwned::to_owned),
+            native_template_revision: source.native_template_revision.map(ToOwned::to_owned),
             heading_numbering_mode: source.heading_numbering_mode.map(ToOwned::to_owned),
             field_cache_hints: hints,
             toc_probe: Some(toc_probe.clone()),

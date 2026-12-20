@@ -1,6 +1,8 @@
 mod assets;
 mod container;
 mod picture;
+mod revision;
+pub(crate) use container::write_reviewed_od;
 mod span;
 mod xml_parser;
 mod xml_parser_active;
@@ -25,6 +27,7 @@ pub use container::{
     OdTemplateDotxWrite, OdWriteOptions,
 };
 pub use xml_parser::{od_xml_to_blocks, od_xml_to_document, ParsedOdDocument};
+pub(crate) use xml_writer::try_document_to_od_xml;
 pub use xml_writer::{blocks_to_od_xml, document_to_od_xml};
 
 #[cfg(test)]

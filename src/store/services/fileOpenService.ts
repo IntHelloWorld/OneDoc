@@ -91,6 +91,13 @@ export function createFileOpenActions(
       // Pure-source OneDoc .od container
       if (node.kind === "od" || node.path.toLowerCase().endsWith(".od")) {
         const payload = await readOdFile(node.path);
+        const embedded = payload.nativeTemplate;
+        if (embedded?.sourceKind === "direct_master" ||
+            (embedded?.sourceKind === "direct_writing" && (!embedded.templateRevision || !embedded.shellHash ||
+              !payload.diskRevision || embedded.id !== payload.templateSnapshot.id ||
+              embedded.id !== payload.document.styleProfileId || embedded.id !== embedded.profile.id))) {
+          throw new Error("文档内嵌模板不是有效的写作快照，已停止打开。");
+        }
         const templateSnapshot = normalizeProfileSchema(payload.templateSnapshot);
         const docOverrides = filterDocumentOverrides(payload.docOverrides ?? {});
         const effectiveStyle = deriveEffectiveStyle(
@@ -174,7 +181,8 @@ export function createFileOpenActions(
           const isNewer =
             existingDraft.xml !== payload.docXml &&
             (Number.isNaN(diskTs) || (!Number.isNaN(draftTs) && draftTs > diskTs));
-          if (isNewer) {
+          if (isNewer || (existingDraft.xml !== payload.docXml &&
+              existingDraft.diskRevision !== payload.diskRevision)) {
             pendingDraft = existingDraft;
           } else {
             void clearOdRecoveryDraft(payload.path, payload.manifest.docId);
@@ -182,7 +190,7 @@ export function createFileOpenActions(
         }
 
         const matchedLocalDotx =
-          get().dotxTemplates.find((d) => d.id === templateSnapshot.id) ?? null;
+          get().dotxTemplates.find((d) => d.id === templateSnapshot.id && d.sourceKind !== "direct_master") ?? null;
         const effectiveNative = payload.nativeTemplate ?? matchedLocalDotx;
         const banner = computeTemplateUpgradeBanner(
           templateSnapshot,
@@ -209,6 +217,7 @@ export function createFileOpenActions(
           docOverrides,
           effectiveStyle,
           odManifest: payload.manifest,
+          odDiskRevision: payload.diskRevision,
           odDocXml: loadedXml,
           odAssets: transitionOdAssets(state.odAssets, payload.assets),
           odCorruptError: corruptError,
@@ -272,6 +281,7 @@ export function createFileOpenActions(
           docOverrides: {},
           effectiveStyle: state.templateSnapshot,
           odManifest: null,
+          odDiskRevision: undefined,
           odDocXml: "",
           odAssets: transitionOdAssets(state.odAssets, null),
           odCorruptError: null,
@@ -308,6 +318,7 @@ export function createFileOpenActions(
           docOverrides: {},
           effectiveStyle: state.templateSnapshot,
           odManifest: null,
+          odDiskRevision: undefined,
           odDocXml: "",
           odAssets: transitionOdAssets(state.odAssets, null),
           odCorruptError: null,
@@ -370,6 +381,7 @@ export function createFileOpenActions(
           rawText: res.content,
           viewMode: "source",
           odManifest: null,
+          odDiskRevision: undefined,
           odDocXml: nextOdXml,
           odAssets: transitionOdAssets(state.odAssets, null),
           odCorruptError: null,
@@ -414,6 +426,7 @@ export function createFileOpenActions(
         document: doc,
         rawText: res.content,
         odManifest: null,
+        odDiskRevision: undefined,
         odDocXml: "",
         odAssets: transitionOdAssets(state.odAssets, null),
         odCorruptError: null,

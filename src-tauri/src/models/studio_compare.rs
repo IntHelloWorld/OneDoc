@@ -71,6 +71,8 @@ pub enum OpenStudioSessionResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StudioLibrarySessionInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordinary_blocks: Option<Vec<super::DocBlock>>,
     pub session_id: String,
     pub draft_doc_key: String,
     pub template_id: String,

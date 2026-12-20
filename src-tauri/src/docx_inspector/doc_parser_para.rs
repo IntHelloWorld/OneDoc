@@ -20,6 +20,7 @@ use quick_xml::events::BytesStart;
 
 #[derive(Default)]
 pub(super) struct DocParaParser {
+    preserve_empty: bool,
     toc_fld_depth: usize,
     in_toc_field: bool,
     cur_fld_instr: String,
@@ -57,6 +58,13 @@ pub(super) struct DocParaParser {
 }
 
 impl DocParaParser {
+    pub(super) fn new(preserve_empty: bool) -> Self {
+        Self {
+            preserve_empty,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn accepts_equation(&self) -> bool {
         self.in_p && !self.in_ppr && !self.in_r && !self.cur_p_in_toc
     }
@@ -416,7 +424,11 @@ impl DocParaParser {
                 let trimmed = full_text.trim().to_string();
                 let has_image = self.cur_image_rid.is_some();
 
-                if trimmed.is_empty() && !has_image && !self.cur_is_page_break {
+                if !self.preserve_empty
+                    && trimmed.is_empty()
+                    && !has_image
+                    && !self.cur_is_page_break
+                {
                     return;
                 }
 

@@ -187,6 +187,11 @@ export function createStyleSlice(
   },
 
   switchDocumentTemplate: (styleId, opts) => {
+    const matchedNativeDotx = get().dotxTemplates.find((d) => d.id === styleId) ?? null;
+    if (matchedNativeDotx?.sourceKind === "direct_master") {
+      get().showToast("info", "请在新建文档时选择此模板，当前文档将保留原内容。");
+      return false;
+    }
     const all = get().getAllStyles();
     const target = all.find((s) => s.id === styleId);
     if (!target) {
@@ -266,8 +271,6 @@ export function createStyleSlice(
       ? ctx.historyManager.record(curDoc, { kind: "discrete" })
       : ctx.historyManager.snapshot();
 
-    const matchedNativeDotx =
-      get().dotxTemplates.find((d) => d.id === styleId) ?? null;
     const hadNativeDotx =
       get().activeNativeTemplate !== null || get().pendingClearDotxOnSave;
 
@@ -465,6 +468,12 @@ export function createStyleSlice(
   syncUpgradedTemplate: (resolutions) => {
     const banner = get().templateUpgradeBanner;
     if (!banner) return false;
+    if (banner.dotxEntry?.sourceKind === "direct_master" ||
+        get().activeNativeTemplate?.sourceKind === "direct_writing" ||
+        get().dotxTemplates.some(d => d.id === banner.templateId && d.sourceKind === "direct_master")) {
+      get().showToast("error", "无法用制模内容替换文档的写作快照。");
+      return false;
+    }
 
     const latest = get()
       .getAllStyles()

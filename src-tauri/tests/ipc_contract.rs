@@ -143,6 +143,7 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
             xml: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<od-doc version=\"1\">\n  <od-title>未保存恢复草稿</od-title>\n</od-doc>\n".to_string(),
             saved_at: "2026-11-29T16:00:00Z".to_string(),
             base_updated_at: Some("2026-11-29T15:55:00Z".to_string()),
+            disk_revision: Some("a".repeat(64)),
             edit_revision: Some(12),
         },
         RecoveryDraft {
@@ -151,6 +152,7 @@ fn test_g1_all_core_ipc_dto_golden_json_contracts() {
             xml: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<od-doc version=\"1\">\n  <p>尚未落盘的新建文档草稿</p>\n</od-doc>\n".to_string(),
             saved_at: "2026-11-29T16:05:00Z".to_string(),
             base_updated_at: None,
+            disk_revision: None,
             edit_revision: None,
         },
     ];
@@ -222,6 +224,8 @@ fn test_g1_dual_case_deserialization_and_auxiliary_ipc_dtos() {
     assert_eq!(ws_val["kind"], "md");
 
     let save_res = OdSaveResult {
+        disk_revision: "a".repeat(64),
+        writing_template: None,
         path: "/ws/demo.od".to_string(),
         manifest: golden_od_package_payload().manifest,
         doc_xml: "<od-doc version=\"1\"/>".to_string(),

@@ -189,6 +189,7 @@ pub(super) fn import_docx_with_trace(
         &theme,
         &mut referenced_theme,
         &mut equations,
+        false,
     )?;
     let stories =
         super::header_footer::read_stories(&mut pkg, &rels, &parsed_doc.sections, &styles, &theme)?;

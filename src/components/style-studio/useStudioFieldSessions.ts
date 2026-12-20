@@ -40,6 +40,9 @@ function useLibrarySession(identity: string, entry?: DotxTemplateEntry) {
           result.shellHash !== expectedShellHash) {
         throw Error("模板版本已变化，请重新打开模板库。");
       }
+      if ((entry.sourceKind === "direct_master") !== Array.isArray(result.ordinaryBlocks)) {
+        throw Error("模板用途与草稿内容不匹配，请检查模板文件。");
+      }
       setOpened({ identity, session });
     }).catch((err: unknown) => {
       if (closed) console.error(err);

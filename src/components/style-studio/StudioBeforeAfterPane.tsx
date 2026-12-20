@@ -27,6 +27,7 @@ export interface StudioBeforeAfterPaneProps {
   workspacePath?: string | null;
   nativeTemplateId?: string;
   nativeShellHash?: string;
+  nativeTemplateRevision?: string;
   headingNumberingMode?: string;
   docIdentityKey: string;
   initialAnchorBlockId?: string | null;
@@ -384,6 +385,7 @@ export function StudioBeforeAfterPane({
   workspacePath,
   nativeTemplateId,
   nativeShellHash,
+  nativeTemplateRevision,
   headingNumberingMode,
   docIdentityKey,
   initialAnchorBlockId,
@@ -411,10 +413,11 @@ export function StudioBeforeAfterPane({
   );
   const beforeTargetCacheKey = useMemo(
     () =>
-      `studio-before:${docIdentityKey}:${nativeShellHash ?? "pure"}:${odPath ?? "ephemeral"}:${headingNumberingMode ?? "none"}:${JSON.stringify(beforeStyle)}:${docBlocksKey}`,
+      `studio-before:${docIdentityKey}:${nativeShellHash ?? "pure"}:${nativeTemplateRevision ?? ""}:${odPath ?? "ephemeral"}:${headingNumberingMode ?? "none"}:${JSON.stringify(beforeStyle)}:${docBlocksKey}`,
     [
       docIdentityKey,
       nativeShellHash,
+      nativeTemplateRevision,
       odPath,
       headingNumberingMode,
       beforeStyle,
@@ -423,10 +426,11 @@ export function StudioBeforeAfterPane({
   );
   const afterTargetCacheKey = useMemo(
     () =>
-      `studio-after:${docIdentityKey}:${nativeShellHash ?? "pure"}:${odPath ?? "ephemeral"}:${headingNumberingMode ?? "none"}:${JSON.stringify(afterStyle)}:${docBlocksKey}`,
+      `studio-after:${docIdentityKey}:${nativeShellHash ?? "pure"}:${nativeTemplateRevision ?? ""}:${odPath ?? "ephemeral"}:${headingNumberingMode ?? "none"}:${JSON.stringify(afterStyle)}:${docBlocksKey}`,
     [
       docIdentityKey,
       nativeShellHash,
+      nativeTemplateRevision,
       odPath,
       headingNumberingMode,
       afterStyle,
@@ -439,6 +443,7 @@ export function StudioBeforeAfterPane({
     effectiveDraft: beforeStyle,
     nativeTemplateId,
     nativeShellHash,
+    nativeTemplateRevision,
     odPath,
     workspacePath,
     headingNumberingMode,
@@ -455,6 +460,7 @@ export function StudioBeforeAfterPane({
     effectiveDraft: afterStyle,
     nativeTemplateId,
     nativeShellHash,
+    nativeTemplateRevision,
     odPath,
     workspacePath,
     headingNumberingMode,

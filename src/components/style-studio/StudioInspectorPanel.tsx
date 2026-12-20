@@ -80,6 +80,7 @@ export interface StudioInspectorPanelProps {
   matchedNativeTemplate?: DotxTemplateEntry | null;
   onEditFixedZonesInWord?: () => void;
   draftSkeletonBlocks: DocBlock[];
+  ordinaryBlocks?: DocBlock[];
   draftSnippets: readonly TemplateSnippet[];
   onChangeSkeletonBlocks: (next: DocBlock[]) => void;
   activeDoc: DocDocument;
@@ -140,6 +141,7 @@ export function StudioInspectorPanel({
   matchedNativeTemplate,
   onEditFixedZonesInWord,
   draftSkeletonBlocks,
+  ordinaryBlocks,
   draftSnippets,
   onChangeSkeletonBlocks,
   activeDoc,
@@ -206,13 +208,14 @@ export function StudioInspectorPanel({
   const [pageOpen, setPageOpen] = useState(false);
   const [numberingOpen, setNumberingOpen] = useState(false);
   const layoutBlocks = entryIntent === "tune_active_doc" ? activeDoc.blocks
-    : [...draftSkeletonBlocks, ...draftSnippets.flatMap(snippet => snippet.blocks)];
+    : ordinaryBlocks ?? [...draftSkeletonBlocks, ...draftSnippets.flatMap(snippet => snippet.blocks)];
 
   const [confirmReset, setConfirmReset] = useState(false);
   const cancelResetRef = useStudioConfirmationFocus(confirmReset);
   const markedFieldCount = fixedZoneFields.markedCount;
   const unassigned = !matchedNativeTemplate && zoning && !zoning.styleOnly && !zoning.selectedRange;
-  const showFields = !zoning?.styleOnly && (entryIntent !== "browse_builtin" || hasSourceAttached);
+  const direct = matchedNativeTemplate?.sourceKind === "direct_master" || matchedNativeTemplate?.sourceKind === "direct_writing";
+  const showFields = !direct && !zoning?.styleOnly && (entryIntent !== "browse_builtin" || hasSourceAttached);
 
   const handleToggleNumbering = () => {
     const next = !numberingOpen;
@@ -286,6 +289,12 @@ export function StudioInspectorPanel({
       >
         {tab === "segment" ? (
           <>
+            {entryIntent !== "tune_active_doc" && (direct || (unassigned && entryIntent === "from_exemplar")) && (
+              <section className="px-[18px] py-4 bg-blue-50 text-blue-900 leading-5">
+                <h3 className="mb-1 font-semibold text-sm">保留全文</h3>
+                可直接保存。新建文档会保留文字、表格和图片，且可独立编辑。
+              </section>
+            )}
             {zoning && !zoning.styleOnly && (
               <div className="px-[18px] py-4"><StudioRangePicker zoning={zoning} /></div>
             )}
@@ -386,7 +395,9 @@ export function StudioInspectorPanel({
             </section>
           </>
         ) : tab === "fields" ? (
-          !showFields ? (
+          direct ? (
+            <p className="py-3 text-xs leading-5 text-slate-600">全文均可编辑，此模板没有固定区填写项。</p>
+          ) : !showFields ? (
             <p className="text-xs leading-5 text-slate-600">仅样式模板不含固定内容，无法添加填写项。</p>
           ) : unassigned ? (
             <section className="py-2 space-y-2 text-xs text-slate-600 leading-5">
@@ -546,9 +557,10 @@ export function StudioInspectorPanel({
                     onChangeDraft={onChangeDraft}
                     headerFooterLock={headerFooterLock}
                     onEditFixedZonesInWord={
-                      matchedNativeTemplate ? onEditFixedZonesInWord : undefined
+                      matchedNativeTemplate && !direct ? onEditFixedZonesInWord : undefined
                     }
-                    showOutlineSkeleton={entryIntent !== "tune_active_doc"}
+                    showOutlineSkeleton={!direct && entryIntent !== "tune_active_doc" &&
+                      (!unassigned || draftSkeletonBlocks.length > 0)}
                     skeletonBlocks={draftSkeletonBlocks}
                     onChangeSkeletonBlocks={onChangeSkeletonBlocks}
                     activeDocumentBlocks={activeDoc.blocks}

@@ -104,6 +104,7 @@ fn build_source_word_with_alt_and_blank() -> Vec<u8> {
 
 fn save_req() -> StudioTemplateSaveRequest {
     StudioTemplateSaveRequest {
+        direct_authoring: None,
         template_id: None,
         expected_revision: None,
         name: "会话补标保存模板".to_string(),
@@ -119,6 +120,7 @@ fn save_req() -> StudioTemplateSaveRequest {
         clear_snippets: None,
         shared_style_conflict_strategy: None,
         apply_to_library: true,
+        expected_disk_revision: None,
         upgrade_current_document: false,
         active_od_path: None,
         source_native_template_id: None,
@@ -614,6 +616,7 @@ fn library_cas_locking_builtin_guard_u3_od_readonly_and_zero_null_wire() {
         &templates_dir,
         &studio_mgr,
         StudioTemplateSaveRequest {
+            direct_authoring: None,
             template_id: Some(copy.entry.id.clone()),
             ..overwrite.clone()
         }

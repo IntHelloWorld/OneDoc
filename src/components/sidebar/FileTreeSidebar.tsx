@@ -18,6 +18,7 @@ import { DEFAULT_LEFT_PANE_WIDTH } from "../../lib/paneLayout";
 import { normalizeFsPath } from "../../lib/pathUtils";
 import { buildDisplayFileTree } from "../../lib/workspace";
 import { useAppStore } from "../../store/useAppStore";
+import type { DotxTemplateEntry } from "../../types/style";
 import type { FileTreeNode } from "../../types/workspace";
 import { UI_BTN_COBALT_CLS, UI_BTN_SOFT_COBALT_CLS } from "../common/FormControls";
 import { CollapsedSidebarRail } from "./CollapsedSidebarRail";
@@ -43,7 +44,7 @@ export function FileTreeSidebar({
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newKind, setNewKind] = useState<"od" | "md" | "txt">("od");
-  const [newTemplateId, setNewTemplateId] = useState<string>("");
+  const [newTemplate, setNewTemplate] = useState<DotxTemplateEntry>();
 
   const workspacePath = useAppStore((s) => s.workspacePath);
   const fileTree = useAppStore((s) => s.fileTree);
@@ -56,8 +57,11 @@ export function FileTreeSidebar({
   const attachedFiles = useAppStore((s) => s.attachedFiles);
   const sidebarTab = useAppStore((s) => s.sidebarTab);
   const lintReport = useAppStore((s) => s.lintReport);
-  const dotxTemplates = useAppStore((s) => s.dotxTemplates);
-  const nativeDotxTemplates = dotxTemplates;
+  const nativeDotxTemplates = useAppStore((s) => s.dotxTemplates);
+  const detachedWriting = useAppStore((s) => s.activeNativeTemplate?.sourceKind === "direct_writing");
+  const selectionChanged = newTemplate && !nativeDotxTemplates.some(t =>
+    t.id === newTemplate.id && t.templateRevision === newTemplate.templateRevision &&
+    t.shellHash === newTemplate.shellHash && t.sourceKind === newTemplate.sourceKind);
 
   const displayFileTree = useMemo(
     () =>
@@ -96,14 +100,17 @@ export function FileTreeSidebar({
   );
 
   const handleCreate = async () => {
-    if (!newName.trim()) return;
+    if (!newName.trim() || selectionChanged) return;
     await createNewDocumentFile(
       newName.trim(),
       newKind,
-      newKind === "od" && newTemplateId ? { templateId: newTemplateId } : undefined
+      newKind === "od" && newTemplate ? {
+        templateId: newTemplate.id,
+        ...(newTemplate.sourceKind === "direct_master" ? { nativeEntry: newTemplate } : {}),
+      } : undefined
     );
     setNewName("");
-    setNewTemplateId("");
+    setNewTemplate(undefined);
     setCreating(false);
   };
 
@@ -271,7 +278,7 @@ export function FileTreeSidebar({
                   onChange={(e) => {
                     const k = e.target.value as "od" | "md" | "txt";
                     setNewKind(k);
-                    if (k !== "od") setNewTemplateId("");
+                    if (k !== "od") setNewTemplate(undefined);
                   }}
                   className="text-[11px] font-medium text-[#0F172A] border border-[rgba(15,23,42,0.10)] rounded-lg px-2 py-1 bg-[#FAFBFC] outline-none cursor-pointer focus:border-[#2563EB]"
                 >
@@ -289,26 +296,28 @@ export function FileTreeSidebar({
                   </button>
                   <button
                     type="button"
+                    disabled={selectionChanged}
                     onClick={() => void handleCreate()}
-                    className="onedoc-cobalt-cta px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer"
+                    className="onedoc-cobalt-cta px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50"
                   >
                     创建
                   </button>
                 </div>
               </div>
-              {newKind === "od" && nativeDotxTemplates.length > 0 && (
+              {newKind === "od" && (nativeDotxTemplates.length > 0 || selectionChanged) && (
                 <div>
                   <select
                     aria-label="选择新建模板"
-                    value={newTemplateId}
-                    onChange={(e) => setNewTemplateId(e.target.value)}
+                    value={selectionChanged ? ":changed" : newTemplate?.id ?? ""}
+                    onChange={(e) => setNewTemplate(nativeDotxTemplates.find(t => t.id === e.target.value))}
                     className="w-full text-[11px] text-[#334155] border border-[rgba(15,23,42,0.10)] rounded-lg px-2 py-1 bg-[#FAFBFC] outline-none cursor-pointer focus:border-[#2563EB]"
                   >
-                    <option value="">模板：跟随当前文档样式</option>
+                    {selectionChanged && <option value=":changed" disabled>模板已变更，请重新选择</option>}
+                    <option value="">模板：{detachedWriting ? "默认内置样式" : "跟随当前文档样式"}</option>
                     {nativeDotxTemplates.map((tpl) => (
                       <option key={tpl.id} value={tpl.id}>
                         模板：{tpl.name}
-                        {tpl.skeleton?.blocks.length ? "（含初始内容）" : ""}
+                        {tpl.sourceKind === "direct_master" ? "（含可编辑全文）" : tpl.skeleton?.blocks.length ? "（含初始内容）" : ""}
                       </option>
                     ))}
                   </select>

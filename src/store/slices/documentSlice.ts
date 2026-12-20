@@ -10,6 +10,7 @@ import {
   renumberDocumentHeadings,
 } from "../../lib/numbering";
 import { markdownToAst } from "../../lib/markdown";
+import { pathsEqual } from "../../lib/pathUtils";
 import { documentLayoutIssue, textFileLayoutIssue } from "../../lib/style/paragraphLayouts";
 import { PictureLayoutError } from "../../lib/odxml/pictureLayout";
 import {
@@ -57,6 +58,7 @@ export type DocumentSlice = Pick<
   | "isDirty"
   | "docContentVersion"
   | "odManifest"
+  | "odDiskRevision"
   | "odDocXml"
   | "odAssets"
   | "odCorruptError"
@@ -159,6 +161,7 @@ export function createDocumentSlice(
     isDirty: false,
     docContentVersion: 1,
     odManifest: null,
+    odDiskRevision: undefined,
     odDocXml: initial.initialOdXml,
     odAssets: EMPTY_OD_ASSETS,
     odCorruptError: null,
@@ -611,14 +614,21 @@ export function createDocumentSlice(
         state.document.id,
         state.odDocXml,
         state.odManifest?.updatedAt ?? state.document.updatedAt,
-        state.editRevision
+        state.editRevision,
+        state.odDiskRevision
       );
     }
   },
 
   restoreOdRecoveryDraft: () => {
-    const draft = get().pendingOdRecoveryDraft;
+    const state = get();
+    const draft = state.pendingOdRecoveryDraft;
     if (!draft) return;
+    if (draft.docId !== state.document.id || draft.diskRevision !== state.odDiskRevision ||
+        (draft.path ? !pathsEqual(draft.path, state.activeFilePath) : state.activeFilePath !== null)) {
+      state.showToast("error", "恢复草稿与当前文件版本不一致。已保留草稿和当前文档。");
+      return;
+    }
     set({ pendingOdRecoveryDraft: null, viewMode: "source" });
     const ok = get().updateOdDocXml(draft.xml);
     get().showToast(

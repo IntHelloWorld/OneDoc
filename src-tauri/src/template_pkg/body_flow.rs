@@ -271,14 +271,14 @@ pub(super) fn build_suffix_zone(
     }
 }
 
-pub(in super::super) type RawBodyParsed = (
+pub(crate) type RawBodyParsed = (
     Vec<(String, String)>,
     Vec<(String, String)>,
     Vec<(String, String)>,
     Option<String>,
 );
 
-pub(in super::super) fn parse_raw_body_children(doc_xml: &str) -> Result<RawBodyParsed, String> {
+pub(crate) fn parse_raw_body_children(doc_xml: &str) -> Result<RawBodyParsed, String> {
     let mut reader = Reader::from_str(doc_xml);
     let mut buf = Vec::new();
     let mut doc_attrs = Vec::new();

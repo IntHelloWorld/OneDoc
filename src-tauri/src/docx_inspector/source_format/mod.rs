@@ -1,6 +1,8 @@
 //! Read-only source observations. Profile inference intentionally rounds and
 //! substitutes fonts, so it cannot serve as the evidence shown to an author.
+mod ordinary_layout;
 mod properties;
+pub(super) use ordinary_layout::OrdinaryFormats;
 mod styles;
 mod xml;
 

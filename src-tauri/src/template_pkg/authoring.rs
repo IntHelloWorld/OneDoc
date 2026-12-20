@@ -1,0 +1,382 @@
+//! An authoring master is a different package from the legacy writing snapshot.
+//! Rebuild the latter through the v2 sanitizer and compare the entire part
+//! inventory before trusting any master. Never feed v3 metadata to a v2 writer.
+use super::package::{assemble_dotx_zip_entries, serialize_dotx_zip_entries};
+use super::sanitizer::dotx_zip_limits;
+use super::xml_meta::{build_custom_xml_parts, build_doc_props_custom_xml};
+use super::{
+    compute_template_revision, validate_custom_xml_extension_size, validate_managed_odtpl_bytes,
+    validate_template_id, SanitizedDotxShell, MAX_DOTX_ARCHIVE_BYTES, ONEDOC_META_VERSION,
+    ONEDOC_TEMPLATE_NS,
+};
+use crate::common::crypto::sha256_hex;
+use crate::common::image::{asset_bytes_to_data_uri, decode_data_uri_image, sniff_image_format};
+use crate::common::xml::escape_xml_text;
+use crate::common::zip_guard::read_archive_ordered_entries_safely;
+use crate::models::{
+    validate_paragraph_artwork, DocBlock, DotxMetadata, DotxTemplateEntry, TemplateSlotKind,
+    TextRun,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+use std::io::Cursor;
+use uuid::Uuid;
+use zip::{CompressionMethod, ZipArchive};
+
+#[path = "authoring_stories.rs"]
+mod stories;
+
+pub(crate) fn prepare_source_stories(
+    bytes: &[u8],
+    shell: &mut SanitizedDotxShell,
+) -> Result<(), String> {
+    stories::prepare(bytes, shell)
+}
+
+pub(crate) const MASTER: &str = "direct_master";
+pub(crate) const WRITING: &str = "direct_writing";
+const NS: &str = "urn:onedoc:template:v3";
+const HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8"?><onedocTemplate xmlns="urn:onedoc:template:v3" metaVersion="3" purpose="authoring"><masterJson>"#;
+const FOOTER: &str = "</masterJson></onedocTemplate>";
+const ITEM: &str = "customXml/item1.xml";
+const PROPS: &str = "customXml/itemProps1.xml";
+const RELS: &str = "customXml/_rels/item1.xml.rels";
+const CUSTOM: &str = "docProps/custom.xml";
+const TYPES: &str = "[Content_Types].xml";
+const MEDIA: &str = "customXml/media/";
+type Parts = BTreeMap<String, (Vec<u8>, CompressionMethod)>;
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Master {
+    metadata: DotxMetadata,
+    ordinary_blocks: Vec<DocBlock>,
+}
+
+pub(crate) struct OpenMaster {
+    pub entry: DotxTemplateEntry,
+    pub blocks: Vec<DocBlock>,
+    pub shell: SanitizedDotxShell,
+    pub writing_bytes: Vec<u8>,
+}
+
+fn block_id(block: &mut DocBlock) -> &mut String {
+    match block {
+        DocBlock::Title { id, .. }
+        | DocBlock::Subtitle { id, .. }
+        | DocBlock::Heading { id, .. }
+        | DocBlock::Paragraph { id, .. }
+        | DocBlock::List { id, .. }
+        | DocBlock::Quote { id, .. }
+        | DocBlock::CodeBlock { id, .. }
+        | DocBlock::Table { id, .. }
+        | DocBlock::Divider { id, .. }
+        | DocBlock::PageBreak { id, .. }
+        | DocBlock::Image { id, .. }
+        | DocBlock::Toc { id, .. }
+        | DocBlock::SectionBreak { id, .. } => id,
+    }
+}
+
+pub(crate) fn writing_blocks(mut blocks: Vec<DocBlock>) -> Vec<DocBlock> {
+    if blocks.is_empty() {
+        blocks.push(DocBlock::Paragraph {
+            id: String::new(),
+            runs: vec![TextRun::plain("")],
+            indent: None,
+            align: None,
+            layout_ref: None,
+            artwork: None,
+        });
+    }
+    for block in &mut blocks {
+        *block_id(block) = format!("b-{}", Uuid::new_v4().simple());
+    }
+    blocks
+}
+
+fn validate_content(meta: &DotxMetadata, blocks: &mut [DocBlock]) -> Result<(), String> {
+    validate_template_id(&meta.template_id)?;
+    if meta.template_id != meta.profile.id
+        || meta.meta_version != 3
+        || meta.source_kind != MASTER
+        || meta.fields.is_some()
+        || meta.skeleton.is_some()
+        || meta.snippets.is_some()
+        || meta.custom_xml_item_id.is_some()
+        || meta
+            .slot_meta
+            .as_ref()
+            .is_none_or(|slot| slot.kind != TemplateSlotKind::StyleOnly)
+    {
+        return Err("直接制模元数据不完整或包含尚未支持的权限".into());
+    }
+    let mut ids = HashSet::new();
+    for block in &mut *blocks {
+        let id = block_id(block);
+        if id.trim().is_empty() || id.len() > 128 || !ids.insert(id.clone()) {
+            return Err("模板内容标识无效或重复".into());
+        }
+        // ODXML normalizes heading and contents levels on write. Reject
+        // unrepresentable source data before the first serialization.
+        if let DocBlock::Heading { level, .. }
+        | DocBlock::Toc {
+            max_level: Some(level),
+            ..
+        } = block
+        {
+            if !(1..=4).contains(level) {
+                return Err("模板标题和目录层级必须在 1 到 4 之间".into());
+            }
+        }
+        block.validate_picture_layout()?;
+        block.validate_table_grid()?;
+    }
+    validate_paragraph_artwork(blocks)?;
+    meta.profile.validate_layout_references(blocks)
+}
+
+fn xml_part(parts: &mut Parts, name: &str, bytes: Vec<u8>) {
+    parts.insert(name.to_string(), (bytes, CompressionMethod::Deflated));
+}
+
+fn xml<'a>(parts: &'a Parts, name: &str) -> Result<&'a str, String> {
+    std::str::from_utf8(
+        &parts
+            .get(name)
+            .ok_or_else(|| format!("直接制模缺少 {name}"))?
+            .0,
+    )
+    .map_err(|_| format!("直接制模部件不是 UTF-8：{name}"))
+}
+
+fn write_parts(
+    shell: &SanitizedDotxShell,
+    writing: &DotxMetadata,
+    blocks: Vec<DocBlock>,
+) -> Result<Parts, String> {
+    stories::validate(shell)?;
+    if !shell.fields.is_empty()
+        || writing.slot_meta.as_ref() != Some(&shell.slot_meta)
+        || writing.source_kind != WRITING
+        || writing.meta_version != ONEDOC_META_VERSION
+        || writing.shell_hash != super::compute_shell_hash(shell)
+    {
+        return Err("直接制模的版式、填写项或母版绑定不匹配".into());
+    }
+    let mut master = Master {
+        metadata: writing.clone(),
+        ordinary_blocks: blocks,
+    };
+    let meta = &mut master.metadata;
+    meta.meta_version = 3;
+    meta.source_kind = MASTER.into();
+    validate_content(meta, &mut master.ordinary_blocks)?;
+    let mut parts = assemble_dotx_zip_entries(shell, writing)?;
+    let mut types = String::new();
+    let mut rels = String::new();
+    for block in &mut master.ordinary_blocks {
+        if let DocBlock::Image { id, src, .. } = block {
+            if !src.starts_with("data:image/") {
+                return Err(format!("模板图片 {id} 缺少有效内嵌资源"));
+            }
+            let (bytes, ext, mime) = decode_data_uri_image(src)?;
+            if sniff_image_format(&bytes) != Some((ext, mime))
+                || !src.starts_with(&format!("data:{mime};base64,"))
+            {
+                return Err(format!("模板图片 {id} 类型与内容不符"));
+            }
+            let hash = sha256_hex(&bytes);
+            *src = format!("media/{hash}.{ext}");
+            let part = format!("customXml/{src}");
+            if parts.contains_key(&part) {
+                continue;
+            }
+            types.push_str(&format!(
+                r#"<Override PartName="/{part}" ContentType="{mime}"/>"#
+            ));
+            rels.push_str(&format!(r#"<Relationship Id="image{hash}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="{src}"/>"#));
+            parts.insert(part, (bytes, CompressionMethod::Stored));
+        }
+    }
+    let props = xml(&parts, PROPS)?.replace(ONEDOC_TEMPLATE_NS, NS);
+    let content_types = xml(&parts, TYPES)?.replace("</Types>", &format!("{types}</Types>"));
+    let relationships =
+        xml(&parts, RELS)?.replace("</Relationships>", &format!("{rels}</Relationships>"));
+    xml_part(&mut parts, TYPES, content_types.into_bytes());
+    xml_part(&mut parts, RELS, relationships.into_bytes());
+    xml_part(&mut parts, PROPS, props.into_bytes());
+    xml_part(
+        &mut parts,
+        CUSTOM,
+        build_doc_props_custom_xml(&[], &meta.template_id, &meta.shell_hash, 3)?,
+    );
+    let json = serde_json::to_string(&master).map_err(|e| format!("序列化可编辑模板失败：{e}"))?;
+    let item = format!("{HEADER}{}{FOOTER}", escape_xml_text(&json)).into_bytes();
+    validate_custom_xml_extension_size(&item)?;
+    xml_part(&mut parts, ITEM, item);
+    Ok(parts)
+}
+
+pub(crate) fn encode(writing_bytes: &[u8], blocks: Vec<DocBlock>) -> Result<Vec<u8>, String> {
+    let mut shell = super::sanitize_dotx_bytes(writing_bytes)?;
+    let meta = shell.existing_meta.take().ok_or("缺少写作版式")?;
+    shell.existing_item_id = None;
+    let parts = write_parts(&shell, &meta, blocks)?;
+    serialize_dotx_zip_entries(&parts, true)
+}
+
+fn read_parts(bytes: &[u8]) -> Result<Parts, String> {
+    if bytes.len() as u64 > MAX_DOTX_ARCHIVE_BYTES {
+        return Err("直接制模文件超过 8 MiB 限制".into());
+    }
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("模板包损坏：{e}"))?;
+    let mut parts = Parts::new();
+    for entry in read_archive_ordered_entries_safely(&mut zip, ".odtpl", dotx_zip_limits())? {
+        if entry.is_dir
+            || parts
+                .insert(entry.name, (entry.bytes, entry.compression))
+                .is_some()
+        {
+            return Err("直接制模文件包含目录或重复条目".into());
+        }
+    }
+    Ok(parts)
+}
+
+/// Detection only decides which decoder to use. The legacy decoder still
+/// rejects unsupported managed namespaces anywhere in the package.
+pub(crate) fn is_master(bytes: &[u8]) -> Result<bool, String> {
+    use crate::common::zip_guard::read_archive_entries_safely;
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("模板包损坏：{e}"))?;
+    let parts = read_archive_entries_safely(&mut zip, ".odtpl", dotx_zip_limits(), |p| p == ITEM)?;
+    Ok(parts
+        .get(ITEM)
+        .is_some_and(|item| item.starts_with(HEADER.as_bytes())))
+}
+
+pub(crate) fn library_entry(bytes: &[u8]) -> Result<DotxTemplateEntry, String> {
+    if is_master(bytes)? {
+        Ok(open(bytes)?.entry)
+    } else {
+        super::read_dotx_entry_from_bytes(bytes)
+    }
+}
+
+fn verify_parts(parts: &Parts, checked: &Parts) -> Result<(), String> {
+    if parts.len() != checked.len() {
+        return Err("模板部件清单与有效内容不一致".into());
+    }
+    for (path, (data, _)) in checked {
+        if parts.get(path).is_none_or(|(actual, _)| actual != data) {
+            return Err(format!("模板部件 {path} 与有效内容不一致"));
+        }
+    }
+    Ok(())
+}
+
+// Only freshly projected writing snapshots have this purpose. Legacy
+// templates still use their existing import and external-edit policy.
+pub(super) fn check_writing(bytes: &[u8], shell: &SanitizedDotxShell) -> Result<(), String> {
+    let Some(meta) = shell
+        .existing_meta
+        .as_ref()
+        .filter(|m| m.source_kind == WRITING)
+    else {
+        return Ok(());
+    };
+    if meta.meta_version != ONEDOC_META_VERSION
+        || meta.profile.id != meta.template_id
+        || meta.shell_hash != super::compute_shell_hash(shell)
+        || !shell.fields.is_empty()
+        || meta.fields.is_some()
+        || meta.skeleton.is_some()
+        || meta.snippets.is_some()
+        || meta.slot_meta.as_ref() != Some(&shell.slot_meta)
+        || shell.slot_meta.kind != TemplateSlotKind::StyleOnly
+    {
+        return Err("内嵌写作版式与可编辑模板的投影不一致".into());
+    }
+    stories::validate(shell)?;
+    let mut checked = assemble_dotx_zip_entries(shell, meta)?;
+    // A newly derived item ID is stored in itemProps only. Numbering edits
+    // may also serialize that same ID inside the metadata.
+    if shell.existing_item_id.as_deref()
+        != Some(super::derive_custom_xml_item_id(&meta.template_id).as_str())
+    {
+        return Err("写作版式标识与模板不一致".into());
+    }
+    xml_part(&mut checked, ITEM, build_custom_xml_parts(meta)?.item_xml);
+    verify_parts(&read_parts(bytes)?, &checked)
+}
+
+pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
+    let parts = read_parts(bytes)?;
+    let item = xml(&parts, ITEM)?;
+    validate_custom_xml_extension_size(item.as_bytes())?;
+    let raw = item
+        .strip_prefix(HEADER)
+        .and_then(|s| s.strip_suffix(FOOTER))
+        .ok_or("需要完整的 v3 可编辑模板和 authoring 用途")?;
+    let text = quick_xml::escape::unescape(raw).map_err(|e| format!("模板 XML 无效：{e}"))?;
+    let Master {
+        mut metadata,
+        mut ordinary_blocks,
+    } = serde_json::from_str(&text).map_err(|e| format!("模板内容无效：{e}"))?;
+    validate_content(&metadata, &mut ordinary_blocks)?;
+
+    let mut expanded_size = 0u64;
+    for block in &mut ordinary_blocks {
+        if let DocBlock::Image { id, src, .. } = block {
+            let (image, _) = parts
+                .get(&format!("customXml/{src}"))
+                .ok_or_else(|| format!("模板图片 {id} 缺少内部资源"))?;
+            expanded_size = expanded_size.saturating_add(image.len() as u64);
+            if expanded_size > super::MAX_TEMPLATE_SOURCE_TOTAL_BYTES
+                || sniff_image_format(image).is_none()
+            {
+                return Err(format!("模板图片 {id} 格式无效或展开超过总大小限制"));
+            }
+            *src = asset_bytes_to_data_uri(src, image);
+        }
+    }
+
+    // The provisional v2 package is read only by the sanitizer. Rebuilding it
+    // from the resulting allowlist strips all private parts and stale metadata.
+    metadata.meta_version = ONEDOC_META_VERSION;
+    metadata.source_kind = WRITING.into();
+    let legacy = build_custom_xml_parts(&metadata)?;
+    let mut provisional = parts.clone();
+    provisional.retain(|name, _| !name.starts_with(MEDIA));
+    xml_part(&mut provisional, ITEM, legacy.item_xml);
+    xml_part(&mut provisional, PROPS, legacy.item_props_xml);
+    xml_part(&mut provisional, RELS, legacy.item_rels_xml);
+    xml_part(
+        &mut provisional,
+        CUSTOM,
+        build_doc_props_custom_xml(
+            &[],
+            &metadata.template_id,
+            &metadata.shell_hash,
+            ONEDOC_META_VERSION,
+        )?,
+    );
+    let mut shell = super::sanitize_dotx_bytes(&serialize_dotx_zip_entries(&provisional, true)?)?;
+    shell.existing_item_id = None;
+    let checked = write_parts(&shell, &metadata, ordinary_blocks.clone())?;
+    verify_parts(&parts, &checked)?;
+
+    let writing_bytes = super::write_sanitized_dotx_bytes(&shell, &metadata)?;
+    let (shell, mut entry) = validate_managed_odtpl_bytes(&writing_bytes)?;
+    if entry.shell_refreshed == Some(true) || entry.source_kind != WRITING {
+        return Err("写作版式未通过旧版读取校验".into());
+    }
+    entry.source_kind = MASTER.into();
+    entry.template_revision = Some(compute_template_revision(bytes));
+    Ok(OpenMaster {
+        entry,
+        blocks: ordinary_blocks,
+        shell,
+        writing_bytes,
+    })
+}

@@ -1,4 +1,5 @@
-import type { FixedZoneReloadFieldItem, StudioZoneSelection, TemplateReloadDiff } from "../../types/style";
+import type { FixedZoneReloadFieldItem, StudioZoneSelection, StyleProfile, TemplateReloadDiff } from "../../types/style";
+import { ModalDialog } from "../common/ModalDialog";
 import { DotxDoubleNumberingDialog } from "./DotxDoubleNumberingDialog";
 import { FixedZoneReloadDiffModal } from "./FixedZoneReloadDiffModal";
 import { HeadingMigrationDialog } from "./HeadingMigrationDialog";
@@ -9,6 +10,8 @@ import { TemplateLibraryManagerModal } from "./TemplateLibraryManagerModal";
 import type { useStyleStudioDraft } from "./useStyleStudioDraft";
 
 export interface StudioOverlayModalsProps {
+  profile: StyleProfile;
+  directAuthoring: boolean;
   studio: ReturnType<typeof useStyleStudioDraft>;
   studioSessionId?: string;
   fieldRevision: number;
@@ -29,7 +32,7 @@ export interface StudioOverlayModalsProps {
 }
 
 export function StudioOverlayModals({
-  studio,
+  studio, profile, directAuthoring,
   studioSessionId, fieldRevision, fieldEdits, pendingDraft, previewStale, replacementReview,
   zoneSelection,
   extractionSourcePath,
@@ -88,6 +91,20 @@ export function StudioOverlayModals({
         onReloadUpgradeDiff={() => studio.handleReloadLibraryUpgradeDiff()}
       />
 
+      <ModalDialog open={Boolean(studio.pendingDirectExport)} onClose={studio.cancelDirectExport}
+        layer="confirm" size="md" ariaLabelledBy="studio-export-direct" panelClassName="p-6 max-w-md">
+        <h2 id="studio-export-direct" className="font-semibold text-slate-900">导出完整模板</h2>
+        <p className="my-4 text-sm text-slate-700 leading-6">
+          「{studio.pendingDirectExport?.defaultName}」已保存的全部文字、表格和图片都会随模板导出。
+          请确认其中没有不宜分享的内容。未保存的修改不会导出。
+        </p>
+        <div className="flex justify-end gap-4 text-sm">
+          <button type="button" autoFocus onClick={studio.cancelDirectExport}>取消</button>
+          <button type="button" className="bg-blue-600 text-white rounded-lg px-4 py-2"
+            onClick={() => void studio.confirmDirectExport()}>确认导出</button>
+        </div>
+      </ModalDialog>
+
       <TemplateLeakAuditModal
         {...studio.leakAuditTargetProps}
         sourceOdPath={previewOdPath ?? undefined}
@@ -103,16 +120,17 @@ export function StudioOverlayModals({
 
       <StudioModeBConfirmModal
         open={Boolean(studio.saveDialog)}
+        directAuthoring={directAuthoring}
         forceCopy={studio.saveDialog === "copy"}
         previewStale={previewStale}
         replacementReview={replacementReview}
         templateId={!studio.isNewDraft && !studio.isBuiltinDraft ? studio.draft.id : undefined}
         expectedRevision={studio.matchedDraftNativeTemplate?.templateRevision}
         initialName={studio.draft.name}
-        description={studio.draft.description}
+        description={profile.description}
         category={studio.draft.category}
         baseProfile={sourceFilePath ? studio.baseTemplate : undefined}
-        effectiveProfile={studio.draft}
+        effectiveProfile={profile}
         roleMap={studio.draftRoleMap}
         headingNumberingMode={studio.effectiveHeadingNumberingMode}
         skeletonBlocks={studio.draftSkeletonBlocks}
@@ -120,7 +138,8 @@ export function StudioOverlayModals({
         hasStructuralChanges={fieldEdits || studio.hasStructuralChanges}
         isBuiltinSource={studio.isBuiltinDraft}
         isNewDraft={studio.isNewDraft}
-        canUpgradeCurrentDoc={studio.canUpgradeCurrentDoc}
+        canUpgradeCurrentDoc={!directAuthoring && studio.canUpgradeCurrentDoc &&
+          studio.previewTemplate?.sourceKind !== "direct_writing"}
         useActiveDocumentSource={studio.entryIntent === "tune_active_doc"}
         documentSource={studio.entryIntent === "tune_active_doc" ? studio.previewTemplate ?? undefined : undefined}
         activeOdPath={

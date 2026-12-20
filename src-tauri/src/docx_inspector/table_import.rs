@@ -97,6 +97,16 @@ pub(super) fn import_table(table: &ParsedTable) -> Result<ImportedTable, String>
         }
         return Ok(import_dense(dense, None, None));
     }
+    import_structured_table(table)
+}
+
+/// Authoring always uses the physical grid, including one-paragraph cells.
+/// The diagnostic importer intentionally trims and pads simple tables.
+pub(super) fn import_structured_table(table: &ParsedTable) -> Result<ImportedTable, String> {
+    if let Some(reason) = &table.grid_error {
+        return Err(reason.clone());
+    }
+    let first = table.rows.first().ok_or("表格缺少首行")?;
     if table.unsupported_grid_content {
         return Err("网格中含有无法保留的嵌套表格、对象、特殊字符或分页结构".into());
     }

@@ -127,6 +127,7 @@ pub fn analyze_docx_styles(
         &theme,
         &mut referenced_theme,
         &mut equations,
+        false,
     )?;
     let stories =
         super::header_footer::read_stories(&mut pkg, &rels, &parsed_doc.sections, &styles, &theme)?;

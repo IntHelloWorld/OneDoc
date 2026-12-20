@@ -158,6 +158,7 @@ export interface AppState {
   /** Atomically derived effective style (`templateSnapshot` + `docOverrides`). */
   effectiveStyle: StyleProfile;
   odManifest: OdManifest | null;
+  odDiskRevision: string | undefined;
   odDocXml: string;
   odAssets: Record<string, string>;
   odCorruptError: string | null;

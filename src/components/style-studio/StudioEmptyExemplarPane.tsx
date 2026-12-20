@@ -71,7 +71,7 @@ export function StudioEmptyExemplarPane({
               导入参考 Word 范文 (.docx)
             </h3>
             <p className="text-[12px] text-slate-500 max-w-xs mt-1.5 leading-relaxed">
-              选择一份 Word 范文，手动划分正文范围、标记填写项并设置样式。
+              选择 Word 范文后可直接保存为全文可编辑的模板，也可划分正文范围并标记填写项。
             </p>
             {onChangeStyleOnlyOnImport ? (
               <label className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-slate-700 cursor-pointer select-none">
@@ -100,7 +100,7 @@ export function StudioEmptyExemplarPane({
         {!compactViewport || emptyExemplarSide === "b" ? (
           <div className="flex-1 min-w-0 flex flex-col rounded-xl border border-slate-200/90 overflow-hidden bg-white">
             <div className="m-auto px-5 text-center text-sm text-slate-500">
-              选择参考范文并划分正文范围后，即可预览模板。
+              选择范文后可查看原稿。保存模板后可预览用它新建的文档。
             </div>
           </div>
         ) : null}

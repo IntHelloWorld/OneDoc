@@ -87,6 +87,7 @@ fn heading_layout_detached_odtpl_and_document_keep_own_named_layouts() {
         "Existing",
         deleted,
     );
+    req.expected_disk_revision = Some(crate::od_format::read_od_file(&path).unwrap().disk_revision);
     req.upgrade_current_document = true;
     req.active_od_path = Some(path.to_string_lossy().into_owned());
     assert!(save_studio_template_inner(&library, req)
@@ -180,6 +181,7 @@ fn table_layout_survives_detached_snippets_and_prevents_an_invalid_upgrade() {
         "Revised",
         installed.profile,
     );
+    req.expected_disk_revision = Some(crate::od_format::read_od_file(&path).unwrap().disk_revision);
     req.upgrade_current_document = true;
     req.active_od_path = Some(path.to_string_lossy().into_owned());
     req.next_doc_overrides = Some(std::collections::BTreeMap::from([(
@@ -280,6 +282,8 @@ fn paragraph_layout_detached_odtpl_keeps_snippets_and_guards_library_before_upgr
         );
         if upgrade {
             request.clear_snippets = Some(true);
+            request.expected_disk_revision =
+                Some(crate::od_format::read_od_file(&path).unwrap().disk_revision);
             request.upgrade_current_document = true;
             request.active_od_path = Some(path.to_string_lossy().into_owned());
         }

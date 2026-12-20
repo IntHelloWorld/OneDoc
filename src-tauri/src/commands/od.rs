@@ -27,6 +27,7 @@ pub async fn write_od_file(
     doc_overrides: Option<BTreeMap<String, serde_json::Value>>,
     workspace_root: Option<String>,
     source_od_path: Option<String>,
+    expected_disk_revision: Option<String>,
     fallback_assets: Option<BTreeMap<String, String>>,
     native_template_id: Option<String>,
     native_shell_hash: Option<String>,
@@ -62,13 +63,14 @@ pub async fn write_od_file(
             src_od.as_deref(),
             false,
         )?;
-        od_format::write_od_file_with_template(
+        od_format::write_reviewed_od(
             target_path,
             &doc,
             &template_snapshot,
             &overrides,
             &opts,
             dotx_mode.as_borrow(),
+            expected_disk_revision.as_deref(),
         )
     })
     .await
@@ -79,6 +81,7 @@ pub async fn write_od_file(
 #[tauri::command]
 pub async fn create_od_file(
     app: tauri::AppHandle,
+    direct_authoring: Option<bool>,
     path: String,
     doc: DocDocument,
     template_snapshot: StyleProfile,
@@ -103,6 +106,24 @@ pub async fn create_od_file(
             create_new: true,
         };
         let target_path = Path::new(&path);
+        if direct_authoring == Some(true) {
+            if !overrides.is_empty() || native_heading_numbering_mode.is_some() {
+                return Err("从可编辑模板新建时不能同时修改样式或编号".into());
+            }
+            return super::authoring::create(
+                templates_dir.as_deref().ok_or("无法获取模板库路径")?,
+                target_path,
+                doc,
+                &template_snapshot,
+                native_template_id.as_deref().ok_or("缺少可编辑模板标识")?,
+                native_shell_hash
+                    .as_deref()
+                    .ok_or("缺少可编辑模板版式指纹")?,
+                native_template_revision
+                    .as_deref()
+                    .ok_or("缺少可编辑模板版本")?,
+            );
+        }
         let dotx_mode = resolve_od_dotx_write_mode(
             templates_dir.as_deref(),
             &template_snapshot.id,
@@ -136,6 +157,7 @@ fn compile_od_preview_base64_inner(
     workspace_root: Option<&Path>,
     native_template_id: Option<&str>,
     native_shell_hash: Option<&str>,
+    native_template_revision: Option<&str>,
     heading_numbering_mode: Option<&str>,
 ) -> Result<String, String> {
     let assets_map = match od_path {
@@ -147,6 +169,7 @@ fn compile_od_preview_base64_inner(
         &style.id,
         native_template_id,
         native_shell_hash,
+        native_template_revision,
         od_path,
     )?;
     let docx_bytes = if let Some(dotx_bytes) = native_dotx {
@@ -182,6 +205,7 @@ pub async fn compile_od_preview_base64(
     workspace_root: Option<String>,
     native_template_id: Option<String>,
     native_shell_hash: Option<String>,
+    native_template_revision: Option<String>,
     heading_numbering_mode: Option<String>,
 ) -> Result<String, String> {
     let templates_dir = app_templates_dir(&app).ok();
@@ -202,6 +226,7 @@ pub async fn compile_od_preview_base64(
             ws.as_deref(),
             native_template_id.as_deref(),
             native_shell_hash.as_deref(),
+            native_template_revision.as_deref(),
             heading_numbering_mode.as_deref(),
         )
     })
@@ -357,6 +382,7 @@ mod tests {
             &loaded.template_snapshot,
             Some(&od_path),
             Some(dir),
+            None,
             None,
             None,
             None,

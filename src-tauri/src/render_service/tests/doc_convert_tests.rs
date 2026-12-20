@@ -297,6 +297,7 @@ async fn test_legacy_doc_no_engine_guidance_timeout_cleanup_and_pipeline_routing
                 od_path: None,
                 native_template_id: None,
                 native_shell_hash: None,
+                native_template_revision: None,
                 heading_numbering_mode: None,
                 markup: Some(RenderMarkupMode::Final),
                 fields: Some(RenderFieldsMode::Toc),

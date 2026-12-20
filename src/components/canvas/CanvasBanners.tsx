@@ -45,6 +45,7 @@ export interface CanvasBannersProps {
   viewMode: ViewMode;
   onSwitchToSource: () => void;
   pendingOdRecoveryDraft: OdRecoveryDraft | null;
+  odDiskRevision?: string;
   onDiscardRecoveryDraft: () => void;
   onRestoreRecoveryDraft: () => void;
   templateUpgradeBanner: TemplateUpgradeBanner | null;
@@ -67,6 +68,7 @@ export function CanvasBanners({
   viewMode,
   onSwitchToSource,
   pendingOdRecoveryDraft,
+  odDiskRevision,
   onDiscardRecoveryDraft,
   onRestoreRecoveryDraft,
   templateUpgradeBanner,
@@ -142,7 +144,9 @@ export function CanvasBanners({
               strokeWidth={1.5}
             />
             <span className="truncate">
-              检测到较新的未保存{" "}
+              {pendingOdRecoveryDraft.diskRevision === odDiskRevision
+                ? "检测到较新的未保存 "
+                : "磁盘版本已变化，无法直接恢复 "}
               <code className="font-mono text-[11px] bg-white/80 px-1 py-0.5 rounded">
                 doc.xml
               </code>{" "}
@@ -163,8 +167,9 @@ export function CanvasBanners({
             </button>
             <button
               type="button"
+              disabled={pendingOdRecoveryDraft.diskRevision !== odDiskRevision}
               onClick={onRestoreRecoveryDraft}
-              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#B45309] hover:bg-[#92400E] text-white transition-colors duration-150 cursor-pointer"
+              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#B45309] hover:bg-[#92400E] text-white transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               恢复草稿
             </button>

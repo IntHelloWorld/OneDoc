@@ -408,6 +408,9 @@ fn parse_onedoc_custom_xml_strict(xml: &str) -> Result<Option<DotxMetadata>, Str
                         meta_version = parsed;
                     }
                     if let Some(sk) = attr_val(e, "sourceKind") {
+                        if sk == super::authoring::MASTER {
+                            return Err("旧版模板不能充当可编辑模板".into());
+                        }
                         if !sk.trim().is_empty() {
                             source_kind = sk;
                         }

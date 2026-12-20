@@ -102,6 +102,7 @@ fn route_a_save_and_export_strip_all_body_prose_excluded_clips_media_and_source_
     let save_res = save_studio_template_inner(
         &templates_dir,
         StudioTemplateSaveRequest {
+            direct_authoring: None,
             template_id: None,
             expected_revision: None,
             name: "净修剪母版".to_string(),
@@ -117,6 +118,7 @@ fn route_a_save_and_export_strip_all_body_prose_excluded_clips_media_and_source_
             clear_snippets: Some(true),
             shared_style_conflict_strategy: None,
             apply_to_library: true,
+            expected_disk_revision: None,
             upgrade_current_document: false,
             active_od_path: None,
             source_native_template_id: None,
@@ -217,6 +219,7 @@ fn builtin_exemplars_are_deterministic_pii_free_cached_and_strip_body_on_save_as
         let save_res = save_studio_template_inner(
             &templates_dir,
             StudioTemplateSaveRequest {
+                direct_authoring: None,
                 template_id: None,
                 expected_revision: None,
                 name: format!("{preset_id} 自定义"),
@@ -232,6 +235,7 @@ fn builtin_exemplars_are_deterministic_pii_free_cached_and_strip_body_on_save_as
                 clear_snippets: Some(true),
                 shared_style_conflict_strategy: None,
                 apply_to_library: true,
+                expected_disk_revision: None,
                 upgrade_current_document: false,
                 active_od_path: None,
                 source_native_template_id: None,

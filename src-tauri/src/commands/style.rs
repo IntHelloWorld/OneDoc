@@ -38,13 +38,15 @@ pub(crate) fn resolve_native_shell_for_export(
     style_id: &str,
     native_template_id: Option<&str>,
     expected_shell_hash: Option<&str>,
+    expected_revision: Option<&str>,
     od_path: Option<&Path>,
 ) -> Result<Option<Vec<u8>>, String> {
-    template_pkg::resolve_native_shell_bytes_pinned(
+    template_pkg::resolve_native_shell_bytes_by_revision(
         templates_dir,
         style_id,
         native_template_id,
         expected_shell_hash,
+        expected_revision,
         || match od_path.filter(|p| p.is_file()) {
             Some(p) => od_format::load_od_template_dotx(p),
             None => Ok(None),
@@ -128,6 +130,13 @@ pub(crate) fn resolve_od_dotx_write_mode(
                 if let Ok(embedded_entry) =
                     template_pkg::read_dotx_entry_from_bytes(&embedded_bytes)
                 {
+                    if embedded_entry.source_kind == template_pkg::authoring::WRITING
+                        && embedded_entry.id == target_id
+                        && (desired_rev.as_ref() != embedded_entry.template_revision.as_ref()
+                            || desired_hash.as_ref() != Some(&embedded_entry.shell_hash))
+                    {
+                        return Err(template_pkg::PINNED_HASH_MISMATCH_ERR.into());
+                    }
                     let matches_pin = embedded_entry.id == target_id
                         && desired_hash.as_deref().is_none_or(|hash| {
                             embedded_entry.shell_hash.eq_ignore_ascii_case(hash)
@@ -204,7 +213,13 @@ fn list_dotx_templates_inner(templates_dir: &Path) -> Result<Vec<DotxTemplateEnt
         let Ok(raw_bytes) = fs::read(&path) else {
             continue;
         };
-        if let Ok(entry) = template_pkg::read_dotx_entry_from_bytes(&raw_bytes) {
+        if let Ok(entry) = template_pkg::authoring::library_entry(&raw_bytes) {
+            if entry.source_kind == template_pkg::authoring::MASTER
+                && (style_store::validate_style_profile(&entry.profile).is_err()
+                    || path.file_stem() != Some(entry.id.as_ref()))
+            {
+                continue;
+            }
             entries.push(entry);
         }
     }
@@ -298,6 +313,9 @@ fn import_managed_odtpl_file(
     }
     let raw = fs::read(src).map_err(|e| format!("读取 .odtpl 模板文件失败: {e}"))?;
     check_odtpl_leading_magic(&raw)?;
+    if template_pkg::authoring::is_master(&raw)? {
+        return super::authoring::import(templates_dir, &raw, name_override);
+    }
     let (shell, mut entry) = template_pkg::validate_managed_odtpl_bytes(&raw)?;
     if entry.id != entry.profile.id {
         return Err("导入模板的标识与样式标识不一致".into());
@@ -466,6 +484,11 @@ pub async fn install_embedded_dotx_from_od(
         let od = Path::new(&od_path);
         let raw_dotx = od_format::load_od_template_dotx(od)?
             .ok_or_else(|| "当前 .od 文档未内嵌原生态 .dotx 母版".to_string())?;
+        if template_pkg::read_dotx_entry_from_bytes(&raw_dotx)?.source_kind
+            == template_pkg::authoring::WRITING
+        {
+            return Err("写作文档仅保存版式，请从原可编辑模板导入".into());
+        }
         let hint = od
             .file_stem()
             .and_then(|s| s.to_str())

@@ -18,6 +18,7 @@ pub struct OdManifest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OdPackagePayload {
+    pub disk_revision: String,
     pub path: String,
     pub manifest: OdManifest,
     pub document: DocDocument,
@@ -35,6 +36,9 @@ pub struct OdPackagePayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OdSaveResult {
+    pub disk_revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writing_template: Option<DotxTemplateEntry>,
     pub path: String,
     pub manifest: OdManifest,
     pub doc_xml: String,

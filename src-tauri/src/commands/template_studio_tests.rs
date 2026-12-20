@@ -12,6 +12,8 @@ use zip::{CompressionMethod, ZipWriter};
 
 #[path = "template_studio_audit_tests.rs"]
 mod audit_tests;
+#[path = "template_studio_authoring_tests.rs"]
+mod authoring_tests;
 #[path = "template_studio_format_tests.rs"]
 mod format_tests;
 #[path = "template_studio_layout_tests.rs"]
@@ -144,6 +146,7 @@ pub(super) fn default_save_req(
     effective_profile: StyleProfile,
 ) -> StudioTemplateSaveRequest {
     StudioTemplateSaveRequest {
+        direct_authoring: None,
         template_id,
         expected_revision,
         name: name.to_string(),
@@ -159,6 +162,7 @@ pub(super) fn default_save_req(
         clear_snippets: None,
         shared_style_conflict_strategy: None,
         apply_to_library: true,
+        expected_disk_revision: None,
         upgrade_current_document: false,
         active_od_path: None,
         source_native_template_id: None,

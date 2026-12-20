@@ -77,6 +77,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const styleVersion = useAppStore((s) => s.styleVersion);
   const isAgentRunning = useAppStore((s) => s.isAgentRunning);
   const pendingOdRecoveryDraft = useAppStore((s) => s.pendingOdRecoveryDraft);
+  const odDiskRevision = useAppStore((s) => s.odDiskRevision);
   const templateUpgradeBanner = useAppStore((s) => s.templateUpgradeBanner);
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
   const stylesLoaded = useAppStore((s) => s.stylesLoaded);
@@ -302,6 +303,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const embeddedBannerKey = `${activeFilePath ?? doc.id}::${templateSnapshot.id}`;
   const showUninstalledTemplateBanner =
     activeFileKind === "od" &&
+    activeNativeTemplate?.sourceKind !== "direct_writing" &&
     (stylesLoaded || !desktopRuntime) &&
     !allStyles.some((s) => s.id === templateSnapshot.id) &&
     dismissedEmbeddedKey !== embeddedBannerKey;
@@ -499,6 +501,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
         viewMode={viewMode}
         onSwitchToSource={() => setViewMode("source")}
         pendingOdRecoveryDraft={pendingOdRecoveryDraft}
+        odDiskRevision={odDiskRevision}
         onDiscardRecoveryDraft={discardOdRecoveryDraft}
         onRestoreRecoveryDraft={restoreOdRecoveryDraft}
         templateUpgradeBanner={templateUpgradeBanner}

@@ -343,6 +343,7 @@ pub fn golden_od_package_payload() -> OdPackagePayload {
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=".to_string(),
     );
     OdPackagePayload {
+        disk_revision: "a".repeat(64),
         path: "/workspace/demo/report.od".to_string(),
         manifest: OdManifest {
             format: "onedoc-document".to_string(),

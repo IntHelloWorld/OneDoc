@@ -19,6 +19,7 @@ import { StudioNetBudgetBanner } from "./StudioNetBudgetBanner";
 import { StudioOverlayModals } from "./StudioOverlayModals";
 
 import { StudioVerticalTrackRail } from "./StudioVerticalTrackRail";
+import { directDraftProfile, resolveAuthoringSave } from "./studioDraftDerived";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
 import { isNativeShellTemplateEntry } from "./styleStudioHelpers";
 import {
@@ -180,6 +181,11 @@ function TemplateStudioOverlayBody() {
   const saved = studio.entryIntent === "edit_saved_template" || studio.entryIntent === "attach_exemplar";
   const libraryEntry = saved && !studio.isBuiltinDraft && !studio.isNewDraft
     ? studio.matchedDraftNativeTemplate : undefined;
+  const { directMaster, directAuthoring, issue } = resolveAuthoringSave(studio.entryIntent,
+    studio.isNewDraft, libraryEntry ?? undefined, zoning, Boolean(studio.draftSkeletonBlocks.length || studio.draftSnippets.length));
+  const profile = useMemo(() => directAuthoring && !directMaster
+    ? directDraftProfile(studio.draft, studio.baseTemplate) : studio.draft,
+    [directAuthoring, directMaster, studio.draft, studio.baseTemplate]);
   const sessionIdentity = libraryEntry ? JSON.stringify([studio.draft.id, studio.draftResetSeq]) : identity;
   const sessions = useStudioFieldSessions(sessionIdentity, libraryEntry ?? undefined);
   const library = sessions.library;
@@ -219,11 +225,12 @@ function TemplateStudioOverlayBody() {
     if (studio.entryIntent === "tune_active_doc") return studio.activeDoc;
     return buildStudioPreviewDocument({
       variant: previewVariant,
+      ordinaryBlocks: librarySession?.ordinaryBlocks,
       profile: studio.draft,
       skeletonBlocks: studio.draftSkeletonBlocks,
       fullTemplate,
     });
-  }, [tunePreview, studio.entryIntent, studio.activeDoc, previewVariant, studio.draft, studio.draftSkeletonBlocks, fullTemplate]);
+  }, [tunePreview, studio.entryIntent, studio.activeDoc, previewVariant, studio.draft, studio.draftSkeletonBlocks, fullTemplate, librarySession]);
 
   const sampleBadge = tunePreview?.hasMicroSample ? STUDIO_MICRO_SAMPLE_BADGE : null;
   const highlightedBlockId = useMemo(() => {
@@ -234,6 +241,8 @@ function TemplateStudioOverlayBody() {
 
   const microSampleBlockIds = tunePreview?.microSampleBlockIds ?? [];
   const { previewOdPath, previewTemplate } = studio;
+  const directWriting = previewTemplate?.sourceKind === "direct_writing";
+  const nativeTemplateRevision = directWriting ? previewTemplate.templateRevision : undefined;
   const targetCacheKey = useMemo(
     () =>
       `${docIdentityKey}:${previewVariant}:${previewTemplate?.shellHash ?? "pure"}:${previewOdPath ?? "ephemeral"}:${JSON.stringify(studio.draft)}:${JSON.stringify(previewDoc.blocks)}`,
@@ -245,6 +254,7 @@ function TemplateStudioOverlayBody() {
     effectiveDraft: studio.draft,
     nativeTemplateId: previewTemplate?.id,
     nativeShellHash: previewTemplate?.shellHash,
+    nativeTemplateRevision,
     odPath: previewOdPath,
     workspacePath,
     headingNumberingMode: studio.effectiveHeadingNumberingMode,
@@ -325,10 +335,10 @@ function TemplateStudioOverlayBody() {
   }, [shellSource, sourceZone?.mode, zoning.report, studio.headerFooterLock]);
   const fixedZoneFields = useStudioFixedZoneFields({
     // A saved shell has an inventory even before the fields tab is opened.
-    active: Boolean(librarySession) ||
+    active: !directAuthoring && !directWriting && (Boolean(librarySession) ||
       (studio.tab !== "global" &&
         (studio.entryIntent !== "browse_builtin" || isBuiltinCompare)) ||
-      Boolean(studio.activeEditCopySession || studio.pendingTemplateReloadDiff),
+      Boolean(studio.activeEditCopySession || studio.pendingTemplateReloadDiff)),
     sessions, sessionId, sourceFilePath: shellSource, zoneSelection: sourceZone,
     templateId: !studio.isNewDraft && !studio.isBuiltinDraft ? studio.matchedDraftNativeTemplate?.id : undefined,
     expectedRevision: studio.matchedDraftNativeTemplate?.templateRevision,
@@ -384,12 +394,12 @@ function TemplateStudioOverlayBody() {
     : undefined;
   const saveError = library.error ?? alignmentError ?? (library.waiting ? "请等待模板库草稿加载完成"
     : emptyExemplarActive ? "请先选择参考范文"
-    : unassigned
-    ? "请先在文档结构中选择正文范围"
     : pendingSource ? dualCompare.openError ?? "请等待范文解析完成"
+    : directAuthoring && fixedZoneRevision !== 0 ? "此草稿已编辑过填写项。要保留全文，请重新打开范文。"
+    : issue ?? (unassigned && !directAuthoring ? "请先在文档结构中选择正文范围"
     : history.busy || fixedZoneFields.applying
       ? "请等待填写项更新完成"
-      : studio.validationError);
+      : studio.validationError));
 
   useEffect(() => {
     attachExemplar.syncKnownFieldKeys(fixedZoneFields.view?.fields);
@@ -405,17 +415,9 @@ function TemplateStudioOverlayBody() {
     [studio]
   );
 
-  const handleConfirmStudioReload = useCallback(
-    async (resolutions: Record<string, "override" | "template">) => {
-      await studio.handleConfirmStudioReloadDiff(resolutions);
-
-    },
-    [studio]
-  );
-
   const netBudget = useStudioNetBudget({
     active: Boolean(
-      !library.waiting && !unassigned && (shellSource?.trim() ||
+      !directAuthoring && !directWriting && !library.waiting && !unassigned && (shellSource?.trim() ||
         (!studio.isNewDraft &&
           !studio.isBuiltinDraft &&
           studio.matchedDraftNativeTemplate))
@@ -455,7 +457,7 @@ function TemplateStudioOverlayBody() {
   };
 
   const compactViewport = isCompactDualViewport(windowWidth);
-  const showTrackRail = studio.entryIntent !== "tune_active_doc";
+  const showTrackRail = studio.entryIntent !== "tune_active_doc" && !directMaster;
   const currentActiveSegment = dualCompareActive ? dualCompare.activeSegment : savedFocusedSegment;
 
   useEffect(() => {
@@ -507,6 +509,7 @@ function TemplateStudioOverlayBody() {
           workspacePath={workspacePath}
           nativeTemplateId={previewTemplate?.id}
           nativeShellHash={previewTemplate?.shellHash}
+          nativeTemplateRevision={nativeTemplateRevision}
           headingNumberingMode={studio.effectiveHeadingNumberingMode}
           docIdentityKey={docIdentityKey}
           initialAnchorBlockId={studio.initialAnchorBlockId}
@@ -561,6 +564,9 @@ function TemplateStudioOverlayBody() {
         className="fixed inset-0 z-40 bg-[#F2F3F5] text-[#0F172A] flex flex-col overflow-hidden"
       >
         <TemplateStudioTopBar
+          directWriting={directWriting}
+          directMaster={directMaster}
+          directAuthoring={directAuthoring}
           entryIntent={studio.entryIntent}
           draftName={studio.draft.name}
           isNewDraft={studio.isNewDraft}
@@ -671,7 +677,7 @@ function TemplateStudioOverlayBody() {
             activeSegment={currentActiveSegment}
             focusedHeaderSection={focusedHeaderSection?.sectionIndex ?? null}
             fixedZoneView={fixedZoneFields.view}
-            headerFooter={studio.draft.headerFooter}
+            headerFooter={profile.headerFooter}
             headerFooterLock={headerFooterLock}
             matchedTemplate={studio.matchedDraftNativeTemplate}
             skeletonBlocks={studio.draftSkeletonBlocks}
@@ -684,6 +690,7 @@ function TemplateStudioOverlayBody() {
 
           {inspectorOpen ? (
             <StudioInspectorPanel
+              ordinaryBlocks={librarySession?.ordinaryBlocks}
               onRefreshPreview={choice ? () => choose("specimen") : undefined}
               previewBlocked={previewBlocked}
               draftRoleMap={useRealActiveDocument ? previewTemplate?.roleMap : studio.draftRoleMap}
@@ -692,9 +699,13 @@ function TemplateStudioOverlayBody() {
               tab={studio.tab}
               onChangeTab={studio.setTab}
               entryIntent={studio.entryIntent}
-              draft={studio.draft}
+              draft={profile}
               baseTemplate={studio.baseTemplate}
-              onChangeDraft={studio.setDraft}
+              onChangeDraft={next => studio.setDraft(profile === studio.draft ? next : {
+                ...next,
+                ...(profile.headerFooter === next.headerFooter ? { headerFooter: studio.draft.headerFooter } : {}),
+                ...(profile.description === next.description ? { description: studio.draft.description } : {}),
+              })}
               overrideCount={studio.overrideCount}
               overrideTooltip={studio.overrideTooltip}
               canResetToBase={studio.canResetToBase}
@@ -705,7 +716,7 @@ function TemplateStudioOverlayBody() {
               onUpdateSpec={studio.updateSpec}
               onPickExemplar={pickSource}
               headerFooterLock={headerFooterLock}
-              matchedNativeTemplate={studio.matchedDraftNativeTemplate}
+              matchedNativeTemplate={directWriting ? previewTemplate : studio.matchedDraftNativeTemplate}
               onEditFixedZonesInWord={studio.handleEditFixedZonesInWord}
               draftSkeletonBlocks={studio.draftSkeletonBlocks}
               draftSnippets={studio.draftSnippets}
@@ -756,6 +767,8 @@ function TemplateStudioOverlayBody() {
         </div>
       </ModalDialog>
       <StudioOverlayModals
+        profile={profile}
+        directAuthoring={directAuthoring}
         studio={studio}
         studioSessionId={sessionId}
         fieldRevision={fixedZoneRevision}
@@ -777,7 +790,7 @@ function TemplateStudioOverlayBody() {
         }
         locatedFieldKey={studio.locatedReloadTarget?.key ?? null}
         onLocateReloadItem={handleLocateReloadItem}
-        onConfirmReload={handleConfirmStudioReload}
+        onConfirmReload={studio.handleConfirmStudioReloadDiff}
         onCancelReload={studio.handleCancelStudioReloadDiff}
       />
     </>

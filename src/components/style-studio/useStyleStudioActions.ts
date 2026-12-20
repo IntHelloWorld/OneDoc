@@ -152,6 +152,11 @@ export function useStyleStudioActions({
   const [importingDotx, setImportingDotx] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [exportingOdtpl, setExportingOdtpl] = useState(false);
+  const [pendingDirectExport, setPendingDirectExport] = useState<{
+    templateId: string;
+    expectedRevision: string;
+    defaultName: string;
+  }>();
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [savePostAction, setSavePostAction] = useState<
     "save_only" | "save_and_create_od"
@@ -463,6 +468,30 @@ export function useStyleStudioActions({
     return handleExportLibraryEntryOdtpl(entry, undefined, stageForDraft);
   };
 
+  const confirmDirectExport = async () => {
+    if (!pendingDirectExport || exportingOdtpl) return;
+    setPendingDirectExport(undefined);
+    setExportingOdtpl(true);
+    try {
+      await exportStudioOdtplTemplate(pendingDirectExport);
+    } finally {
+      setExportingOdtpl(false);
+    }
+  };
+
+  async function openVerifiedLibraryEntry(entry: DotxTemplateEntry) {
+    const { id: templateId, templateRevision: expectedRevision, shellHash: expectedShellHash } = entry;
+    if (!expectedRevision || !expectedShellHash) throw Error("缺少模板版本，请重新加载模板库。");
+    const session = await openStudioDraftSession({ templateId, expectedRevision, expectedShellHash });
+    if (session.templateId !== templateId || session.templateRevision !== expectedRevision ||
+        session.shellHash !== expectedShellHash ||
+        (entry.sourceKind === "direct_master") !== Array.isArray(session.ordinaryBlocks)) {
+      await closeStudioDraftSession(session.sessionId);
+      throw Error("模板版本已变化，请重新加载模板库。");
+    }
+    return session;
+  }
+
   const handleRenameLibraryTemplate = async (
     entry: DotxTemplateEntry,
     nextName: string
@@ -474,20 +503,22 @@ export function useStyleStudioActions({
     }
     const trimmed = nextName.trim();
     if (!trimmed) return null;
+    let session: StudioLibrarySessionInfo | undefined;
     setSavingTemplate(true);
     try {
+      if (entry.sourceKind === "direct_master") session = await openVerifiedLibraryEntry(entry);
       const outcome = await commitStudioTemplateSave({
         templateId: entry.id,
         expectedRevision: entry.templateRevision,
         name: trimmed,
+        ...(entry.description ? { description: entry.description } : {}),
         category: entry.category || "custom",
         effectiveProfile: { ...entry.profile, name: trimmed },
         applyToLibrary: true,
         upgradeCurrentDocument: false,
-        sharedStyleConflictStrategy: "split_derived",
-        ...(entry.skeleton ? { skeleton: entry.skeleton } : {}),
-        ...(entry.snippets ? { snippets: entry.snippets } : {}),
-        ...(entry.roleMap ? { roleMap: entry.roleMap } : {}),
+        ...(session ? {
+          directAuthoring: true, sessionId: session.sessionId, expectedFieldRevision: session.fieldRevision,
+        } : legacyLibraryOptions(entry)),
       });
       if (outcome.result) {
         showToast("success", `已重命名模板为「${trimmed}」`);
@@ -498,8 +529,12 @@ export function useStyleStudioActions({
         showToast("error", outcome.error || "重命名模板失败");
       }
       return outcome.result;
+    } catch (error) {
+      showToast("error", `重命名模板失败：${String(error)}`);
+      return null;
     } finally {
       setSavingTemplate(false);
+      if (session) await closeStudioDraftSession(session.sessionId).catch(console.error);
     }
   };
 
@@ -516,26 +551,20 @@ export function useStyleStudioActions({
     try {
       // A separate read of the installed package excludes any open field draft.
       // Save As checks its source revision again while holding the library lock.
-      if (isTauriRuntime()) {
-        session = await openStudioDraftSession({ templateId, expectedRevision, expectedShellHash });
-        if (session.templateId !== templateId || session.templateRevision !== expectedRevision ||
-            session.shellHash !== expectedShellHash) {
-          throw Error("模板版本已变化，请重新加载模板库。");
-        }
-      }
+      if (isTauriRuntime()) session = await openVerifiedLibraryEntry(entry);
       const outcome = await commitStudioTemplateSave({
         name: dupProfile.name,
+        ...(entry.description ? { description: entry.description } : {}),
         category: entry.category || "custom",
         effectiveProfile: dupProfile,
-        sourceNativeTemplateId: templateId,
-        sourceNativeShellHash: expectedShellHash,
         ...(session ? { sessionId: session.sessionId, expectedFieldRevision: session.fieldRevision } : {}),
         applyToLibrary: true,
         upgradeCurrentDocument: false,
-        sharedStyleConflictStrategy: "split_derived",
-        ...(entry.skeleton ? { skeleton: entry.skeleton } : {}),
-        ...(entry.snippets ? { snippets: entry.snippets } : {}),
-        ...(entry.roleMap ? { roleMap: entry.roleMap } : {}),
+        ...(entry.sourceKind === "direct_master" ? { directAuthoring: true } : {
+          sourceNativeTemplateId: templateId,
+          sourceNativeShellHash: expectedShellHash,
+          ...legacyLibraryOptions(entry),
+        }),
       });
       if (outcome.result) {
         showToast("success", `已复制模板「${outcome.result.entry.name}」`);
@@ -583,6 +612,12 @@ export function useStyleStudioActions({
   ) => {
     if (!entry.templateRevision || !entry.shellHash) {
       showToast("error", "缺少模板版本，请重新加载模板库。");
+      return null;
+    }
+    if (entry.sourceKind === "direct_master") {
+      setPendingDirectExport({
+        templateId: entry.id, expectedRevision: entry.templateRevision, defaultName: entry.name,
+      });
       return null;
     }
     const remembered = resolvedDoubleNumberingKeys?.[`${entry.id}:${entry.shellHash}`];
@@ -651,11 +686,23 @@ export function useStyleStudioActions({
     closeConfirmModal,
     executeCommitStudioSave,
     requestExportOdtpl,
+    pendingDirectExport,
+    cancelDirectExport: () => setPendingDirectExport(undefined),
+    confirmDirectExport,
     executeExportOdtpl,
     handleRenameLibraryTemplate,
     handleDuplicateLibraryTemplate,
     handleDuplicateBuiltinProfile,
     handleExportLibraryEntryOdtpl,
     refreshDotxLibrary: initInstalledStyles,
+  };
+}
+
+function legacyLibraryOptions(entry: DotxTemplateEntry) {
+  return {
+    sharedStyleConflictStrategy: "split_derived" as const,
+    ...(entry.skeleton ? { skeleton: entry.skeleton } : {}),
+    ...(entry.snippets ? { snippets: entry.snippets } : {}),
+    ...(entry.roleMap ? { roleMap: entry.roleMap } : {}),
   };
 }

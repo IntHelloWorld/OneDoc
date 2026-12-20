@@ -193,10 +193,11 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     const start = await screen.findByLabelText("正文插槽起点边界");
     expect((start as HTMLSelectElement).value).toBe("");
     const save = screen.getByTestId("studio-primary-save-btn") as HTMLButtonElement;
-    expect(save.disabled).toBe(!retainsSavedShell);
-    if (!retainsSavedShell) expect(save.title).toContain("正文范围");
+    expect(save.disabled).toBe(false);
+    if (!retainsSavedShell) expect(screen.getByText("保留全文")).toBeTruthy();
     fireEvent.change(start, { target: { value: "2" } });
     expect(save.disabled).toBe(!retainsSavedShell);
+    if (!retainsSavedShell) expect(save.title).toContain("完成或取消正文范围");
     fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "5" } });
     await waitFor(() => expect(save.disabled).toBe(false));
   }

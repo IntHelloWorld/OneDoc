@@ -247,7 +247,12 @@ impl TemplateStudioSessionManager {
         let role_map = request.role_map.unwrap_or_default();
         // An unassigned source has no shell, including no implicit whole-document slot.
         let (slot_meta, prefix_end, mut warnings) = match request.zone_selection.as_ref() {
-            None => (None, None, Vec::new()),
+            None => {
+                // The unassigned reference can be sent to Word immediately.
+                // Check the immutable copy before publishing a render path.
+                super::check_print_source(&normalized_bytes)?;
+                (None, None, Vec::new())
+            }
             Some(zone) => {
                 let shell = sanitize_source_word_bytes_with_mode(&normalized_bytes, zone.into())?;
                 let prefix_end = shell

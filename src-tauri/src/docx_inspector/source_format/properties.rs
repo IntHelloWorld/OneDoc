@@ -196,6 +196,9 @@ impl Layer {
 
     pub fn paragraph(&mut self, tag: &str, e: &BytesStart<'_>) {
         match tag {
+            "tabs" if self.origin != "paragraph" => {
+                self.set("inheritedTabs", Some("true".into()), Some("boolean"));
+            }
             "jc" => {
                 self.set("align", attr(e, "val"), None);
             }

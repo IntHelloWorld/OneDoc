@@ -16,6 +16,7 @@ async fn export_docx_inner_with_hints(
     od_path: Option<String>,
     native_template_id: Option<String>,
     native_shell_hash: Option<String>,
+    native_template_revision: Option<String>,
     heading_numbering_mode: Option<String>,
     field_cache_hints: Option<FieldCacheHints>,
 ) -> Result<String, String> {
@@ -38,6 +39,7 @@ async fn export_docx_inner_with_hints(
             &style.id,
             native_template_id.as_deref(),
             native_shell_hash.as_deref(),
+            native_template_revision.as_deref(),
             od_file,
         )?;
         if let Some(dotx_bytes) = native_dotx {
@@ -91,6 +93,7 @@ pub async fn export_docx(
     od_path: Option<String>,
     native_template_id: Option<String>,
     native_shell_hash: Option<String>,
+    native_template_revision: Option<String>,
     heading_numbering_mode: Option<String>,
 ) -> Result<String, String> {
     let templates_dir = app_templates_dir(&app).ok();
@@ -105,6 +108,7 @@ pub async fn export_docx(
                 od_path: od_path.as_deref(),
                 native_template_id: native_template_id.as_deref(),
                 native_shell_hash: native_shell_hash.as_deref(),
+                native_template_revision: native_template_revision.as_deref(),
                 heading_numbering_mode: heading_numbering_mode.as_deref(),
             },
         )
@@ -118,6 +122,7 @@ pub async fn export_docx(
         od_path,
         native_template_id,
         native_shell_hash,
+        native_template_revision,
         heading_numbering_mode,
         hints,
     )
@@ -136,6 +141,7 @@ pub async fn export_pdf(
     od_path: Option<String>,
     native_template_id: Option<String>,
     native_shell_hash: Option<String>,
+    native_template_revision: Option<String>,
     heading_numbering_mode: Option<String>,
 ) -> Result<PdfExportResult, String> {
     let templates_dir = app_templates_dir(&app).ok();
@@ -150,6 +156,7 @@ pub async fn export_pdf(
             &style.id,
             native_template_id.as_deref(),
             native_shell_hash.as_deref(),
+            native_template_revision.as_deref(),
             od_file,
         )?;
         pdf_exporter::export_pdf_with_shell(
@@ -442,6 +449,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .await
         .expect("async export_docx should succeed");
@@ -510,6 +518,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             Some(hints.clone()),
         )
         .await
@@ -519,6 +528,7 @@ mod tests {
             doc,
             style,
             out_b.to_string_lossy().to_string(),
+            None,
             None,
             None,
             None,

@@ -522,7 +522,7 @@ fn inspect_body_child(local_root: &str, raw_xml: String) -> Result<BodyChildInfo
 
 #[path = "body_flow.rs"]
 mod body_flow;
-pub(super) use body_flow::parse_raw_body_children;
+pub(crate) use body_flow::parse_raw_body_children;
 use body_flow::{
     build_prefix_zone, build_suffix_zone, detect_prefix_flow, detect_suffix_flow,
     propagate_hf_into_sect_pr, style_only_regions, validate_zone_boundaries,

@@ -157,7 +157,14 @@ impl TemplateStudioSessionManager {
             )?
             .ok_or_else(|| template_pkg::TEMPLATE_CAS_CONFLICT_MSG.to_string())
         })?;
-        let (mut shell, entry) = template_pkg::validate_managed_odtpl_bytes(&bytes)?;
+        let (mut shell, entry, ordinary_blocks) = if template_pkg::authoring::is_master(&bytes)? {
+            let master = template_pkg::authoring::open(&bytes)?;
+            crate::style_store::validate_style_profile(&master.entry.profile)?;
+            (master.shell, master.entry, Some(master.blocks))
+        } else {
+            let (shell, entry) = template_pkg::validate_managed_odtpl_bytes(&bytes)?;
+            (shell, entry, None)
+        };
         if entry.id != id
             || !entry
                 .shell_hash
@@ -173,6 +180,7 @@ impl TemplateStudioSessionManager {
         }
         let session_id = format!("lib-{}", Uuid::new_v4().simple());
         let info = StudioLibrarySessionInfo {
+            ordinary_blocks,
             draft_doc_key: studio_draft_doc_key(&session_id),
             session_id: session_id.clone(),
             template_id: entry.id,
@@ -246,6 +254,13 @@ impl TemplateStudioSessionManager {
         shell: Option<SanitizedDotxShell>,
         has_ops: bool,
     ) -> Result<u64, String> {
+        if snapshot
+            .library
+            .as_ref()
+            .is_some_and(|lib| lib.info.ordinary_blocks.is_some())
+        {
+            return Err("请在可编辑模板中更改内容，不允许使用旧版填写项改写".into());
+        }
         let publish = || {
             snapshot.check_disk()?;
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());

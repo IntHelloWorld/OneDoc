@@ -64,6 +64,7 @@ function buildNativeExportOpts(
   | {
       nativeTemplateId?: string;
       nativeShellHash?: string;
+      nativeTemplateRevision?: string;
       headingNumberingMode?: string;
     }
   | undefined {
@@ -72,6 +73,7 @@ function buildNativeExportOpts(
   return {
     nativeTemplateId: activeNative.id,
     nativeShellHash: activeNative.shellHash,
+    ...(activeNative.sourceKind === "direct_writing" ? { nativeTemplateRevision: activeNative.templateRevision } : {}),
     ...(hnChoice === "native" || hnChoice === "suppress"
       ? { headingNumberingMode: hnChoice }
       : {}),

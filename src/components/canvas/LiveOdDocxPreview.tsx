@@ -121,18 +121,20 @@ export const LiveOdDocxPreview = forwardRef<
       : null;
   const nativeTemplateId = matchingNative?.id;
   const nativeShellHash = matchingNative?.shellHash;
+  const nativeTemplateRevision = matchingNative?.sourceKind === "direct_writing" ? matchingNative.templateRevision : undefined;
   const hnChoice = matchingNative?.doubleNumbering?.recommendedChoice;
   const headingNumberingMode =
     hnChoice === "native" || hnChoice === "suppress" ? hnChoice : undefined;
   const styleFingerprint = useMemo(() => {
     const baseFp = computeStyleFingerprint(activeStyle).slice(0, 16);
     if (!nativeTemplateId) return baseFp;
-    return `${baseFp}:${nativeTemplateId}:${nativeShellHash ?? ""}:${headingNumberingMode ?? ""}`;
+    return `${baseFp}:${nativeTemplateId}:${nativeShellHash ?? ""}:${nativeTemplateRevision ?? ""}:${headingNumberingMode ?? ""}`;
   }, [
     styleVersion,
     activeStyle,
     nativeTemplateId,
     nativeShellHash,
+    nativeTemplateRevision,
     headingNumberingMode,
   ]);
   const targetCacheKey = buildOdPreviewCacheKey({
@@ -142,6 +144,7 @@ export const LiveOdDocxPreview = forwardRef<
     assetsKey,
     nativeTemplateId,
     nativeShellHash,
+    nativeTemplateRevision,
     headingNumberingMode,
   });
   const docIdentityKey = `${odPath ?? "__unsaved__"}::${doc.id}`;
@@ -161,6 +164,7 @@ export const LiveOdDocxPreview = forwardRef<
     workspacePath,
     nativeTemplateId,
     nativeShellHash,
+    nativeTemplateRevision,
     headingNumberingMode,
     targetCacheKey,
     docIdentityKey,
@@ -179,6 +183,7 @@ export const LiveOdDocxPreview = forwardRef<
     workspacePath,
     nativeTemplateId,
     nativeShellHash,
+    nativeTemplateRevision,
     headingNumberingMode,
     contentFingerprint,
     styleFingerprint,

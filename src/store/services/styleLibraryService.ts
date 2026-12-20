@@ -31,6 +31,7 @@ import type { AppState, StoreGet, StoreSet } from "../types";
 import { scheduleAutoSaveIfNeeded } from "./autoSaveController";
 import { deriveDocumentRepresentations } from "./documentHelpers";
 import {
+  canRefreshLegacyShell,
   computeTemplateUpgradeBanner,
   normalizeProfileSchema,
 } from "./styleHelpers";
@@ -109,6 +110,11 @@ export function createStyleLibraryActions(
         };
 
     const existingEntry = existingDotx.find((d) => d.id === candidate.id);
+    if (existingEntry?.sourceKind === "direct_master" ||
+        (get().activeNativeTemplate?.sourceKind === "direct_writing" && get().activeNativeTemplate?.id === candidate.id)) {
+      get().showToast("error", "请在模板工作室中编辑可写模板，以保留初始内容。");
+      return null;
+    }
     const contentIssue = templateContentIssue(candidate, {}, existingEntry);
     if (contentIssue) {
       get().showToast("error", `模板保存失败：${contentIssue}`);
@@ -148,7 +154,7 @@ export function createStyleLibraryActions(
 
     const state = get();
     if (state.activeFileKind === "od") {
-      if (state.templateSnapshot.id === savedProfile.id) {
+      if (state.templateSnapshot.id === savedProfile.id && state.activeNativeTemplate?.sourceKind !== "direct_writing") {
         const hasOverrides = Object.keys(state.docOverrides).length > 0;
         const issue = documentLayoutIssue(state.document.blocks, savedProfile);
         if (!hasOverrides && !issue) {
@@ -277,6 +283,11 @@ export function createStyleLibraryActions(
 
   installEmbeddedTemplate: async () => {
     const initialState = get();
+    if (initialState.activeNativeTemplate?.sourceKind === "direct_writing" ||
+        initialState.dotxTemplates.some(d => d.id === initialState.templateSnapshot.id && d.sourceKind === "direct_master")) {
+      initialState.showToast("error", "文档内的写作快照不能替换模板库中的原模板。");
+      return null;
+    }
     const isEmbeddedNativeDotx =
       isTauriRuntime() &&
       initialState.activeFileKind === "od" &&
@@ -418,12 +429,11 @@ export function createStyleLibraryActions(
               state.document.fields
             )
           : state.templateUpgradeBanner;
-      const shouldSyncSameHash =
-        state.activeNativeTemplate?.id === entry.id &&
-        state.activeNativeTemplate.shellHash === entry.shellHash;
+      const shouldSyncSameHash = canRefreshLegacyShell(state.activeNativeTemplate, entry);
       const importKey = `${entry.id}:${entry.shellHash}`;
       const nextResolvedKeys = { ...state.resolvedDoubleNumberingKeys };
-      if (entry.doubleNumbering?.hasNativeHeadingNumbering) {
+      const reviewNumbering = entry.sourceKind !== "direct_master" && entry.doubleNumbering?.hasNativeHeadingNumbering;
+      if (reviewNumbering) {
         delete nextResolvedKeys[importKey];
       }
       set({
@@ -436,7 +446,7 @@ export function createStyleLibraryActions(
               styleVersion: state.styleVersion + 1,
             }
           : {}),
-        ...(entry.doubleNumbering?.hasNativeHeadingNumbering
+        ...(reviewNumbering
           ? { pendingDoubleNumbering: entry }
           : {}),
       });
@@ -514,9 +524,7 @@ export function createStyleLibraryActions(
         const nextList = state.dotxTemplates.map((d) =>
           d.id === templateId ? updated! : d
         );
-        const shouldSyncSameHash =
-          state.activeNativeTemplate?.id === templateId &&
-          state.activeNativeTemplate.shellHash === updated.shellHash;
+        const shouldSyncSameHash = canRefreshLegacyShell(state.activeNativeTemplate, updated);
         const nextActiveNative = shouldSyncSameHash
           ? updated
           : state.activeNativeTemplate;

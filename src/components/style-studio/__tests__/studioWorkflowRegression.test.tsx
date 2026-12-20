@@ -21,6 +21,8 @@ const native = vi.hoisted(() => ({
   renderStudioDraftPdf: vi.fn<Api["renderStudioDraftPdf"]>(),
   saveStudioTemplate: vi.fn<Api["saveStudioTemplate"]>(),
   writeOdFile: vi.fn<Api["writeOdFile"]>(),
+  exportOdtplTemplate: vi.fn<Api["exportOdtplTemplate"]>(),
+  pickSaveOdtplPath: vi.fn<Api["pickSaveOdtplPath"]>(),
   renderDocxPdf: vi.fn<Api["renderDocxPdf"]>(async () => ({
     ok: true, pdfPath: "C:/cache/source.pdf", engine: "word", cached: true, durationMs: 1,
     pages: 2, isTruthGrade: true, warnings: [],
@@ -187,14 +189,15 @@ describe("manual studio workflow across the overlay and application store", () =
     fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "5" } });
     await waitFor(() => expect(save().disabled).toBe(false));
     await history("撤销");
-    expect(save().disabled).toBe(true);
+    expect(save().disabled).toBe(false);
+    expect(screen.getByText("保留全文")).toBeTruthy();
     fireEvent.click(screen.getByTestId("studio-tab-global"));
     expect(size().value).toBe("17.5");
     await history("撤销");
     expect(size().value).toBe(original);
     await history("重做");
     expect(size().value).toBe("17.5");
-    expect(save().disabled).toBe(true);
+    expect(save().disabled).toBe(false);
     await history("重做");
     expect(save().disabled).toBe(false);
     expect(native.saveStudioTemplate).not.toHaveBeenCalled();
@@ -214,6 +217,7 @@ describe("manual studio workflow across the overlay and application store", () =
     await confirmSave("仅保存模板");
     await screen.findByTestId("studio-attach-exemplar-btn");
     const saved = native.saveStudioTemplate.mock.calls[0][0];
+    expect(saved.effectiveProfile.headerFooter).toEqual(initial.templateSnapshot.headerFooter);
     expect(saved).toMatchObject({
       sessionId: preview.sessionId, expectedFieldRevision: 0, zoneSelection: region,
       effectiveProfile: preview.effectiveProfile, applyToLibrary: true,
@@ -277,6 +281,114 @@ describe("manual studio workflow across the overlay and application store", () =
     expect(compact?.doc.blocks).toEqual([
       { type: "paragraph", id: "studio-compact-body-slot", runs: [{ text: "" }] },
     ]);
+  });
+
+  it("saves an unmarked pinned source, reopens its master, discloses the export and creates only from the writing snapshot", async () => {
+    const master = { ...entry, sourceKind: "direct_master", shellHash: "shared", templateRevision: "master-1" };
+    const writing = { ...master, sourceKind: "direct_writing", templateRevision: "writing-1" };
+    const ordinaryBlocks = [
+      { type: "paragraph" as const, id: "letter", runs: [{ text: "Dear {{recipient}}," }] },
+      { type: "paragraph" as const, id: "blank", runs: [{ text: "" }] },
+    ];
+    native.openStudioDraftSession.mockImplementation(async req => "templateId" in req ? {
+      sessionId: "master-session", draftDocKey: "library", fieldRevision: 0,
+      templateId: req.templateId, templateRevision: req.expectedRevision,
+      shellHash: req.expectedShellHash, ordinaryBlocks,
+    } : sourceSession());
+    native.saveStudioTemplate.mockImplementation(async req => ({
+      entry: req.templateId ? { ...master, templateRevision: "master-2" } : master,
+      appliedToLibrary: true, upgradedCurrentDocument: false, headerFooterLocked: false,
+      splitRoles: [], warnings: [],
+    }));
+    native.writeOdFile.mockImplementation(async (path, doc, profile) => ({
+      ...makeOdSaveResult(path, {
+        ...doc, blocks: ordinaryBlocks.map(block => ({ ...block, id: doc.id + block.id })),
+      }, profile),
+      writingTemplate: writing, diskRevision: "file-revision",
+    }));
+    native.pickSaveOdtplPath.mockResolvedValue("C:/out/letter.odtpl");
+    native.exportOdtplTemplate.mockResolvedValue("C:/out/letter.odtpl");
+    start();
+    await screen.findByTestId("studio-range-picker");
+    fireEvent.click(screen.getByTestId("studio-tab-global"));
+    fireEvent.click(screen.getByTestId("studio-accordion-page-btn"));
+    expect(screen.getByLabelText<HTMLInputElement>("启用页脚").checked).toBe(false);
+    expect(screen.getByLabelText<HTMLInputElement>("显示页眉").checked).toBe(false);
+    expect(screen.queryByDisplayValue("内部技术资料 · 请注意保密")).toBeNull();
+    fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
+    const dialog = await screen.findByRole("dialog", { name: "确认保存范围与目标" });
+    expect(dialog.textContent).toContain("全部文字、表格和图片");
+    expect(dialog.textContent).not.toContain("同时升级当前文档");
+    fireEvent.click(within(dialog).getByRole("button", { name: "仅保存模板" }));
+    await waitFor(() => expect(native.renderStudioDraftPdf).toHaveBeenCalledOnce());
+    const request = native.saveStudioTemplate.mock.calls[0][0];
+    expect(request).toMatchObject({
+      directAuthoring: true, sessionId: sourceSession().sessionId, expectedFieldRevision: 0,
+      applyToLibrary: true, upgradeCurrentDocument: false,
+      effectiveProfile: { description: "", headerFooter: {
+        showHeader: false, headerText: "", showFooter: false, footerText: "", showPageNumber: false,
+      } },
+    });
+    expect(request).not.toHaveProperty("description");
+    for (const key of ["zoneSelection", "sourceFilePath", "roleMap", "skeleton", "snippets", "doc"]) {
+      expect(request).not.toHaveProperty(key);
+    }
+    expect(native.renderStudioDraftPdf.mock.calls[0][0].doc.blocks).toEqual(ordinaryBlocks);
+    expect(native.inspectFixedZoneTextView).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("studio-return-btn"));
+    await waitFor(() => expect(useAppStore.getState().styleStudioOpen).toBe(false));
+    act(() => useAppStore.getState().openTemplateStudio({
+      mode: "edit_library", intent: "edit_saved_template", templateId: entry.id,
+    }));
+    await waitFor(() => expect(native.renderStudioDraftPdf).toHaveBeenCalledTimes(2));
+    expect(native.openStudioDraftSession).toHaveBeenLastCalledWith({
+      templateId: master.id, expectedRevision: "master-1", expectedShellHash: "shared",
+    });
+    expect(native.inspectDocxBodyStructure).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
+    fireEvent.click(screen.getByTestId("studio-more-export-odtpl"));
+    const confirm = await screen.findByRole("dialog", { name: "导出完整模板" });
+    expect(confirm.textContent).toContain("全部文字、表格和图片");
+    expect(native.pickSaveOdtplPath).not.toHaveBeenCalled();
+    fireEvent.click(within(confirm).getByRole("button", { name: "确认导出" }));
+    await waitFor(() => expect(native.exportOdtplTemplate).toHaveBeenCalledWith(expect.objectContaining({
+      templateId: entry.id, expectedRevision: "master-1", outputPath: "C:/out/letter.odtpl",
+    })));
+    await confirmSave("保存模板并新建文档");
+    await waitFor(() => expect(useAppStore.getState().activeNativeTemplate).toEqual(writing));
+    expect(native.saveStudioTemplate.mock.calls[1][0]).toMatchObject({
+      templateId: entry.id, expectedRevision: "master-1", sessionId: "master-session", directAuthoring: true,
+    });
+    const creation = native.writeOdFile.mock.calls[0];
+    expect(creation[1].blocks).toEqual([]);
+    expect(creation[7]).toEqual({
+      createNew: true, directAuthoring: true, nativeTemplateId: entry.id,
+      nativeShellHash: "shared", nativeTemplateRevision: "master-2",
+    });
+    const current = useAppStore.getState();
+    expect(current.document.blocks).toHaveLength(2);
+    expect(current.document.blocks[0].id).not.toBe(ordinaryBlocks[0].id);
+    expect(current.odDocXml).toContain("Dear {{recipient}},");
+    expect(current.odDiskRevision).toBe("file-revision");
+    expect(current.dotxTemplates[0].sourceKind).toBe("direct_master");
+  });
+
+  it("keeps the source draft intact on rejected conversion and permits a deliberate range instead", async () => {
+    native.saveStudioTemplate.mockRejectedValueOnce(Error("段落 3 的图片引用无效"));
+    start();
+    await screen.findByTestId("studio-range-picker");
+    await confirmSave("保存模板并新建文档");
+    const dialog = screen.getByTestId("studio-mode-b-confirm-modal");
+    await within(dialog).findByText(/图片引用无效/);
+    expect(native.writeOdFile).not.toHaveBeenCalled();
+    expect(useAppStore.getState().dotxTemplates).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    fireEvent.change(await screen.findByLabelText("正文插槽起点边界"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "5" } });
+    await confirmSave("仅保存模板");
+    const request = native.saveStudioTemplate.mock.calls[1][0];
+    expect(request.zoneSelection).toEqual(region);
+    expect(request).not.toHaveProperty("directAuthoring");
   });
 
   it("drops a late run inspection after switching rows and explicitly saves styles alone", async () => {

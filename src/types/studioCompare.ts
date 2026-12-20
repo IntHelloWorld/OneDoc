@@ -1,4 +1,4 @@
-import type { DocDocument } from "./document";
+import type { DocBlock, DocDocument } from "./document";
 import type {
   BodyChildRange,
   DotxRoleMap,
@@ -46,6 +46,7 @@ export interface OpenStudioLibrarySessionRequest {
 }
 
 export interface StudioLibrarySessionInfo {
+  ordinaryBlocks?: DocBlock[];
   sessionId: string;
   draftDocKey: string;
   fieldRevision: number;

@@ -6,6 +6,7 @@ mod helpers;
 mod odxml_tests;
 mod paragraph_layout_tests;
 mod picture_layout_tests;
+mod revision_tests;
 mod run_typography_tests;
 mod security_and_limits_tests;
 mod table_grid_tests;

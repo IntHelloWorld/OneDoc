@@ -18,6 +18,7 @@ pub(super) fn parse_document_xml(
     theme: &ThemeInfo,
     referenced_theme: &mut bool,
     equations: &mut super::equation_import::EquationImport<'_>,
+    preserve_empty: bool,
 ) -> Result<ParsedDocument, String> {
     let mut reader = NsReader::from_str(doc_xml);
     let mut depth = 0usize;
@@ -38,7 +39,7 @@ pub(super) fn parse_document_xml(
     let mut cur_sect = ParsedSectPr::default();
 
     let mut table_parser = DocTableParser::default();
-    let mut para_parser = DocParaParser::default();
+    let mut para_parser = DocParaParser::new(preserve_empty);
     let fallback_spec = default_fallback_spec();
 
     loop {

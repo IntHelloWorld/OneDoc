@@ -637,8 +637,9 @@ describe("Manual Studio entry and double-numbering safety", () => {
     });
     render(<TemplateStudioOverlay />);
     const start = await screen.findByLabelText("正文插槽起点边界");
-    expect((screen.getByTestId("studio-primary-save-btn") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("studio-primary-save-btn") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.change(start, { target: { value: "0" } });
+    expect((screen.getByTestId("studio-primary-save-btn") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "2" } });
     await waitFor(() => expect((screen.getByTestId("studio-primary-save-btn") as HTMLButtonElement).disabled).toBe(false));
 

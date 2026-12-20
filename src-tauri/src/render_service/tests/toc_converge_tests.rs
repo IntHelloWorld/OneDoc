@@ -564,6 +564,7 @@ async fn converge_fast_exits_when_no_toc_or_no_engine_or_circuit_broken() {
             od_path: None,
             native_template_id: None,
             native_shell_hash: None,
+            native_template_revision: None,
             heading_numbering_mode: None,
             markup: None,
             fields: None,

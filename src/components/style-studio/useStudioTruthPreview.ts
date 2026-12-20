@@ -70,6 +70,7 @@ export interface UseStudioTruthPreviewParams {
   roleMap?: DotxRoleMap;
   nativeTemplateId?: string;
   nativeShellHash?: string;
+  nativeTemplateRevision?: string;
   odPath?: string | null;
   workspacePath?: string | null;
   headingNumberingMode?: string;
@@ -115,6 +116,7 @@ export function useStudioTruthPreview({
   effectiveDraft,
   nativeTemplateId,
   nativeShellHash,
+  nativeTemplateRevision,
   odPath,
   workspacePath,
   headingNumberingMode,
@@ -134,7 +136,7 @@ export function useStudioTruthPreview({
   );
 
   const truthCacheKey = JSON.stringify([
-    librarySession?.sessionId, fieldRevision, targetCacheKey, variant, nativeTemplateId, nativeShellHash, headingNumberingMode,
+    librarySession?.sessionId, fieldRevision, targetCacheKey, variant, nativeTemplateId, nativeShellHash, nativeTemplateRevision, headingNumberingMode,
     odPath, workspacePath, renderEnginePreference,
   ]);
   const renderGenRef = useRef(0);
@@ -255,6 +257,7 @@ export function useStudioTruthPreview({
           odPath: odPath ?? undefined,
           nativeTemplateId,
           nativeShellHash,
+          nativeTemplateRevision,
           headingNumberingMode,
           markup: "final",
           fields: previewDoc.blocks.some((b) => b.type === "toc") ? "toc" : "none",
@@ -298,6 +301,7 @@ export function useStudioTruthPreview({
             styleVersion: effectiveDraft.id,
             nativeTemplateId,
             nativeShellHash,
+            nativeTemplateRevision,
             headingNumberingMode,
             doc: previewDoc,
             style: effectiveDraft,

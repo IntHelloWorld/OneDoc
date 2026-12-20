@@ -528,6 +528,8 @@ export interface SharedStyleSplitInfo {
 }
 
 export interface StudioTemplateSaveRequest {
+  directAuthoring?: true;
+  expectedDiskRevision?: string;
   expectedFieldRevision?: number;
   baseProfile?: StyleProfile;
   templateId?: string;
@@ -555,6 +557,7 @@ export interface StudioTemplateSaveRequest {
 }
 
 export interface StudioTemplateSaveResult {
+  diskRevision?: string;
   entry: DotxTemplateEntry;
   appliedToLibrary: boolean;
   upgradedCurrentDocument: boolean;

@@ -398,7 +398,7 @@ export function StudioRangePicker({ zoning }: { zoning?: StudioZoningController 
       <p className="text-xs leading-5 text-slate-500">
         {range && pending
           ? `原范围为第 ${range.startChildIdx + 1}–${range.endChildIdxExclusive} 块，选完两端后再替换。`
-          : "新建文档时，这段范文将被清空。范围外内容默认保留。"}
+          : "选定范围后，新建文档时会清空这段范文，并保留范围外的固定内容。"}
       </p>
       {zoning.boundaryNotice || zoning.sectionWarning ? (
         <p role="status" className="text-xs text-amber-800">

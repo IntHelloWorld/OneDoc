@@ -61,6 +61,22 @@ pub(crate) fn build_net_odtpl_bytes_for_export(
         let disk_bytes =
             template_pkg::verify_disk_template_cas(templates_dir, valid_id, expected_revision)?
                 .ok_or_else(|| format!("未找到母版模板: {valid_id}"))?;
+        if template_pkg::authoring::is_master(&disk_bytes)? {
+            let master = template_pkg::authoring::open(&disk_bytes)?;
+            let entry = master.entry;
+            if entry.id != valid_id
+                || expected_revision != entry.template_revision.as_deref()
+                || heading_numbering_mode.is_some()
+                || profile_override.is_some_and(|profile| {
+                    style_store::compute_style_hash(profile)
+                        != style_store::compute_style_hash(&entry.profile)
+                })
+            {
+                return Err("请重新打开可编辑模板后再导出，不能套用旧版母版设置".into());
+            }
+            // The canonical master never contains foreign document properties.
+            return Ok(disk_bytes);
+        }
         if let Some(profile) = profile_override {
             style_store::validate_style_profile(profile)?;
             let disk_entry = template_pkg::read_dotx_entry_from_bytes(&disk_bytes)?;
@@ -447,7 +463,18 @@ pub(crate) fn export_odtpl_template_inner(
         strip_metadata.unwrap_or(false),
         heading_numbering_mode,
     )?;
-    atomic_write(Path::new(trimmed_out), &bytes)?;
+    let target = Path::new(trimmed_out);
+    if template_pkg::authoring::is_master(&bytes)?
+        && (!target
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("odtpl"))
+            || target
+                .components()
+                .any(|part| part.as_os_str().eq_ignore_ascii_case("_authoring")))
+    {
+        return Err("可编辑模板只能另存为独立的 .odtpl 文件".into());
+    }
+    atomic_write(target, &bytes)?;
     Ok(trimmed_out.to_string())
 }
 

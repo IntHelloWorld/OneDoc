@@ -11,6 +11,8 @@ const MAX_RECOVERY_FILE_BYTES: u64 = 24 * 1024 * 1024; // 24 MiB JSON envelope c
 #[serde(rename_all = "camelCase")]
 pub struct RecoveryDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     pub doc_id: String,
     pub xml: String,
@@ -117,11 +119,19 @@ pub fn save_recovery_draft_in_dir(
         return Err("保存恢复草稿失败：xml 内容超过 20MB 上限".to_string());
     }
 
+    if draft
+        .disk_revision
+        .as_ref()
+        .is_some_and(|hash| hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err("恢复草稿的磁盘版本无效".into());
+    }
     let norm_path = trim_non_empty(draft.path.as_deref());
     let saved_at = trim_non_empty(Some(&draft.saved_at)).unwrap_or_else(current_iso_utc);
     let base_updated_at = trim_non_empty(draft.base_updated_at.as_deref());
 
     let normalized = RecoveryDraft {
+        disk_revision: draft.disk_revision.clone(),
         path: norm_path.clone(),
         doc_id: doc_id.to_string(),
         xml: draft.xml.clone(),
@@ -213,6 +223,7 @@ mod tests {
             xml: xml.to_string(),
             saved_at: "2026-11-29T16:00:00Z".to_string(),
             base_updated_at: Some("2026-11-29T15:55:00Z".to_string()),
+            disk_revision: Some("a".repeat(64)),
             edit_revision: Some(7),
         }
     }
@@ -229,6 +240,7 @@ mod tests {
             xml: "<od-doc version=\"1\"><p>v1</p></od-doc>".to_string(),
             saved_at: String::new(), // auto-populated UTC
             base_updated_at: None,
+            disk_revision: None,
             edit_revision: None,
         };
         let saved_unsaved = save_recovery_draft_in_dir(&rec_dir, &d_unsaved).unwrap();
@@ -349,6 +361,7 @@ mod tests {
             xml: "<od-doc version=\"1\"/>".to_string(),
             saved_at: "2026-11-29T16:00:00Z".to_string(),
             base_updated_at: None,
+            disk_revision: None,
             edit_revision: None,
         };
         let raw = serde_json::to_string(&minimal).unwrap();

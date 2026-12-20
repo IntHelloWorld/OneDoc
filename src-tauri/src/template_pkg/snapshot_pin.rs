@@ -101,6 +101,9 @@ pub fn pin_dotx_snapshot(
         return Err("模板快照体积超过 8 MiB 安全上限".to_string());
     }
     let decoded = read_dotx_entry_from_bytes(bytes)?;
+    if decoded.source_kind == super::authoring::WRITING {
+        return Err("文档内嵌写作版式不能发布为模板快照".into());
+    }
     if decoded.id != valid_id || !decoded.shell_hash.eq_ignore_ascii_case(&norm_hash) {
         return Err("待钉死的母版快照校验失败：模板 ID 或哈希不匹配".to_string());
     }
@@ -135,7 +138,10 @@ pub fn load_pinned_dotx_snapshot(
         return Ok(None);
     };
     let entry = read_dotx_entry_from_bytes(&bytes)?;
-    if entry.id != valid_id || !entry.shell_hash.eq_ignore_ascii_case(&norm_hash) {
+    if entry.source_kind == super::authoring::WRITING
+        || entry.id != valid_id
+        || !entry.shell_hash.eq_ignore_ascii_case(&norm_hash)
+    {
         return Err("已缓存的母版快照哈希校验失败，请重新确认或导入模板".to_string());
     }
     Ok(Some(bytes))
@@ -158,7 +164,7 @@ pub fn load_pinned_dotx_snapshot_by_revision(
         return Err("已缓存的母版快照修订版本校验失败，请重新确认或导入模板".to_string());
     }
     let entry = read_dotx_entry_from_bytes(&bytes)?;
-    if entry.id != valid_id {
+    if entry.source_kind == super::authoring::WRITING || entry.id != valid_id {
         return Err("已缓存的母版快照模板 ID 校验失败，请重新确认或导入模板".to_string());
     }
     Ok(Some(bytes))
@@ -199,6 +205,9 @@ where
     if let Some(od_bytes) = load_od_dotx()? {
         let entry = read_dotx_entry_from_bytes(&od_bytes)?;
         if entry.id == target_id {
+            if entry.source_kind == super::authoring::WRITING {
+                return Err(PINNED_HASH_MISMATCH_ERR.into());
+            }
             match expected_hash.as_deref() {
                 None => return Ok(Some(od_bytes)),
                 Some(exp) if entry.shell_hash.eq_ignore_ascii_case(exp) => {
@@ -220,6 +229,9 @@ where
     if let Some(dir) = templates_dir {
         if let Some(lib_bytes) = load_dotx_bytes(dir, target_id)? {
             let lib_entry = read_dotx_entry_from_bytes(&lib_bytes)?;
+            if lib_entry.source_kind == super::authoring::WRITING {
+                return Err(PINNED_HASH_MISMATCH_ERR.into());
+            }
             if let Some(exp) = expected_hash.as_deref() {
                 if lib_entry.shell_hash.eq_ignore_ascii_case(exp) {
                     return Ok(Some(lib_bytes));
@@ -283,12 +295,14 @@ fn find_pinned_hash_snapshot_by_revision(
         if !compute_template_revision(&bytes).eq_ignore_ascii_case(norm_rev) {
             continue;
         }
-        if let Ok(decoded) = read_dotx_entry_from_bytes(&bytes) {
-            if decoded.id == valid_id
-                && expected_shell_hash.is_none_or(|eh| decoded.shell_hash.eq_ignore_ascii_case(eh))
-            {
-                return Ok(Some(bytes));
-            }
+        let decoded = read_dotx_entry_from_bytes(&bytes)?;
+        if decoded.source_kind == super::authoring::WRITING {
+            return Err(PINNED_HASH_MISMATCH_ERR.into());
+        }
+        if decoded.id == valid_id
+            && expected_shell_hash.is_none_or(|eh| decoded.shell_hash.eq_ignore_ascii_case(eh))
+        {
+            return Ok(Some(bytes));
         }
     }
     Ok(None)
@@ -337,15 +351,22 @@ where
 
     // (1) Embedded .od matching target_id AND exp_rev (and expected_shell_hash if set)
     if let Some(od_bytes) = load_od_dotx()? {
-        if compute_template_revision(&od_bytes).eq_ignore_ascii_case(&norm_rev) {
-            let entry = read_dotx_entry_from_bytes(&od_bytes)?;
-            if entry.id == valid_id
-                && expected_hash
-                    .as_deref()
-                    .is_none_or(|eh| entry.shell_hash.eq_ignore_ascii_case(eh))
+        let entry = read_dotx_entry_from_bytes(&od_bytes)?;
+        if entry.source_kind == super::authoring::WRITING && entry.id == valid_id {
+            if entry.template_revision.as_deref() != Some(&norm_rev)
+                || expected_hash.as_ref() != Some(&entry.shell_hash)
             {
-                return Ok(Some(od_bytes));
+                return Err(PINNED_HASH_MISMATCH_ERR.into());
             }
+            return Ok(Some(od_bytes));
+        }
+        if entry.id == valid_id
+            && entry.template_revision.as_ref() == Some(&norm_rev)
+            && expected_hash
+                .as_deref()
+                .is_none_or(|eh| entry.shell_hash.eq_ignore_ascii_case(eh))
+        {
+            return Ok(Some(od_bytes));
         }
     }
 
@@ -376,7 +397,8 @@ where
         if let Some(lib_bytes) = load_dotx_bytes(dir, valid_id)? {
             if compute_template_revision(&lib_bytes).eq_ignore_ascii_case(&norm_rev) {
                 let lib_entry = read_dotx_entry_from_bytes(&lib_bytes)?;
-                if lib_entry.id == valid_id
+                if lib_entry.source_kind != super::authoring::WRITING
+                    && lib_entry.id == valid_id
                     && expected_hash
                         .as_deref()
                         .is_none_or(|eh| lib_entry.shell_hash.eq_ignore_ascii_case(eh))

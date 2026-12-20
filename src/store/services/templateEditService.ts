@@ -54,6 +54,7 @@ import {
   IDENTITY_OVERRIDE_POINTERS,
   buildSyntheticLeakAuditReport,
   buildSyntheticStudioSaveResult,
+  canRefreshLegacyShell,
   computeTemplateUpgradeBanner,
   deriveEffectiveStyle,
   filterDocumentOverrides,
@@ -150,6 +151,10 @@ export function createTemplateEditActions(
         );
         return null;
       }
+      if (matched.sourceKind === "direct_master" || matched.sourceKind === "direct_writing") {
+        state.showToast("info", "可写模板没有可在 Word 中另行编辑的固定区。");
+        return null;
+      }
       const odPath =
         state.activeFileKind === "od" &&
         state.activeNativeTemplate?.id === targetId
@@ -212,6 +217,9 @@ export function createTemplateEditActions(
       const diff = stateBefore.pendingTemplateReloadDiff;
       const session = stateBefore.activeEditCopySession;
       if (!diff || session?.sessionId !== diff.sessionId || session.templateId !== diff.templateId) return null;
+      if (diff.candidateEntry.sourceKind === "direct_master" ||
+          (stateBefore.activeNativeTemplate?.id === diff.templateId &&
+            stateBefore.activeNativeTemplate.sourceKind === "direct_writing")) return null;
       const switchSeq = ctx.openSwitchSeq;
 
       if (stateBefore.templateSnapshot.id === diff.templateId ||
@@ -374,9 +382,7 @@ export function createTemplateEditActions(
           ...latest.dotxTemplates.filter((d) => d.id !== updated.id),
           updated,
         ].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
-        const shouldSyncSameHash =
-          latest.activeNativeTemplate?.id === updated.id &&
-          latest.activeNativeTemplate.shellHash === updated.shellHash;
+        const shouldSyncSameHash = canRefreshLegacyShell(latest.activeNativeTemplate, updated);
         const nextActiveNative = shouldSyncSameHash
           ? updated
           : latest.activeNativeTemplate;
@@ -475,6 +481,14 @@ export function createTemplateEditActions(
       }
       const before = get();
       const existing = before.dotxTemplates.find(item => item.id === request.templateId);
+      if (request.directAuthoring && (!isTauriRuntime() || !request.sessionId ||
+          !request.applyToLibrary || request.upgradeCurrentDocument)) {
+        return { result: null, error: "可写模板需要已打开的桌面草稿，且只能保存到模板库。" };
+      }
+      if ((existing?.sourceKind === "direct_master" && !request.directAuthoring) ||
+          (request.upgradeCurrentDocument && before.activeNativeTemplate?.sourceKind === "direct_writing")) {
+        return { result: null, error: "无法用制模内容替换文档的写作快照。" };
+      }
       const contentIssue = templateContentIssue(request.effectiveProfile, request, existing);
       if (contentIssue) return { result: null, error: contentIssue };
       const switchSeq = ctx.openSwitchSeq;
@@ -493,7 +507,8 @@ export function createTemplateEditActions(
       let res: StudioTemplateSaveResult;
       if (isTauriRuntime()) {
         try {
-          res = await saveStudioTemplate(request);
+          res = await saveStudioTemplate(request.activeOdPath && before.odDiskRevision
+            ? { ...request, expectedDiskRevision: before.odDiskRevision } : request);
         } catch (err) {
           const msg = String(err);
           if (
@@ -517,6 +532,10 @@ export function createTemplateEditActions(
       // A successful native write may outlive its originating Studio or document.
       // Only the library update can follow the caller into another session.
       const sameTarget = switchSeq === ctx.openSwitchSeq && sameStudioTarget(before, latest);
+      if (Boolean(request.directAuthoring) !== (res.entry.sourceKind === "direct_master") ||
+          (request.directAuthoring && (res.upgradedCurrentDocument || !res.appliedToLibrary))) {
+        return { result: null, error: "保存结果与所选模板用途不一致，已保留当前文档。" };
+      }
       if (res.appliedToLibrary && !canPublishEntry(before, latest, res.entry)) {
         return { result: null, error: "模板库版本已再次变更，请刷新后核对保存结果。" };
       }
@@ -590,6 +609,7 @@ export function createTemplateEditActions(
           dotxTemplates: nextDotxTemplates,
           templateSnapshot: nextSnap,
           activeNativeTemplate: res.entry,
+          odDiskRevision: res.diskRevision,
           activeStyleId: res.entry.id,
           pendingClearDotxOnSave: false,
           docOverrides: nextOverrides,

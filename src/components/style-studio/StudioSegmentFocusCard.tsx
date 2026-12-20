@@ -186,10 +186,10 @@ export function StudioSegmentFocusCard({
                 key={opt.id}
                 data-testid={child && opt.id === "excluded" ? "studio-child-exclude" : undefined}
                 type="button"
-                aria-pressed={focusedZoneState === opt.id}
+                aria-pressed={Boolean(zoning.selectedRange) && focusedZoneState === opt.id}
                 onClick={() => handleSetZone(opt.id)}
                 className={`py-1 rounded-md font-medium transition-colors cursor-pointer ${
-                  focusedZoneState === opt.id
+                  zoning.selectedRange && focusedZoneState === opt.id
                     ? "bg-white text-[#0F172A] shadow-xs"
                     : "text-[#475569] hover:text-[#0F172A]"
                 }`}
