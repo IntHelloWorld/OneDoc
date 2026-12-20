@@ -112,6 +112,7 @@ function fixture(blocks: DocBlock[] = [paragraph,table,image], protection?: Stud
     get state() { return state; },
     isLive: (sheet: RailWindow) => geometry.live && sheet === state.railWindow,
     canUse: vi.fn(() => geometry.allowed),
+    canAssign: vi.fn(() => false),
   } as unknown as StudioWordPages;
   const commit = vi.fn<(_op: StudioDirectOperation) => void>();
   const onOpenChange = vi.fn();

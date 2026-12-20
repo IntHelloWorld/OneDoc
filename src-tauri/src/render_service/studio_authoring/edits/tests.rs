@@ -19,13 +19,88 @@ fn decode(changes: Value) -> Result<StudioDirectChanges, String> {
 fn replay(baseline: Value, operations: Value) -> Result<Value, String> {
     let mut blocks = serde_json::from_value(baseline).unwrap();
     let changes = decode(json!({"baseHash":HASH,"operations":operations}))?;
-    apply(&mut blocks, HASH, changes, None)?;
+    apply(&mut blocks, HASH, changes, &mut None)?;
     Ok(serde_json::to_value(blocks).unwrap())
 }
 
 fn edit(before: &Value, after: &Value) -> Result<Value, String> {
     let ops = json!([{"type":"update","index":0,"id":before["id"],"block":after}]);
     replay(json!([before]), ops).map(|v| v[0].clone())
+}
+
+#[test]
+fn fixed_edges_reject_omissions_stale_anchors_and_reordered_or_split_content() {
+    let blocks = json!([
+        {"id":"a","type":"paragraph","runs":[{"text":"重复"}]},
+        {"id":"b","type":"paragraph","runs":[{"text":"重复"}]},
+        {"id":"c","type":"paragraph","runs":[{"text":""}]},
+        {"id":"d","type":"paragraph","runs":[{"text":"尾页"}]}
+    ]);
+    let prefix = json!({"type":"setFixed","edge":"prefix","index":0,"id":"a","ids":["a","b"]});
+    let suffix = json!({"type":"setFixed","edge":"suffix","index":3,"id":"d","ids":["d"]});
+    let insert = json!({"type":"insert","index":0,"id":"a","side":"before",
+        "block":{"type":"paragraph","id":ID,"runs":[{"text":"新页"}]}});
+    assert_eq!(
+        replay(blocks.clone(), json!([prefix, suffix])).unwrap(),
+        blocks
+    );
+    for ops in [
+        json!([prefix, prefix]),
+        json!([insert, prefix]),
+        json!([prefix, insert]),
+        json!([prefix,suffix,{"type":"remove","index":2,"id":"c"}]),
+        json!([prefix,{"type":"setFixed","edge":"suffix","index":2,"id":"c","ids":["c","d"]}]),
+        json!([prefix,{"type":"setFixed","edge":"suffix","index":1,"id":"b","ids":["b","c","d"]}]),
+        json!([prefix,{"type":"setFixed","edge":"prefix","index":2,"id":"c","ids":[]}]),
+        json!([{"type":"setFixed","edge":"prefix","index":1,"id":"b","ids":["b"]}]),
+        json!([{"type":"setFixed","edge":"prefix","index":1,"id":"b","ids":["a"]}]),
+        json!([{"type":"setFixed","edge":"prefix","index":0,"id":"b","ids":["a","b"]}]),
+        json!([{"type":"setFixed","edge":"prefix","index":0,"id":"a","ids":["a","c"]}]),
+        json!([{"type":"setFixed","edge":"prefix","index":0,"id":"a","ids":["a","a"]}]),
+        json!([{"type":"setFixed","edge":"prefix","index":0,"id":"a","ids":["a","b","c","d"]}]),
+        json!([{"type":"setFixed","edge":"suffix","index":3,"id":"d","ids":["d","c"]}]),
+        json!([{"type":"setFixed","edge":"suffix","index":3,"id":"d","ids":["0","a","b","c","d"]}]),
+        json!([{"type":"setFixed","edge":"suffix","index":3,"id":"d","ids":[]}]),
+    ] {
+        assert!(replay(blocks.clone(), ops.clone()).is_err(), "{ops}");
+    }
+    for field in ["edge", "id", "ids", "index"] {
+        let mut bad = prefix.clone();
+        bad.as_object_mut().unwrap().remove(field);
+        assert!(replay(blocks.clone(), json!([bad])).is_err());
+    }
+    for (field, v) in [
+        ("edge", json!("internal")),
+        ("ids", Value::Null),
+        ("editableFieldKeys", json!(["name"])),
+        ("protection", json!({})),
+    ] {
+        let mut bad = prefix.clone();
+        bad[field] = v;
+        assert!(replay(blocks.clone(), json!([bad])).is_err());
+    }
+}
+
+#[test]
+fn fixed_selection_requires_whole_supported_hosts() {
+    let op = json!([{"type":"setFixed","edge":"prefix","index":0,"id":"p","ids":["p"]}]);
+    let body = json!({"type":"paragraph","id":"body","runs":[{"text":"正文"}]});
+    let anchor = json!({"horizontal":"column","vertical":"paragraph","wrap":"none","xEmu":12,"yEmu":23,"zIndex":1});
+    for host in [
+        json!({"type":"paragraph","id":"p","runs":[{"text":"x","math":"omml"}]}),
+        json!({"type":"image","id":"p","src":PNG,"caption":"label"}),
+        json!({"type":"image","id":"p","src":PNG,"layout":{"widthEmu":1234,"heightEmu":1234,"anchor":anchor,"text":"host"}}),
+        json!({"type":"table","id":"p","headers":["a"],"rows":[["b"]]}),
+        json!({"type":"table","id":"p","headers":["a"],"rows":[["b"]],"grid":{},"caption":"label"}),
+        json!({"type":"toc","id":"p"}),
+        json!({"type":"section_break","id":"p"}),
+    ] {
+        assert!(replay(json!([host, body]), op.clone()).is_err());
+    }
+    let page = json!({"type":"page_break","id":"p"});
+    let section = json!({"type":"section_break","id":"sect"});
+    assert!(replay(json!([page, section, body]), op.clone()).is_err());
+    assert!(replay(json!([page, body]), op).is_ok());
 }
 
 #[test]

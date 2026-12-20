@@ -4,6 +4,7 @@ import type { StudioDirectChanges, StudioDirectContent, StudioDirectOperation } 
 import type { StyleProfile } from "../../types/style";
 import type { RenderStudioPagesRequest } from "../../types/studioCompare";
 import { selectionPages, StudioWordPages, type StudioWordPageState } from "./studioWordPages";
+import type { RangeRestore } from "./useDirectStudioControls";
 import type { DirectSession } from "./useDirectStudioSession";
 import { WordPageControls, WordTargetInspector } from "./WordTargetInspector";
 
@@ -15,9 +16,10 @@ interface CanvasProps {
   onReadyChange?(ready: boolean): void;
   changes?: StudioDirectChanges;
   restoreId?: string;
+  restoreRange?: RangeRestore;
   disabled?: boolean;
   onOpenChange?(open: boolean): void;
-  onCommit?(content: StudioDirectContent, operation: StudioDirectOperation): void;
+  onCommit?(content: StudioDirectContent, operation: StudioDirectOperation, range?: RangeRestore): void;
 }
 
 function Waiting({ message }: { message: string }) {
@@ -34,7 +36,7 @@ export function DirectStudioCanvas(props: CanvasProps) {
 }
 
 function SessionCanvas({
-  session, view, profile, headingNumberingMode, onReadyChange, onCommit, onOpenChange, changes, restoreId, disabled,
+  session, view, profile, headingNumberingMode, onReadyChange, onCommit, onOpenChange, changes, restoreId, restoreRange, disabled,
 }: CanvasProps & { session: DirectSession }) {
   const [state, setState] = useState<StudioWordPageState>({ status: "empty", stale: false });
   const [viewer] = useState(() => new StudioWordPages(setState));
@@ -106,7 +108,10 @@ function SessionCanvas({
       // The former page count may no longer exist. Page one is the only
       // safe speculative map. Re-measure a wider window after a page split.
       const single = state.page?.identity.pageCount === 1;
-      const page = await render(single, single ? 1 : target.current, undefined, true);
+      // A forward drag can end on a later visible page. Start with the
+      // previous window, then verify both endpoint IDs on the fresh map.
+      const origin = restoreRange?.firstPage ?? target.current;
+      const page = await render(single, single ? 1 : origin, undefined, true);
       if (retired || !page || (single && page.identity.pageCount === 1)
           || !viewer.state.directContent?.blocks.length || previewing.current) return;
       const { pageCount, pageNumber } = page.identity;
@@ -145,12 +150,14 @@ function SessionCanvas({
     return () => { active.current = undefined; };
   }, [editable, state, changes, layoutKey]);
 
-  function commit(operation: StudioDirectOperation) {
+  function commit(operation: StudioDirectOperation, range?: readonly [string, string]) {
     if (!onCommit || !content || active.current !== state || viewer.state !== state
         || (operation.type !== "first" && (!state.railWindow || !viewer.isLive(state.railWindow)))) {
       throw Error("当前页面已更新，请重新选择。");
     }
-    onCommit(content, operation);
+    const firstPage = state.railWindow?.pages[0].identity.pageNumber;
+    if (operation.type === "setFixed" && (!range || !firstPage)) throw Error("请重新选择要固定的范围。");
+    onCommit(content, operation, range && firstPage ? { ids: range, firstPage } : undefined);
     active.current = undefined;
   }
 
@@ -175,7 +182,7 @@ function SessionCanvas({
           editor={current && !preview && onCommit && content && (state.railWindow || !content.blocks.length)
             ? {
               content, commit, onOpenChange, disabled: !editable,
-              restoreId: state.page?.identity.revision === restoreRevision.current ? restoreId : undefined,
+              ...(state.page?.identity.revision === restoreRevision.current && { restoreId, restoreRange: restoreRange?.ids }),
             } : undefined}
           locate={() => render(true)}
           onVisible={n => {

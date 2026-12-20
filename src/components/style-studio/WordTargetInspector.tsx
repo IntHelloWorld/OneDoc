@@ -70,16 +70,19 @@ interface ViewAnchor {
   left: number;
 }
 
-function railStatus({ selection, pending, dragging, reason, hover, editable }: RailFeedback) {
+function railStatus({ selection, pending, dragging, reason, hover, editable, assignable }: RailFeedback) {
   const range = pending ?? selection;
   if (range) {
     const first = range.units[0].pieces[0].pageNumber;
     const last = range.units.at(-1)!.pieces.at(-1)!.pageNumber;
     const pages = first === last ? "第 " + first + " 页" : "第 " + first + " 至 " + last + " 页";
     const tables = range.units.filter(u => u.kind === "table").length;
-    const lines = range.units.length - tables;
-    const members = [lines && lines+" 个段落", tables && tables+" 个表格"].filter(Boolean).join("、");
-    return pages + " · " + members + (dragging ? " · 拖选中" : !editable ? " · 仅供查看" : "");
+    const boundaries = range.units.filter(u => u.owner.unit?.kind === "boundary").length;
+    const pictures = range.units.filter(u => u.owner.unit?.kind === "picture").length;
+    const lines = range.units.length - tables - boundaries - pictures;
+    const members = [lines && lines+" 个段落", tables && tables+" 个表格",
+      pictures && pictures+" 张图片", boundaries && boundaries+" 个分隔符"].filter(Boolean).join("、");
+    return pages + " · " + members + (dragging ? " · 拖选中" : !editable && !assignable ? " · 仅供查看" : "");
   }
   if (dragging) return "拖至完整段落或文字，按 Esc 取消";
   if (reason === "incomplete" || (hover && !hover.unit.complete)) return "范围不完整，请换页后重新定位";
@@ -154,9 +157,14 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
     remember();
   }, [state,sheet,zoom]);
 
-  const feedback = useWordRailGesture(raster, viewer, sheet, zoom, mode, active?.content, active?.restoreId);
+  const feedback = useWordRailGesture(raster, viewer, sheet, zoom, mode, active?.content, active?.restoreId, active?.restoreRange);
   const { hover, selection, pending, editable, dragging, reason } = sheet ? feedback : {};
-  const message = sheet ? railStatus(feedback) : inspected.length && hit ? description(hit)
+  const ordinal = hover?.unit.owner.unit?.ordinal;
+  const policy = active?.content.protection;
+  const purpose = ordinal === undefined || !policy ? ""
+    : ordinal < policy.prefixIds.length ? "开头固定 · "
+    : ordinal >= active.content.blocks.length-policy.suffixIds.length ? "结尾固定 · " : "";
+  const message = sheet ? purpose + railStatus(feedback) : inspected.length && hit ? description(hit)
     : miss ? "无法确定位置，请在内容内部重新选择。" : "点击页面查看对应位置";
 
   return <>
@@ -202,7 +210,7 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
       data-focus-child={selection?.focus.unit.owner.childIndex} data-focus-cp={selection?.focus.fragment?.start}
       data-members={selection?.units.map(unit => unit.owner.childIndex).join(",")}
       data-block-id={selection?.units.length === 1 ? selection.units[0].owner.blockId : undefined}
-      data-editable={editable} data-dragging={!!dragging} data-cancel-reason={reason}
+      data-assignable={feedback.assignable} data-editable={editable} data-dragging={!!dragging} data-cancel-reason={reason}
       onScroll={remember}
       onKeyDown={event => {
         if (event.key === "Enter" && !event.nativeEvent.isComposing && !event.defaultPrevented &&
@@ -222,7 +230,7 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
       className={"min-h-0 flex-1 space-y-5 overflow-auto bg-slate-100 px-6 py-5 outline-offset-[-2px] focus-visible:outline-blue-500 " +
         (sheet ? "touch-none select-none cursor-text" : targets ? "cursor-crosshair" : "")}>
       {sheet ? sheet.pages.map(item =>
-        <WordRailPage key={item.identity.outputId} page={item} zoom={zoom} marks={marks}
+        <WordRailPage key={item.identity.outputId} page={item} zoom={zoom} marks={marks} content={active?.content}
           units={sheet.rail.units} selected={pending ?? selection}
           hover={hover?.unit.pieces.some(p => p.pageNumber === item.identity.pageNumber) ? hover.unit : undefined}
           fragment={hover?.pageNumber === item.identity.pageNumber ? hover.fragment : undefined} />)

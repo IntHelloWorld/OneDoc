@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { StudioWordOwner } from "../../../types/studioPageMap";
+import type { DocBlock, PictureLayout } from "../../../types/document";
+import type { StudioDirectContent, StudioWordOwner } from "../../../types/studioPageMap";
 import { resolvePage } from "..";
-import { ParagraphRail } from "../selection";
+import { hasAssignableHosts, isAssignableBlock, ParagraphRail } from "../selection";
 import type { PageFragment, TargetMap } from "../targets";
 
 function line(childIndex: number, start: number, end: number, y: number,
@@ -133,12 +134,87 @@ describe("logical paragraph strip", () => {
     }
   });
 
-  it("shows structural boundaries and source ranges for inspection only", () => {
+  it("never grants direct text editing from structural boundaries or source ranges", () => {
     for (const row of [line(1,1,3,60,{ zone: "source" }),
       line(1,1,3,60,{ unit: { ordinal: 1, kind: "boundary", pictureCount: 0 } })]) {
       const rail = new ParagraphRail([map(2,row)]);
       const point = at(rail,2,63);
       expect(rail.range(point,point)?.editable).toBe(false);
     }
+  });
+});
+
+describe("whole owner assignment", () => {
+  const picture: PictureLayout = {
+    widthEmu: 10000,heightEmu: 18000,
+    anchor: { horizontal: "column", vertical: "paragraph", xEmu: 30, yEmu: 25, wrap: "none", zIndex: 1 },
+  };
+  const image: DocBlock = { type: "image", id: "p2", src: "data:image/png;base64,AAAA", layout: picture };
+  const blank: DocBlock = { type: "paragraph", id: "p0", runs: [{ text: "" }] };
+  const table: DocBlock = { type: "table", id: "p3", headers: [], rows: [["A"]], grid: {} };
+  const content: StudioDirectContent = {
+    baseHash: "a".repeat(64), blocks: [blank,{ type:"page_break", id:"p1" },image,table],
+  };
+  const boundary = line(1,1,3,60,{ unit: { ordinal: 1, kind: "boundary", pictureCount: 0 } });
+  const anchor = line(2,3,5,70,{ unit: { ordinal: 2, kind: "picture", pictureCount: 1 } });
+  const drawing: PageFragment = { ...anchor, kind: "picture", x: 80,y: 220,end: 4 };
+  const row: PageFragment = { ...line(3,5,8,90,{ unit:{ ordinal:3,kind:"table",pictureCount:0 } }),kind:"table" };
+  const cell: PageFragment = {
+    ...row, kind: "cell",cell: { row:1,col:1,span:1,rowSpan:1,table:1,cell:1 },
+  };
+
+  it("includes a genuine page break, blank and anchored object across pages without enabling text edits", () => {
+    const rail = new ParagraphRail([
+      map(1,line(0,0,1,20),boundary),
+      map(2,anchor,drawing,row,cell),
+    ]);
+    const start = at(rail,1,25);
+    const end = at(rail,2,95);
+    for (const selection of [rail.range(start,end)!,rail.range(end,start)!]) {
+      expect(selection.editable).toBe(false);
+      expect(hasAssignableHosts(selection,content)).toBe(true);
+      for (const replace of [
+        [blank,{ type:"section_break", id:"p1" },image,table],
+        [blank,{ type:"paragraph", id:"p1", runs:[] },image,table],
+        [blank,content.blocks[1],{ ...image,id:"stale" },table],
+        [blank,content.blocks[1],table,image],
+      ] satisfies DocBlock[][]) {
+        expect(hasAssignableHosts(selection,{ ...content,blocks:replace })).toBe(false);
+      }
+    }
+    for (const point of [
+      rail.hit(2,{x:90,y:225},.5,"picture")!,
+      rail.hit(2,{x:90,y:95},.5,"cell")!,
+    ]) {
+      expect(hasAssignableHosts(rail.range(point,point)!,content)).toBe(true);
+    }
+    const missing = new ParagraphRail([map(1,line(0,0,1,20),boundary),map(2,anchor,row,cell)]);
+    expect(missing.range(at(missing,1,25),at(missing,2,95))).toBeUndefined();
+  });
+
+  it("requires measured offsets before a precise hit can propose a host expansion", () => {
+    const block = { ...blank,runs:[{ text:"A B" }] };
+    const host = line(0,0,4,20);
+    for (const kind of ["text","mark"] as const) {
+      for (const utf16 of [undefined,{ start:1,end:2 }]) {
+        const item: PageFragment = { ...host,kind,start:1,end:2,utf16, mark: kind === "mark" ? "space" : undefined };
+        const rail = new ParagraphRail([map(1,host,item)]);
+        const hit = rail.hit(1,{x:70,y:25},.5,kind)!;
+        expect(hasAssignableHosts(rail.range(hit,hit)!,{ ...content,blocks:[block] })).toBe(!!utf16);
+      }
+    }
+  });
+
+  it("matches native barriers for unsupported objects and margin-dependent anchors", () => {
+    const unsupported: DocBlock[] = [
+      { ...image,caption: "题注" },{ ...table,caption: "题注" },{ ...table,grid: undefined },
+      { ...image,layout:{...picture,text:""} },{ ...image,layout:{...picture,legacyVml:true} },
+      { ...image,layout:{...picture,anchor:{ ...picture.anchor!,horizontal:"margin" }} },
+      { ...image,layout:{...picture,anchor:{ ...picture.anchor!,vertical:"margin" }} },
+      { ...blank,runs:[{text:"m",math:"omml"}] },{ type:"section_break",id:"s" },
+      { type:"divider",id:"d" },{ type:"toc",id:"t" },
+    ];
+    expect(unsupported.filter(isAssignableBlock)).toEqual([]);
+    expect(content.blocks.every(isAssignableBlock)).toBe(true);
   });
 });

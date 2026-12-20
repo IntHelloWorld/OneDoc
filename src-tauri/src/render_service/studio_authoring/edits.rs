@@ -1,5 +1,5 @@
-//! Replay against session-owned content. An operation can never substitute
-//! the document, its ordering, layout definitions or protection.
+//! Replay against session-owned content. Each operation modifies a single
+//! verified block or one complete outer edge of the existing master.
 use crate::models::{
     DocBlock, StudioDirectChanges, StudioDirectOperation, StudioInsertSide, TableGrid, TextRun,
 };
@@ -7,6 +7,7 @@ use crate::template_pkg::authoring::writing::Protection;
 use std::collections::HashSet;
 
 use super::raster;
+mod fixed;
 mod text;
 
 #[cfg(test)]
@@ -20,7 +21,7 @@ pub(super) fn apply(
     blocks: &mut Vec<DocBlock>,
     base_hash: &str,
     changes: StudioDirectChanges,
-    protection: Option<&Protection>,
+    protection: &mut Option<Protection>,
 ) -> Result<(), String> {
     if changes.base_hash != base_hash {
         return Err(STALE.into());
@@ -30,6 +31,14 @@ pub(super) fn apply(
     let mut issued: HashSet<String> = blocks.iter().map(|b| b.id().to_owned()).collect();
     for op in changes.operations {
         match op {
+            StudioDirectOperation::SetFixed {
+                edge,
+                index,
+                id,
+                ids,
+            } => {
+                fixed::assign(blocks, protection, edge, index, &id, ids)?;
+            }
             StudioDirectOperation::First { block } => {
                 if !blocks.is_empty() {
                     return Err(STALE.into());
@@ -72,7 +81,7 @@ pub(super) fn apply(
                 update(current, &block)?;
             }
         }
-        if let Some(fixed) = protection {
+        if let Some(fixed) = protection.as_ref() {
             fixed.validate(blocks)?;
         }
     }

@@ -176,6 +176,7 @@ Send the same `{baseHash, operations}` as `directDraft.changes` when printing an
 | `remove` | `index`, `id` | Remove one supported whole item. Refuse removal that would discard a caption or anchor text. |
 | `insert` | `index`, `id`, `side`, `block` | Insert a new item immediately `before` or `after` the target. |
 | `first` | `block` | Insert into an empty master only. |
+| `setFixed` | `edge`, `index`, `id`, `ids` | Assign or resize a complete `prefix` or `suffix`. An empty `ids` releases that edge. |
 
 Replay starts from the native baseline for every request. At each step the zero-based `index` must still contain the expected target `id`. A mismatch or stale baseline produces `[STUDIO_PAGE_STALE]`. New IDs use `b-` followed by 32 lowercase hexadecimal digits. A removed ID remains reserved for the entire replay. Each step must retain the ordered fixed edges and a writable middle when protection exists. The final content must pass layout, ODXML, package, asset and reopen checks. Failed operations do not publish a partial draft.
 
@@ -185,6 +186,10 @@ Replay starts from the native baseline for every request. At each step the zero-
 - Insertions accept one plain, single-line paragraph (possibly blank), a rectangular plain table with `grid: {}` under the [existing grid limits](./OD_FORMAT_AND_ODXML.md), or a picture with only its ID, type and embedded source.
 
 Before committing an operation, recheck the current authoring view, generation and verified logical target. Recheck again after an asynchronous file choice. Printed marks alone cannot authorize text edits. Undo and redo replay the selected operation history and request fresh pages.
+
+For `setFixed`, send every ID of the proposed edge in document order, including a suffix selected backwards. The current block at `index` must match `id` and belong to the old or new extent of that edge. Reject unchanged, skipped, reordered, internal and overlapping ranges. Keep the opposite edge intact and leave at least one writable block. The operation cannot prescribe exceptions. Existing `editableFieldKeys` survive expansion. Until an exception can be attributed to a specific occurrence, reject shrinking or releasing an edge with such keys in the master.
+
+Verify the entire affected interval. A blank paragraph, a complete grid table and a standalone picture with its host each count as one unit. A verified page break may participate in a fixed range without becoming a text target. Reject incomplete objects, attached captions, mixed picture and text hosts, equations, artwork and section breaks. Propose any adjustment explicitly and recheck the confirmed range. The author can still revise supported content in a fixed edge. Only [detached writing documents](./OD_FORMAT_AND_ODXML.md#16-fixed-edges-and-one-writable-body) enforce the fixed material against such changes.
 
 ### 1.3 Zero-`null` Wire Contract & Crash-Recovery Normalization
 

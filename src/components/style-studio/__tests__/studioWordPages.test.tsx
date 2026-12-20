@@ -109,6 +109,47 @@ describe("on-demand Studio Word pages", () => {
     viewer.close();
   });
 
+  it("rechecks all printed owners and the exact native snapshot for whole-range assignment", async () => {
+    const direct = { ...request, mapPages: [1,2], draft: undefined, mode: "authoring",
+      directDraft: { effectiveProfile: BUILTIN_STYLE_PRESETS[0] } } as RenderStudioPagesRequest;
+    const content = { baseHash: "a".repeat(64), blocks: [
+      { id:"intro", type:"title" as const, text:"x" },
+      { id:"break", type:"page_break" as const },
+      { id:"body", type:"paragraph" as const, runs:[{ text:"y" }] },
+    ] };
+    const result = await pagination(direct);
+    const [one,two] = result.layout!.pages;
+    const base = one.lines[0];
+    const line = (ordinal: number,start: number,end: number,y: number,text: string) => ({
+      ...base, start,end,y,text, owner: {
+        ...base.owner!, blockId: content.blocks[ordinal].id, childIndex: ordinal,
+        paragraphStart: 1+ordinal*2, paragraphEnd: 3+ordinal*2,
+        unit:{ ordinal, kind: ordinal === 1 ? "boundary" as const : "paragraph" as const, pictureCount: 0 },
+      },
+    });
+    one.lines = [line(0,1,3,68,"x\r"),line(1,3,4,120,"\x0c")];
+    two.lines = [line(1,4,5,68,"\r"),line(2,5,7,120,"y\r")];
+    renderPages.mockResolvedValueOnce({ ...result,directContent:content });
+    const viewer = new StudioWordPages();
+    await viewer.refresh(direct,1,true);
+    const sheet = viewer.state.railWindow!;
+    const start = sheet.rail.hit(1,{ x:-10,y:75 },.5,"rail")!;
+    const end = sheet.rail.hit(2,{ x:-10,y:75 },.5,"rail")!;
+    const range = sheet.rail.range(end,start)!;
+    expect(range.units[1].pieces).toHaveLength(2);
+    expect(viewer.canUse(sheet,range)).toBe(false);
+    expect(viewer.canAssign(sheet,range,content)).toBe(true);
+    expect(viewer.canAssign(sheet,range,{ ...content })).toBe(false);
+    expect(viewer.canAssign(sheet,{ ...range, units:range.units.slice(1) },content)).toBe(false);
+    await viewer.show(2);
+    expect(viewer.canAssign(sheet,range,content)).toBe(true);
+    const replaced = viewer.show(1,true);
+    expect(viewer.canAssign(sheet,range,content)).toBe(false);
+    await replaced;
+    expect(viewer.canAssign(sheet,range,content)).toBe(false);
+    viewer.close();
+  });
+
   it("never grants authority to reference, proof, noncontiguous or superseded measurements", async () => {
     const viewer = new StudioWordPages();
     const mapPages = [1,2,3,4];
@@ -383,6 +424,29 @@ describe("direct Studio print surface", () => {
     } finally {
       gesture.mockRestore();
     }
+  });
+
+  it("starts a fixed-range remap at the original window even when the user ended on page three", async () => {
+    const config = { session, profile, view: "authoring" as const, onCommit: vi.fn() };
+    const block = { type: "paragraph" as const, id: "shared", runs: [{ text: "x" }] };
+    const directContent = { baseHash: "a".repeat(64), blocks: [block] };
+    const changes = { baseHash: directContent.baseHash, operations: [{
+      type: "setFixed" as const, edge: "prefix" as const, index: 0, id: "shared", ids: ["shared"],
+    }] };
+    const restoreRange = { ids: ["shared","shared"] as const, firstPage: 1 };
+    renderPages.mockImplementation(async req => ({ ...await pagination(req), directContent }));
+    const ui = render(<DirectStudioCanvas {...config} />);
+    await screen.findByLabelText("Word 模板第 1 页");
+    const field = screen.getByTestId<HTMLInputElement>("studio-word-current");
+    field.value = "3";
+    fireEvent.submit(field.form!);
+    await screen.findByLabelText("Word 模板第 3 页");
+    ui.rerender(<DirectStudioCanvas {...config} restoreRange={restoreRange} changes={changes} />);
+    await screen.findByTestId("studio-word-location");
+    expect(renderPages.mock.calls.at(-1)![0].mapPages).toEqual([1,2,3,4,5]);
+    ui.rerender(<DirectStudioCanvas {...config} restoreRange={restoreRange} />);
+    await waitFor(() => expect(renderPages).toHaveBeenCalledTimes(5));
+    expect(renderPages.mock.calls.at(-1)![0].mapPages).toEqual([1,2,3,4,5]);
   });
 
   it("reprints one new content plan and remaps only after the new page count is known", async () => {

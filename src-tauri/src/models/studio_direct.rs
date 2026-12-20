@@ -48,6 +48,19 @@ pub enum StudioDirectOperation {
     First {
         block: Box<DocBlock>,
     },
+    SetFixed {
+        edge: StudioFixedEdge,
+        index: usize,
+        id: String,
+        ids: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StudioFixedEdge {
+    Prefix,
+    Suffix,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

@@ -52,7 +52,7 @@ pub(crate) fn prepare(
         return Err("标题编号策略无效".into());
     }
     style_store::validate_style_profile(&profile)?;
-    let (shell, mut blocks, protection): (_, Vec<DocBlock>, _) = match &fields.library {
+    let (shell, mut blocks, mut protection): (_, Vec<DocBlock>, _) = match &fields.library {
         Some(_) => {
             let master = authoring::open(&fields.bytes)?;
             (master.shell, master.blocks, master.protection)
@@ -82,7 +82,7 @@ pub(crate) fn prepare(
     let baseline = (&fields.session_id, draft_id, &blocks, &protection);
     let base_hash = sha256_hex(&serde_json::to_vec(&baseline).map_err(|e| e.to_string())?);
     if let Some(changes) = changes {
-        edits::apply(&mut blocks, &base_hash, changes, protection.as_ref())?;
+        edits::apply(&mut blocks, &base_hash, changes, &mut protection)?;
     }
     style_store::validate_style_profile(&profile)?;
     profile.validate_layout_references(&blocks)?;
@@ -103,13 +103,15 @@ pub(crate) fn prepare(
         SharedStyleConflictStrategy::Reject,
     )?;
     // A plain heading omits redundant run segmentation on the wire.
-    // Compare the canonical content and every stable identity after reopen.
-    let canonical = serde_json::to_vec(&blocks).map_err(|e| e.to_string())?;
+    // Verify both the canonical content and the exact fixed identities.
+    let canonical = serde_json::to_vec(&(&blocks, &protection)).map_err(|e| e.to_string())?;
     let bytes = authoring::encode(&writing, blocks, protection)?;
     let prospective = authoring::open(&bytes)?;
     let entry = &prospective.entry;
     if entry.id != profile.id
-        || serde_json::to_vec(&prospective.blocks).map_err(|e| e.to_string())? != canonical
+        || serde_json::to_vec(&(&prospective.blocks, &prospective.protection))
+            .map_err(|e| e.to_string())?
+            != canonical
         || style_store::compute_style_hash(&profile)
             != style_store::compute_style_hash(&entry.profile)
     {

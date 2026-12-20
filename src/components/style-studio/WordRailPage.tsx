@@ -1,7 +1,8 @@
+import { LockKeyhole } from "lucide-react";
 import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import type { RailRange, RailUnit } from "../../lib/studioPageMap/selection";
 import type { PageFragment, TargetMap } from "../../lib/studioPageMap/targets";
-import type { PageRect, WordMarkKind } from "../../types/studioPageMap";
+import type { PageRect, StudioDirectContent, WordMarkKind } from "../../types/studioPageMap";
 import type { RailWindow, StudioWordPage } from "./studioWordPages";
 
 export function WordPaper({ page, zoom, mapped, children }: {
@@ -83,6 +84,7 @@ function textBoxes(map: TargetMap, selected?: RailRange): PageRect[] {
 interface Props {
   page: RailWindow["pages"][number];
   units: readonly RailUnit[];
+  content?: StudioDirectContent;
   zoom: number;
   marks: boolean;
   selected?: RailRange;
@@ -90,13 +92,23 @@ interface Props {
   fragment?: PageFragment;
 }
 
+function purpose(unit: RailUnit, content?: StudioDirectContent) {
+  const policy = content?.protection;
+  const { blockId,zone,unit: member } = unit.owner;
+  if (!policy || !member || zone !== "editable" || content.blocks[member.ordinal]?.id !== blockId) return;
+  const suffix = member.ordinal - (content.blocks.length - policy.suffixIds.length);
+  if (policy.prefixIds[member.ordinal] === blockId) return "prefix";
+  if (policy.suffixIds[suffix] === blockId) return "suffix";
+}
+
 export const WordRailPage = memo(function WordRailPage({
-  page, units, zoom, marks, selected, hover, fragment,
+  page, units, content, zoom, marks, selected, hover, fragment,
 }: Props) {
   const { targets: map } = page;
   const rows = useMemo(() => units.flatMap(unit =>
-    unit.pieces.filter(p => p.pageNumber === map.pageNumber).map(piece => ({ unit, piece }))),
-    [map,units]);
+    unit.pieces.filter(p => p.pageNumber === map.pageNumber).map(piece => ({
+      unit, piece, fixed: page.identity.mode === "authoring" ? purpose(unit,content) : undefined,
+    }))), [map,units,content,page.identity.mode]);
   const active = useMemo(() => new Set(selected?.units),[selected]);
   const text = useMemo(() => textBoxes(map,selected),[map,selected]);
   const cells = useMemo(() => {
@@ -108,22 +120,35 @@ export const WordRailPage = memo(function WordRailPage({
       f.cell.cell === from.cell && f.owner.blockId === selected.units[0].owner.blockId);
   }, [map,selected]);
   return <WordPaper page={page} zoom={zoom} mapped>
-    <div data-testid="studio-rail-strip" data-page-number={map.pageNumber} aria-hidden
+    <div data-testid="studio-rail-strip" data-page-number={map.pageNumber}
       className="absolute inset-y-0 -left-[18px] w-4 cursor-pointer">
-      {rows.map(({ unit, piece },i) =>
-        <div key={i} className="pointer-events-none absolute inset-x-0 flex justify-center py-px"
+      {rows.map(({ unit, piece, fixed },i) => {
+        const start = fixed && rows[i-1]?.fixed !== fixed;
+        const end = fixed && rows[i+1]?.fixed !== fixed;
+        const label = fixed && (fixed === "prefix" ? "开头固定" : "结尾固定");
+        return <div key={i} className="absolute inset-x-0 flex justify-center py-px"
+          role={fixed ? "img" : undefined} aria-label={label} title={label}
+          data-fixed-side={fixed}
           data-child-index={unit.owner.childIndex} data-complete={unit.complete}
           data-highlighted={active.has(unit) ? "selected" : hover === unit ? "hover" : undefined}
           style={{ top: piece.top * 100 / map.height + "%", height: (piece.bottom-piece.top) * 100 / map.height + "%" }}>
+          {fixed && <span aria-hidden className={"absolute inset-y-0 left-0 w-1 border-l-2 border-amber-600/70 "+
+            (start ? "rounded-tl border-t-2 " : "")+(end ? "rounded-bl border-b-2" : "")} />}
+          {start && <LockKeyhole aria-hidden data-testid="studio-rail-lock" size={14}
+            className="absolute left-px top-0 z-10 rounded bg-amber-50 p-px text-amber-800" />}
           <div className={"rounded-full " + (active.has(unit) ? "w-2 bg-blue-600"
             : hover === unit ? "w-2 bg-sky-500"
+            : fixed && unit.complete ? "w-1 bg-amber-500/75"
             : unit.complete ? "w-1 bg-slate-300" : "w-1 border border-dashed border-slate-400")} />
-        </div>)}
+        </div>;
+      })}
     </div>
     <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-      {rows.map(({ unit,piece },i) => {
+      {rows.map(({ unit,piece,fixed },i) => {
         const chosen = active.has(unit);
-        if (!chosen && hover !== unit) return null;
+        if (!chosen && hover !== unit) return fixed && piece.boxes.map((box,j) =>
+          box.kind === "picture" && <span key={i+"-"+j} data-testid="studio-rail-fixed-picture"
+            className="absolute ring-1 ring-inset ring-amber-600/60" style={pageRectangle(box,map)} />);
         const tint = chosen ? "bg-blue-500/15 ring-blue-500/40" : "bg-sky-400/15 ring-sky-500/50";
         return piece.boxes.map((box,j) =>
           <span data-testid="studio-word-highlight" key={i+"-"+j}

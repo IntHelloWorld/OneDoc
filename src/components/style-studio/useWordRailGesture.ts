@@ -24,8 +24,10 @@ export interface RailFeedback {
   pending?: RailRange;
   selection?: RailRange;
   editable?: boolean;
+  assignable?: boolean;
   /** Bound to the committed gesture, its original transforms and its live viewer. */
   canEdit?(): boolean;
+  canAssign?(): boolean;
   dragging?: boolean;
   reason?: "escape" | "capture" | "scale" | "stale" | "miss" | "incomplete";
 }
@@ -67,27 +69,29 @@ export function useWordRailGesture(
   raster: RefObject<HTMLDivElement | null>, viewer: StudioWordPages,
   sheet: RailWindow | undefined, zoom: number, mode: TargetKind,
   content?: StudioDirectContent, restoreId?: string,
+  restoreRange?: readonly [string,string],
 ) {
   const [feedback, setFeedback] = useState<RailFeedback>({});
   const prior = useRef<RailWindow | undefined>(undefined);
+  const from = restoreRange?.[0];
+  const to = restoreRange?.[1];
 
   useLayoutEffect(() => {
     const port = raster.current;
     setFeedback({});
     if (!sheet || !port) return;
-    const restore = restoreId && prior.current !== sheet && content ? {
-      id: restoreId, index: content.blocks.findIndex(b => b.id === restoreId),
-    } : undefined;
+    const restore = prior.current === sheet ? undefined :
+      from !== undefined && to !== undefined ? [from,to] as const : restoreId;
     prior.current = sheet;
-    return bind(port, viewer, sheet, zoom, mode, setFeedback, restore);
-  }, [raster, viewer, sheet, zoom, mode, content, restoreId]);
+    return bind(port, viewer, sheet, zoom, mode, setFeedback, content, restore);
+  }, [raster, viewer, sheet, zoom, mode, content, restoreId, from, to]);
   return feedback;
 }
 
 function bind(
   port: HTMLDivElement, viewer: StudioWordPages, sheet: RailWindow, zoom: number,
   mode: TargetKind, publish: (value: RailFeedback) => void,
-  restore?: { id: string; index: number },
+  content?: StudioDirectContent, restore?: string | readonly [string,string],
 ) {
   let live = true;
   let drag: Drag | undefined;
@@ -232,13 +236,15 @@ function bind(
     const authoring = sheet.pages.every(page => page.identity.mode === "authoring");
     const editable = authoring && selection.editable;
     if (editable && !viewer.canUse(sheet,selection)) return cancel("stale");
+    const assignable = authoring && !!content && viewer.canAssign(sheet,selection,content);
     release();
     // A native picker can outlive the modal, current sheet or even session.
     // Recheck the *original* selection and scroll-adjusted origins on return.
-    const canEdit = () => live && editable && current.selection === selection && !!baseline &&
-      viewer.isLive(sheet) && viewer.canUse(sheet,selection) &&
+    const unchanged = () => live && current.selection === selection && !!baseline && viewer.isLive(sheet) &&
       sheet.pages.every((p,i) => port.contains(p.canvas) && !changed(canvasTransform(p.canvas,zoom),i));
-    show({ selection, editable, hover: selection.focus, canEdit });
+    const canEdit = () => editable && unchanged() && viewer.canUse(sheet,selection);
+    const canAssign = () => assignable && unchanged() && viewer.canAssign(sheet,selection,content);
+    show({ selection, editable, assignable, hover: selection.focus, canEdit, canAssign });
   }
 
   function up(event: PointerEvent) {
@@ -274,25 +280,31 @@ function bind(
     if (!prior || !event.shiftKey) {
       while (units[index] && !units[index].complete) index += step;
     }
-    const unit = units[index];
-    if (!unit) return;
-    chooseUnit(index, views, forward, event.shiftKey ? prior?.anchor : undefined);
+    if (!units[index]) return;
+    const hit = stripWitness(index,views,forward);
+    if (!hit) return cancel("miss");
+    baseline = views.map(anchored);
+    const anchor = event.shiftKey && prior ? prior.anchor : hit.point;
+    commit(sheet.rail.range(anchor,hit.point));
+    reveal(hit.local);
   }
 
-  function chooseUnit(index: number, views: PageTransform[], forward: boolean, anchor?: RailPoint) {
+  function stripWitness(index: number, views: PageTransform[], forward: boolean) {
     const unit = sheet.rail.units[index];
     const piece = forward ? unit.pieces[0] : unit.pieces.at(-1);
-    if (!piece) return cancel("incomplete");
+    if (!piece) return;
     const n = sheet.pages.findIndex(p => p.identity.pageNumber === piece.pageNumber);
     const view = views[n];
     const map = sheet.pages[n].targets;
     const y = (piece.top+piece.bottom)/2;
     const rounding = Math.max(map.width/view.width,map.height/view.height)/(2*view.deviceScale);
     const point = sheet.rail.hit(piece.pageNumber,{ x: 0,y },rounding,"rail");
-    if (!point || point.unit !== unit) return cancel("miss");
-    baseline = views.map(anchored);
-    commit(sheet.rail.range(anchor ?? point,point));
+    if (!point || point.unit !== unit) return;
     const local = view.top + y * view.height/map.height - port.getBoundingClientRect().top;
+    return { point,local };
+  }
+
+  function reveal(local: number) {
     if (current.selection && (local < 12 || local > port.clientHeight-12)) port.scrollTop += local-port.clientHeight/2;
   }
 
@@ -332,14 +344,29 @@ function bind(
   window.addEventListener("keydown",key,true);
   window.addEventListener("blur",blur);
   window.addEventListener("resize",resize);
-  if (restore && restore.index >= 0) {
-    // Never restore character offsets, cell positions or old geometry. A new
-    // page must independently identify the same logical block at its new ordinal.
-    const index = sheet.rail.units.findIndex(u => u.complete && u.owner.zone === "editable" &&
-      u.owner.blockId === restore.id && u.owner.unit?.ordinal === restore.index &&
-      u.owner.unit.kind !== "boundary");
-    const views = index >= 0 && measure();
-    if (views) chooseUnit(index,views,true);
+  if (restore && content) {
+    // Rebuild both witnesses in the new print. Never fall back to a single
+    // endpoint if the other or any intervening member has disappeared.
+    const views = measure();
+    const single = typeof restore === "string";
+    const find = (id: string) => sheet.rail.units.findIndex(({ owner,complete }) =>
+      complete && owner.zone === "editable" && owner.blockId === id &&
+      owner.unit && content.blocks[owner.unit.ordinal]?.id === id &&
+      (!single || owner.unit.kind !== "boundary"));
+    const start = find(single ? restore : restore[0]);
+    const end = single ? start : find(restore[1]);
+    if (views && start >= 0 && end >= 0) {
+      const anchor = stripWitness(start,views,start <= end);
+      const focus = start === end ? anchor : stripWitness(end,views,end < start);
+      if (anchor && focus) {
+        const range = sheet.rail.range(anchor.point,focus.point);
+        if (range && (single || viewer.canAssign(sheet,range,content))) {
+          baseline = views.map(anchored);
+          commit(range);
+          reveal(focus.local);
+        }
+      }
+    }
   }
   return () => {
     live = false;

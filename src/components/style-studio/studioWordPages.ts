@@ -1,6 +1,6 @@
 import { getDocument, GlobalWorkerOptions, type PDFDocumentLoadingTask, type PDFDocumentProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { ParagraphRail, type RailRange } from "../../lib/studioPageMap/selection";
+import { hasAssignableHosts, ParagraphRail, type RailRange } from "../../lib/studioPageMap/selection";
 import { resolvePage } from "../../lib/studioPageMap";
 import { findFragments, hitPage, pagePoint, sameScale, type PageFragment, type PageTransform,
   type TargetKind, type TargetMap } from "../../lib/studioPageMap/targets";
@@ -371,15 +371,25 @@ export class StudioWordPages {
 
   /** Revalidate the exact endpoints and every participant, even for a click on
    * a single fragment of a multi-page table. Source windows are inspection only. */
-  canUse(window: RailWindow, range: RailRange) {
-    if (!this.isLive(window) || window.pages[0].identity.mode !== "authoring") return false;
+  private currentRange(window: RailWindow, range: RailRange) {
+    if (!this.isLive(window) || window.pages[0].identity.mode !== "authoring") return;
     const current = window.rail.range(range.anchor, range.focus);
-    if (!current?.editable || current.units.length !== range.units.length
-      || current.units.some((unit, i) => unit !== range.units[i])) return false;
+    if (!current || current.units.length !== range.units.length
+      || current.units.some((unit, i) => unit !== range.units[i])) return;
     const first = current.units[0].pieces[0].pageNumber;
     const last = current.units.at(-1)!.pieces.at(-1)!.pageNumber;
     const bound = this.capture(first, last);
-    return !!bound && bound.members.every(m => window.pages.some(p => p.identity === m.output));
+    if (bound && bound.members.every(m => window.pages.some(p => p.identity === m.output))) return current;
+  }
+
+  canUse(window: RailWindow, range: RailRange) {
+    return this.currentRange(window,range)?.editable === true;
+  }
+
+  canAssign(window: RailWindow, range: RailRange, content: StudioDirectContent) {
+    if (!content || this.visible.directContent !== content) return false;
+    const current = this.currentRange(window,range);
+    return !!current && hasAssignableHosts(current,content);
   }
 
   /** References can be inspected. Proofs cannot be picked at all. */

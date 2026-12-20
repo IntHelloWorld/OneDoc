@@ -4,6 +4,9 @@ use crate::render_service::studio_authoring::{compile, CompiledMaster};
 use package::writing::Protection;
 use serde_json::{json, Value};
 
+#[path = "template_studio_fixed_range_tests.rs"]
+mod fixed_range_tests;
+
 const P: &str = "b-11111111111111111111111111111111";
 const T: &str = "b-22222222222222222222222222222222";
 const I: &str = "b-33333333333333333333333333333333";

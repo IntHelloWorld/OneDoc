@@ -62,6 +62,8 @@ In the ordinary format, reject invalid embedded packages, including all v3 bytes
 
 ### 1.6 Fixed edges and one writable body
 
+Studio saves the ordered master IDs selected by [`setFixed`](./IPC_AND_SIDECAR_RPC.md#editing-a-direct-master) in the existing authoring protection record. New documents bind those outer positions to fresh document IDs after ODXML projection. A verified page break, blank line, grid table or anchored picture stays with its complete block. Releasing the last fixed edge removes the protection record, so subsequent creation uses the ordinary writing format. Editing or releasing an edge in Studio leaves earlier documents and their policies unchanged.
+
 A document with a protected prefix, suffix or both requires `manifest.format = "onedoc-protected-document"`, `schemaVersion = 1`, exactly `requiredCapabilities = ["fixed-edges-v1"]` and a [v3 writing snapshot](./STYLE_AND_OOXML.md#direct-authoring-masters) in `template.dotx`. Ordinary documents omit `requiredCapabilities`. The distinct format makes earlier readers refuse protected documents even when they accept higher positive schema versions.
 
 The [native guard](../../src-tauri/src/od_format/protection.rs) checks the policy and bindings on open, including search and asset reads. A missing or invalid snapshot, unknown capability, mismatch, parse warning or noncanonical protected ODXML stops opening before source recovery. The returned `nativeTemplate.writingPolicy` carries `version: 1`, `docId`, `prefixIds`, `suffixIds` and `editableFieldKeys`.

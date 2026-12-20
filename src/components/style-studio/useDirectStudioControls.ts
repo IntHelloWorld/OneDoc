@@ -10,10 +10,16 @@ import { useStudioWindowClose } from "./useStudioHistory";
 export type Studio = ReturnType<typeof useStyleStudioDraft>;
 type Metadata = "name" | "description";
 type View = "authoring" | "reference" | "preview";
+export interface RangeRestore {
+  ids: readonly [string, string];
+  firstPage: number;
+}
+
 interface EditState {
   profile: StyleProfile;
   changes?: StudioDirectChanges;
   restoreId?: string;
+  restoreRange?: RangeRestore;
 }
 
 type History = { past: EditState[]; future: EditState[] };
@@ -46,7 +52,7 @@ function useDirectHistory(studio: Studio) {
   const finish = () => { group.current = undefined; };
 
   function apply(next: EditState) {
-    setContent({ changes: next.changes, restoreId: next.restoreId });
+    setContent({ changes: next.changes, restoreId: next.restoreId, restoreRange: next.restoreRange });
     if (next.profile !== draft) setDraft(next.profile);
   }
 
@@ -63,10 +69,16 @@ function useDirectHistory(studio: Studio) {
     apply(next);
   }
 
-  function commit(snapshot: StudioDirectContent, operation: StudioDirectOperation) {
+  function commit(
+    snapshot: StudioDirectContent, operation: StudioDirectOperation, restoreRange?: RangeRestore,
+  ) {
     const changes = appendOperation(content.changes, snapshot, operation);
+    if (operation.type === "setFixed") {
+      record({ profile: draft, changes, restoreRange }, undefined, { ...current, restoreId: undefined, restoreRange });
+      return;
+    }
     const restoreId = operation.type === "remove" ? undefined : operation.block.id;
-    const prior = { ...current, restoreId: operation.type === "first" ? undefined : operation.id };
+    const prior = { ...current, restoreRange: undefined, restoreId: operation.type === "first" ? undefined : operation.id };
     record({ profile: draft, changes, restoreId }, undefined, prior);
   }
 
@@ -87,7 +99,7 @@ function useDirectHistory(studio: Studio) {
   }
 
   return {
-    change, finish, opened, commit, changes: content.changes, restoreId: content.restoreId,
+    change, finish, opened, commit, changes: content.changes, restoreId: content.restoreId, restoreRange: content.restoreRange,
     canUndo: Boolean(history.past.length), canRedo: Boolean(history.future.length),
     undo: () => restore(true), redo: () => restore(false),
     reset: () => record({ profile: opened }),

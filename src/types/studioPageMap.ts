@@ -104,7 +104,9 @@ export interface StudioDirectContent {
   };
 }
 
+export type FixedEdge = "prefix" | "suffix";
 export type StudioDirectOperation =
+  | { type: "setFixed"; edge: FixedEdge; index: number; id: string; ids: string[] }
   | { type: "update"; index: number; id: string; block: DocBlock }
   | { type: "remove"; index: number; id: string }
   | { type: "insert"; index: number; id: string; side: "before" | "after"; block: DocBlock }

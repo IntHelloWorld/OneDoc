@@ -6,15 +6,17 @@ import { pickImageFile } from "../../lib/tauri/runtime";
 import type { DocBlock } from "../../types/document";
 import type { StudioDirectContent, StudioDirectOperation } from "../../types/studioPageMap";
 import { getModalStackDepth, ModalDialog } from "../common/ModalDialog";
+import { FixedRangeActions } from "./FixedRangeActions";
 import { DirectTableField, DirectTextField, type ReadBlock } from "./DirectEditorFields";
 import { resolveDirectTarget, STALE_TARGET, type EditTarget } from "./directEditTarget";
 import type { RailFeedback } from "./useWordRailGesture";
 
 export interface DirectEditorContext {
   content: StudioDirectContent;
-  commit(operation: StudioDirectOperation): void;
+  commit(operation: StudioDirectOperation, range?: readonly [string, string]): void;
   disabled: boolean;
   restoreId?: string;
+  restoreRange?: readonly [string, string];
   onOpenChange?(open: boolean): void;
 }
 
@@ -135,7 +137,9 @@ export function DirectContentEditor({ editor, feedback, editTrigger, emptyCurren
         disabled={disabled || stale} data-testid="studio-edit-remove" onClick={e => open("remove",e.currentTarget)}>
         <Trash2 size={14} />删除{target.label}
       </button>}
-      <span role="status" title={hint} className="truncate text-slate-600">{hint}</span>
+      <FixedRangeActions editor={editor} feedback={feedback} />
+      {(!feedback.selection || target || !feedback.assignable) &&
+        <span role="status" title={hint} className="truncate text-slate-600">{hint}</span>}
     </div>
     {request && <FocusedEditor request={request} disabled={disabled} close={close} onOpenChange={editor.onOpenChange} />}
   </>;

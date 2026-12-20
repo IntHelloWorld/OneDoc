@@ -1,4 +1,6 @@
-import type { Point, StudioWordOwner } from "../../types/studioPageMap";
+import type { DocBlock } from "../../types/document";
+import type { Point, StudioDirectContent, StudioWordOwner } from "../../types/studioPageMap";
+import { assertNever } from "../assertNever";
 import { hitPage, type PageFragment, type TargetKind, type TargetMap } from "./targets";
 
 export interface RailPiece {
@@ -103,6 +105,55 @@ function adjacent(left: StudioWordOwner, right: StudioWordOwner) {
 function allowsOffset({ fragment }: RailPoint) {
   return !fragment || (!fragment.hint && ((fragment.kind !== "text" && fragment.kind !== "mark")
     || (!!fragment.utf16 && fragment.owner.unit?.kind !== "picture")));
+}
+
+/** Mirrors native whole_unit. This is structural eligibility only, never
+ * permission to edit a break or infer a caret from an object placeholder. */
+export function isAssignableBlock(block: DocBlock): boolean {
+  switch (block.type) {
+    case "title":
+    case "subtitle":
+    case "heading":
+    case "page_break":
+      return true;
+    case "paragraph":
+      return !block.artwork && !block.runs.some(run => run.math);
+    case "table":
+      return block.caption === undefined && !!block.grid;
+    case "image": {
+      const { layout } = block;
+      return block.caption === undefined && layout?.text === undefined && !layout?.legacyVml &&
+        layout?.anchor?.horizontal !== "margin" && layout?.anchor?.vertical !== "margin";
+    }
+    case "list":
+    case "quote":
+    case "code_block":
+    case "toc":
+    case "section_break":
+    case "divider":
+      return false;
+    default:
+      return assertNever(block);
+  }
+}
+
+/** Validate a freshly reconstructed interval against this print's logical
+ * owners. A narrow hit may propose its whole host, subject to explicit
+ * confirmation. Uncertain offsets or structural hints grant no authority. */
+export function hasAssignableHosts(range: RailRange, content: StudioDirectContent) {
+  const first = range.units[0]?.owner.unit?.ordinal;
+  if (first === undefined || !allowsOffset(range.anchor) || !allowsOffset(range.focus)) return false;
+  return range.units.every(({ complete, owner }, i) => {
+    const { unit } = owner;
+    const block = content.blocks[first+i];
+    if (!complete || owner.zone !== "editable" || unit?.ordinal !== first+i ||
+      !block || block.id !== owner.blockId || !isAssignableBlock(block)) return false;
+    if (block.type === "image") return unit.kind === "picture" && unit.pictureCount === 1;
+    if (unit.pictureCount) return false;
+    if (block.type === "table") return unit.kind === "table";
+    if (block.type === "page_break") return unit.kind === "boundary";
+    return unit.kind === "paragraph";
+  });
 }
 
 /** Immutable membership belongs to one bounded, ordered window of printed pages.
