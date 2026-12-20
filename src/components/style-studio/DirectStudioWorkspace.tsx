@@ -156,13 +156,8 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
                   disabled={busy}><RefreshCw size={14} />{changed ? "重新加载模板" : "重试"}</button>
               </div>
             ) : (
-              <>
-                <DirectStudioCanvas session={session} profile={profile} view={view} onReadyChange={setReady}
-                  headingNumberingMode={studio.effectiveHeadingNumberingMode} />
-                {view === "authoring" && <div className="border-t border-slate-200 bg-white py-1.5 text-center text-xs text-slate-500">
-                  点击「定位本页内容」查看文字和段落
-                </div>}
-              </>
+              <DirectStudioCanvas session={session} profile={profile} view={view} onReadyChange={setReady}
+                headingNumberingMode={studio.effectiveHeadingNumberingMode} />
             )}
           </main>
           {properties && <aside aria-label="模板属性"

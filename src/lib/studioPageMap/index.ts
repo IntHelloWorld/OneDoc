@@ -116,7 +116,7 @@ export function resolvePage(layout: StudioWordMapPage, page: PrintedPage): Targe
       fragments.push(fragment("table",line,box));
     } else if (line.lineType === 0) {
       fragments.push(fragment("paragraph",line,box));
-      glyphs.link(line);
+      if (line.owner.unit?.kind !== "picture") glyphs.link(line);
     }
   }
   for (const cell of layout.cells) {

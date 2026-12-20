@@ -183,12 +183,35 @@ pub enum StudioWordPictureKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioWordUnit {
+    /// Zero based. Includes opaque and non-emitting logical members.
+    pub ordinal: usize,
+    pub kind: StudioWordUnitKind,
+    pub picture_count: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trailing_spacer: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StudioWordUnitKind {
+    Paragraph,
+    Table,
+    Picture,
+    Boundary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StudioWordOwner {
     pub block_id: String,
     pub child_index: usize,
     pub zone: StudioWordZone,
     pub paragraph_start: i32,
     pub paragraph_end: i32,
+    /// A structural witness never confers a text position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<StudioWordUnit>,
     pub marks: Vec<StudioWordMark>,
 }
 

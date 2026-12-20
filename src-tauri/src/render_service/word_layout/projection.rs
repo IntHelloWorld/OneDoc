@@ -4,7 +4,8 @@ use super::source::{Paragraph, Source, Table};
 use crate::common::text::runs_plain_text;
 use crate::docx_compiler::EmissionLedger;
 use crate::models::{
-    DocBlock, DocDocument, StudioWordLayout, StudioWordOwner, StudioWordZone, TableSlot,
+    DocBlock, DocDocument, StudioWordLayout, StudioWordOwner, StudioWordPictureKind,
+    StudioWordUnit, StudioWordZone, TableSlot,
 };
 use crate::ooxml::package::DocxPackage;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -13,19 +14,26 @@ type CellKey = (usize, usize, usize, usize);
 enum Object {
     Paragraph(Vec<u16>),
     Table(HashMap<CellKey, String>),
-    Picture,
+    Picture(StudioWordPictureKind),
+}
+
+struct Member {
+    ordinal: usize,
+    source: Option<StudioWordUnit>,
+    object: Object,
+    table_spacer: bool,
 }
 
 pub(in crate::render_service) struct Projection {
     ledger: EmissionLedger,
-    children: HashMap<usize, Object>,
+    children: HashMap<usize, Member>,
 }
 
 enum Claim<'a> {
-    Paragraph(i32, i32, &'a str),
-    Table,
+    Line(i32, i32, &'a str, Option<&'a [i32]>),
+    Table(i32, i32),
     Cell(CellKey, &'a str),
-    Picture,
+    Picture(i32, i32, StudioWordPictureKind),
     Uncertain,
 }
 
@@ -39,7 +47,7 @@ impl Object {
             return false;
         };
         match (self, claim) {
-            (Self::Paragraph(units), Claim::Paragraph(start, end, text)) => {
+            (Self::Paragraph(units), Claim::Line(start, end, text, None)) => {
                 if *start < owner.paragraph_start
                     || *end > owner.paragraph_end
                     || end <= start
@@ -51,7 +59,28 @@ impl Object {
                 let to = (*end - owner.paragraph_start) as usize;
                 units[from..to].iter().copied().eq(text.encode_utf16())
             }
-            (Self::Table(_), Claim::Table) | (Self::Picture, Claim::Picture) => true,
+            (Self::Picture(kind), Claim::Picture(start, end, actual)) => {
+                length == 2
+                    && actual == kind
+                    && *start == owner.paragraph_start
+                    && *end == owner.paragraph_end - 1
+            }
+            // A picture and its terminator are a single structural unit. Its
+            // placeholder is not a character in the editable document.
+            (Self::Picture(kind), Claim::Line(start, end, text, positions)) => {
+                if length != 2 || *start != owner.paragraph_start || *end != owner.paragraph_end {
+                    return false;
+                }
+                match kind {
+                    StudioWordPictureKind::Inline => *text == "/\r" && positions.is_none(),
+                    StudioWordPictureKind::Floating => {
+                        *text == "\r" && positions.is_some_and(|p| p == [*end - 1])
+                    }
+                }
+            }
+            (Self::Table(_), Claim::Table(start, end)) => {
+                *start >= owner.paragraph_start && *end <= owner.paragraph_end && start < end
+            }
             (Self::Table(cells), Claim::Cell(key, text)) => cells.get(key).is_some_and(|logical| {
                 logical.encode_utf16().count() + 1 == length
                     && text.strip_suffix("\r\x07") == Some(logical.as_str())
@@ -70,7 +99,7 @@ fn exact(p: &Paragraph, text: &str) -> bool {
 }
 
 fn paragraph(p: &Paragraph, block: &DocBlock, single: bool) -> Option<Object> {
-    if p.opaque {
+    if p.opaque || p.unit().is_none() {
         return None;
     }
     let verified = match block {
@@ -85,7 +114,13 @@ fn paragraph(p: &Paragraph, block: &DocBlock, single: bool) -> Option<Object> {
         DocBlock::Image { .. } => {
             let inline = p.inline == 1 && p.units == [b'/' as u16] && p.floating.is_empty();
             let floating = p.inline == 0 && p.floating.len() == 1 && p.units.is_empty();
-            return (inline || floating).then_some(Object::Picture);
+            return if inline {
+                Some(Object::Picture(StudioWordPictureKind::Inline))
+            } else if floating {
+                Some(Object::Picture(StudioWordPictureKind::Floating))
+            } else {
+                None
+            };
         }
         DocBlock::PageBreak { .. } => p.units == [12] && !p.section,
         DocBlock::SectionBreak { .. } => p.section && p.units.is_empty(),
@@ -182,8 +217,9 @@ impl Projection {
         }
         let mut ids = HashSet::new();
         let mut cursor = ledger.zones.editable_range.start;
-        for (span, block) in ledger.spans.iter().zip(&doc.blocks) {
-            if !ids.insert(&span.block_id)
+        for (ordinal, (span, block)) in ledger.spans.iter().zip(&doc.blocks).enumerate() {
+            if span.block_id != block.id()
+                || !ids.insert(&span.block_id)
                 || span.block_id.trim().is_empty()
                 || span.block_id.len() > 1024
                 || span.elem_range.start < cursor
@@ -198,17 +234,44 @@ impl Projection {
             let mut candidates = paragraphs
                 .range(span.elem_range.clone())
                 .filter_map(|(_, p)| {
-                    paragraph(p, block, span.elem_range.len() == 1).map(|v| (p.child, v))
+                    paragraph(p, block, span.elem_range.len() == 1).map(|v| (p.child, p.unit(), v))
                 })
                 .collect::<Vec<_>>();
             for (_, t) in tables.range(span.elem_range.clone()) {
                 if let Some(value) = table(t, block)? {
-                    candidates.push((t.child, value));
+                    candidates.push((t.child, Some(t.unit()), value));
                 }
             }
             if candidates.len() == 1 {
-                let (index, value) = candidates.remove(0);
-                children.insert(index, value);
+                let (index, mut source, object) = candidates.remove(0);
+                // An attached caption may emit additional paragraphs. Keep
+                // object inspection, but never claim an incomplete range.
+                if matches!(
+                    block,
+                    DocBlock::Table {
+                        caption: Some(_),
+                        ..
+                    } | DocBlock::Image {
+                        caption: Some(_),
+                        ..
+                    }
+                ) {
+                    source = None;
+                }
+                let table_spacer = matches!(object, Object::Table(_))
+                    && source.is_some()
+                    && span.elem_range.start == index
+                    && span.elem_range.len() == 2
+                    && paragraphs.get(&(index + 1)).is_some_and(|p| p.table_spacer);
+                children.insert(
+                    index,
+                    Member {
+                        table_spacer,
+                        ordinal,
+                        source,
+                        object,
+                    },
+                );
             }
         }
         Ok(Self { ledger, children })
@@ -217,6 +280,7 @@ impl Projection {
     fn bind_owner(&self, owner: &mut Option<StudioWordOwner>, claim: Claim<'_>) {
         let Some(o) = owner.as_mut() else { return };
         let i = o.child_index;
+        let source = o.unit.take();
         if self.ledger.zones.prefix_range.contains(&i) {
             o.zone = StudioWordZone::Prefix;
             o.block_id = format!("prefix:{i}");
@@ -224,13 +288,69 @@ impl Projection {
             o.zone = StudioWordZone::Suffix;
             o.block_id = format!("suffix:{i}");
         } else {
-            let span = self.ledger.spans.iter().find(|s| s.elem_range.contains(&i));
-            match (span, self.children.get(&i)) {
-                (Some(span), Some(kind)) if kind.permits(&claim, o) => {
-                    o.zone = StudioWordZone::Editable;
-                    o.block_id.clone_from(&span.block_id);
-                }
-                _ => *owner = None,
+            let Some(member) = self
+                .children
+                .get(&i)
+                .filter(|m| m.object.permits(&claim, o))
+            else {
+                *owner = None;
+                return;
+            };
+            // A picture placeholder line can only be shown as a whole
+            // anchored unit. Without its witness it cannot become text.
+            if matches!(claim, Claim::Line(..))
+                && matches!(member.object, Object::Picture(_))
+                && (source.is_none() || source != member.source)
+            {
+                *owner = None;
+                return;
+            }
+            o.zone = StudioWordZone::Editable;
+            o.block_id
+                .clone_from(&self.ledger.spans[member.ordinal].block_id);
+            if source == member.source {
+                o.unit = source.map(|unit| StudioWordUnit {
+                    ordinal: member.ordinal,
+                    ..unit
+                });
+            }
+        }
+    }
+
+    // A blank spacer has no logical owner. Require the next block's
+    // independently measured first line or row at exactly the expected CP.
+    fn confirm_table_spacers(&self, layout: &mut StudioWordLayout) {
+        let starts: HashSet<_> = layout
+            .pages
+            .iter()
+            .flat_map(|p| &p.lines)
+            .filter_map(|line| {
+                let r = &line.range;
+                let owner = r.owner.as_ref()?;
+                let ordinal = owner.unit.as_ref()?.ordinal;
+                (r.story == 1
+                    && owner.zone == StudioWordZone::Editable
+                    && r.start == owner.paragraph_start)
+                    .then_some((ordinal, owner.child_index, r.start))
+            })
+            .collect();
+        for line in layout.pages.iter_mut().flat_map(|p| &mut p.lines) {
+            let Some(owner) = &mut line.range.owner else {
+                continue;
+            };
+            let Some(unit) = &mut owner.unit else {
+                continue;
+            };
+            if line.line_type == 1
+                && line.range.story == 1
+                && self
+                    .children
+                    .get(&owner.child_index)
+                    .is_some_and(|m| m.table_spacer)
+            {
+                unit.trailing_spacer = owner.paragraph_end.checked_add(1).is_some_and(|start| {
+                    starts.contains(&(unit.ordinal + 1, owner.child_index + 2, start))
+                });
             }
         }
     }
@@ -241,9 +361,14 @@ impl Projection {
                 self.bind_owner(
                     &mut line.range.owner,
                     if line.line_type == 1 {
-                        Claim::Table
-                    } else if line.line_type == 0 && line.range.positions.is_none() {
-                        Claim::Paragraph(line.range.start, line.range.end, &line.range.text)
+                        Claim::Table(line.range.start, line.range.end)
+                    } else if line.line_type == 0 {
+                        Claim::Line(
+                            line.range.start,
+                            line.range.end,
+                            &line.range.text,
+                            line.range.positions.as_deref(),
+                        )
                     } else {
                         Claim::Uncertain
                     },
@@ -263,8 +388,12 @@ impl Projection {
                 );
             }
             for picture in &mut page.pictures {
-                self.bind_owner(&mut picture.owner, Claim::Picture);
+                self.bind_owner(
+                    &mut picture.owner,
+                    Claim::Picture(picture.start, picture.end, picture.kind),
+                );
             }
         }
+        self.confirm_table_spacers(layout);
     }
 }

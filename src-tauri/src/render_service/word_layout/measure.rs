@@ -1,5 +1,5 @@
 use super::super::com_disp::{pump_sta_messages, ComVariant, DispObj};
-use super::source::{align, source_owner, Paragraph, Source};
+use super::source::{align, Paragraph, Source};
 use crate::models::{
     StudioWordBox, StudioWordLayout, StudioWordLine, StudioWordMapPage, StudioWordOwner,
     StudioWordRange,
@@ -327,7 +327,7 @@ pub(in crate::render_service) fn measure(
                 && cp.contains(&line.range.start)
                 && line.range.end <= cp.end
             {
-                line.range.owner = Some(source_owner(table.child, cp.start, cp.end));
+                line.range.owner = Some(table.owner(cp.start, cp.end));
                 found = true;
             }
         }

@@ -450,3 +450,6 @@ fn wrapped_rows_and_cells_cannot_supply_an_unchecked_grid_origin() {
         assert!(source.tables[0].unsupported);
     }
 }
+
+#[path = "unit_tests.rs"]
+mod unit_tests;

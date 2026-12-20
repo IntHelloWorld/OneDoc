@@ -136,9 +136,10 @@ pub(super) fn cells(
             &range.text,
             range.positions.as_deref(),
         );
-        let Some(owner) = &range.owner else {
+        let Some(owner) = &mut range.owner else {
             continue;
         };
+        owner.unit = Some(table.unit());
         *remaining_marks = remaining_marks
             .checked_sub(owner.marks.len())
             .ok_or(super::TOO_LARGE)?;

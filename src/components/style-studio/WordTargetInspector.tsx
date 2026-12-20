@@ -1,23 +1,19 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pilcrow } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
-import type { PageTransform, TargetKind } from "../../lib/studioPageMap/targets";
+import type { TargetKind } from "../../lib/studioPageMap/targets";
 import type { PageHit, StudioWordPages, StudioWordPageState } from "./studioWordPages";
+import { canvasTransform, useWordRailGesture, type RailFeedback } from "./useWordRailGesture";
+import { pageRectangle, WordPaper, WordRailPage } from "./WordRailPage";
 
 const names: Record<TargetKind, string> = {
   text: "文字", paragraph: "段落", table: "整表", cell: "单元格", picture: "图片", mark: "空格",
 };
-
-export function canvasTransform(el: HTMLElement, generation: number): PageTransform {
-  const { left, top, width, height } = el.getBoundingClientRect();
-  return { left, top, width, height, generation, deviceScale: window.devicePixelRatio };
-}
 
 function description(hit: PageHit) {
   const item = hit.fragment;
   const text = item.utf16;
   const cell = item.cell;
   return [
-    "第 " + (item.owner.childIndex+1) + " 块",
     names[item.kind],
     cell && "第 " + cell.row + " 行第 " + cell.col + " 列",
     text && "第 " + (text.start+1) + " 个位置",
@@ -26,12 +22,13 @@ function description(hit: PageHit) {
 
 const pageButton = "inline-flex items-center rounded-md px-2 py-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-40";
 
-export function WordPageControls({ state, show }: {
+export function WordPageControls({ state, show, visible }: {
   state: StudioWordPageState;
+  visible?: number;
   show(page: number): void;
 }) {
   const identity = state.page?.identity;
-  const page = identity?.pageNumber ?? 0;
+  const page = visible ?? identity?.pageNumber ?? 0;
   const count = identity?.pageCount ?? 0;
   return <>
     <button type="button" className={pageButton} aria-label="上一页"
@@ -43,7 +40,7 @@ export function WordPageControls({ state, show }: {
       const input = event.currentTarget.elements.namedItem("page") as HTMLInputElement;
       if (input.checkValidity()) show(input.valueAsNumber);
     }}>
-      <input key={identity?.outputId} className="w-14 rounded-md border border-slate-200 bg-white px-1 py-1 text-center tabular-nums"
+      <input key={identity?.outputId + ":" + page} className="w-14 rounded-md border border-slate-200 bg-white px-1 py-1 text-center tabular-nums"
         data-testid="studio-word-current" aria-label="跳至页码" name="page" type="number" min={1} max={count}
         defaultValue={page || undefined} disabled={state.status !== "ready"} required />
       <span className="ml-2 tabular-nums">/ {count || "—"}</span>
@@ -61,81 +58,163 @@ interface Props {
   viewer: StudioWordPages;
   state: StudioWordPageState;
   locate(): void;
+  onVisible?(pageNumber: number): void;
 }
 
-export function WordTargetInspector({ viewer, state, locate, controls, preview }: Props) {
+interface ViewAnchor {
+  requested: number;
+  visible: number;
+  top: number;
+  left: number;
+}
+
+function railStatus({ selection, pending, dragging, reason, hover, editable }: RailFeedback) {
+  const range = pending ?? selection;
+  if (range) {
+    const first = range.units[0].pieces[0].pageNumber;
+    const last = range.units.at(-1)!.pieces.at(-1)!.pageNumber;
+    const pages = first === last ? "第 " + first + " 页" : "第 " + first + " 至 " + last + " 页";
+    const tables = range.units.filter(u => u.kind === "table").length;
+    const lines = range.units.length - tables;
+    const members = [lines && lines+" 个段落", tables && tables+" 个表格"].filter(Boolean).join("、");
+    return pages + " · " + members + (dragging ? " · 拖选中" : !editable ? " · 仅供查看" : "");
+  }
+  if (dragging) return "拖至完整段落或文字，按 Esc 取消";
+  if (reason === "incomplete" || (hover && !hover.unit.complete)) return "范围不完整，请换页后重新定位";
+  if (reason === "miss") return "位置不明确，请在页边或文字内重选";
+  if (reason === "scale" || reason === "stale" || reason === "capture") return "页面或操作已改变，请重新选择";
+  if (hover) return (hover.unit.kind === "table" ? "表格" : "段落") +
+    (hover.unit.owner.zone === "source" ? " · 原稿仅供查看" : " · 拖动可扩展选择");
+  return "拖动页边或按 ↑↓ 选段落 · Shift 扩选";
+}
+
+const markLegend = "¶ 段落或空段，→ 制表符，↵ 换行，· 空格，¤ 单元格结束，§ 分节，↡ 分页符，↥ 段前分页";
+
+export function WordTargetInspector({ viewer, state, locate, controls, preview, onVisible }: Props) {
   const raster = useRef<HTMLDivElement>(null);
-  const surface = useRef<HTMLDivElement>(null);
+  const position = useRef<ViewAnchor | undefined>(undefined);
+  const lastState = useRef<StudioWordPageState | undefined>(undefined);
+  const visible = useRef<number | undefined>(undefined);
   const [zoom,setZoom] = useState(controls ? -1 : 100);
   const [mode,setMode] = useState<TargetKind>("text");
+  const [marks,setMarks] = useState(false);
   const [hit,setHit] = useState<PageHit>();
   const [miss,setMiss] = useState(false);
   const { page, status } = state;
-  const enabled = status === "ready";
+  const enabled = status === "ready" && !state.stale;
+  const sheet = controls && !preview && enabled && state.railWindow && viewer.isLive(state.railWindow)
+    ? state.railWindow : undefined;
+  const feedback = useWordRailGesture(raster, viewer, sheet, zoom, mode);
+  const { hover, selection, pending, editable, dragging, reason } = sheet ? feedback : {};
   const targets = !preview && enabled && page?.targets;
-  const selection = targets && hit && page.identity === hit.output && hit.fragment.kind === mode
+  const inspected = targets && !sheet && hit && page.identity === hit.output && hit.fragment.kind === mode
     ? viewer.fragments(hit).filter(r => r.output === hit.output) : [];
+  const message = sheet ? railStatus(feedback) : inspected.length && hit ? description(hit)
+    : miss ? "无法确定位置，请在内容内部重新选择。" : "点击页面查看对应位置";
+
+  function remember() {
+    const port = raster.current;
+    if (!port || !page) return;
+    const top = port.getBoundingClientRect().top + 20;
+    for (const item of sheet?.pages ?? [page]) {
+      const r = item.canvas.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom > top) {
+        position.current = {
+          requested: page.identity.pageNumber, visible: item.identity.pageNumber,
+          top: (top-r.top)/r.height, left: port.scrollLeft/r.width,
+        };
+        if (sheet && visible.current !== item.identity.pageNumber) {
+          visible.current = item.identity.pageNumber;
+          onVisible?.(visible.current);
+        }
+        break;
+      }
+    }
+  }
 
   useLayoutEffect(() => {
     setHit(undefined);
     setMiss(false);
-    if (!surface.current) return;
-    if (!page) {
-      surface.current.replaceChildren();
-      return;
-    }
-    const { canvas, identity } = page;
-    canvas.className = "block h-auto w-full bg-white shadow-md";
-    const label = identity.mode === "reference" ? "参考范文" : "模板";
-    canvas.setAttribute("aria-label", "Word " + label + "第 " + identity.pageNumber + " 页");
-    surface.current.replaceChildren(canvas);
-    if (raster.current) raster.current.scrollTop = 0;
-  }, [page]);
+    const port = raster.current;
+    if (!port || !page) return;
+    // Keep the physical page and normalized viewport origin on refresh and
+    // zoom. An explicit page command starts at the requested sheet's top.
+    const previous = position.current;
+    const jump = sheet && lastState.current?.railWindow === sheet && lastState.current !== state;
+    lastState.current = state;
+    if (!sheet) visible.current = undefined;
+    const same = !jump && previous?.requested === page.identity.pageNumber;
+    const target = (same && sheet?.pages.find(p => p.identity.pageNumber === previous.visible)) || page;
+    const box = target.canvas.getBoundingClientRect();
+    const top = port.getBoundingClientRect().top + 20;
+    const retain = same && previous.visible === target.identity.pageNumber;
+    port.scrollTop += box.top - top + (retain ? previous.top * box.height : 0);
+    port.scrollLeft = retain ? previous.left * box.width : 0;
+    remember();
+  }, [state,sheet,zoom]);
 
   return <>
     <div className="flex min-h-10 flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-4 py-1.5 text-xs text-slate-700">
       {controls}
       {controls && <div aria-hidden className="h-4 w-px bg-slate-200" />}
-      <select value={zoom} aria-label="页面缩放" className="bg-transparent" onChange={event => {
-        setZoom(Number(event.currentTarget.value)); setHit(undefined); setMiss(false);
-      }}>
+      <select value={zoom} aria-label="页面缩放" className="bg-transparent"
+        onChange={event => setZoom(Number(event.currentTarget.value))}>
         {controls && <option value={-1}>自动缩放</option>}
+        <option value={-2}>适合整页</option>
         <option value={0}>适合宽度</option>
         {[75,100,125,150].map(z => <option key={z} value={z}>{z}%</option>)}
       </select>
-      {!preview && (targets ? <>
+      {!preview && (sheet || targets ? <>
         <select value={mode} aria-label="定位内容" className="bg-transparent" onChange={event => {
           setMode(event.currentTarget.value as TargetKind); setHit(undefined); setMiss(false);
         }}>
           {Object.entries(names).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
         </select>
-        <span role="status" data-testid="studio-word-location">
-          {selection.length && hit ? description(hit)
-            : miss ? "无法确定位置，请在内容内部重新选择。" : "点击页面查看对应位置"}
-        </span>
+        {sheet && <button type="button" data-testid="studio-rail-toggle-marks" aria-label="显示编辑标记"
+          title={markLegend} aria-description={markLegend} aria-pressed={marks} onClick={() => setMarks(!marks)}
+          className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-700">
+          <Pilcrow size={14} />标记
+        </button>}
+        <span role="status" data-testid="studio-word-location"
+          title={message + (sheet ? "。上下键选择段落，按住 Shift 扩选，Esc 取消。" : "")}
+          className="w-56 shrink-0 truncate text-slate-600">{message}</span>
       </> : <button type="button" className="rounded px-2 py-1 text-blue-700 hover:bg-blue-50 disabled:opacity-40"
-        disabled={!enabled} onClick={locate} data-testid="studio-word-locate">定位本页内容</button>)}
+        disabled={!enabled} onClick={locate} data-testid="studio-word-locate">
+        {controls ? "选择段落和文字" : "定位本页内容"}
+      </button>)}
     </div>
     <div data-testid="studio-word-raster" ref={raster} aria-busy={status === "loading"}
-      className="min-h-0 flex-1 overflow-auto bg-slate-100 p-5">
-      <div className="relative mx-auto" style={{
-        width: zoom > 0 && page ? page.canvas.width / 1.5 * zoom / 100 : "100%",
-        maxWidth: zoom === -1 && page ? page.canvas.width / 1.5 : undefined,
-      }}>
-        <div ref={surface} className={targets ? "cursor-crosshair" : undefined} onClick={event => {
-          if (!targets || !page) return;
-          const picked = viewer.inspect(page.identity,canvasTransform(page.canvas,zoom),
-            { x: event.clientX, y: event.clientY },mode);
-          setHit(picked);
-          setMiss(!picked);
-        }} />
-        {targets && selection.map(({fragment: f},i) =>
-          <div key={i} aria-hidden className="pointer-events-none absolute bg-blue-500/15 ring-1 ring-inset ring-blue-600"
-            data-testid="studio-word-highlight" style={{
-              left: (100*f.x/targets.width)+"%", top: (100*f.y/targets.height)+"%",
-              width: (100*f.width/targets.width)+"%", height: (100*f.height/targets.height)+"%",
-            }} />)}
-      </div>
+      tabIndex={sheet ? 0 : undefined} role={sheet ? "group" : undefined}
+      aria-label={sheet ? "页边选择，上下键切换段落，按住 Shift 扩选，Esc 取消" : undefined}
+      data-hover-page={hover?.pageNumber} data-hover-child={hover?.unit.owner.childIndex}
+      data-hover-cp={hover?.fragment?.kind === mode ? hover.fragment.start : undefined}
+      data-hover-kind={hover && (hover.fragment?.kind ?? "rail")}
+      data-anchor-page={selection?.anchor.pageNumber} data-anchor-child={selection?.anchor.unit.owner.childIndex}
+      data-anchor-cp={selection?.anchor.fragment?.start} data-focus-page={selection?.focus.pageNumber}
+      data-focus-child={selection?.focus.unit.owner.childIndex} data-focus-cp={selection?.focus.fragment?.start}
+      data-members={selection?.units.map(unit => unit.owner.childIndex).join(",")}
+      data-editable={editable} data-dragging={!!dragging} data-cancel-reason={reason}
+      onScroll={remember}
+      onClick={event => {
+        if (sheet || !targets || !page) return;
+        const picked = viewer.inspect(page.identity,canvasTransform(page.canvas,zoom),
+          { x: event.clientX, y: event.clientY },mode);
+        setHit(picked);
+        setMiss(!picked);
+      }}
+      style={{ containerType: "size", overflowAnchor: "none" }}
+      className={"min-h-0 flex-1 space-y-5 overflow-auto bg-slate-100 px-6 py-5 outline-offset-[-2px] focus-visible:outline-blue-500 " +
+        (sheet ? "touch-none select-none cursor-text" : targets ? "cursor-crosshair" : "")}>
+      {sheet ? sheet.pages.map(item =>
+        <WordRailPage key={item.identity.outputId} page={item} zoom={zoom} marks={marks}
+          units={sheet.rail.units} selected={pending ?? selection}
+          hover={hover?.unit.pieces.some(p => p.pageNumber === item.identity.pageNumber) ? hover.unit : undefined}
+          fragment={hover?.pageNumber === item.identity.pageNumber ? hover.fragment : undefined} />)
+        : page && <WordPaper page={page} zoom={zoom}>
+          {targets && inspected.map(({fragment: f},i) =>
+            <div key={i} aria-hidden className="pointer-events-none absolute bg-blue-500/15 ring-1 ring-inset ring-blue-600"
+              data-testid="studio-word-highlight" style={pageRectangle(f,targets)} />)}
+        </WordPaper>}
     </div>
   </>;
 }

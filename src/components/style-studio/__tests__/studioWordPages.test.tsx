@@ -52,7 +52,7 @@ async function pagination(req: RenderStudioPagesRequest, digits = "10:01"): Prom
           x: 48, y: 68, width: 100, height: 24, text: "x", start: pageNumber, end: pageNumber+1,
           story: 1, rectangle: 1, lineType: 0, owner: {
             blockId: "shared", childIndex: 0, paragraphStart: 1, paragraphEnd: 5, marks: [],
-            zone: "editable" as const,
+            zone: "editable" as const, unit: { ordinal: 0, kind: "paragraph" as const, pictureCount: 0 },
           },
         }],
       })),
@@ -85,6 +85,47 @@ describe("on-demand Studio Word pages", () => {
     expect(viewer.state.page!.identity.generation).toBe(page.identity.generation);
     viewer.close();
     expect(destroy).toHaveBeenCalledOnce();
+  });
+
+  it("keeps only the measured window resident and retires every selection on a middle replacement", async () => {
+    const viewer = new StudioWordPages();
+    await viewer.refresh({ ...request, mapPages: [1,2,3,4] },1,true);
+    const window = viewer.state.railWindow!;
+    expect(window.pages.map(p => p.identity.pageNumber)).toEqual([1,2,3,4]);
+    const hit = (n: number) => window.rail.hit(n,{ x: -10,y: 75 },.5,"rail")!;
+    const range = window.rail.range(hit(4),hit(1))!;
+    expect(viewer.canUse(window,range)).toBe(true);
+    await viewer.show(2);
+    expect(viewer.state.railWindow).toBe(window);
+    expect(viewer.canUse(window,range)).toBe(true);
+    expect(raster.mock.calls).toHaveLength(4);
+    expect(renderPages).toHaveBeenCalledTimes(1);
+    const replace = viewer.show(2,true);
+    expect(viewer.canUse(window,range)).toBe(false);
+    await replace;
+    expect(viewer.isLive(window)).toBe(false);
+    expect(viewer.canUse(window,range)).toBe(false);
+    viewer.close();
+  });
+
+  it("never grants authority to reference, proof, noncontiguous or superseded measurements", async () => {
+    const viewer = new StudioWordPages();
+    const mapPages = [1,2,3,4];
+    const source = { ...request, mode: "reference", documentId: "source", draft: undefined,
+      directDraft: undefined, mapPages } as RenderStudioPagesRequest;
+    await viewer.refresh(source,1,true);
+    const window = viewer.state.railWindow!;
+    const point = window.rail.hit(2,{ x: -10,y: 75 },.5,"rail")!;
+    expect(viewer.isLive(window)).toBe(true);
+    expect(viewer.canUse(window,window.rail.range(point,point)!)).toBe(false);
+    expect(viewer.capture(1,4)).toBeUndefined();
+    await viewer.refresh({ ...request, mapPages: [1,3] },1,true);
+    expect(viewer.isLive(window)).toBe(false);
+    expect(viewer.state.status).toBe("failed");
+    await viewer.refresh({ ...request, mode: "complete", mapPages } as RenderStudioPagesRequest,1,true);
+    expect(viewer.state.status).toBe("failed");
+    expect(viewer.state.railWindow).toBeUndefined();
+    viewer.close();
   });
 
   it("requires every verified member and invalidates forward and reverse intervals on one page replacement", async () => {
@@ -276,7 +317,7 @@ describe("direct Studio print surface", () => {
     await screen.findByLabelText("Word 模板第 1 页");
     fireEvent.click(screen.getByTestId("studio-word-locate"));
     await screen.findByTestId("studio-word-location");
-    expect(renderPages.mock.calls.at(-1)![0].mapPages).toEqual([1]);
+    expect(renderPages.mock.calls.at(-1)![0].mapPages).toEqual([1,2,3,4,5]);
     ui.rerender(<DirectStudioCanvas session={session} profile={profile} view="preview" />);
     await waitFor(() => expect(renderPages).toHaveBeenCalledTimes(4));
     await waitFor(() => expect(screen.getByTestId("studio-word-raster").getAttribute("aria-busy")).toBe("false"));

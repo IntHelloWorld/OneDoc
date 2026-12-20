@@ -225,6 +225,8 @@ For protected writing, exercise the same visible text on both sides of a fixed b
 
 When changing Word page targeting, compare the same generation of Word story ranges and PDF drawing operations. Exercise both directions at fit, 75% and 100% zoom. Use independent colored glyph and cell-fill controls on both layouts, including edge points. Record correct, wrong and unresolved separately. A click on a reference must never authorize an edit. Repeat after switching views, repagination and page replacement.
 
+For direct range selection, record both endpoints and every included logical member independently of timing. Use real desktop pointer capture and edge scrolling across adjacent sheets, including reverse drags, split and empty paragraphs, repeated text and a table spanning several pages. Check that a missing continuation or a changed middle page refuses the range. Verify Shift-click, Escape, nonprinting marks and unchanged draft history. Measure active input processing and elapsed automatic scrolling separately. Exercise the original in inspection mode and verify editable targets against a supported master.
+
 ## 4. Desktop Functional & Visual Acceptance (`npm run tauri dev`)
 
 Automated unit/contract tests (`npm run verify`) do not replace live WebView2 + Windows COM rendering checks. Desktop acceptance follows a **three-tier cadence** and preserves local visual evidence under `.agent-acceptance/`.

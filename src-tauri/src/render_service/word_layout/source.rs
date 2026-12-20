@@ -1,7 +1,10 @@
 //! Independent structural evidence from the exact Word input. Alignment is
 //! ordinal and checked against complete paragraphs, never a substring search.
 use crate::common::xml::{attr_val, local_name_str};
-use crate::models::{StudioWordMark, StudioWordMarkKind as Mark, StudioWordOwner, StudioWordZone};
+use crate::models::{
+    StudioWordMark, StudioWordMarkKind as Mark, StudioWordOwner, StudioWordUnit,
+    StudioWordUnitKind as UnitKind, StudioWordZone,
+};
 use crate::template_pkg::body_regions::parse_raw_body_children;
 use quick_xml::{
     events::{BytesStart, Event},
@@ -17,8 +20,11 @@ pub(super) struct Source {
 #[derive(Default, Debug)]
 pub(super) struct Paragraph {
     pub child: usize,
+    ordinal: Option<usize>,
+    drawings: usize,
     pub units: Vec<u16>,
     pub centered: bool,
+    pub table_spacer: bool,
     pub inline: usize,
     pub floating: Vec<Anchor>,
     pub before: bool,
@@ -30,6 +36,8 @@ pub(super) struct Paragraph {
 #[derive(Default)]
 pub(super) struct Table {
     pub child: usize,
+    ordinal: usize,
+    drawings: usize,
     pub grid: Vec<f64>,
     pub style: Option<String>,
     pub cells: Vec<Cell>,
@@ -73,8 +81,30 @@ impl Paragraph {
             })
     }
 
+    pub fn unit(&self) -> Option<StudioWordUnit> {
+        let ordinal = self.ordinal?;
+        let picture_count = self.inline + self.floating.len();
+        if self.opaque || self.drawings != picture_count {
+            return None;
+        }
+        let kind = if self.section || self.units == [BREAK] {
+            UnitKind::Boundary
+        } else if picture_count != 0 && self.units.len() == self.inline {
+            UnitKind::Picture
+        } else {
+            UnitKind::Paragraph
+        };
+        Some(StudioWordUnit {
+            ordinal,
+            kind,
+            picture_count,
+            trailing_spacer: false,
+        })
+    }
+
     pub fn owner(&self, start: i32, end: i32, positions: Option<&[i32]>) -> StudioWordOwner {
         let mut owner = source_owner(self.child, start, end);
+        owner.unit = self.unit();
         self.add_marks(&mut owner, 0, positions, false);
         owner
     }
@@ -161,7 +191,25 @@ pub(super) fn source_owner(child: usize, start: i32, end: i32) -> StudioWordOwne
         zone: StudioWordZone::Source,
         paragraph_start: start,
         paragraph_end: end,
+        unit: None,
         marks: Vec::new(),
+    }
+}
+
+impl Table {
+    pub fn unit(&self) -> StudioWordUnit {
+        StudioWordUnit {
+            ordinal: self.ordinal,
+            kind: UnitKind::Table,
+            picture_count: self.drawings,
+            trailing_spacer: false,
+        }
+    }
+
+    pub fn owner(&self, start: i32, end: i32) -> StudioWordOwner {
+        let mut owner = source_owner(self.child, start, end);
+        owner.unit = Some(self.unit());
+        owner
     }
 }
 
@@ -204,27 +252,50 @@ impl Cell {
     }
 }
 
+// Match only the three empty paragraphs emitted by the table renderer.
+// Even a hidden run or a bookmark disqualifies this CP from a range bridge.
+fn table_spacer(xml: &str) -> bool {
+    matches!(
+        xml,
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="120" w:line="240"/></w:pPr></w:p>"#
+            | r#"<w:p><w:pPr><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="1" w:lineRule="exact"/></w:pPr></w:p>"#
+            | r#"<w:p><w:pPr><w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="1" w:lineRule="exact"/><w:rPr><w:vanish/></w:rPr></w:pPr></w:p>"#
+    )
+}
+
 impl Source {
     pub fn parse(xml: &str) -> Result<Self, String> {
         let (_, _, children, _) = parse_raw_body_children(xml)?;
         let mut source = Self::default();
         let mut segment = Vec::new();
+        // Child indices include bookmark markup. Structural ordinals skip
+        // that markup but keep unsupported content as an explicit gap.
+        let mut ordinal = 0;
         for (child, (name, xml)) in children.into_iter().enumerate() {
             match name.as_str() {
                 "tbl" => {
                     source.segments.push(std::mem::take(&mut segment));
                     let mut table = Table {
                         child,
+                        ordinal,
                         ..Table::default()
                     };
                     parse(&xml, child, &mut table, &mut Vec::new())?;
                     source.tables.push(table);
                 }
-                "p" | "sdt" => parse(&xml, child, &mut Table::default(), &mut segment)?,
+                "p" | "sdt" => {
+                    let first = segment.len();
+                    parse(&xml, child, &mut Table::default(), &mut segment)?;
+                    if name == "p" && segment.len() == first + 1 {
+                        segment[first].ordinal = Some(ordinal);
+                        segment[first].table_spacer = table_spacer(&xml);
+                    }
+                }
                 "bookmarkStart" | "bookmarkEnd" | "proofErr" | "permStart" | "permEnd"
-                | "commentRangeStart" | "commentRangeEnd" => {}
+                | "commentRangeStart" | "commentRangeEnd" => continue,
                 _ => return Err("不支持的正文结构，无法确认页面映射".into()),
             }
+            ordinal += 1;
         }
         source.segments.push(segment);
         Ok(source)
@@ -291,12 +362,30 @@ fn parse(
     let mut col = 1usize;
     let mut active = Vec::<Option<usize>>::new();
     let mut depth = 0usize;
+    let mut drawing_choice = false;
     loop {
         match reader.read_event().map_err(|e| e.to_string())? {
             Event::Eof => break,
             Event::Start(event) => {
                 let tag = local_name_str(event.name().as_ref());
                 let parent = stack.last().map(String::as_str).unwrap_or("");
+                // A fallback VML copy of a DrawingML shape is not another
+                // picture. Unpaired legacy objects cannot prove an anchor.
+                if tag == "AlternateContent" {
+                    drawing_choice = false;
+                }
+                if tag == "drawing" && parent == "Choice" {
+                    drawing_choice = true;
+                }
+                if matches!(tag.as_str(), "drawing" | "object" | "pict")
+                    && !(tag == "pict" && parent == "Fallback" && drawing_choice)
+                {
+                    if depth > 0 {
+                        table.drawings += 1;
+                    } else if let Some(p) = current.as_mut() {
+                        p.drawings += 1;
+                    }
+                }
                 if tag == "tbl" {
                     depth += 1;
                     if depth > 1 {
@@ -433,6 +522,9 @@ fn parse(
                         "tr" if col != table.grid.len() + 1 => table.unsupported = true,
                         _ => {}
                     }
+                }
+                if tag == "AlternateContent" {
+                    drawing_choice = false;
                 }
                 if tag == "tbl" {
                     depth -= 1;

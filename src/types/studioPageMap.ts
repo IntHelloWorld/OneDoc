@@ -14,12 +14,24 @@ export interface PageRect extends Point {
 export type WordMarkKind = "paragraph" | "empty" | "cell" | "line" | "page" | "section"
   | "before" | "tab" | "space";
 
+/** One top-level paragraph, table, picture anchor or structural boundary.
+ * Ordinals count unsupported members too. A missing ordinal is a barrier. */
+export interface StudioWordUnit {
+  ordinal: number;
+  kind: "paragraph" | "table" | "picture" | "boundary";
+  pictureCount: number;
+  /** A single compiler-generated spacing CP before the next verified member. */
+  trailingSpacer?: true;
+}
+
 export interface StudioWordOwner {
   blockId: string;
   childIndex: number;
   zone: "source" | "editable" | "prefix" | "suffix";
   paragraphStart: number;
   paragraphEnd: number;
+  /** Structural membership only. This never grants a character offset. */
+  unit?: StudioWordUnit;
   marks: { kind: WordMarkKind; position: number }[];
 }
 

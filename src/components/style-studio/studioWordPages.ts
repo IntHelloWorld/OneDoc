@@ -1,5 +1,6 @@
 import { getDocument, GlobalWorkerOptions, type PDFDocumentLoadingTask, type PDFDocumentProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { ParagraphRail, type RailRange } from "../../lib/studioPageMap/selection";
 import { resolvePage } from "../../lib/studioPageMap";
 import { findFragments, hitPage, pagePoint, sameScale, type PageFragment, type PageTransform,
   type TargetKind, type TargetMap } from "../../lib/studioPageMap/targets";
@@ -35,7 +36,19 @@ export interface StudioWordPage {
   readonly targets?: TargetMap;
 }
 
+type RailPage = StudioWordPage & { readonly targets: TargetMap };
+export interface RailWindow {
+  readonly pages: readonly RailPage[];
+  readonly rail: ParagraphRail;
+}
+
+/** Measure from the requested page forward. The final window can be shorter. */
+export function selectionPages(start: number, count: number) {
+  return Array.from({ length: Math.min(PAGE_LIMIT, count - start + 1) }, (_, i) => start + i);
+}
+
 export interface StudioWordPageState {
+  railWindow?: RailWindow;
   status: "empty" | "loading" | "ready" | "failed";
   stale: boolean;
   page?: StudioWordPage;
@@ -186,6 +199,30 @@ class PagePool {
     }
   }
 
+  async measureWindow(numbers: readonly number[]) {
+    if (this.pagination.mode !== "authoring" && this.pagination.mode !== "reference") {
+      throw new Error("预览不能用于选择内容");
+    }
+    // Never prefetch outside this window. Speculation could evict a participating page.
+    const pages: RailPage[] = [];
+    for (const n of numbers) {
+      if (this.retired) throw new Error("页面已失效");
+      const page = await this.request(n);
+      if (!page.targets) throw new Error("缺少段落定位信息");
+      pages.push(page as RailPage);
+    }
+    return Object.freeze({
+      pages: Object.freeze(pages), rail: new ParagraphRail(pages.map(p => p.targets)),
+    });
+  }
+
+  contains(window: RailWindow) {
+    return !this.retired && window.pages.every(page => {
+      const n = page.identity.pageNumber;
+      return this.pages.get(n) === page && this.pages.get(n)?.targets === page.targets;
+    });
+  }
+
   async prepareNeighbors(pageNumber: number) {
     for (const neighbor of [pageNumber + 1, pageNumber - 1]) {
       if (this.retired || !this.pages.has(pageNumber)) return;
@@ -256,7 +293,7 @@ export class StudioWordPages {
     this.publish({ page, stale: !!page, status: "failed", error: error instanceof Error ? error.message : String(error) });
   }
 
-  async refresh(request: RenderStudioPagesRequest, pageNumber = 1) {
+  async refresh(request: RenderStudioPagesRequest, pageNumber = 1, select = false) {
     const id = ++this.serial;
     this.release();
     const old = this.visible.page;
@@ -278,7 +315,15 @@ export class StudioWordPages {
       const pdf = await task.promise;
       if (id !== this.serial) return;
       this.pool = new PagePool(pdf, pagination, layout, snapshot.mapPages);
-      await this.show(Math.min(pageNumber, pdf.numPages));
+      if (select) {
+        if (!snapshot.mapPages?.includes(pageNumber)) throw new Error("所选页面缺少定位信息");
+        const railWindow = await this.pool.measureWindow(snapshot.mapPages);
+        if (id !== this.serial) return;
+        const page = railWindow.pages.find(p => p.identity.pageNumber === pageNumber)!;
+        this.publish({ page, stale: false, status: "ready", railWindow });
+      } else {
+        await this.show(Math.min(pageNumber, pdf.numPages));
+      }
     } catch (error) {
       if (id !== this.serial) return;
       this.release();
@@ -290,6 +335,12 @@ export class StudioWordPages {
     const pool = this.pool;
     if (!pool) throw new Error("请先更新 Word 排版");
     const id = ++this.serial;
+    const window = this.visible.railWindow;
+    const mapped = window?.pages.find(p => p.identity.pageNumber === pageNumber);
+    if (!replace && mapped && window && this.isLive(window)) {
+      this.publish({ page: mapped, stale: false, status: "ready", railWindow: window });
+      return;
+    }
     const { page } = this.visible;
     this.publish({ page, stale: !!page, status: "loading" });
     try {
@@ -300,6 +351,24 @@ export class StudioWordPages {
     } catch (error) {
       if (id === this.serial) this.fail(error);
     }
+  }
+
+  isLive(window: RailWindow) {
+    return this.visible.status === "ready" && this.visible.railWindow === window
+      && !!this.pool?.contains(window);
+  }
+
+  /** Revalidate the exact endpoints and every participant, even for a click on
+   * a single fragment of a multi-page table. Source windows are inspection only. */
+  canUse(window: RailWindow, range: RailRange) {
+    if (!this.isLive(window) || window.pages[0].identity.mode !== "authoring") return false;
+    const current = window.rail.range(range.anchor, range.focus);
+    if (!current?.editable || current.units.length !== range.units.length
+      || current.units.some((unit, i) => unit !== range.units[i])) return false;
+    const first = current.units[0].pieces[0].pageNumber;
+    const last = current.units.at(-1)!.pieces.at(-1)!.pageNumber;
+    const bound = this.capture(first, last);
+    return !!bound && bound.members.every(m => window.pages.some(p => p.identity === m.output));
   }
 
   /** References can be inspected. Proofs cannot be picked at all. */
@@ -324,7 +393,7 @@ export class StudioWordPages {
     const { output, fragment } = hit;
     if (output.mode !== "authoring" || !sameScale(hit.transform,transform)
       || fragment.owner.zone !== "editable" || fragment.hint
-      || ((fragment.kind === "text" || fragment.kind === "mark") && !fragment.utf16)) return;
+      || ((fragment.kind === "text" || fragment.kind === "mark") && (!fragment.utf16 || fragment.owner.unit?.kind === "picture"))) return;
     const bound = this.capture(output.pageNumber,output.pageNumber);
     if (bound?.members[0].output !== output
       || !this.fragments(hit).some(f => f.output === output && f.fragment === fragment)) return;
