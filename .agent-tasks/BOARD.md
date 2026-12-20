@@ -4,5 +4,30 @@
 
 | ID | 任务名称与摘要 | 类型 | 状态 | 依赖 | 认领 / 分支 | 详情 |
 | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
+| `E14` | **`当前主线 · 在 Word 真实页面上制模`** · `默认可写，按段落固定，区分完整示例和新建文档，保持六份 DOCX 零像素差异` | Epic | `TODO` | `E13` | - | [EPIC.md](./active/E14-direct-template-authoring/EPIC.md) |
+| `E14-T01` | `验证真实 Word 页面定位、跨页选择和长文档性能` | `[spike]` | `TODO` | `E13` | - | [T01](./active/E14-direct-template-authoring/T01-spike-page-targets.md) |
+| `E14-T02` | `核对真实模板的制模步骤、示例用途与多正文需求` | `[spike]` | `TODO` | `E13` | - | [T02](./active/E14-direct-template-authoring/T02-spike-authoring-cases.md) |
+| `E14-T03` | `评审模板内容、示例隔离和页面定位契约` | `[docs]` | `TODO` | `E14-T01`, `E14-T02` | - | [T03](./active/E14-direct-template-authoring/T03-docs-authoring-contract.md) |
+| `E14-T04` | `普通内容默认可写，直接保存并脱离原稿重开` | `[feat]` | `TODO` | `E14-T03` | - | [T04](./active/E14-direct-template-authoring/T04-feat-editable-master.md) |
+| `E14-T05` | `按需渲染真实 Word 页面，标识版本与过期结果` | `[feat]` | `TODO` | `E14-T03` | - | [T05](./active/E14-direct-template-authoring/T05-feat-word-pages.md) |
+| `E14-T06` | `建立文字、段落、表格、图片和格式标记的定位映射` | `[feat]` | `TODO` | `E14-T05` | - | [T06](./active/E14-direct-template-authoring/T06-feat-page-map.md) |
+| `E14-T07` | `以单页工作区取代强制划区，提供可直接保存的首屏` | `[feat]` | `TODO` | `E14-T04`, `E14-T06` | - | [T07](./active/E14-direct-template-authoring/T07-feat-studio-canvas.md) |
+| `E14-T08` | `页边显示段落区间，悬停联动、拖选和跨页扩选` | `[feat]` | `TODO` | `E14-T07` | - | [T08](./active/E14-direct-template-authoring/T08-feat-paragraph-rail.md) |
+| `E14-T09` | `在页面上就地编辑文字、段落、图片和表格` | `[feat]` | `TODO` | `E14-T08` | - | [T09](./active/E14-direct-template-authoring/T09-feat-direct-edit.md) |
+| `E14-T10` | `统一校验写作者与 Agent 对固定内容的修改` | `[feat]` | `TODO` | `E14-T04` | - | [T10](./active/E14-direct-template-authoring/T10-feat-write-guards.md) |
+| `E14-T11` | `选中连续段落固定或解除，保护版式与锚定对象` | `[feat]` | `TODO` | `E14-T08`, `E14-T10` | - | [T11](./active/E14-direct-template-authoring/T11-feat-fixed-ranges.md) |
+| `E14-T12` | `选中文字或空位设为填写项，支持同值联动` | `[feat]` | `TODO` | `E14-T11`, `E14-T09` | - | [T12](./active/E14-direct-template-authoring/T12-feat-fields.md) |
+| `E14-T13` | `从选中内容提取内置样式，预览影响后应用` | `[feat]` | `TODO` | `E14-T09` | - | [T13](./active/E14-direct-template-authoring/T13-feat-capture-styles.md) |
+| `E14-T14` | `按需编辑页面、页眉页脚、编号与目录` | `[feat]` | `TODO` | `E14-T13` | - | [T14](./active/E14-direct-template-authoring/T14-feat-page-settings.md) |
+| `E14-T15` | `保留完整示例，隔离正式文档与写作 Agent` | `[feat]` | `TODO` | `E14-T11`, `E14-T12`, `E14-T13` | - | [T15](./active/E14-direct-template-authoring/T15-feat-examples.md) |
+| `E14-T16` | `切换完整示例和新建文档的 Word 真实预览` | `[feat]` | `TODO` | `E14-T14`, `E14-T15` | - | [T16](./active/E14-direct-template-authoring/T16-feat-word-proof.md) |
+| `E14-T17` | `在固定表格中开放指定单元格填写` | `[feat]` | `TODO` | `E14-T12`, `E14-T16` | - | [T17](./active/E14-direct-template-authoring/T17-feat-form-cells.md) |
+| `E14-T18` | `按指定样板行新增数据行，保留表头与固定列` | `[feat]` | `TODO` | `E14-T17` | - | [T18](./active/E14-direct-template-authoring/T18-feat-repeat-rows.md) |
+| `E14-T19` | `提取可复用表格样式，以新数据从零建表` | `[feat]` | `TODO` | `E14-T13`, `E14-T16` | - | [T19](./active/E14-direct-template-authoring/T19-feat-new-tables.md) |
+| `E14-T20` | `让写作 Agent 按模板权限填写、增行和生成新表` | `[feat]` | `TODO` | `E14-T18`, `E14-T19` | - | [T20](./active/E14-direct-template-authoring/T20-feat-agent-writing.md) |
+| `E14-T21` | `验证固定段落前后独立写作，按专项契约接入` | `[feat]` | `TODO` | `E14-T02`, `E14-T11`, `E14-T20`, `E12` | - | [T21](./active/E14-direct-template-authoring/T21-feat-interior-locks.md) |
+| `E14-T22` | `实测并优化长文档首屏、悬停、跨页拖选和重排` | `[perf]` | `TODO` | `E14-T09`, `E14-T16`, `E14-T18`, `E14-T19` | - | [T22](./active/E14-direct-template-authoring/T22-perf-long-documents.md) |
+| `E14-T23` | `锁定制模、复用、示例隔离与 Agent 编辑回归` | `[test]` | `TODO` | `E14-T21`, `E14-T22` | - | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
+| `E14-T24` | `实机完成六份制模、脱离原稿复用和 Word 零像素验收` | `[spike]` | `TODO` | `E14-T23` | - | [T24](./active/E14-direct-template-authoring/T24-spike-desktop-acceptance.md) |
 | `E05` | **`按需补齐文档表达能力`** · `根据 E13 实测缺口拆分编号、表格、图文等任务，近似预览独立评估` | Epic | `PLANNING` | `E02-T01`, `E02-T06`, `E03`, `E04`, `E08` | - | [EPIC.md](./active/E05-rich-content-and-fallback/EPIC.md) |
 | `E12` | **`多正文区全栈升级`** · `真实制模需要多个独立可写区时再展开，先评审专项 ADR` | Epic | `PLANNING` | `E11` | - | [EPIC.md](./active/E12-multi-body-regions-fullstack/EPIC.md) |

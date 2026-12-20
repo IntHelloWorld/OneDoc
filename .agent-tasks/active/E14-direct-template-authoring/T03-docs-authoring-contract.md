@@ -1,0 +1,31 @@
+# E14-T03 · [docs] Review the template lifecycle and page mapping contracts
+
+[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T01`, `E14-T02` · `task/E14-T03-authoring-contract`
+
+## Outcome and scope
+
+Use the two spike verdicts to write the architectural decision for authoring. Separate the immutable reference, mutable draft, saved reusable master, proof inputs and detached writing document. Define how an ordinary unmarked document becomes editable without a manually chosen body. Document how retained samples are disclosed, stripped and replaced by neutral examples.
+
+Specify stable anchors, versioned rendering and hit confidence, conflict resolution, history and the allowed mutations for a writer or Agent. Define compatibility for existing single-slot templates, capability rejection, asset ownership, package validation and export obligations. Cover field identity, repeatable cells and table styles. Use the next available ADR number and link affected specs. Leave multiple independent bodies to E12.
+
+## Acceptance
+
+- Walk the proposed contract through save, reopen without the source, empty-start writing, sample stripping, undo, external changes and a rejected unsafe edit. Show which existing decisions remain in force. Get independent review and record an explicit decision before dependent code work.
+- Resolve any No-Go findings by revising downstream scopes and dependencies before closing. Keep current API and format reference tables accurate. This PR contains documentation only.
+
+Tier 0. Run `npm run verify` and record the results. Keep any private test inputs and evidence local.
+
+## 接力现场（Handoff，暂停时覆盖写）
+
+- **Claimant / Session** — -
+- **Claimed At** — -
+- **Branch / Base SHA / Worktree** — -
+- **Modified / Uncommitted** — -
+- **Last Green Command** — -
+- **Blocker** — -
+- **Next First Action** — Cross-check ADR-0011 and the Studio package, inspector and render contracts against the two spike reports.
+- **Decisions** — -
+
+## 进度日志（追加写）
+
+- `2026-12-20` — Planned the scope and acceptance criteria for E14-T03.

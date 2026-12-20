@@ -1,0 +1,31 @@
+# E14-T04 · [feat] Save reusable ordinary content without selecting a body
+
+[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T03` · `task/E14-T04-editable-master`
+
+## Outcome and scope
+
+Implement the reviewed ordinary-content lifecycle in the Studio draft model, template package and new-document path. Convert supported content to independently editable initial material with its effective formatting, section context, layouts and required assets. Retain explicit semantics of existing templates. Do not infer locks, fields or role assignments.
+
+Keep the source read-only. Validate package bindings, revision checks, asset limits and unsupported conversion diagnostics before atomic save. Keep persisted master content separate from document instances and transient page coordinates. Avoid embedding unused source parts or enabling a second writing slot.
+
+## Acceptance
+
+- Round-trip a short letter, headings with a table and an image, empty content and an existing template through the same pathways the UI will use. Move away the reference, create two documents, edit just one and verify independence. Check that ordinary text survives by default.
+- Exercise invalid references, interrupted writes, stale master revisions, unsupported active content and unsupported mixed structures. Require no partial replacement. Check the unmodified profile-less fixtures and native-shell output.
+
+Tier 0. Run `npm run verify` and record the results. Keep any private test inputs and evidence local.
+
+## 接力现场（Handoff，暂停时覆盖写）
+
+- **Claimant / Session** — -
+- **Claimed At** — -
+- **Branch / Base SHA / Worktree** — -
+- **Modified / Uncommitted** — -
+- **Last Green Command** — -
+- **Blocker** — -
+- **Next First Action** — Trace draft initialization, template_pkg validation and the source-free new-document service to locate the current manual-range precondition.
+- **Decisions** — -
+
+## 进度日志（追加写）
+
+- `2026-12-20` — Planned the scope and acceptance criteria for E14-T04.
