@@ -19,16 +19,17 @@ Tier 1. Run `npm run verify` and exercise the affected path in `npm run tauri de
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — Codex / implementation preflight
-- **Claimed At** — `2026-12-20T16:02:57+08:00`
-- **Branch / Base SHA / Worktree** — `main` / `2a3e093` / no feature branch created
-- **Modified / Uncommitted** — None. No feature code started.
-- **Last Green Command** — `npm run check:docs` on `2a3e093`. The approved architecture passed `npm run verify` on `cd0f2f5`.
-- **Blocker** — The task skill requires `swarm` and `swarm_pane` for implementation. Neither is available in this session. Resume with those tools or explicit approval for native Codex agents with isolated Git worktrees and independent review.
-- **Next First Action** — After coordination is available, start the specified branch. Trace `render_service/studio_session.rs` through the worker and cache. Test inspection-only first paint and invalidation of a replaced page within an otherwise unchanged draft.
-- **Decisions** — Use ADR-0015. A shared pagination generation and individual page identity are both required. Coordinate registration and wire changes with T04.
+- **Claimant / Session** — Codex / E14
+- **Claimed At** — `2026-12-20T16:42:07+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `4a8a88c` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `4a8a88c`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Keep these rasters inspection-only until T06 verifies a map for the same output.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T05.
 - `2026-12-20` — Prerequisites met. Implementation awaits the required orchestration tools or approval of the equivalent workflow.
+- `2026-12-20` — Landed `4a8a88c [feat] recheck Word print options before accepting page output`. Includes c56d29a. Two full Word references agreed across 75 pages. On WebView2, pages 1, 38 and 75 matched independently rasterized Word output at 144 dpi. A changed TIME field invalidated both identities at the same draft revision. No unexpected console, page or IPC errors. Local evidence in `.agent-acceptance/2026-12-20-E14-T05/`.
