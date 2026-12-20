@@ -1,10 +1,10 @@
-# E12-T13 · [feat] Align tracked revisions within each verified owner
+# E12-T09 · [feat] Align tracked revisions within each verified owner
 
-[E12](./EPIC.md) · [Cases](./EPIC.md#shared-acceptance-cases) · Depends on `E12-T09`, `E12-T11` · `task/E12-T13-tracked-export`
+[E12](./EPIC.md) · [Cases](./EPIC.md#shared-acceptance-cases) · Depends on `E12-T06`, `E12-T07` · `task/E12-T09-tracked-export`
 
 ## Outcome and scope
 
-Start from the validated pending review in `lintAndExportSlice.ts`. Recheck T09’s base and proposal after the destination picker returns. In `commands/docx.rs` and `docx_patcher/{redline,alignment}.rs`, validate both revisions and their ordered emission evidence before any substitution or alignment. Limit matching, including similarity-based matching after IDs change, to the same authorized owner. Preserve protected content exactly once and respect the approved treatment of generated fields and permitted values.
+Start from the validated pending review in `lintAndExportSlice.ts`. Recheck the T06 review base and proposal after the destination picker returns. In `commands/docx.rs` and `docx_patcher/{redline,alignment}.rs`, validate both revisions and their ordered emission evidence before any substitution or alignment. Limit matching, including similarity-based matching after IDs change, to the same authorized owner. Preserve protected content exactly once and respect the approved treatment of generated fields and permitted values.
 
 Use the approved [tracked export contract](../../../docs/adr/0009-lossless-docx-patcher-and-redline.md) and update [Style and OOXML](../../../docs/specs/STYLE_AND_OOXML.md). Keep unsupported formatting or structural changes explicit.
 
@@ -24,9 +24,12 @@ Tier 1. Run `npm run verify` and exercise this path in `npm run tauri dev` using
 - **Modified / Uncommitted** — -
 - **Last Green Command** — -
 - **Blocker** — -
-- **Next First Action** — Locate global matching fallbacks and compare their inputs to T10 ownership evidence for both revisions.
+- **Next First Action** — Locate global matching fallbacks and compare their inputs to T07 ownership evidence for both revisions.
 - **Decisions** — -
 
 ## 进度日志（追加写）
 
+Original planning entries at `5413f88` use the previous task numbers.
+
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T13.
+- `2026-12-20` — Renumbered this scope as E12-T09 in the revised plan.

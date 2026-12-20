@@ -1,6 +1,6 @@
-# E12-T07 · [feat] Bind opening, saving and recovery to the checked writing instance
+# E12-T05 · [feat] Bind opening, saving and recovery to the checked writing instance
 
-[E12](./EPIC.md) · [Cases](./EPIC.md#shared-acceptance-cases) · Depends on `E12-T06` · `task/E12-T07-save-recovery`
+[E12](./EPIC.md) · [Cases](./EPIC.md#shared-acceptance-cases) · Depends on `E12-T04` · `task/E12-T05-save-recovery`
 
 ## Outcome and scope
 
@@ -10,7 +10,7 @@ Document the [IPC](../../../docs/specs/IPC_AND_SIDECAR_RPC.md), [state](../../..
 
 ## Acceptance
 
-- Open the synthetic pair without the source or library. Verify fresh state, current revision, Save As, reopen and crash restoration using a draft containing permitted changes on both sides. Seed it through the native recovery guard before testing interactive edits in T08. Check asset identity, history boundaries and absence of author-only material.
+- Open the synthetic pair without the source or library. Verify fresh state, current revision, Save As, reopen and crash restoration using a draft containing permitted changes on both sides. Seed it through the native recovery guard before testing interactive edits in T06. Check asset identity, history boundaries and absence of author-only material.
 - Exercise queued writes during file switch, stale recovery after external replacement, missing or forged policies and cancellation. Preserve the newer file and last valid draft. Ignore late replies for the other instance. Recovery must never silently reopen as an ordinary document.
 - Test short-circuited unsupported paths and ordinary recovery alongside the new IPC fixtures. Exercise recovery and refused overwrite in the real WebView.
 
@@ -24,9 +24,12 @@ Tier 1. Run `npm run verify` and exercise this path in `npm run tauri dev` using
 - **Modified / Uncommitted** — -
 - **Last Green Command** — -
 - **Blocker** — -
-- **Next First Action** — Check T06 evidence, then follow a protected package from native open to the Store and the serialized recovery queue.
+- **Next First Action** — Check T04 evidence, then follow a protected package from native open to the Store and the serialized recovery queue.
 - **Decisions** — -
 
 ## 进度日志（追加写）
 
+Original planning entries at `5413f88` use the previous task numbers.
+
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T07.
+- `2026-12-20` — Renumbered this scope as E12-T05 in the revised plan.

@@ -9,30 +9,25 @@ In one section of a proposal, a writer explains how work packages relate, reads 
 ## Delivery order
 
 1. **Decide before coding.** T01 is the sole entry point. Obtain independent approval of a dedicated ADR and record it before implementing anything. The review must resolve alternatives, identity, ordering, boundaries, migration, rollback, authorization and output. A plan or a feasibility verdict cannot substitute for approval.
-2. **Prove persistence.** T02 defines common checks. Master projection and ODXML can then proceed separately. T05 combines them in the native container. T06 exercises actual older readers on emitted files before any desktop exposure. No-Go keeps the path closed until correction and successful replay.
-3. **Prove writing and output.** Internal Word assembly can start from T05 in parallel with compatibility checks. After T06 use validated synthetic documents to exercise opening, recovery, edits, review and output. Each unverified operation must explicitly refuse the new input. No route may flatten a document, guess a target or strip the protection to make an operation work.
-4. **Deliver the independent workflow.** Check Agent tools and the writer before enabling new-document creation from validated masters. Finish with repeatable automation and desktop acceptance. E12 needs no unfinished E14 task. Coordinate overlapping files with E14-T14 through T20. Those tasks retain page controls, author-only examples and proofs, form and table operations and their Agent actions.
+2. **Prove persistence and compatibility.** T02 binds ownership to the ODXML model. T03 derives the writing snapshot. T04 must prove that earlier readers refuse incompatible packages and preserve the original bytes before desktop integration. Record the compatibility decision with the persistence results.
+3. **Prove writing and output.** After T04, the save and recovery work in T05 can proceed alongside Word compilation in T07. T06 covers editing and review. T08 and T09 depend on both T06 and T07. Use validated synthetic documents and refuse unsupported operations without flattening content, guessing targets or stripping protection.
+4. **Deliver the independent workflow.** T10 covers Agent operations and T11 the continuous writer. T12 connects template reuse and closes gaps in cross-module regression tests. T13 repeats the compatibility checks and verifies the desktop and Word workflow. Coordinate shared files with E14-T14 through E14-T20. Their page controls, examples, proofs, form and table actions remain in E14. E12 can finish independently.
 
 | Task | Depends on | Deliverable |
 | --- | --- | --- |
 | [E12-T01](./T01-docs-writing-contract.md) | `E11`, `E14-T02` | `[docs]` Decide how separated writing areas survive edits and upgrades |
-| [E12-T02](./T02-feat-writing-ownership.md) | `E12-T01` | `[feat]` Validate ordered ownership and whole transactions in Rust and TypeScript |
+| [E12-T02](./T02-feat-ownership-odxml.md) | `E12-T01` | `[feat]` Validate writing ownership and preserve it through ODXML |
 | [E12-T03](./T03-feat-master-projection.md) | `E12-T02` | `[feat]` Round-trip the master and derive a writing-only snapshot |
-| [E12-T04](./T04-feat-odxml-roundtrip.md) | `E12-T02` | `[feat]` Preserve ownership through the Rust and TypeScript ODXML codecs |
-| [E12-T05](./T05-feat-document-package.md) | `E12-T03`, `E12-T04` | `[feat]` Validate protected packages and guard native file replacement |
-| [E12-T06](./T06-spike-reader-compatibility.md) | `E12-T05` | `[spike]` Prove compatibility against actual earlier readers |
-| [E12-T07](./T07-feat-save-recovery.md) | `E12-T06` | `[feat]` Bind opening, saving and recovery to the checked writing instance |
-| [E12-T08](./T08-feat-edit-transactions.md) | `E12-T07` | `[feat]` Keep editing, source reconciliation and history inside the chosen span |
-| [E12-T09](./T09-feat-review-targets.md) | `E12-T08` | `[feat]` Keep partial and chained reviews bound to their original targets |
-| [E12-T10](./T10-feat-word-assembly.md) | `E12-T05` | `[feat]` Compile the ordered document and record physical Word ownership |
-| [E12-T11](./T11-feat-numbering-contents.md) | `E12-T10` | `[feat]` Resolve heading numbers, references and contents across locks |
-| [E12-T12](./T12-feat-preview-export.md) | `E12-T08`, `E12-T11` | `[feat]` Use the verified projection for preview, Word export, PDF and printing |
-| [E12-T13](./T13-feat-tracked-export.md) | `E12-T09`, `E12-T11` | `[feat]` Align tracked revisions within each verified owner |
-| [E12-T14](./T14-feat-agent-targets.md) | `E12-T09`, `E12-T12`, `E12-T13` | `[feat]` Bind Agent discovery, edits and batches to the allowed writing target |
-| [E12-T15](./T15-feat-continuous-writer.md) | `E12-T09`, `E12-T12` | `[feat]` Make protected boundaries usable in one continuous writer |
-| [E12-T16](./T16-feat-detached-creation.md) | `E12-T06`, `E12-T14`, `E12-T15` | `[feat]` Create independent documents and guard template updates |
-| [E12-T17](./T17-test-workflow-regression.md) | `E12-T16` | `[test]` Lock the end-to-end writing and compatibility matrix |
-| [E12-T18](./T18-spike-desktop-acceptance.md) | `E12-T17` | `[spike]` Verify detached writing and Word output on the release candidate |
+| [E12-T04](./T04-feat-document-compatibility.md) | `E12-T02`, `E12-T03` | `[feat]` Persist protected documents and verify compatibility with older readers |
+| [E12-T05](./T05-feat-save-recovery.md) | `E12-T04` | `[feat]` Bind opening, saving and recovery to the checked writing instance |
+| [E12-T06](./T06-feat-editing-review.md) | `E12-T05` | `[feat]` Validate edits, undo and proposed changes against the same writing boundaries |
+| [E12-T07](./T07-feat-word-assembly.md) | `E12-T04` | `[feat]` Compile Word content, numbering and linked contents in document order |
+| [E12-T08](./T08-feat-preview-export.md) | `E12-T06`, `E12-T07` | `[feat]` Use the verified projection for preview, Word export, PDF and printing |
+| [E12-T09](./T09-feat-tracked-export.md) | `E12-T06`, `E12-T07` | `[feat]` Align tracked revisions within each verified owner |
+| [E12-T10](./T10-feat-agent-targets.md) | `E12-T06`, `E12-T08`, `E12-T09` | `[feat]` Bind Agent discovery, edits and batches to the allowed writing target |
+| [E12-T11](./T11-feat-continuous-writer.md) | `E12-T06`, `E12-T08` | `[feat]` Make protected boundaries usable in one continuous writer |
+| [E12-T12](./T12-feat-template-reuse.md) | `E12-T04`, `E12-T10`, `E12-T11` | `[feat]` Create independent documents and test the full template workflow |
+| [E12-T13](./T13-spike-desktop-acceptance.md) | `E12-T12` | `[spike]` Verify detached writing and Word output on the release candidate |
 
 ## Shared acceptance cases
 

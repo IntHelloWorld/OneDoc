@@ -1,6 +1,6 @@
-# E12-T12 · [feat] Use the verified projection for preview, Word export, PDF and printing
+# E12-T08 · [feat] Use the verified projection for preview, Word export, PDF and printing
 
-[E12](./EPIC.md) · [Cases](./EPIC.md#shared-acceptance-cases) · Depends on `E12-T08`, `E12-T11` · `task/E12-T12-preview-export`
+[E12](./EPIC.md) · [Cases](./EPIC.md#shared-acceptance-cases) · Depends on `E12-T06`, `E12-T07` · `task/E12-T08-preview-export`
 
 ## Outcome and scope
 
@@ -29,4 +29,7 @@ Tier 1. Run `npm run verify` and exercise this path in `npm run tauri dev` using
 
 ## 进度日志（追加写）
 
+Original planning entries at `5413f88` use the previous task numbers.
+
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T12.
+- `2026-12-20` — Renumbered this scope as E12-T08 in the revised plan.

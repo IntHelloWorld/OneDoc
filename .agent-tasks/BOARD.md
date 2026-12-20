@@ -30,22 +30,17 @@
 | `E14-T23` | `锁定制模、复用、示例隔离与 Agent 编辑回归` | `[test]` | `TODO` | `E14-T21`, `E14-T22` | - | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
 | `E14-T24` | `实机完成六份制模、脱离原稿复用和 Word 零像素验收` | `[spike]` | `TODO` | `E14-T23` | - | [T24](./active/E14-direct-template-authoring/T24-spike-desktop-acceptance.md) |
 | `E12` | **`多正文区全栈升级`** · `固定说明前后可独立写作，先评审专项 ADR，验证旧版拒读后接入写作端` | Epic | `TODO` | `E11`, `E14-T02` | - | [EPIC.md](./active/E12-multi-body-regions-fullstack/EPIC.md) |
-| `E12-T01` | `评审多正文结构、兼容策略与写入边界` | `[docs]` | `TODO` | `E11`, `E14-T02` | - | [T01](./active/E12-multi-body-regions-fullstack/T01-docs-writing-contract.md) |
-| `E12-T02` | `统一正文归属、边界插入与整次修改校验` | `[feat]` | `TODO` | `E12-T01` | - | [T02](./active/E12-multi-body-regions-fullstack/T02-feat-writing-ownership.md) |
-| `E12-T03` | `保存模板固定段并生成独立写作快照` | `[feat]` | `TODO` | `E12-T02` | - | [T03](./active/E12-multi-body-regions-fullstack/T03-feat-master-projection.md) |
-| `E12-T04` | `保留正文归属并验证双端 ODXML 往返` | `[feat]` | `TODO` | `E12-T02` | - | [T04](./active/E12-multi-body-regions-fullstack/T04-feat-odxml-roundtrip.md) |
-| `E12-T05` | `校验文档包、固定资源与原子保存` | `[feat]` | `TODO` | `E12-T03`, `E12-T04` | - | [T05](./active/E12-multi-body-regions-fullstack/T05-feat-document-package.md) |
-| `E12-T06` | `用旧版实测拒读、文件保全与单正文兼容` | `[spike]` | `TODO` | `E12-T05` | - | [T06](./active/E12-multi-body-regions-fullstack/T06-spike-reader-compatibility.md) |
-| `E12-T07` | `贯通打开、另存、自动保存与崩溃恢复` | `[feat]` | `TODO` | `E12-T06` | - | [T07](./active/E12-multi-body-regions-fullstack/T07-feat-save-recovery.md) |
-| `E12-T08` | `守住正文编辑、源码、撤销和资源边界` | `[feat]` | `TODO` | `E12-T07` | - | [T08](./active/E12-multi-body-regions-fullstack/T08-feat-edit-transactions.md) |
-| `E12-T09` | `逐条审阅时重新校验正文归属和剩余提案` | `[feat]` | `TODO` | `E12-T08` | - | [T09](./active/E12-multi-body-regions-fullstack/T09-feat-review-targets.md) |
-| `E12-T10` | `按原顺序生成 Word 正文、固定段和分节` | `[feat]` | `TODO` | `E12-T05` | - | [T10](./active/E12-multi-body-regions-fullstack/T10-feat-word-assembly.md) |
-| `E12-T11` | `统一标题编号、交叉引用和目录定位` | `[feat]` | `TODO` | `E12-T10` | - | [T11](./active/E12-multi-body-regions-fullstack/T11-feat-numbering-contents.md) |
-| `E12-T12` | `验证 Word 预览、普通导出、PDF 与打印` | `[feat]` | `TODO` | `E12-T08`, `E12-T11` | - | [T12](./active/E12-multi-body-regions-fullstack/T12-feat-preview-export.md) |
-| `E12-T13` | `按正文归属对齐修订并保护中间固定内容` | `[feat]` | `TODO` | `E12-T09`, `E12-T11` | - | [T13](./active/E12-multi-body-regions-fullstack/T13-feat-tracked-export.md) |
-| `E12-T14` | `让 Agent 识别可写目标，拒绝越界或过期批次` | `[feat]` | `TODO` | `E12-T09`, `E12-T12`, `E12-T13` | - | [T14](./active/E12-multi-body-regions-fullstack/T14-feat-agent-targets.md) |
-| `E12-T15` | `在连续文档中标明固定段，支持导航、复制和字数统计` | `[feat]` | `TODO` | `E12-T09`, `E12-T12` | - | [T15](./active/E12-multi-body-regions-fullstack/T15-feat-continuous-writer.md) |
-| `E12-T16` | `从已验证模板创建独立文档并安全处理升级` | `[feat]` | `TODO` | `E12-T06`, `E12-T14`, `E12-T15` | - | [T16](./active/E12-multi-body-regions-fullstack/T16-feat-detached-creation.md) |
-| `E12-T17` | `固化跨端、旧版兼容与跨固定段回归用例` | `[test]` | `TODO` | `E12-T16` | - | [T17](./active/E12-multi-body-regions-fullstack/T17-test-workflow-regression.md) |
-| `E12-T18` | `实机验收脱离原稿写作、Agent 和 Word 修订` | `[spike]` | `TODO` | `E12-T17` | - | [T18](./active/E12-multi-body-regions-fullstack/T18-spike-desktop-acceptance.md) |
+| `E12-T01` | `多正文架构设计与评审` | `[docs]` | `TODO` | `E11`, `E14-T02` | - | [T01](./active/E12-multi-body-regions-fullstack/T01-docs-writing-contract.md) |
+| `E12-T02` | `正文数据模型与 ODXML 编解码` | `[feat]` | `TODO` | `E12-T01` | - | [T02](./active/E12-multi-body-regions-fullstack/T02-feat-ownership-odxml.md) |
+| `E12-T03` | `模板存储与写作快照` | `[feat]` | `TODO` | `E12-T02` | - | [T03](./active/E12-multi-body-regions-fullstack/T03-feat-master-projection.md) |
+| `E12-T04` | `文档持久化与旧版兼容验证` | `[feat]` | `TODO` | `E12-T02`, `E12-T03` | - | [T04](./active/E12-multi-body-regions-fullstack/T04-feat-document-compatibility.md) |
+| `E12-T05` | `保存、另存与崩溃恢复` | `[feat]` | `TODO` | `E12-T04` | - | [T05](./active/E12-multi-body-regions-fullstack/T05-feat-save-recovery.md) |
+| `E12-T06` | `编辑保护、撤销与差异审阅` | `[feat]` | `TODO` | `E12-T05` | - | [T06](./active/E12-multi-body-regions-fullstack/T06-feat-editing-review.md) |
+| `E12-T07` | `Word 编译、编号与目录` | `[feat]` | `TODO` | `E12-T04` | - | [T07](./active/E12-multi-body-regions-fullstack/T07-feat-word-assembly.md) |
+| `E12-T08` | `预览、PDF 与普通导出` | `[feat]` | `TODO` | `E12-T06`, `E12-T07` | - | [T08](./active/E12-multi-body-regions-fullstack/T08-feat-preview-export.md) |
+| `E12-T09` | `Word 修订导出` | `[feat]` | `TODO` | `E12-T06`, `E12-T07` | - | [T09](./active/E12-multi-body-regions-fullstack/T09-feat-tracked-export.md) |
+| `E12-T10` | `Agent 多正文读写` | `[feat]` | `TODO` | `E12-T06`, `E12-T08`, `E12-T09` | - | [T10](./active/E12-multi-body-regions-fullstack/T10-feat-agent-targets.md) |
+| `E12-T11` | `连续正文编辑体验` | `[feat]` | `TODO` | `E12-T06`, `E12-T08` | - | [T11](./active/E12-multi-body-regions-fullstack/T11-feat-continuous-writer.md) |
+| `E12-T12` | `模板复用与跨模块回归` | `[feat]` | `TODO` | `E12-T04`, `E12-T10`, `E12-T11` | - | [T12](./active/E12-multi-body-regions-fullstack/T12-feat-template-reuse.md) |
+| `E12-T13` | `桌面实机与 Word 验收` | `[spike]` | `TODO` | `E12-T12` | - | [T13](./active/E12-multi-body-regions-fullstack/T13-spike-desktop-acceptance.md) |
 | `E05` | **`按需补齐文档表达能力`** · `根据 E13 实测缺口拆分编号、表格、图文等任务，近似预览独立评估` | Epic | `PLANNING` | `E02-T01`, `E02-T06`, `E03`, `E04`, `E08` | - | [EPIC.md](./active/E05-rich-content-and-fallback/EPIC.md) |

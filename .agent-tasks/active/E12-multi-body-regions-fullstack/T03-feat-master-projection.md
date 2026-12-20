@@ -12,7 +12,7 @@ Validate a synthetic `.odtpl`, reopen prospective bytes and derive a detached wr
 
 - Round-trip the same-section case and two locks with outer material. Releasing a lock restores ordinary writing in order. Reject a partial table, detached anchor, stale selection or unresolved linked reference before publication.
 - Project twice with independent document identities. Check all references, fixed styles and required relationships. Preserve shared live assets once per package and remove original archives, master-only content, proof strings and unreferenced assets from writing bytes.
-- Check purpose, revision, supported features, resource limits and deterministic serialization for identical input. Reject mismatched metadata, dangling assets and unsafe objects. Retain legacy bytes on unchanged controls. Supply a reproducible synthetic master for T05 without a Studio workaround.
+- Check purpose, revision, supported features, resource limits and deterministic serialization for identical input. Reject mismatched metadata, dangling assets and unsafe objects. Retain legacy bytes on unchanged controls. Supply a reproducible synthetic master for T04 without a Studio workaround.
 
 Tier 0. Run `npm run verify` and record the result. If a change affects live UI, preview or end-to-end IPC, also perform targeted Tier 1 under the [desktop protocol](../../../docs/guides/DEVELOPMENT_AND_TESTING.md#4-desktop-functional--visual-acceptance-npm-run-tauri-dev).
 
@@ -30,3 +30,4 @@ Tier 0. Run `npm run verify` and record the result. If a change affects live UI,
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T03.
+- `2026-12-20` — Routed the synthetic master to T04 for package and compatibility checks.

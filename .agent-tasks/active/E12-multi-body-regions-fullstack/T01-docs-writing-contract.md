@@ -11,7 +11,7 @@ Compare at least two ways to represent ownership. Trace a split, extension, rele
 ## Acceptance
 
 - Draw the complete master → writing snapshot → ODXML and `.od` mapping with one valid and one refused transaction. Define which facts are immutable, which change on edit and how the native boundary proves ownership. Include a stale whole-document rewrite which preserves the fixed text but swaps the two sides.
-- Specify required discriminators, prior-reader matrix, budgets, downgrade refusal, migration and rollback. Show actual earlier-reader behavior on disposable candidate envelopes and valid controls. A larger positive schema number or an optional property alone is inadequate. T06 repeats this with real emitted packages.
+- Specify required discriminators, prior-reader matrix, budgets, downgrade refusal, migration and rollback. Show actual earlier-reader behavior on disposable candidate envelopes and valid controls. A larger positive schema number or an optional property alone is inadequate. T04 repeats this with real emitted packages.
 - Obtain and record an independent technical review, reviewed revision, findings, resolutions and explicit approval here before closing. A negative or inconclusive result keeps implementation gated. Revise the decision and affected task specs and repeat review. No production code, prototype commits or UI changes.
 
 Tier 0. Run `npm run verify` and record the result. Keep the earlier-reader probes and their artifacts local.
@@ -30,3 +30,4 @@ Tier 0. Run `npm run verify` and record the result. Keep the earlier-reader prob
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T01.
+- `2026-12-20` — Linked the earlier-reader replay to the persistence checks in T04.
