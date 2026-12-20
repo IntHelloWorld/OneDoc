@@ -17,15 +17,16 @@ Tier 1. Run `npm run verify` and exercise the affected path in `npm run tauri de
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Trace StudioFieldEditor and templateFields from a selected occurrence to a value update in a detached document.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E14
+- **Claimed At** — `2026-12-20T19:49:52+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `2dab09e` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `2dab09e`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Typed references preserve each occurrence and its host. Initial values and proof text are separate. Require the inline field capability even without fixed edges. Refuse tracked changes that would lose mixed formatting and require a native engine for form PDF output.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T12.
+- `2026-12-20` — Landed `2dab09e [feat] Bind reusable inline values to verified template locations`. Both Windows verification runs, independent review and Tier 1 passed. Word output for empty, short and 1,584-character values measured 2, 2 and 4 pages. Only the two linked paragraphs changed. The independent same-label value survived six rapid document switches and no proof spans reached the writing archive. Local evidence is in `.agent-acceptance/2026-12-20-E14-T12/final/`. The edit-view counter still estimates manual breaks and raw text. Use Word for reflow comparisons.
