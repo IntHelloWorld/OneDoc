@@ -4,8 +4,9 @@ use super::super::*;
 use super::helpers::*;
 use crate::common::crypto::sha256_hex;
 use crate::models::{
-    OpenStudioDraftSessionRequest, OpenStudioLibrarySessionRequest, RenderStudioPagesRequest,
-    StudioDirectDraft, StudioPageDraft, StudioPageMode, StudioZoneSelection,
+    DocBlock, OpenStudioDraftSessionRequest, OpenStudioLibrarySessionRequest,
+    RenderStudioPagesRequest, StudioDirectDraft, StudioPageDraft, StudioPageMode,
+    StudioZoneSelection,
 };
 use crate::style_store::presets::preset_modern_report;
 use crate::test_support::TempTestDir;
@@ -258,6 +259,7 @@ fn direct(mut request: RenderStudioPagesRequest) -> RenderStudioPagesRequest {
     request.mode = StudioPageMode::Authoring;
     request.direct_draft = Some(Box::new(StudioDirectDraft {
         effective_profile: preset_modern_report(),
+        changes: None,
         heading_numbering_mode: Some("suppress".into()),
     }));
     request
@@ -287,6 +289,12 @@ async fn direct_pages_print_only_pinned_content_and_reject_mixed_inputs() {
     }
     let page = f.studio.render_pages(&f.render, req.clone()).await.unwrap();
     assert_eq!(page.mode, StudioPageMode::Authoring);
+    assert!(reference.direct_content.is_none());
+    assert!(serde_json::to_value(&reference)
+        .unwrap()
+        .get("directContent")
+        .is_none());
+    assert!(page.direct_content.is_some());
     assert_eq!(page.document_id, req.document_id);
     assert_ne!(page.input_sha256, reference.input_sha256);
 
@@ -357,6 +365,55 @@ async fn direct_pages_print_only_pinned_content_and_reject_mixed_inputs() {
 }
 
 #[tokio::test]
+async fn direct_edits_use_the_pinned_word_baseline_and_never_queue_a_stale_plan() {
+    let f = setup(vec![], false).await;
+    let mut req = direct(f.request);
+    let first = f.studio.render_pages(&f.render, req.clone()).await.unwrap();
+    let observed = first.direct_content.unwrap();
+    assert_eq!(observed.base_hash.len(), 64);
+    assert!(observed
+        .base_hash
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+    let mut block = observed.blocks[0].clone();
+    let DocBlock::Paragraph { runs, .. } = &mut block else {
+        panic!("expected a paragraph")
+    };
+    runs[0].text = "重复  中文".into();
+    let id = block.id().to_string();
+    req.revision += 1;
+    let draft = req.direct_draft.as_mut().unwrap();
+    draft.effective_profile.name = "Edited".into();
+    draft.changes = Some(crate::models::StudioDirectChanges {
+        base_hash: observed.base_hash.clone(),
+        operations: vec![crate::models::StudioDirectOperation::Update {
+            index: 0,
+            id,
+            block: Box::new(block.clone()),
+        }],
+    });
+    let updated = f.studio.render_pages(&f.render, req.clone()).await.unwrap();
+    assert_ne!(updated.input_sha256, first.input_sha256);
+    let changed = updated.direct_content.unwrap();
+    assert_eq!(changed.blocks[0], block);
+    assert_eq!(changed.base_hash, observed.base_hash);
+    req.revision += 1;
+    let changes = req.direct_draft.as_mut().unwrap().changes.take().unwrap();
+    let undo = f.studio.render_pages(&f.render, req.clone()).await.unwrap();
+    assert_eq!(undo.direct_content, Some(observed));
+    let another = setup(vec![], false).await;
+    let mut forged = direct(another.request);
+    forged.direct_draft.as_mut().unwrap().changes = Some(changes);
+    assert!(another
+        .studio
+        .render_pages(&another.render, forged)
+        .await
+        .unwrap_err()
+        .contains("STUDIO_PAGE_STALE"));
+    assert!(another.stats.executed_requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn direct_library_pages_reject_legacy_sessions_and_external_replacement() {
     let f = setup(
         vec![Behavior::Success {
@@ -403,7 +460,7 @@ async fn direct_library_pages_reject_legacy_sessions_and_external_replacement() 
     let prepared = f
         .studio
         .with_fields(&f.request.session_id, 0, |fields| {
-            studio_authoring::prepare(fields, profile, None)
+            studio_authoring::prepare(fields, profile, None, None)
         })
         .unwrap();
     fs::write(&path, &prepared.bytes).unwrap();

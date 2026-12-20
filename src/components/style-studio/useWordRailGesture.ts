@@ -1,8 +1,8 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { getModalStackDepth } from "../common/ModalDialog";
 import { pagePoint, sameScale, type PageTransform, type TargetKind } from "../../lib/studioPageMap/targets";
 import type { RailPoint, RailRange } from "../../lib/studioPageMap/selection";
-import type { Point } from "../../types/studioPageMap";
+import type { Point, StudioDirectContent } from "../../types/studioPageMap";
 import type { RailWindow, StudioWordPages } from "./studioWordPages";
 
 export function canvasTransform(el: HTMLElement, generation: number): PageTransform {
@@ -24,6 +24,8 @@ export interface RailFeedback {
   pending?: RailRange;
   selection?: RailRange;
   editable?: boolean;
+  /** Bound to the committed gesture, its original transforms and its live viewer. */
+  canEdit?(): boolean;
   dragging?: boolean;
   reason?: "escape" | "capture" | "scale" | "stale" | "miss" | "incomplete";
 }
@@ -64,22 +66,30 @@ function resolvePoint(
 export function useWordRailGesture(
   raster: RefObject<HTMLDivElement | null>, viewer: StudioWordPages,
   sheet: RailWindow | undefined, zoom: number, mode: TargetKind,
+  content?: StudioDirectContent, restoreId?: string,
 ) {
   const [feedback, setFeedback] = useState<RailFeedback>({});
+  const prior = useRef<RailWindow | undefined>(undefined);
 
   useLayoutEffect(() => {
     const port = raster.current;
     setFeedback({});
     if (!sheet || !port) return;
-    return bind(port, viewer, sheet, zoom, mode, setFeedback);
-  }, [raster, viewer, sheet, zoom, mode]);
+    const restore = restoreId && prior.current !== sheet && content ? {
+      id: restoreId, index: content.blocks.findIndex(b => b.id === restoreId),
+    } : undefined;
+    prior.current = sheet;
+    return bind(port, viewer, sheet, zoom, mode, setFeedback, restore);
+  }, [raster, viewer, sheet, zoom, mode, content, restoreId]);
   return feedback;
 }
 
 function bind(
   port: HTMLDivElement, viewer: StudioWordPages, sheet: RailWindow, zoom: number,
   mode: TargetKind, publish: (value: RailFeedback) => void,
+  restore?: { id: string; index: number },
 ) {
+  let live = true;
   let drag: Drag | undefined;
   let baseline: PageTransform[] | undefined;
   let current: RailFeedback = {};
@@ -121,6 +131,7 @@ function bind(
   }
 
   function measure() {
+    if (getModalStackDepth() && !drag) return;
     if (!viewer.isLive(sheet) || getModalStackDepth() ||
         sheet.pages.some(p => !port.contains(p.canvas))) {
       cancel("stale");
@@ -222,7 +233,12 @@ function bind(
     const editable = authoring && selection.editable;
     if (editable && !viewer.canUse(sheet,selection)) return cancel("stale");
     release();
-    show({ selection, editable, hover: selection.focus });
+    // A native picker can outlive the modal, current sheet or even session.
+    // Recheck the *original* selection and scroll-adjusted origins on return.
+    const canEdit = () => live && editable && current.selection === selection && !!baseline &&
+      viewer.isLive(sheet) && viewer.canUse(sheet,selection) &&
+      sheet.pages.every((p,i) => port.contains(p.canvas) && !changed(canvasTransform(p.canvas,zoom),i));
+    show({ selection, editable, hover: selection.focus, canEdit });
   }
 
   function up(event: PointerEvent) {
@@ -260,6 +276,11 @@ function bind(
     }
     const unit = units[index];
     if (!unit) return;
+    chooseUnit(index, views, forward, event.shiftKey ? prior?.anchor : undefined);
+  }
+
+  function chooseUnit(index: number, views: PageTransform[], forward: boolean, anchor?: RailPoint) {
+    const unit = sheet.rail.units[index];
     const piece = forward ? unit.pieces[0] : unit.pieces.at(-1);
     if (!piece) return cancel("incomplete");
     const n = sheet.pages.findIndex(p => p.identity.pageNumber === piece.pageNumber);
@@ -269,9 +290,8 @@ function bind(
     const rounding = Math.max(map.width/view.width,map.height/view.height)/(2*view.deviceScale);
     const point = sheet.rail.hit(piece.pageNumber,{ x: 0,y },rounding,"rail");
     if (!point || point.unit !== unit) return cancel("miss");
-    const anchor = event.shiftKey && prior ? prior.anchor : point;
     baseline = views.map(anchored);
-    commit(sheet.rail.range(anchor,point));
+    commit(sheet.rail.range(anchor ?? point,point));
     const local = view.top + y * view.height/map.height - port.getBoundingClientRect().top;
     if (current.selection && (local < 12 || local > port.clientHeight-12)) port.scrollTop += local-port.clientHeight/2;
   }
@@ -288,6 +308,10 @@ function bind(
     else if (pointer) hoverAt(pointer);
   }
   function resize() {
+    if (baseline && getModalStackDepth() && !drag) {
+      if (sheet.pages.some((page,i) => changed(canvasTransform(page.canvas,zoom),i))) cancel("scale");
+      return;
+    }
     if (baseline) measure();
     else if (pointer) hoverAt(pointer);
   }
@@ -308,7 +332,17 @@ function bind(
   window.addEventListener("keydown",key,true);
   window.addEventListener("blur",blur);
   window.addEventListener("resize",resize);
+  if (restore && restore.index >= 0) {
+    // Never restore character offsets, cell positions or old geometry. A new
+    // page must independently identify the same logical block at its new ordinal.
+    const index = sheet.rail.units.findIndex(u => u.complete && u.owner.zone === "editable" &&
+      u.owner.blockId === restore.id && u.owner.unit?.ordinal === restore.index &&
+      u.owner.unit.kind !== "boundary");
+    const views = index >= 0 && measure();
+    if (views) chooseUnit(index,views,true);
+  }
   return () => {
+    live = false;
     release();
     observer.disconnect();
     port.removeEventListener("pointerdown",down);

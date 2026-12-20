@@ -147,6 +147,7 @@ pub(super) fn default_save_req(
 ) -> StudioTemplateSaveRequest {
     StudioTemplateSaveRequest {
         direct_authoring: None,
+        direct_changes: None,
         template_id,
         expected_revision,
         name: name.to_string(),

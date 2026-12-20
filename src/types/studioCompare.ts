@@ -1,4 +1,4 @@
-import type { StudioWordLayout } from "./studioPageMap";
+import type { StudioDirectChanges, StudioDirectContent, StudioWordLayout } from "./studioPageMap";
 import type { DocBlock, DocDocument } from "./document";
 import type {
   BodyChildRange,
@@ -105,6 +105,7 @@ export type RenderStudioPagesRequest = {
       mode: "authoring";
       draft?: never;
       directDraft: {
+        changes?: StudioDirectChanges;
         effectiveProfile: StyleProfile;
         headingNumberingMode?: string;
       };
@@ -118,6 +119,7 @@ export type RenderStudioPagesRequest = {
 );
 
 export interface StudioPagination {
+  directContent?: StudioDirectContent;
   layout?: StudioWordLayout;
   sessionId: string;
   documentId: string;

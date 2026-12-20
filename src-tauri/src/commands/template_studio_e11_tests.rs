@@ -103,6 +103,7 @@ fn route_a_save_and_export_strip_all_body_prose_excluded_clips_media_and_source_
         &templates_dir,
         StudioTemplateSaveRequest {
             direct_authoring: None,
+            direct_changes: None,
             template_id: None,
             expected_revision: None,
             name: "净修剪母版".to_string(),
@@ -220,6 +221,7 @@ fn builtin_exemplars_are_deterministic_pii_free_cached_and_strip_body_on_save_as
             &templates_dir,
             StudioTemplateSaveRequest {
                 direct_authoring: None,
+                direct_changes: None,
                 template_id: None,
                 expected_revision: None,
                 name: format!("{preset_id} 自定义"),

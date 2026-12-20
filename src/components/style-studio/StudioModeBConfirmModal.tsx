@@ -1,3 +1,4 @@
+import type { StudioDirectChanges } from "../../types/studioPageMap";
 import { useState } from "react";
 import {
   AlertTriangle,
@@ -29,6 +30,7 @@ import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
 
 export interface StudioModeBConfirmModalProps {
   open: boolean;
+  directChanges?: StudioDirectChanges;
   directAuthoring?: boolean;
   forceCopy?: boolean;
   previewStale?: boolean;
@@ -79,7 +81,7 @@ export function StudioModeBConfirmModal(props: StudioModeBConfirmModalProps) {
 }
 
 function StudioModeBConfirmModalBody({
-  directAuthoring,
+  directAuthoring, directChanges,
   forceCopy = false,
   previewStale,
   replacementReview,
@@ -182,6 +184,7 @@ function StudioModeBConfirmModalBody({
       const req: StudioTemplateSaveRequest = directAuthoring ? {
         ...target,
         directAuthoring: true,
+        ...(directChanges && { directChanges }),
         applyToLibrary: true,
         upgradeCurrentDocument: false,
       } : {

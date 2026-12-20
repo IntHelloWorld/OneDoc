@@ -99,6 +99,14 @@ export const WordRailPage = memo(function WordRailPage({
     [map,units]);
   const active = useMemo(() => new Set(selected?.units),[selected]);
   const text = useMemo(() => textBoxes(map,selected),[map,selected]);
+  const cells = useMemo(() => {
+    const from = selected?.anchor.fragment?.cell;
+    const to = selected?.focus.fragment?.cell;
+    if (!from || !to || selected?.units.length !== 1 ||
+      from.table !== to.table || from.cell !== to.cell) return [];
+    return map.fragments.filter(f => f.kind === "cell" && f.cell?.table === from.table &&
+      f.cell.cell === from.cell && f.owner.blockId === selected.units[0].owner.blockId);
+  }, [map,selected]);
   return <WordPaper page={page} zoom={zoom} mapped>
     <div data-testid="studio-rail-strip" data-page-number={map.pageNumber} aria-hidden
       className="absolute inset-y-0 -left-[18px] w-4 cursor-pointer">
@@ -122,6 +130,8 @@ export const WordRailPage = memo(function WordRailPage({
             className={"absolute ring-1 ring-inset " + tint} style={pageRectangle(box,map)} />);
       })}
       {text.map((box,i) => <span key={i} style={pageRectangle(box,map)} className="absolute bg-blue-600/20" />)}
+      {cells.map((cell,i) => <span key={i} data-testid="studio-edit-cell-highlight" style={pageRectangle(cell,map)}
+        className="absolute bg-blue-600/15 ring-2 ring-inset ring-blue-600" />)}
       {fragment && <span style={pageRectangle(fragment,map)} className="absolute bg-sky-500/25" />}
     </div>
     {marks && <Marks map={map} />}

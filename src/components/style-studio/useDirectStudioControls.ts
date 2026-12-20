@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { StudioDirectChanges, StudioDirectContent, StudioDirectOperation } from "../../types/studioPageMap";
 import { pickStudioCompareSourceFile } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
@@ -9,32 +10,68 @@ import { useStudioWindowClose } from "./useStudioHistory";
 export type Studio = ReturnType<typeof useStyleStudioDraft>;
 type Metadata = "name" | "description";
 type View = "authoring" | "reference" | "preview";
-type History = { past: StyleProfile[]; future: StyleProfile[] };
+interface EditState {
+  profile: StyleProfile;
+  changes?: StudioDirectChanges;
+  restoreId?: string;
+}
+
+type History = { past: EditState[]; future: EditState[] };
+
+function appendOperation(
+  changes: StudioDirectChanges | undefined, content: StudioDirectContent, operation: StudioDirectOperation,
+): StudioDirectChanges {
+  if ((changes && changes.baseHash !== content.baseHash)
+      || (operation.type === "first" ? content.blocks.length > 0
+        : content.blocks[operation.index]?.id !== operation.id)) {
+    throw new Error("模板内容已更改，请重新选择。");
+  }
+  const operations = changes ? [...changes.operations, operation] : [operation];
+  const next = { baseHash: content.baseHash, operations };
+  if (operations.length > 256 || new TextEncoder().encode(JSON.stringify(next)).length > 16 * 1024 * 1024) {
+    throw new Error("本轮编辑内容过多，请先保存模板，重新打开后继续编辑。");
+  }
+  return next;
+}
 
 // A focused input is one edit. Compare the authored values so typing and then
 // erasing an alteration does not leave a phantom undo step.
-function useMetadataHistory(studio: Studio) {
+function useDirectHistory(studio: Studio) {
   const { draft, setDraft } = studio;
   const [opened] = useState(draft);
   const [history, setHistory] = useState<History>({ past: [], future: [] });
+  const [content, setContent] = useState<Omit<EditState, "profile">>({});
+  const current = { ...content, profile: draft };
   const group = useRef<Metadata | undefined>(undefined);
   const finish = () => { group.current = undefined; };
 
-  function record(next: StyleProfile, field?: Metadata) {
+  function apply(next: EditState) {
+    setContent({ changes: next.changes, restoreId: next.restoreId });
+    if (next.profile !== draft) setDraft(next.profile);
+  }
+
+  function record(next: EditState, field?: Metadata, prior = current) {
     const previous = history.past.at(-1);
     const continuing = previous && field && field === group.current;
-    const reverted = continuing && previous[field] === next[field];
+    const reverted = continuing && previous.profile[field] === next.profile[field];
     setHistory({
       past: reverted ? history.past.slice(0, -1) : continuing
-        ? history.past : [...history.past.slice(-79), draft],
+        ? history.past : [...history.past.slice(-79), prior],
       future: [],
     });
     group.current = reverted ? undefined : field;
-    setDraft(next);
+    apply(next);
+  }
+
+  function commit(snapshot: StudioDirectContent, operation: StudioDirectOperation) {
+    const changes = appendOperation(content.changes, snapshot, operation);
+    const restoreId = operation.type === "remove" ? undefined : operation.block.id;
+    const prior = { ...current, restoreId: operation.type === "first" ? undefined : operation.id };
+    record({ profile: draft, changes, restoreId }, undefined, prior);
   }
 
   function change(field: Metadata, value: string) {
-    if (draft[field] !== value) record({ ...draft, [field]: value }, field);
+    if (draft[field] !== value) record({ ...content, profile: { ...draft, [field]: value } }, field);
   }
 
   function restore(undo: boolean) {
@@ -43,22 +80,24 @@ function useMetadataHistory(studio: Studio) {
     if (!target) return;
     finish();
     setHistory({
-      past: undo ? past.slice(0, -1) : [...past, draft],
-      future: undo ? [...future, draft] : future.slice(0, -1),
+      past: undo ? past.slice(0, -1) : [...past, current],
+      future: undo ? [...future, current] : future.slice(0, -1),
     });
-    setDraft(target);
+    apply(target);
   }
 
   return {
-    change, finish, opened,
+    change, finish, opened, commit, changes: content.changes, restoreId: content.restoreId,
     canUndo: Boolean(history.past.length), canRedo: Boolean(history.future.length),
     undo: () => restore(true), redo: () => restore(false),
-    reset: () => record(opened),
+    reset: () => record({ profile: opened }),
   };
 }
 
 export function useDirectStudioControls(studio: Studio, master: DotxTemplateEntry | undefined, ready: boolean) {
-  const history = useMetadataHistory(studio);
+  const history = useDirectHistory(studio);
+  const dirty = studio.isDirtyDraft || !!history.changes;
+  studio.externalDirtyRef.current = !!history.changes;
   const [view, setView] = useState<View>("authoring");
   const [properties, setProperties] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -68,7 +107,8 @@ export function useDirectStudioControls(studio: Studio, master: DotxTemplateEntr
   const first = useRef<HTMLButtonElement>(null);
   const live = useRef(false);
   const busy = Boolean(operation || studio.savingTemplate || studio.importingDotx || studio.deletingId);
-  const closeError = useStudioWindowClose(studio.isDirtyDraft, busy, studio.requestSwitch);
+  const [editing, setEditing] = useState(false);
+  const closeError = useStudioWindowClose(dirty, busy || editing, studio.requestSwitch);
   const saveBlocked = busy || !ready || !studio.draft.name.trim() || Boolean(studio.validationError);
 
   useLayoutEffect(() => {
@@ -92,7 +132,7 @@ export function useDirectStudioControls(studio: Studio, master: DotxTemplateEntr
   }
 
   async function create() {
-    if (!master || studio.isDirtyDraft || !ready || busy) return;
+    if (!master || dirty || !ready || busy) return;
     setOperation("create");
     setError("");
     try {
@@ -131,7 +171,7 @@ export function useDirectStudioControls(studio: Studio, master: DotxTemplateEntr
       if (key === "s" && !event.shiftKey) {
         event.preventDefault();
         save();
-      } else if (key === "z" || key === "y") {
+      } else if (ready && (key === "z" || key === "y")) {
         event.preventDefault();
         if (key === "y" || event.shiftKey) history.redo();
         else history.undo();
@@ -142,8 +182,8 @@ export function useDirectStudioControls(studio: Studio, master: DotxTemplateEntr
   });
 
   return {
-    first, trigger, view, setView, history, properties, setProperties, closeProperties,
-    resetting, setResetting, busy, saveBlocked, save, create, pick, error: closeError || error,
+    first, trigger, dirty, view, setView, history, properties, setProperties, closeProperties,
+    resetting, setResetting, setEditing, busy, saveBlocked, save, create, pick, error: closeError || error,
   };
 }
 

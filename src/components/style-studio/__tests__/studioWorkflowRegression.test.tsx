@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as runtime from "../../../lib/tauri/runtime";
 import { useAppStore } from "../../../store/useAppStore";
 import type { OpenStudioDraftSessionRequest, OpenStudioLibrarySessionRequest } from "../../../types/studioCompare";
 import { resetModalStackForTests } from "../../common/ModalDialog";
@@ -53,8 +54,17 @@ vi.mock("../../pdf/PdfJsSurface", () => ({
 }));
 
 vi.mock("../DirectStudioCanvas", () => ({
-  DirectStudioCanvas: ({ session, view, profile }: Parameters<typeof import("../DirectStudioCanvas").DirectStudioCanvas>[0]) =>
-    session ? <div data-testid="direct-sheet" data-view={view} data-session={session.sessionId}>
+  DirectStudioCanvas: ({ session, view, profile, changes, restoreId, onCommit, onOpenChange }: Parameters<typeof import("../DirectStudioCanvas").DirectStudioCanvas>[0]) =>
+    session ? <div data-testid="direct-sheet" data-view={view} data-session={session.sessionId}
+      data-restore={restoreId} data-plan={JSON.stringify(changes)}>
+      <button type="button" aria-label="Open editor" onClick={() => onOpenChange?.(true)} />
+      <button type="button" aria-label="Cancel editor" onClick={() => onOpenChange?.(false)} />
+      <button type="button" aria-label="Edit selection" onClick={() => {
+        const block = { type: "paragraph" as const, id: "orchid", runs: [{ text: "Study" }] };
+        onCommit!({ baseHash: "a".repeat(64), blocks: [block] }, {
+          type: "update", index: 0, id: block.id, block: { ...block, runs: [{ text: "Updated" }] },
+        });
+      }} />
       {"ordinaryBlocks" in session ? JSON.stringify(session.ordinaryBlocks) : profile.headerFooter.footerText}
     </div> : null,
 }));
@@ -486,6 +496,74 @@ describe("direct Studio workspace", () => {
     return master;
   }
 
+  it("keeps the native window open during unconfirmed input without marking the draft dirty", async () => {
+    let request!: () => void;
+    const release = vi.fn();
+    const intercept = vi.spyOn(runtime, "interceptAppWindowClose").mockImplementation(async fn => {
+      request = fn;
+      return release;
+    });
+    const close = vi.spyOn(runtime, "closeAppWindow").mockResolvedValue();
+    try {
+      start();
+      const sheet = await screen.findByTestId("direct-sheet");
+      fireEvent.click(within(sheet).getByLabelText("Open editor"));
+      expect(intercept).toHaveBeenCalledOnce();
+      act(() => request());
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+      expect(close).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+      fireEvent.click(within(sheet).getByLabelText("Cancel editor"));
+      await waitFor(() => expect(release).toHaveBeenCalledOnce());
+      expect(close).not.toHaveBeenCalled();
+    } finally {
+      intercept.mockRestore();
+      close.mockRestore();
+    }
+  });
+
+  it("uses a single undo history for content and metadata and forwards only confirmed content to save", async () => {
+    const original = useAppStore.getState();
+    start();
+    const sheet = await screen.findByTestId("direct-sheet");
+    const name = screen.getByTestId<HTMLInputElement>("studio-direct-name");
+    fireEvent.click(within(sheet).getByLabelText("Edit selection"));
+    expect(sheet.dataset.restore).toBe("orchid");
+    expect(screen.getByTestId("studio-dirty-badge")).toBeTruthy();
+    const plan = JSON.parse(sheet.dataset.plan!);
+    expect(plan.operations).toEqual([{ type: "update", index: 0, id: "orchid",
+      block: { id: "orchid", type: "paragraph", runs: [{ text: "Updated" }] } }]);
+    fireEvent.click(screen.getByTestId("studio-return-btn"));
+    expect(screen.getByRole("button", { name: "放弃修改并返回工作区" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.change(name, { target: { value: "Revised title" } });
+    fireEvent.blur(name);
+    await history("撤销");
+    expect(name.value).toBe("Orchid survey");
+    expect(JSON.parse(sheet.dataset.plan!)).toEqual(plan);
+    await history("撤销");
+    expect(sheet.dataset.plan).toBeUndefined();
+    expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+    await history("重做");
+    fireEvent.click(screen.getByTestId("studio-direct-properties"));
+    fireEvent.click(screen.getByTestId("studio-direct-reset"));
+    fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
+    expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+    expect(sheet.dataset.plan).toBeUndefined();
+    await history("撤销");
+    fireEvent.click(screen.getByTestId("studio-direct-preview"));
+    expect(JSON.parse(sheet.dataset.plan!)).toEqual(plan);
+    await confirmSave("确认保存");
+    await waitFor(() => expect(native.saveStudioTemplate).toHaveBeenCalledOnce());
+    expect(native.saveStudioTemplate.mock.calls[0][0]).toMatchObject({
+      directAuthoring: true, directChanges: plan, upgradeCurrentDocument: false,
+    });
+    expect(useAppStore.getState().document).toBe(original.document);
+    expect(useAppStore.getState().undoStack).toBe(original.undoStack);
+    expect(native.writeOdFile).not.toHaveBeenCalled();
+  });
+
   it("retains one draft across view changes, tracks focused metadata edits and restores focus", async () => {
     const opener = document.body.appendChild(document.createElement("button"));
     opener.focus();
@@ -587,6 +665,28 @@ describe("direct Studio workspace", () => {
     expect(document.activeElement).toBe(screen.getByTestId("studio-direct-library"));
     expect(name.value).toBe("Unpublished");
     expect(native.openStudioDraftSession).toHaveBeenCalledOnce();
+  });
+
+  it("retains a read-only pinned master and its edits during a conflicting library refresh", async () => {
+    const master = masterEntry();
+    useAppStore.getState().openTemplateStudio({ mode: "edit_library", templateId: master.id });
+    render(<TemplateStudioOverlay />);
+    const sheet = await screen.findByTestId("direct-sheet");
+    fireEvent.click(within(sheet).getByLabelText("Edit selection"));
+    const plan = sheet.dataset.plan;
+    expect(plan).toBeTruthy();
+    act(() => useAppStore.setState({ dotxTemplates: [{ ...master, templateRevision: "master-2" }] }));
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(screen.getByTestId("direct-sheet")).toBe(sheet);
+    expect(screen.getByTestId<HTMLButtonElement>("studio-primary-save-btn").disabled).toBe(true);
+    expect(screen.getByTestId<HTMLInputElement>("studio-direct-name").disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLButtonElement>("撤销").disabled).toBe(true);
+    expect(sheet.dataset.plan).toBe(plan);
+    act(() => useAppStore.setState({ dotxTemplates: [master] }));
+    expect(native.openStudioDraftSession).toHaveBeenCalledOnce();
+    expect(screen.getByTestId<HTMLButtonElement>("studio-primary-save-btn").disabled).toBe(false);
+    expect(screen.getByLabelText<HTMLButtonElement>("撤销").disabled).toBe(false);
+    expect(screen.getByTestId("direct-sheet").dataset.plan).toBe(plan);
   });
 
   it("discards range history on switching to a master and quarantines a changed library revision", async () => {

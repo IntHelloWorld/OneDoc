@@ -1,0 +1,323 @@
+//! Replay against session-owned content. An operation can never substitute
+//! the document, its ordering, layout definitions or protection.
+use crate::models::{
+    DocBlock, StudioDirectChanges, StudioDirectOperation, StudioInsertSide, TableGrid, TextRun,
+};
+use crate::template_pkg::authoring::writing::Protection;
+use std::collections::HashSet;
+
+use super::raster;
+mod text;
+
+#[cfg(test)]
+mod tests;
+
+const STALE: &str = "[STUDIO_PAGE_STALE] 模板内容或编辑目标已变化，请重新选择";
+const UNSUPPORTED: &str = "当前对象不支持这项编辑，请选择普通段落、表格或图片";
+const FORMAT: &str = "请仅修改选中文字或图片，保留原有样式、换行和其他内容";
+
+pub(super) fn apply(
+    blocks: &mut Vec<DocBlock>,
+    base_hash: &str,
+    changes: StudioDirectChanges,
+    protection: Option<&Protection>,
+) -> Result<(), String> {
+    if changes.base_hash != base_hash {
+        return Err(STALE.into());
+    }
+    // Keep retired IDs reserved too. A removed target must never come back
+    // as an unrelated insertion later in the same replay.
+    let mut issued: HashSet<String> = blocks.iter().map(|b| b.id().to_owned()).collect();
+    for op in changes.operations {
+        match op {
+            StudioDirectOperation::First { block } => {
+                if !blocks.is_empty() {
+                    return Err(STALE.into());
+                }
+                validate_insertion(&block, &mut issued)?;
+                blocks.push(*block);
+            }
+            StudioDirectOperation::Insert {
+                index,
+                id,
+                side,
+                block,
+            } => {
+                target(blocks, index, &id)?;
+                validate_insertion(&block, &mut issued)?;
+                blocks.insert(
+                    index + usize::from(matches!(side, StudioInsertSide::After)),
+                    *block,
+                );
+            }
+            StudioDirectOperation::Remove { index, id } => {
+                let current = target(blocks, index, &id)?;
+                if matches!(
+                    current,
+                    DocBlock::Table {
+                        caption: Some(_),
+                        ..
+                    } | DocBlock::Image {
+                        caption: Some(_),
+                        ..
+                    }
+                ) || matches!(current, DocBlock::Image { layout: Some(layout), .. } if layout.text.is_some())
+                {
+                    return Err("移除对象会同时删除题注或锚点文字，请先选择独立对象".into());
+                }
+                blocks.remove(index);
+            }
+            StudioDirectOperation::Update { index, id, block } => {
+                let current = target(blocks, index, &id)?;
+                update(current, &block)?;
+            }
+        }
+        if let Some(fixed) = protection {
+            fixed.validate(blocks)?;
+        }
+    }
+    Ok(())
+}
+
+fn target<'a>(
+    blocks: &'a mut [DocBlock],
+    index: usize,
+    id: &str,
+) -> Result<&'a mut DocBlock, String> {
+    let block = blocks
+        .get_mut(index)
+        .filter(|b| b.id() == id)
+        .ok_or(STALE)?;
+    let supported = match block {
+        DocBlock::Title { .. }
+        | DocBlock::Subtitle { .. }
+        | DocBlock::Heading { .. }
+        | DocBlock::Image { .. } => true,
+        DocBlock::Paragraph { artwork, runs, .. } => {
+            artwork.is_none() && runs.iter().all(|r| r.math.is_none())
+        }
+        DocBlock::Table { grid, .. } => grid.is_some(),
+        DocBlock::List { .. }
+        | DocBlock::Quote { .. }
+        | DocBlock::CodeBlock { .. }
+        | DocBlock::Divider { .. }
+        | DocBlock::PageBreak { .. }
+        | DocBlock::Toc { .. }
+        | DocBlock::SectionBreak { .. } => false,
+    };
+    if !supported {
+        return Err(UNSUPPORTED.into());
+    }
+    Ok(block)
+}
+
+fn validate_insertion(block: &DocBlock, issued: &mut HashSet<String>) -> Result<(), String> {
+    let id = block.id();
+    let valid = id.strip_prefix("b-").is_some_and(|s| {
+        s.len() == 32
+            && s.bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    });
+    if !valid || !issued.insert(id.into()) {
+        return Err("新内容标识无效或重复".into());
+    }
+    match block {
+        DocBlock::Paragraph {
+            runs,
+            layout_ref: None,
+            artwork: None,
+            indent: None,
+            align: None,
+            ..
+        } if matches!(runs.as_slice(), [run] if run == &TextRun::plain(&run.text)) => {
+            text::single_line(&runs[0].text)
+        }
+        DocBlock::Table {
+            headers,
+            rows,
+            caption: None,
+            header_runs: None,
+            row_runs: None,
+            col_widths: None,
+            col_aligns: None,
+            grid: Some(grid),
+            ..
+        } if **grid == TableGrid::default() => {
+            block.validate_table_grid()?;
+            headers
+                .iter()
+                .chain(rows.iter().flatten())
+                .try_for_each(|s| text::single_line(s))
+        }
+        DocBlock::Image {
+            src,
+            layout: None,
+            caption: None,
+            alt: None,
+            align: None,
+            width_mm: None,
+            ..
+        } => raster::validate(src),
+        DocBlock::Title { .. }
+        | DocBlock::Subtitle { .. }
+        | DocBlock::Heading { .. }
+        | DocBlock::Paragraph { .. }
+        | DocBlock::Table { .. }
+        | DocBlock::Image { .. }
+        | DocBlock::List { .. }
+        | DocBlock::Quote { .. }
+        | DocBlock::CodeBlock { .. }
+        | DocBlock::Divider { .. }
+        | DocBlock::PageBreak { .. }
+        | DocBlock::Toc { .. }
+        | DocBlock::SectionBreak { .. } => Err(UNSUPPORTED.into()),
+    }
+}
+
+/// Change only the whitelisted data in this private replay. Comparing the
+/// result with the submitted block rejects modifications to every other field,
+/// including fields added to existing block types in future.
+fn update(current: &mut DocBlock, proposed: &DocBlock) -> Result<(), String> {
+    if current.id() != proposed.id() {
+        return Err(STALE.into());
+    }
+    match current {
+        DocBlock::Title { text, .. } | DocBlock::Subtitle { text, .. } => {
+            let (DocBlock::Title { text: next, .. } | DocBlock::Subtitle { text: next, .. }) =
+                proposed
+            else {
+                return Err(UNSUPPORTED.into());
+            };
+            text::check(text, next, None, None, false)?;
+            text.clone_from(next);
+        }
+        DocBlock::Heading { text, runs, .. } => {
+            let DocBlock::Heading {
+                text: next,
+                runs: rich,
+                ..
+            } = proposed
+            else {
+                return Err(UNSUPPORTED.into());
+            };
+            text::check(text, next, runs.as_deref(), rich.as_deref(), false)?;
+            text.clone_from(next);
+            runs.clone_from(rich);
+        }
+        DocBlock::Paragraph { runs, .. } => {
+            let DocBlock::Paragraph { runs: next, .. } = proposed else {
+                return Err(UNSUPPORTED.into());
+            };
+            text::check(
+                &text::join(runs),
+                &text::join(next),
+                Some(runs),
+                Some(next),
+                true,
+            )?;
+            runs.clone_from(next);
+        }
+        DocBlock::Image { src, .. } => {
+            let DocBlock::Image { src: next, .. } = proposed else {
+                return Err(UNSUPPORTED.into());
+            };
+            if src == next {
+                return Err("请选择其他图片".into());
+            }
+            raster::validate(next)?;
+            src.clone_from(next);
+        }
+        DocBlock::Table { .. } => update_cell(current, proposed)?,
+        DocBlock::List { .. }
+        | DocBlock::Quote { .. }
+        | DocBlock::CodeBlock { .. }
+        | DocBlock::Divider { .. }
+        | DocBlock::PageBreak { .. }
+        | DocBlock::Toc { .. }
+        | DocBlock::SectionBreak { .. } => return Err(UNSUPPORTED.into()),
+    }
+    if current != proposed {
+        return Err(FORMAT.into());
+    }
+    Ok(())
+}
+
+fn update_cell(current: &mut DocBlock, proposed: &DocBlock) -> Result<(), String> {
+    let DocBlock::Table {
+        headers: names,
+        rows: data,
+        header_runs: styled_names,
+        row_runs: styled_data,
+        grid: Some(_),
+        ..
+    } = proposed
+    else {
+        return Err(UNSUPPORTED.into());
+    };
+    // A covered or omitted grid slot must stay empty in both representations.
+    // Both matrices have already been checked for shape and text/run parity.
+    proposed.validate_table_grid()?;
+    let DocBlock::Table {
+        headers,
+        rows,
+        header_runs,
+        row_runs,
+        ..
+    } = current
+    else {
+        return Err(UNSUPPORTED.into());
+    };
+    if rows.len() != data.len() || headers.len() != names.len() {
+        return Err(FORMAT.into());
+    }
+    let mut changed = false;
+    let mut edit_row = |values: &mut [String],
+                        next: &[String],
+                        mut runs: Option<&mut [Vec<TextRun>]>,
+                        rich: Option<&[Vec<TextRun>]>| {
+        if values.len() != next.len() || runs.is_some() != rich.is_some() {
+            return Err(FORMAT.to_string());
+        }
+        for (col, (old, new)) in values.iter_mut().zip(next).enumerate() {
+            if old == new {
+                continue;
+            }
+            if changed {
+                return Err("一次只能修改一个单元格".into());
+            }
+            let before = runs.as_deref_mut().map(|cells| &mut cells[col]);
+            let after = rich.map(|cells| &cells[col]);
+            text::check(
+                old,
+                new,
+                before.as_deref().map(Vec::as_slice),
+                after.map(Vec::as_slice),
+                true,
+            )?;
+            old.clone_from(new);
+            if let (Some(runs), Some(next)) = (before, after) {
+                runs.clone_from(next);
+            }
+            changed = true;
+        }
+        Ok(())
+    };
+    edit_row(
+        headers,
+        names,
+        header_runs.as_deref_mut(),
+        styled_names.as_deref(),
+    )?;
+    for (r, (row, next)) in rows.iter_mut().zip(data).enumerate() {
+        edit_row(
+            row,
+            next,
+            row_runs.as_mut().map(|v| v[r].as_mut_slice()),
+            styled_data.as_ref().map(|v| v[r].as_slice()),
+        )?;
+    }
+    if !changed {
+        return Err(FORMAT.into());
+    }
+    Ok(())
+}

@@ -4,6 +4,7 @@ import type { TargetKind } from "../../lib/studioPageMap/targets";
 import type { PageHit, StudioWordPages, StudioWordPageState } from "./studioWordPages";
 import { canvasTransform, useWordRailGesture, type RailFeedback } from "./useWordRailGesture";
 import { pageRectangle, WordPaper, WordRailPage } from "./WordRailPage";
+import { DirectContentEditor, type DirectEditorContext } from "./DirectContentEditor";
 
 const names: Record<TargetKind, string> = {
   text: "文字", paragraph: "段落", table: "整表", cell: "单元格", picture: "图片", mark: "空格",
@@ -54,6 +55,7 @@ export function WordPageControls({ state, show, visible }: {
 
 interface Props {
   controls?: ReactNode;
+  editor?: DirectEditorContext;
   preview?: boolean;
   viewer: StudioWordPages;
   state: StudioWordPageState;
@@ -90,8 +92,9 @@ function railStatus({ selection, pending, dragging, reason, hover, editable }: R
 
 const markLegend = "¶ 段落或空段，→ 制表符，↵ 换行，· 空格，¤ 单元格结束，§ 分节，↡ 分页符，↥ 段前分页";
 
-export function WordTargetInspector({ viewer, state, locate, controls, preview, onVisible }: Props) {
+export function WordTargetInspector({ viewer, state, locate, controls, preview, onVisible, editor }: Props) {
   const raster = useRef<HTMLDivElement>(null);
+  const editTrigger = useRef<HTMLButtonElement>(null);
   const position = useRef<ViewAnchor | undefined>(undefined);
   const lastState = useRef<StudioWordPageState | undefined>(undefined);
   const visible = useRef<number | undefined>(undefined);
@@ -104,13 +107,11 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
   const enabled = status === "ready" && !state.stale;
   const sheet = controls && !preview && enabled && state.railWindow && viewer.isLive(state.railWindow)
     ? state.railWindow : undefined;
-  const feedback = useWordRailGesture(raster, viewer, sheet, zoom, mode);
-  const { hover, selection, pending, editable, dragging, reason } = sheet ? feedback : {};
+  const active = !preview && enabled && page?.identity.mode === "authoring" && editor &&
+    (sheet || !editor.content.blocks.length) ? editor : undefined;
   const targets = !preview && enabled && page?.targets;
   const inspected = targets && !sheet && hit && page.identity === hit.output && hit.fragment.kind === mode
     ? viewer.fragments(hit).filter(r => r.output === hit.output) : [];
-  const message = sheet ? railStatus(feedback) : inspected.length && hit ? description(hit)
-    : miss ? "无法确定位置，请在内容内部重新选择。" : "点击页面查看对应位置";
 
   function remember() {
     const port = raster.current;
@@ -153,6 +154,11 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
     remember();
   }, [state,sheet,zoom]);
 
+  const feedback = useWordRailGesture(raster, viewer, sheet, zoom, mode, active?.content, active?.restoreId);
+  const { hover, selection, pending, editable, dragging, reason } = sheet ? feedback : {};
+  const message = sheet ? railStatus(feedback) : inspected.length && hit ? description(hit)
+    : miss ? "无法确定位置，请在内容内部重新选择。" : "点击页面查看对应位置";
+
   return <>
     <div className="flex min-h-10 flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-4 py-1.5 text-xs text-slate-700">
       {controls}
@@ -164,7 +170,7 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
         <option value={0}>适合宽度</option>
         {[75,100,125,150].map(z => <option key={z} value={z}>{z}%</option>)}
       </select>
-      {!preview && (sheet || targets ? <>
+      {!preview && (!active || active.content.blocks.length > 0) && (sheet || targets ? <>
         <select value={mode} aria-label="定位内容" className="bg-transparent" onChange={event => {
           setMode(event.currentTarget.value as TargetKind); setHit(undefined); setMiss(false);
         }}>
@@ -183,6 +189,8 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
         {controls ? "选择段落和文字" : "定位本页内容"}
       </button>)}
     </div>
+    {active && page && <DirectContentEditor editor={active} feedback={feedback} editTrigger={editTrigger}
+      emptyCurrent={() => viewer.state === state && raster.current?.contains(page.canvas) === true} />}
     <div data-testid="studio-word-raster" ref={raster} aria-busy={status === "loading"}
       tabIndex={sheet ? 0 : undefined} role={sheet ? "group" : undefined}
       aria-label={sheet ? "页边选择，上下键切换段落，按住 Shift 扩选，Esc 取消" : undefined}
@@ -193,8 +201,16 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
       data-anchor-cp={selection?.anchor.fragment?.start} data-focus-page={selection?.focus.pageNumber}
       data-focus-child={selection?.focus.unit.owner.childIndex} data-focus-cp={selection?.focus.fragment?.start}
       data-members={selection?.units.map(unit => unit.owner.childIndex).join(",")}
+      data-block-id={selection?.units.length === 1 ? selection.units[0].owner.blockId : undefined}
       data-editable={editable} data-dragging={!!dragging} data-cancel-reason={reason}
       onScroll={remember}
+      onKeyDown={event => {
+        if (event.key === "Enter" && !event.nativeEvent.isComposing && !event.defaultPrevented &&
+          !event.altKey && !event.ctrlKey && !event.metaKey && editTrigger.current) {
+          event.preventDefault();
+          editTrigger.current.click();
+        }
+      }}
       onClick={event => {
         if (sheet || !targets || !page) return;
         const picked = viewer.inspect(page.identity,canvasTransform(page.canvas,zoom),

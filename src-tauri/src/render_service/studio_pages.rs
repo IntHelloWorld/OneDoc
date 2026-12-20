@@ -1,7 +1,8 @@
 use super::*;
 use crate::common::crypto::sha256_hex;
 use crate::models::{
-    RenderStudioPagesRequest, StudioDirectDraft, StudioPageDraft, StudioPageMode, StudioPagination,
+    DocDocument, RenderStudioPagesRequest, StudioDirectContent, StudioDirectDraft, StudioPageDraft,
+    StudioPageMode, StudioPagination,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::sync::OnceLock;
@@ -123,14 +124,30 @@ impl TemplateStudioSessionManager {
 
         let snapshot = fields.clone();
         let map_requested = request.map_pages.is_some();
-        let (bytes, projection) = tokio::task::spawn_blocking(move || {
+        let (bytes, projection, direct_content) = tokio::task::spawn_blocking(move || {
             snapshot.check_disk()?;
-            let (bytes, logical) = match source {
-                PageSource::Reference => ((*snapshot.bytes).clone(), None),
+            let project = |bytes: &[u8], doc: &DocDocument, ledger| {
+                map_requested
+                    .then(|| {
+                        crate::render_service::word_layout::Projection::new(bytes, doc, ledger)
+                    })
+                    .transpose()
+            };
+            let (bytes, projection, direct_content) = match source {
+                PageSource::Reference => ((*snapshot.bytes).clone(), None, None),
                 PageSource::Direct(draft) => {
-                    let (bytes, doc, ledger) =
+                    let master =
                         crate::render_service::studio_authoring::compile(&snapshot, *draft)?;
-                    (bytes, Some((doc, ledger)))
+                    let projection = project(&master.bytes, &master.doc, master.ledger)?;
+                    (
+                        master.bytes,
+                        projection,
+                        Some(StudioDirectContent {
+                            base_hash: master.base_hash,
+                            blocks: master.doc.blocks,
+                            protection: master.protection,
+                        }),
+                    )
                 }
                 PageSource::Explicit(draft) => {
                     crate::style_store::validate_style_profile(&draft.effective_profile)?;
@@ -147,17 +164,12 @@ impl TemplateStudioSessionManager {
                         mode.as_deref(),
                         &draft.doc,
                     )?;
-                    (compiled.bytes, Some((draft.doc, compiled.ledger)))
+                    let projection = project(&compiled.bytes, &draft.doc, compiled.ledger)?;
+                    (compiled.bytes, projection, None)
                 }
             };
-            let projection = logical
-                .filter(|_| map_requested)
-                .map(|(doc, ledger)| {
-                    crate::render_service::word_layout::Projection::new(&bytes, &doc, ledger)
-                })
-                .transpose()?;
             crate::render_service::check_print_source(&bytes)?;
-            Ok::<_, String>((bytes, projection))
+            Ok::<_, String>((bytes, projection, direct_content))
         })
         .await
         .map_err(|e| format!("生成页面输入失败: {e}"))??;
@@ -213,6 +225,7 @@ impl TemplateStudioSessionManager {
                 pdf_sha256,
                 pdf_base64,
                 layout,
+                direct_content,
             })
         })
         .await

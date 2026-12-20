@@ -1,0 +1,99 @@
+//! Session-local editing protocol. The native baseline itself is output only.
+use super::DocBlock;
+use serde::{de::Error, Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioDirectContent {
+    pub base_hash: String,
+    pub blocks: Vec<DocBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protection: Option<StudioDirectProtection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioDirectProtection {
+    pub prefix_ids: Vec<String>,
+    pub suffix_ids: Vec<String>,
+    pub editable_field_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioDirectChanges {
+    pub base_hash: String,
+    pub operations: Vec<StudioDirectOperation>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum StudioDirectOperation {
+    Update {
+        index: usize,
+        id: String,
+        block: Box<DocBlock>,
+    },
+    Remove {
+        index: usize,
+        id: String,
+    },
+    Insert {
+        index: usize,
+        id: String,
+        side: StudioInsertSide,
+        block: Box<DocBlock>,
+    },
+    First {
+        block: Box<DocBlock>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StudioInsertSide {
+    Before,
+    After,
+}
+
+// Normal document readers accept historical spellings and ignore unknown
+// properties. At the edit boundary only the exact native wire shape is legal,
+// including nested runs. JavaScript serializes integral widths without ".0".
+fn canonical(wire: &Value, decoded: &Value) -> bool {
+    match (wire, decoded) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| canonical(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, v)| b.get(k).is_some_and(|item| canonical(v, item)))
+        }
+        _ => wire == decoded,
+    }
+}
+
+pub(super) fn direct_changes<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<StudioDirectChanges>, D::Error> {
+    let wire = Value::deserialize(d)?;
+    if wire["operations"]
+        .as_array()
+        .is_none_or(|ops| !(1..=256).contains(&ops.len()))
+        || serde_json::to_vec(&wire).map_err(D::Error::custom)?.len() > 16 * 1024 * 1024
+    {
+        return Err(D::Error::custom(
+            "模板编辑记录为空或超出上限，请先保存现有修改",
+        ));
+    }
+    let changes = StudioDirectChanges::deserialize(&wire).map_err(D::Error::custom)?;
+    if !canonical(
+        &wire,
+        &serde_json::to_value(&changes).map_err(D::Error::custom)?,
+    ) {
+        return Err(D::Error::custom("模板内容修改包含未知字段或无效值"));
+    }
+    Ok(Some(changes))
+}

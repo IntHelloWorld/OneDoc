@@ -1,3 +1,5 @@
+import type { DocBlock } from "./document";
+
 /** CPs are half-open offsets in a Word story. They are never JavaScript
  * string indices. Measurements use physical points from the displayed page's
  * top left, after applying the PDF crop, rotation and user unit. */
@@ -88,4 +90,27 @@ export interface PrintedPage {
   height: number;
   glyphs: PrintedGlyph[];
   objects: (PageRect & { kind: "image" | "path" })[];
+}
+
+/** The native session owns the baseline and stable IDs. Content always
+ * describes the validated master used for this particular Word print. */
+export interface StudioDirectContent {
+  baseHash: string;
+  blocks: DocBlock[];
+  protection?: {
+    prefixIds: string[];
+    suffixIds: string[];
+    editableFieldKeys: string[];
+  };
+}
+
+export type StudioDirectOperation =
+  | { type: "update"; index: number; id: string; block: DocBlock }
+  | { type: "remove"; index: number; id: string }
+  | { type: "insert"; index: number; id: string; side: "before" | "after"; block: DocBlock }
+  | { type: "first"; block: DocBlock };
+
+export interface StudioDirectChanges {
+  baseHash: string;
+  operations: StudioDirectOperation[];
 }

@@ -26,7 +26,7 @@ impl Protection {
         }
     }
 
-    pub(super) fn validate(&self, blocks: &[DocBlock]) -> Result<(), String> {
+    pub(crate) fn validate(&self, blocks: &[DocBlock]) -> Result<(), String> {
         self.policy_for("master").validate_blocks(blocks)
     }
 

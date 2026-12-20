@@ -28,11 +28,11 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
   const path = master ? undefined : studio.sourceDocxPath?.trim();
   const [ready, setReady] = useState(false);
   const empty = !master && !path;
-  const changed = master && !isReviewedTemplate(studio.dotxTemplates, master);
+  const changed = !!master && !isReviewedTemplate(studio.dotxTemplates, master);
   const profile = useMemo(() => master ? studio.draft : directDraftProfile(studio.draft, studio.baseTemplate),
     [studio.draft, studio.baseTemplate, master]);
   const { session, error, retry } = useDirectStudioSession({
-    sourceFilePath: path, libraryEntry: changed ? undefined : master, baseProfile: studio.baseTemplate,
+    sourceFilePath: path, libraryEntry: master, baseProfile: studio.baseTemplate,
     resetKey: String(studio.draftResetSeq),
   });
   const source = session && "sourceDocKey" in session ? session : null;
@@ -43,12 +43,11 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
   }, [source, register]);
 
   const invalid = session && session.fieldRevision !== 0 ? "模板填写项已更改，请重新打开模板。" : undefined;
-  const controls = useDirectStudioControls(studio, master, Boolean(session && !invalid));
+  const controls = useDirectStudioControls(studio, master, Boolean(session && !invalid && !changed));
   const {
-    busy, view, setView, history, properties, setProperties, closeProperties,
+    busy, dirty, view, setView, history, properties, setProperties, closeProperties,
     resetting, setResetting, save, saveBlocked, pick, create,
   } = controls;
-  const dirty = studio.isDirtyDraft;
   const closeReset = useStudioConfirmationFocus(resetting);
   const message = controls.error || invalid || studio.validationError;
   const status = studio.savingTemplate ? "正在保存" : changed ? "版本已更改" : dirty ? "未保存"
@@ -90,15 +89,15 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
                 </div>}
               </div>
               {!empty && <input aria-label="模板名称" data-testid="studio-direct-name" value={studio.draft.name}
-                title={studio.draft.name} disabled={busy} placeholder="输入模板名称"
+                title={studio.draft.name} disabled={busy || changed} placeholder="输入模板名称"
                 onChange={e => history.change("name", e.target.value)} onBlur={history.finish}
                 className="-ml-1 block h-5 w-full max-w-72 truncate rounded border border-transparent px-1 text-xs text-slate-600 outline-none hover:bg-slate-50 focus:border-blue-400 focus:bg-white focus:text-slate-900" />}
             </div>
           </div>
           {!empty && <div className="flex items-center gap-0.5">
-            <button type="button" className={tool} onClick={history.undo} disabled={!history.canUndo || busy}
+            <button type="button" className={tool} onClick={history.undo} disabled={!history.canUndo || busy || changed}
               title="撤销 (Ctrl+Z)" aria-label="撤销"><Undo2 size={16} /></button>
-            <button type="button" className={tool} onClick={history.redo} disabled={!history.canRedo || busy}
+            <button type="button" className={tool} onClick={history.redo} disabled={!history.canRedo || busy || changed}
               title="重做 (Ctrl+Y)" aria-label="重做"><Redo2 size={16} /></button>
             <span className="mx-1.5 h-5 w-px bg-slate-200" />
             {path && <button type="button" className={tool} aria-pressed={view === "reference"}
@@ -135,6 +134,11 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
         {message && <p role="alert" className="bg-amber-50 px-5 py-2 text-xs text-amber-900">{message}</p>}
         <div className="relative flex min-h-0 flex-1">
           <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {changed && <div role="alert" className="flex items-center gap-3 bg-amber-50 px-5 py-2 text-xs text-amber-900">
+              <span>模板已更改或移除。草稿暂时只读，请重新加载或在模板库中选择其他模板。</span>
+              <button type="button" data-testid="studio-direct-retry" className={UI_BTN_SECONDARY_CLS}
+                disabled={busy} onClick={() => void studio.refreshDotxLibrary()}>重新加载模板</button>
+            </div>}
             {empty ? (
               <div className="m-auto flex max-w-sm flex-col items-center p-8 text-center">
                 <div className="mb-6 flex size-20 items-center justify-center rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -147,16 +151,18 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
                 <button type="button" className="mt-5 text-xs text-slate-500 hover:text-slate-900"
                   data-testid="studio-legacy-mode" disabled={busy} onClick={legacy}>传统划区制模</button>
               </div>
-            ) : changed || error ? (
+            ) : changed && !session ? null : error ? (
               <div role="alert" className="m-auto flex max-w-lg flex-col items-center gap-4 p-8 text-center text-sm">
                 <AlertCircle size={24} className="text-amber-600" />
-                <p className="break-all leading-6">{changed ? "模板已更改或移除，请重新加载或在模板库中选择其他模板。" : error}</p>
+                <p className="break-all leading-6">{error}</p>
                 <button type="button" data-testid="studio-direct-retry" className={UI_BTN_SECONDARY_CLS}
-                  onClick={changed ? () => void studio.refreshDotxLibrary() : retry}
-                  disabled={busy}><RefreshCw size={14} />{changed ? "重新加载模板" : "重试"}</button>
+                  onClick={retry}
+                  disabled={busy}><RefreshCw size={14} />重试</button>
               </div>
             ) : (
               <DirectStudioCanvas session={session} profile={profile} view={view} onReadyChange={setReady}
+                changes={history.changes} restoreId={history.restoreId} onCommit={history.commit} disabled={busy || changed}
+                onOpenChange={controls.setEditing}
                 headingNumberingMode={studio.effectiveHeadingNumberingMode} />
             )}
           </main>
@@ -172,12 +178,12 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
             </div>}
             <label className="block text-xs font-medium text-slate-800">
               模板说明
-              <textarea rows={4} disabled={busy} value={profile.description} data-testid="studio-direct-description"
+              <textarea rows={4} disabled={busy || changed} value={profile.description} data-testid="studio-direct-description"
                 placeholder="简要说明模板的用途" className={UI_INPUT_CLS + " mt-2 resize-y font-normal"}
                 onChange={e => history.change("description", e.target.value)} onBlur={history.finish} />
             </label>
             <div className="mt-5 space-y-1 border-t border-slate-100 pt-3">
-              <button type="button" disabled={busy || !dirty} className={row}
+              <button type="button" disabled={busy || !dirty || changed} className={row}
                 data-testid="studio-direct-reset" onClick={() => setResetting(true)}>
                 <RotateCcw size={15} />重置修改
               </button>
@@ -197,7 +203,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
       <ModalDialog open={resetting} onClose={() => setResetting(false)} layer="confirm" size="sm"
         ariaLabelledBy="studio-direct-reset-title" panelClassName="p-6">
         <h2 id="studio-direct-reset-title" className="text-sm font-semibold">重置模板修改？</h2>
-        <p className="mb-5 mt-2 text-sm leading-6 text-slate-600">模板名称和说明将恢复到打开时的内容。重置后仍可撤销。</p>
+        <p className="mb-5 mt-2 text-sm leading-6 text-slate-600">模板内容、名称和说明将恢复到打开时的状态。重置后仍可撤销。</p>
         <div className="flex justify-end gap-2">
           <button type="button" ref={closeReset} className={UI_BTN_SECONDARY_CLS} onClick={() => setResetting(false)}>取消</button>
           <button type="button" className={UI_BTN_COBALT_CLS} onClick={() => {
@@ -208,7 +214,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
         </div>
       </ModalDialog>
       <StudioOverlayModals
-        studio={studio} profile={profile} directAuthoring studioSessionId={session?.sessionId}
+        studio={studio} profile={profile} directAuthoring directChanges={history.changes} studioSessionId={changed ? undefined : session?.sessionId}
         reviewedRevision={master?.templateRevision}
         fieldRevision={session?.fieldRevision ?? 0} fieldEdits={false} pendingDraft={dirty}
         previewStale={!ready || view === "reference"} extractionSourcePath={path ?? null} previewOdPath={null}

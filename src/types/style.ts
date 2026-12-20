@@ -1,3 +1,4 @@
+import type { StudioDirectChanges } from "./studioPageMap";
 import type { DocBlock } from "./document";
 import type { HeadingLayout, ParagraphLayout, TableLayout } from "./layouts";
 
@@ -537,6 +538,7 @@ export interface SharedStyleSplitInfo {
 }
 
 export interface StudioTemplateSaveRequest {
+  directChanges?: StudioDirectChanges;
   directAuthoring?: true;
   expectedDiskRevision?: string;
   expectedFieldRevision?: number;

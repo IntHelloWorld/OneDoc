@@ -183,7 +183,7 @@ fn save_studio_template_with_override_inner(
     request: StudioTemplateSaveRequest,
     override_shell: Option<template_pkg::SanitizedDotxShell>,
 ) -> Result<StudioTemplateSaveResult, String> {
-    if request.direct_authoring == Some(true) {
+    if request.direct_authoring == Some(true) || request.direct_changes.is_some() {
         return Err("直接制模需要有效的原文或模板库会话".into());
     }
     if !request.apply_to_library && !request.upgrade_current_document {

@@ -1,3 +1,4 @@
+import type { StudioDirectChanges } from "../../types/studioPageMap";
 import { isWritingSnapshot } from "../../lib/writingPolicy";
 import type { FixedZoneReloadFieldItem, StudioZoneSelection, StyleProfile, TemplateReloadDiff } from "../../types/style";
 import { ModalDialog } from "../common/ModalDialog";
@@ -12,6 +13,7 @@ import type { useStyleStudioDraft } from "./useStyleStudioDraft";
 
 export interface StudioOverlayModalsProps {
   profile: StyleProfile;
+  directChanges?: StudioDirectChanges;
   directAuthoring: boolean;
   studio: ReturnType<typeof useStyleStudioDraft>;
   studioSessionId?: string;
@@ -34,7 +36,7 @@ export interface StudioOverlayModalsProps {
 }
 
 export function StudioOverlayModals({
-  studio, profile, directAuthoring,
+  studio, profile, directAuthoring, directChanges,
   studioSessionId, reviewedRevision, fieldRevision, fieldEdits, pendingDraft, previewStale, replacementReview,
   zoneSelection,
   extractionSourcePath,
@@ -123,6 +125,7 @@ export function StudioOverlayModals({
       <StudioModeBConfirmModal
         open={Boolean(studio.saveDialog)}
         directAuthoring={directAuthoring}
+        directChanges={directChanges}
         forceCopy={studio.saveDialog === "copy"}
         previewStale={previewStale}
         replacementReview={replacementReview}

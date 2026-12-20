@@ -110,7 +110,7 @@ Named [table layouts](../specs/STYLE_AND_OOXML.md#named-table-layouts) belong to
 | **L0** | `models` | [models/mod.rs](../../src-tauri/src/models/mod.rs) | Domain and IPC DTO models (`document`, `style`, `ipc`) enforcing zero-`null` `Option<T>` wire serialization |
 | **L0** | `common` | [common/mod.rs](../../src-tauri/src/common/mod.rs) | Domain-agnostic utilities: pure-Rust FIPS 180-4 SHA-256 (`crypto`), atomic writes (`fs_io`), unified image policy & BMP/raster magic-byte sniffing (`image`), ZIP security guard (`zip_guard`), and XML/text helpers (`xml` / `text`) |
 
-> **Crate baseline ([Cargo.toml](../../src-tauri/Cargo.toml)):** `tauri` v2 (`protocol-asset`), `tauri-plugin-dialog`, `serde` / `serde_json`, `zip` (pure-Rust `deflate` only), `quick-xml`, `lopdf`, `walkdir`, `base64`, `uuid`, `tokio`, `notify` v8, `fontdb`, plus Windows-target-only `winreg`, `windows` (`0.62`), `windows-core`, and `windows-implement` — zero C, C++, or CMake build dependencies.
+> **Crate baseline ([Cargo.toml](../../src-tauri/Cargo.toml)):** `tauri` v2 (`protocol-asset`), `tauri-plugin-dialog`, `serde` / `serde_json`, `zip` (pure-Rust `deflate` only), `quick-xml`, `lopdf`, `walkdir`, `base64`, `uuid`, `tokio`, `notify` v8, `fontdb`, `png` and `jpeg-decoder` (default features disabled for JPEG), plus Windows-target-only `winreg`, `windows` (`0.62`), `windows-core`, and `windows-implement` — zero C, C++, or CMake build dependencies.
 
 ### 2.2 Frontend 6-Layer Acyclic Architecture (`src/`)
 

@@ -6,13 +6,20 @@ use crate::common::crypto::sha256_hex;
 use crate::docx_compiler::{
     compile_read_only_native_docx, EmissionLedger, SharedStyleConflictStrategy, TemplateBakeOutcome,
 };
-use crate::models::{DocBlock, DocDocument, StudioDirectDraft, StyleProfile};
+use crate::models::{
+    DocBlock, DocDocument, StudioDirectChanges, StudioDirectDraft, StudioDirectProtection,
+    StyleProfile,
+};
 use crate::od_format;
 use crate::style_store;
 use crate::template_pkg::{self, authoring, SlotExtractionRequest};
 
+mod edits;
+pub(crate) mod raster;
+
 pub(crate) struct PreparedMaster {
     pub(crate) bytes: Vec<u8>,
+    base_hash: String,
     pub(crate) master: authoring::OpenMaster,
     pub(crate) outcome: TemplateBakeOutcome,
 }
@@ -38,13 +45,14 @@ pub(crate) fn prepare(
     fields: &StudioFields,
     mut profile: StyleProfile,
     mode: Option<&str>,
+    changes: Option<StudioDirectChanges>,
 ) -> Result<PreparedMaster, String> {
     let draft_id = fields.direct_draft_id()?;
     if mode.is_some_and(|mode| !matches!(mode, "suppress" | "native" | "none")) {
         return Err("标题编号策略无效".into());
     }
     style_store::validate_style_profile(&profile)?;
-    let (shell, blocks, protection): (_, Vec<DocBlock>, _) = match &fields.library {
+    let (shell, mut blocks, protection): (_, Vec<DocBlock>, _) = match &fields.library {
         Some(_) => {
             let master = authoring::open(&fields.bytes)?;
             (master.shell, master.blocks, master.protection)
@@ -69,6 +77,13 @@ pub(crate) fn prepare(
             (shell, blocks, None)
         }
     };
+    // Save As rewrites the profile identity. The observed content, native
+    // draft identity and session stay constant through every replay.
+    let baseline = (&fields.session_id, draft_id, &blocks, &protection);
+    let base_hash = sha256_hex(&serde_json::to_vec(&baseline).map_err(|e| e.to_string())?);
+    if let Some(changes) = changes {
+        edits::apply(&mut blocks, &base_hash, changes, protection.as_ref())?;
+    }
     style_store::validate_style_profile(&profile)?;
     profile.validate_layout_references(&blocks)?;
     validate_projection(&blocks)?;
@@ -103,9 +118,18 @@ pub(crate) fn prepare(
 
     Ok(PreparedMaster {
         bytes,
+        base_hash,
         master: prospective,
         outcome,
     })
+}
+
+pub(crate) struct CompiledMaster {
+    pub bytes: Vec<u8>,
+    pub doc: DocDocument,
+    pub ledger: EmissionLedger,
+    pub base_hash: String,
+    pub protection: Option<StudioDirectProtection>,
 }
 
 /// Print the exact writing shell and ordinary content accepted by save, keeping
@@ -113,10 +137,12 @@ pub(crate) fn prepare(
 pub(crate) fn compile(
     fields: &StudioFields,
     mut draft: StudioDirectDraft,
-) -> Result<(Vec<u8>, DocDocument, EmissionLedger), String> {
+) -> Result<CompiledMaster, String> {
     draft.effective_profile.id = fields.direct_draft_id()?;
     let mode = draft.heading_numbering_mode.as_deref();
-    let master = prepare(fields, draft.effective_profile, mode)?.master;
+    let PreparedMaster {
+        master, base_hash, ..
+    } = prepare(fields, draft.effective_profile, mode, draft.changes)?;
     let doc = DocDocument {
         id: super::studio_session::studio_draft_doc_key(&fields.session_id),
         title: master.entry.name,
@@ -127,5 +153,15 @@ pub(crate) fn compile(
     };
     let (bytes, ledger) =
         compile_read_only_native_docx(&doc, &master.entry.profile, &master.shell, mode)?;
-    Ok((bytes, doc, ledger))
+    Ok(CompiledMaster {
+        bytes,
+        doc,
+        ledger,
+        base_hash,
+        protection: master.protection.map(|p| StudioDirectProtection {
+            prefix_ids: p.prefix_ids,
+            suffix_ids: p.suffix_ids,
+            editable_field_keys: p.editable_field_keys,
+        }),
+    })
 }

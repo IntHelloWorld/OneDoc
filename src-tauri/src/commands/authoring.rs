@@ -76,7 +76,8 @@ pub(super) fn save(
         bytes,
         master,
         outcome,
-    } = prepare(fields, profile, mode)?;
+        ..
+    } = prepare(fields, profile, mode, req.direct_changes)?;
     let entry = master.entry;
 
     let publish = || {

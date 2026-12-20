@@ -1,5 +1,6 @@
 import { AlertCircle, LoaderCircle, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
+import type { StudioDirectChanges, StudioDirectContent, StudioDirectOperation } from "../../types/studioPageMap";
 import type { StyleProfile } from "../../types/style";
 import type { RenderStudioPagesRequest } from "../../types/studioCompare";
 import { selectionPages, StudioWordPages, type StudioWordPageState } from "./studioWordPages";
@@ -12,6 +13,11 @@ interface CanvasProps {
   headingNumberingMode?: string;
   view: "authoring" | "preview" | "reference";
   onReadyChange?(ready: boolean): void;
+  changes?: StudioDirectChanges;
+  restoreId?: string;
+  disabled?: boolean;
+  onOpenChange?(open: boolean): void;
+  onCommit?(content: StudioDirectContent, operation: StudioDirectOperation): void;
 }
 
 function Waiting({ message }: { message: string }) {
@@ -27,30 +33,42 @@ export function DirectStudioCanvas(props: CanvasProps) {
   return <SessionCanvas key={session.sessionId} {...props} session={session} />;
 }
 
-function SessionCanvas({ session, view, profile, headingNumberingMode, onReadyChange }: CanvasProps & { session: DirectSession }) {
+function SessionCanvas({
+  session, view, profile, headingNumberingMode, onReadyChange, onCommit, onOpenChange, changes, restoreId, disabled,
+}: CanvasProps & { session: DirectSession }) {
   const [state, setState] = useState<StudioWordPageState>({ status: "empty", stale: false });
   const [viewer] = useState(() => new StudioWordPages(setState));
   const revision = useRef(0);
   const mapping = useRef(false);
+  const restoreRevision = useRef<number | undefined>(undefined);
+  const lastChanges = useRef(changes);
+  const active = useRef<StudioWordPageState | undefined>(undefined);
   const target = useRef(1);
   const [visible, setVisible] = useState(1);
   const reference = view === "reference";
   const preview = view === "preview";
+  const previewing = useRef(preview);
+  useLayoutEffect(() => { previewing.current = preview; }, [preview]);
+  const authoredChanges = reference ? undefined : changes;
   const source = "sourceDocKey" in session ? session.sourceDocKey : undefined;
   // Library metadata never affects print layout. Typing a name or description
   // should not send a Word job for every keystroke.
   const { name: _name, description: _description, category: _category, ...layout } = profile;
   const layoutKey = reference ? source : JSON.stringify([layout,headingNumberingMode]);
 
-  function render(map: boolean) {
+  async function render(map: boolean, start = target.current, count = state.page?.identity.pageCount, restore = false) {
+    if (map && !count) throw Error("需要先获取 Word 页数");
     const base = {
       sessionId: session.sessionId,
       revision: ++revision.current,
       expectedFieldRevision: session.fieldRevision,
       engine: "word" as const,
       timeoutMs: 120_000,
-      ...(map ? { mapPages: selectionPages(target.current, state.page!.identity.pageCount) } : {}),
+      ...(map ? { mapPages: selectionPages(start, count!) } : {}),
     };
+    // Only an edit-triggered map may reselect a surviving ID. A later page
+    // request can overlap that map and must still honor explicit navigation.
+    restoreRevision.current = map && restore ? base.revision : undefined;
     mapping.current = map;
     let request: RenderStudioPagesRequest;
     if (reference) {
@@ -59,10 +77,14 @@ function SessionCanvas({ session, view, profile, headingNumberingMode, onReadyCh
     } else {
       request = {
         ...base, mode: "authoring", documentId: session.draftDocKey,
-        directDraft: { effectiveProfile: profile, ...(headingNumberingMode && { headingNumberingMode }) },
+        directDraft: {
+          effectiveProfile: profile, ...(headingNumberingMode && { headingNumberingMode }),
+          ...(changes && { changes }),
+        },
       };
     }
-    void viewer.refresh(request, target.current, map);
+    await viewer.refresh(request, start, map);
+    if (revision.current === base.revision && viewer.state.status === "ready") return viewer.state.page;
   }
 
   useLayoutEffect(() => () => viewer.close(), [viewer]);
@@ -73,12 +95,27 @@ function SessionCanvas({ session, view, profile, headingNumberingMode, onReadyCh
     }
     // Do not start a second print job for React's discarded strict mount.
     let retired = false;
-    queueMicrotask(() => {
-      if (!retired) render(false);
+    queueMicrotask(async () => {
+      if (retired) return;
+      const edited = lastChanges.current !== changes;
+      lastChanges.current = changes;
+      if (!edited || view !== "authoring") {
+        await render(false);
+        return;
+      }
+      // The former page count may no longer exist. Page one is the only
+      // safe speculative map. Re-measure a wider window after a page split.
+      const single = state.page?.identity.pageCount === 1;
+      const page = await render(single, single ? 1 : target.current, undefined, true);
+      if (retired || !page || (single && page.identity.pageCount === 1)
+          || !viewer.state.directContent?.blocks.length || previewing.current) return;
+      const { pageCount, pageNumber } = page.identity;
+      const start = Math.max(1, Math.min(pageNumber, pageCount - 4));
+      await render(true, start, pageCount, true);
     });
     return () => { retired = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewer, session.sessionId, session.fieldRevision, reference, layoutKey]);
+  }, [viewer, session.sessionId, session.fieldRevision, reference, layoutKey, authoredChanges]);
 
   useLayoutEffect(() => {
     if (state.page) {
@@ -101,6 +138,22 @@ function SessionCanvas({ session, view, profile, headingNumberingMode, onReadyCh
     return () => onReadyChange?.(false);
   }, [current, onReadyChange]);
 
+  const content = state.directContent;
+  const editable = current && !preview && !disabled && lastChanges.current === changes;
+  useLayoutEffect(() => {
+    active.current = editable ? state : undefined;
+    return () => { active.current = undefined; };
+  }, [editable, state, changes, layoutKey]);
+
+  function commit(operation: StudioDirectOperation) {
+    if (!onCommit || !content || active.current !== state || viewer.state !== state
+        || (operation.type !== "first" && (!state.railWindow || !viewer.isLive(state.railWindow)))) {
+      throw Error("当前页面已更新，请重新选择。");
+    }
+    onCommit(content, operation);
+    active.current = undefined;
+  }
+
   if (reference && !source) return <div role="alert">已保存的模板没有关联原稿。</div>;
   const waiting = state.status === "empty" || state.status === "loading";
   const label = reference ? "Word 原稿" : preview ? "Word 模板预览" : "Word 模板页面";
@@ -119,6 +172,11 @@ function SessionCanvas({ session, view, profile, headingNumberingMode, onReadyCh
           </button>
         </div>}
         <WordTargetInspector viewer={viewer} state={state} preview={preview}
+          editor={current && !preview && onCommit && content && (state.railWindow || !content.blocks.length)
+            ? {
+              content, commit, onOpenChange, disabled: !editable,
+              restoreId: state.page?.identity.revision === restoreRevision.current ? restoreId : undefined,
+            } : undefined}
           locate={() => render(true)}
           onVisible={n => {
             target.current = n;
@@ -150,11 +208,9 @@ function SessionCanvas({ session, view, profile, headingNumberingMode, onReadyCh
             </button>
           </>}
         />
-        {view === "authoring" && state.status === "ready" &&
+        {view === "authoring" && state.status === "ready" && !state.railWindow && content?.blocks.length !== 0 &&
           <div className="border-t border-slate-200 bg-white px-2 py-1.5 text-center text-xs text-slate-500">
-            {state.railWindow
-              ? "在页边拖动选择整段或整表，按住 Shift 单击可扩选，按 Esc 取消"
-              : "点击「选择段落和文字」，在页边拖动可选中整段或整表"}
+            点击「选择段落和文字」，在页边拖动可选中整段或整表
           </div>}
       </>}
   </section>;

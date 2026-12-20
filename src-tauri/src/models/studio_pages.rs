@@ -25,12 +25,17 @@ pub struct StudioPageDraft {
     pub zone_selection: Option<StudioZoneSelection>,
 }
 
-/// A profile edit over the pinned ordinary master. Content and identities
-/// always come from the native session.
+/// A profile edit and optional operation sequence over a pinned native master.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StudioDirectDraft {
     pub effective_profile: StyleProfile,
+    #[serde(
+        default,
+        deserialize_with = "super::studio_direct::direct_changes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub changes: Option<super::StudioDirectChanges>,
     #[serde(
         default,
         deserialize_with = "present",
@@ -90,6 +95,8 @@ pub struct StudioPagination {
     pub environment_sha256: String,
     pub pdf_sha256: String,
     pub pdf_base64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_content: Option<super::StudioDirectContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<StudioWordLayout>,
 }

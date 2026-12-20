@@ -510,14 +510,15 @@ fn draft_pages(
     let draft = crate::models::StudioDirectDraft {
         effective_profile: req.effective_profile.clone(),
         heading_numbering_mode: req.heading_numbering_mode.clone(),
+        changes: req.direct_changes.clone(),
     };
-    let (bytes, doc, _) = manager
+    let pages = manager
         .with_fields(req.session_id.as_ref().unwrap(), 0, |fields| {
             crate::render_service::studio_authoring::compile(fields, draft)
         })
         .unwrap();
-    crate::render_service::check_print_source(&bytes).unwrap();
-    (bytes, doc)
+    crate::render_service::check_print_source(&pages.bytes).unwrap();
+    (pages.bytes, pages.doc)
 }
 
 #[tokio::test]
@@ -770,5 +771,7 @@ async fn active_input_is_refused_before_publishing_an_unmarked_reference() {
     assert!(!dir.join("studio-sessions/ss-active").exists());
 }
 
+#[path = "template_studio_direct_edit_tests.rs"]
+mod direct_edit_tests;
 #[path = "template_studio_protection_tests.rs"]
 mod protection_tests;

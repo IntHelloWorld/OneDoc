@@ -4,7 +4,7 @@ import { ParagraphRail, type RailRange } from "../../lib/studioPageMap/selection
 import { resolvePage } from "../../lib/studioPageMap";
 import { findFragments, hitPage, pagePoint, sameScale, type PageFragment, type PageTransform,
   type TargetKind, type TargetMap } from "../../lib/studioPageMap/targets";
-import type { Point, StudioWordLayout } from "../../types/studioPageMap";
+import type { Point, StudioDirectContent, StudioWordLayout } from "../../types/studioPageMap";
 import { readPrintedPage } from "./studioPdfObjects";
 import { renderStudioPages } from "../../lib/tauri";
 import type { RenderStudioPagesRequest, StudioPagination } from "../../types/studioCompare";
@@ -13,7 +13,7 @@ const DPI_SCALE = 2; // 144 DPI
 const MAX_PIXELS = 6_000_000;
 const PAGE_LIMIT = 5;
 
-type Pagination = Readonly<Omit<StudioPagination, "pdfBase64" | "layout">>;
+type Pagination = Readonly<Omit<StudioPagination, "pdfBase64" | "layout" | "directContent">>;
 
 export type PageIdentity = Pagination & Readonly<{
   pageNumber: number;
@@ -49,6 +49,7 @@ export function selectionPages(start: number, count: number) {
 
 export interface StudioWordPageState {
   railWindow?: RailWindow;
+  directContent?: StudioDirectContent;
   status: "empty" | "loading" | "ready" | "failed";
   stale: boolean;
   page?: StudioWordPage;
@@ -109,6 +110,7 @@ class PagePool {
     private pagination: Pagination,
     private layout: StudioWordLayout | undefined,
     requested: number[] | undefined,
+    readonly directContent?: StudioDirectContent,
   ) {
     const expected = new Set(requested);
     if (!expected.size && !layout && !requested) return;
@@ -302,10 +304,19 @@ export class StudioWordPages {
     this.publish({ page, stale: !!page, status: "loading" });
     try {
       const snapshot = structuredClone(request);
-      const { pdfBase64, layout, ...pagination } = await renderStudioPages(snapshot);
+      const { pdfBase64, layout, directContent, ...pagination } = await renderStudioPages(snapshot);
       if (id !== this.serial) return;
       if (!accepts(snapshot, pagination)) {
         throw new Error("排版结果不是当前版本的 Word 页面，其他引擎或近似预览无法用于定位");
+      }
+      if (directContent && (!snapshot.directDraft || pagination.mode !== "authoring"
+          || !/^[0-9a-f]{64}$/.test(directContent.baseHash) || !Array.isArray(directContent.blocks)
+          || new Set(directContent.blocks.map(b => b.id)).size !== directContent.blocks.length
+          || directContent.blocks.some(b => !b.id?.trim()))) {
+        throw new Error("页面内容与模板草稿不一致");
+      }
+      if (snapshot.directDraft?.changes && snapshot.directDraft.changes.baseHash !== directContent?.baseHash) {
+        throw new Error("编辑所用的模板版本已失效");
       }
       const data = await decodePdf(pdfBase64, pagination.pdfSha256);
       if (id !== this.serial) return;
@@ -314,13 +325,13 @@ export class StudioWordPages {
       this.task = task;
       const pdf = await task.promise;
       if (id !== this.serial) return;
-      this.pool = new PagePool(pdf, pagination, layout, snapshot.mapPages);
+      this.pool = new PagePool(pdf, pagination, layout, snapshot.mapPages, directContent);
       if (select) {
         if (!snapshot.mapPages?.includes(pageNumber)) throw new Error("所选页面缺少定位信息");
         const railWindow = await this.pool.measureWindow(snapshot.mapPages);
         if (id !== this.serial) return;
         const page = railWindow.pages.find(p => p.identity.pageNumber === pageNumber)!;
-        this.publish({ page, stale: false, status: "ready", railWindow });
+        this.publish({ page, stale: false, status: "ready", railWindow, directContent });
       } else {
         await this.show(Math.min(pageNumber, pdf.numPages));
       }
@@ -338,7 +349,7 @@ export class StudioWordPages {
     const window = this.visible.railWindow;
     const mapped = window?.pages.find(p => p.identity.pageNumber === pageNumber);
     if (!replace && mapped && window && this.isLive(window)) {
-      this.publish({ page: mapped, stale: false, status: "ready", railWindow: window });
+      this.publish({ page: mapped, stale: false, status: "ready", railWindow: window, directContent: pool.directContent });
       return;
     }
     const { page } = this.visible;
@@ -346,7 +357,7 @@ export class StudioWordPages {
     try {
       const result = await pool.request(pageNumber, replace);
       if (id !== this.serial) return;
-      this.publish({ page: result, stale: false, status: "ready" });
+      this.publish({ page: result, stale: false, status: "ready", directContent: pool.directContent });
       void pool.prepareNeighbors(pageNumber);
     } catch (error) {
       if (id === this.serial) this.fail(error);

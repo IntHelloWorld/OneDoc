@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RenderStudioPagesRequest, StudioDraftSessionInfo, StudioPagination } from "../../../types/studioCompare";
 import { StudioWordPages } from "../studioWordPages";
+import * as gestures from "../useWordRailGesture";
 import { DirectStudioCanvas } from "../DirectStudioCanvas";
 import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
 import { StudioWordInspection } from "../StudioWordInspection";
@@ -225,6 +226,39 @@ describe("on-demand Studio Word pages", () => {
     viewer.close();
   });
 
+  it("pairs each authoring print with its native snapshot without putting content on the page identity", async () => {
+    const content = { baseHash: "a".repeat(64), blocks: [
+      { id: "p", type: "paragraph" as const, runs: [{ text: "Changed" }] },
+    ] };
+    const direct = {
+      ...request, draft: undefined, mode: "authoring", directDraft: {
+        effectiveProfile: BUILTIN_STYLE_PRESETS[0],
+        changes: { baseHash: content.baseHash,
+          operations: [{ type: "update", index: 0, id: "p", block: content.blocks[0] }] },
+      },
+    } as RenderStudioPagesRequest;
+    const viewer = new StudioWordPages();
+    renderPages.mockResolvedValueOnce({ ...await pagination(direct), directContent: content });
+    await viewer.refresh(direct);
+    expect(viewer.state.directContent).toBe(content);
+    expect(viewer.state.page?.identity).not.toHaveProperty("directContent");
+    await viewer.show(2);
+    expect(viewer.state.directContent).toBe(content);
+    for (const malformed of [undefined, { ...content, baseHash: "b".repeat(64) },
+      { ...content, blocks: [...content.blocks,...content.blocks] }]) {
+      renderPages.mockResolvedValueOnce({ ...await pagination(direct), directContent: malformed });
+      await viewer.refresh(direct);
+      expect(viewer.state.status).toBe("failed");
+      expect(viewer.state.directContent).toBeUndefined();
+    }
+    const reference = { ...request, documentId: "source", mode: "reference", draft: undefined } as RenderStudioPagesRequest;
+    renderPages.mockResolvedValueOnce({ ...await pagination(reference), directContent: content });
+    await viewer.refresh(reference);
+    expect(viewer.state.status).toBe("failed");
+    expect(viewer.state.directContent).toBeUndefined();
+    viewer.close();
+  });
+
   it("rejects missing, duplicate and unrelated native evidence before publishing pixels", async () => {
     const viewer = new StudioWordPages();
     for (const mapPages of [[1], [1,1], [2]]) {
@@ -324,6 +358,53 @@ describe("direct Studio print surface", () => {
     ui.rerender(<DirectStudioCanvas session={session} profile={profile} view="authoring" />);
     expect(screen.queryByTestId("studio-word-location")).toBeNull();
     expect(renderPages.mock.calls.at(-1)![0].mapPages).toBeUndefined();
+  });
+
+  it("restores the edited block only on the automatic map, never on a later overlapping request", async () => {
+    const gesture = vi.spyOn(gestures, "useWordRailGesture");
+    const config = { session, profile, view: "authoring" as const, onCommit: vi.fn() };
+    const block = { type: "paragraph" as const, id: "shared", runs: [{ text: "x" }] };
+    const directContent = { baseHash: "a".repeat(64), blocks: [block] };
+    const changes = {
+      baseHash: directContent.baseHash, operations: [{ type: "update" as const, index: 0, id: block.id, block }],
+    };
+    renderPages.mockImplementation(async req => ({ ...await pagination(req), directContent }));
+    try {
+      const ui = render(<DirectStudioCanvas {...config} />);
+      await screen.findByLabelText("Word 模板第 1 页");
+      ui.rerender(<DirectStudioCanvas {...config} changes={changes} restoreId={block.id} />);
+      await screen.findByTestId("studio-word-location");
+      expect(gesture.mock.calls.at(-1)![6]).toBe(block.id);
+      fireEvent.click(screen.getByTestId("studio-word-refresh"));
+      fireEvent.click(await screen.findByTestId("studio-word-locate"));
+      await screen.findByTestId("studio-word-location");
+      expect(gesture.mock.calls.at(-1)![6]).toBeUndefined();
+      expect(renderPages.mock.calls.at(-1)![0].mapPages).toEqual([1,2,3,4,5]);
+    } finally {
+      gesture.mockRestore();
+    }
+  });
+
+  it("reprints one new content plan and remaps only after the new page count is known", async () => {
+    const config = { session, profile, view: "authoring" as const };
+    const block = { type: "paragraph" as const, id: "p", runs: [{ text: "New" }] };
+    const directContent = { baseHash: "a".repeat(64), blocks: [block] };
+    const changes = {
+      baseHash: directContent.baseHash, operations: [{ type: "update" as const, index: 0, id: "p", block }],
+    };
+    renderPages.mockImplementation(async req => ({ ...await pagination(req), directContent }));
+    const ui = render(<DirectStudioCanvas {...config} />);
+    await screen.findByLabelText("Word 模板第 1 页");
+    ui.rerender(<DirectStudioCanvas {...config} changes={changes} />);
+    await screen.findByTestId("studio-word-location");
+    expect(renderPages.mock.calls.map(([r]) => r.directDraft?.changes)).toEqual([undefined,changes,changes]);
+    expect(renderPages.mock.calls.map(([r]) => r.mapPages)).toEqual([undefined,undefined,[1,2,3,4,5]]);
+    ui.rerender(<DirectStudioCanvas {...config} changes={changes} profile={{ ...profile, name: "Metadata" }} />);
+    expect(renderPages).toHaveBeenCalledTimes(3);
+    ui.rerender(<DirectStudioCanvas {...config} />);
+    await waitFor(() => expect(renderPages).toHaveBeenCalledTimes(5));
+    expect(renderPages.mock.calls.at(-1)![0].directDraft?.changes).toBeUndefined();
+    expect(renderPages.mock.calls.map(([r]) => r.revision)).toEqual([1,2,3,4,5]);
   });
 
   it("reports only a current authoring sheet as ready for save review", async () => {

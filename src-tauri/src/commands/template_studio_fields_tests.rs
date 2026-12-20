@@ -105,6 +105,7 @@ fn build_source_word_with_alt_and_blank() -> Vec<u8> {
 fn save_req() -> StudioTemplateSaveRequest {
     StudioTemplateSaveRequest {
         direct_authoring: None,
+        direct_changes: None,
         template_id: None,
         expected_revision: None,
         name: "会话补标保存模板".to_string(),

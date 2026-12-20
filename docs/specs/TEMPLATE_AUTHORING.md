@@ -35,6 +35,12 @@ Use the main document workbench in a distinct template mode. Give the page most 
 
 Enable the actions valid for the selection. A short contextual toolbar handles common actions. A single properties panel shows details for the current object, including page and section settings when requested. The author can insert, change or remove text, paragraphs, pictures and tables in the draft. A focused editor can temporarily cover the selected content. Commit a local change as one undoable operation, then refresh the Word page. Cancel restores the previous selection and content.
 
+### Focused content editing
+
+On an authoring page, select a verified target to open its editor. A precise text hit selects the confirmed character range. For an uncertain space or insertion point, select the owning paragraph in the strip and place the caret explicitly. A cell needs its own verified origin. Select the entire table to remove it. A paragraph, picture or simple table can be inserted beside an existing unit, or as the first item in an empty master.
+
+The editor holds input locally until confirmation. A confirmed operation becomes one undo step and requests a new Word print. Undo and redo also discard old page targets. Restore only a surviving identity with fresh evidence. A canceled operation, hover, or change of view does not modify the master.
+
 ### Paragraph selection in the margin
 
 - Show a light interval alongside each logical paragraph, including blank paragraphs. A table occupies one interval. Within the page the author can still select individual cells. A picture follows its anchor paragraph when a range is fixed.

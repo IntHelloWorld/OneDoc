@@ -135,6 +135,12 @@ pub struct StudioTemplateSaveRequest {
     pub expected_disk_revision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_authoring: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "super::studio_direct::direct_changes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub direct_changes: Option<super::StudioDirectChanges>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_field_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

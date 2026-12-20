@@ -246,13 +246,18 @@ pub async fn extract_od_text(path: String) -> Result<String, String> {
 pub async fn read_local_image_data_uri(
     image_path: String,
     workspace_root: Option<String>,
+    direct_authoring: Option<bool>,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let ws = workspace_root
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from);
-        od_format::read_local_image_data_uri(Path::new(&image_path), ws.as_deref())
+        let uri = od_format::read_local_image_data_uri(Path::new(&image_path), ws.as_deref())?;
+        if direct_authoring == Some(true) {
+            crate::render_service::studio_authoring::raster::validate(&uri)?;
+        }
+        Ok(uri)
     })
     .await
     .map_err(|e| format!("读取本地图片任务失败: {e}"))?
@@ -333,6 +338,27 @@ mod tests {
     use crate::test_support::TempTestDir;
     use std::io::{Cursor, Read};
     use zip::{CompressionMethod, ZipArchive};
+
+    #[tokio::test]
+    async fn direct_picker_validates_pixels_without_changing_regular_image_intake() {
+        let dir = TempTestDir::new("studio-picker");
+        let path = dir.path().join("image.png");
+        let read = |direct| {
+            read_local_image_data_uri(
+                path.to_string_lossy().into_owned(),
+                Some(dir.path().to_string_lossy().into_owned()),
+                direct,
+            )
+        };
+        let bytes = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(read(None).await.unwrap(), read(Some(true)).await.unwrap());
+        for invalid in [&bytes[..20], b"GIF89a".as_slice()] {
+            std::fs::write(&path, invalid).unwrap();
+            assert_eq!(read(None).await.unwrap(), read(Some(false)).await.unwrap());
+            assert!(read(Some(true)).await.is_err());
+        }
+    }
 
     #[test]
     fn test_compile_od_preview_base64_in_memory_docx_with_embedded_assets() {

@@ -119,11 +119,13 @@ export async function extractOdText(path: string): Promise<string> {
  */
 export async function readLocalImageDataUri(
   imagePath: string,
-  workspaceRoot?: string | null
+  workspaceRoot?: string | null,
+  options?: { directAuthoring: true },
 ): Promise<string> {
   return invoke<string>("read_local_image_data_uri", {
     imagePath,
     workspaceRoot: workspaceRoot ?? null,
+    ...(options?.directAuthoring && { directAuthoring: true }),
   });
 }
 
