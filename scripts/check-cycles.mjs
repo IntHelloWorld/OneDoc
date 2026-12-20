@@ -3,6 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { importViolation, isPureLibFile } from "./check-cycles/boundaries.mjs";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SCRIPT_DIR = path.dirname(SCRIPT_PATH);
@@ -19,51 +21,6 @@ export const KNOWN_CYCLES = Object.freeze([]);
  * Only allowed to shrink as refactoring progresses — any new violation fails the gate.
  */
 export const KNOWN_DAG_VIOLATIONS = Object.freeze([]);
-
-const NON_PURE_LIB_EXACT = new Set([
-  "src/lib/odPreviewController.ts",
-  "src/lib/providerUtils.ts",
-]);
-
-const REGEX_PREV_KEYWORDS = new Set([
-  "return",
-  "case",
-  "throw",
-  "in",
-  "of",
-  "typeof",
-  "void",
-  "delete",
-  "await",
-  "yield",
-  "new",
-  "else",
-  "do",
-  "export",
-  "default",
-]);
-
-const REGEX_PREV_PUNCT = new Set([
-  "(",
-  "[",
-  "{",
-  ",",
-  ";",
-  ":",
-  "=",
-  "?",
-  "!",
-  "&",
-  "|",
-  "^",
-  "~",
-  "+",
-  "-",
-  "*",
-  "%",
-  "<",
-  ">",
-]);
 
 function compareLex(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -119,388 +76,102 @@ function collectSourceFiles(srcDir, rootDir) {
   return files;
 }
 
-/**
- * Strip comments, regex literals, and template literal text, while replacing single/double
- * quoted string literals with indexed placeholder tokens (`__STR_<id>__`).
- *
- * This guarantees string contents (e.g. `"; import x from './fake'"` or `"localStorage"`)
- * can never create false-positive imports or `localStorage` hits, while preserving exact
- * module specifier strings for import/export extraction.
- */
-export function tokenizeForStaticScan(source, { isTsx = false } = {}) {
-  const out = [];
-  const strings = [];
-  const len = source.length;
-  let i = 0;
-  let lastTokenType = "punct";
-  let lastTokenValue = ";";
-  const templateBraceDepths = [];
-
-  while (i < len) {
-    const ch = source[i];
-    const next = i + 1 < len ? source[i + 1] : "";
-
-    // Single-line comment
-    if (ch === "/" && next === "/") {
-      out.push(" ", " ");
-      i += 2;
-      while (i < len && source[i] !== "\n") {
-        out.push(" ");
-        i += 1;
-      }
-      continue;
-    }
-
-    // Block comment
-    if (ch === "/" && next === "*") {
-      out.push(" ", " ");
-      i += 2;
-      while (i < len) {
-        if (source[i] === "*" && i + 1 < len && source[i + 1] === "/") {
-          out.push(" ", " ");
-          i += 2;
-          break;
-        }
-        out.push(source[i] === "\n" ? "\n" : " ");
-        i += 1;
-      }
-      continue;
-    }
-
-    // JSX closing tag `</...` in .tsx files must not trigger regex scanning on `/`
-    if (isTsx && ch === "<" && next === "/") {
-      out.push("</");
-      i += 2;
-      lastTokenType = "punct";
-      lastTokenValue = "</";
-      continue;
-    }
-
-    // Regex literal (when `/` cannot be division)
-    if (
-      ch === "/" &&
-      ((lastTokenType === "punct" && REGEX_PREV_PUNCT.has(lastTokenValue)) ||
-        (lastTokenType === "ident" && REGEX_PREV_KEYWORDS.has(lastTokenValue)))
-    ) {
-      out.push(" ");
-      i += 1;
-      let inClass = false;
-      while (i < len && source[i] !== "\n") {
-        const c = source[i];
-        if (c === "\\") {
-          out.push(" ");
-          i += 1;
-          if (i < len && source[i] !== "\n") {
-            out.push(" ");
-            i += 1;
-          }
-          continue;
-        }
-        if (c === "[") {
-          inClass = true;
-        } else if (c === "]") {
-          inClass = false;
-        } else if (c === "/" && !inClass) {
-          out.push(" ");
-          i += 1;
-          while (i < len && /[a-z]/i.test(source[i])) {
-            out.push(" ");
-            i += 1;
-          }
-          break;
-        }
-        out.push(" ");
-        i += 1;
-      }
-      lastTokenType = "literal";
-      lastTokenValue = "regex";
-      continue;
-    }
-
-    // Single or double quoted string (terminates on unescaped newline so JSX apostrophes stay local)
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      let value = "";
-      let closed = false;
-      i += 1;
-      while (i < len && source[i] !== "\n" && source[i] !== "\r") {
-        const c = source[i];
-        if (c === "\\") {
-          i += 1;
-          if (i < len) {
-            if (source[i] !== "\n" && source[i] !== "\r") {
-              value += source[i];
-            }
-            i += 1;
-          }
-          continue;
-        }
-        if (c === quote) {
-          i += 1;
-          closed = true;
-          break;
-        }
-        value += c;
-        i += 1;
-      }
-      if (closed) {
-        const id = strings.length;
-        strings.push(value);
-        out.push(` __STR_${id}__ `);
-      } else {
-        out.push(" ");
-      }
-      lastTokenType = "literal";
-      lastTokenValue = "string";
-      continue;
-    }
-
-    // Template literal (preserve `${...}` code expressions, mask raw text)
-    if (ch === "`") {
-      out.push(" ");
-      i += 1;
-      while (i < len) {
-        const c = source[i];
-        if (c === "\\") {
-          out.push(" ");
-          i += 1;
-          if (i < len) {
-            out.push(source[i] === "\n" ? "\n" : " ");
-            i += 1;
-          }
-          continue;
-        }
-        if (c === "$" && i + 1 < len && source[i + 1] === "{") {
-          out.push(" ", "{");
-          i += 2;
-          templateBraceDepths.push(1);
-          lastTokenType = "punct";
-          lastTokenValue = "{";
-          break;
-        }
-        if (c === "`") {
-          out.push(" ");
-          i += 1;
-          lastTokenType = "literal";
-          lastTokenValue = "template";
-          break;
-        }
-        out.push(c === "\n" ? "\n" : " ");
-        i += 1;
-      }
-      continue;
-    }
-
-    // Track braces inside template `${...}` expressions
-    if (templateBraceDepths.length > 0 && ch === "{") {
-      templateBraceDepths[templateBraceDepths.length - 1] += 1;
-      out.push(ch);
-      i += 1;
-      lastTokenType = "punct";
-      lastTokenValue = "{";
-      continue;
-    }
-    if (templateBraceDepths.length > 0 && ch === "}") {
-      templateBraceDepths[templateBraceDepths.length - 1] -= 1;
-      out.push(ch);
-      i += 1;
-      if (templateBraceDepths[templateBraceDepths.length - 1] === 0) {
-        templateBraceDepths.pop();
-        while (i < len) {
-          const c = source[i];
-          if (c === "\\") {
-            out.push(" ");
-            i += 1;
-            if (i < len) {
-              out.push(source[i] === "\n" ? "\n" : " ");
-              i += 1;
-            }
-            continue;
-          }
-          if (c === "$" && i + 1 < len && source[i + 1] === "{") {
-            out.push(" ", "{");
-            i += 2;
-            templateBraceDepths.push(1);
-            lastTokenType = "punct";
-            lastTokenValue = "{";
-            break;
-          }
-          if (c === "`") {
-            out.push(" ");
-            i += 1;
-            lastTokenType = "literal";
-            lastTokenValue = "template";
-            break;
-          }
-          out.push(c === "\n" ? "\n" : " ");
-          i += 1;
-        }
-        continue;
-      }
-      lastTokenType = "punct";
-      lastTokenValue = "}";
-      continue;
-    }
-
-    // Identifiers / keywords
-    if (/[A-Za-z_$]/.test(ch)) {
-      let end = i + 1;
-      while (end < len && /[A-Za-z0-9_$]/.test(source[end])) {
-        end += 1;
-      }
-      const word = source.slice(i, end);
-      out.push(word);
-      lastTokenType = "ident";
-      lastTokenValue = word;
-      i = end;
-      continue;
-    }
-
-    // Numbers
-    if (/[0-9]/.test(ch)) {
-      let end = i + 1;
-      while (end < len && /[0-9a-fA-FxXoObBn._]/.test(source[end])) {
-        end += 1;
-      }
-      out.push(source.slice(i, end));
-      lastTokenType = "literal";
-      lastTokenValue = "number";
-      i = end;
-      continue;
-    }
-
-    // Whitespace
-    if (/\s/.test(ch)) {
-      out.push(ch);
-      i += 1;
-      continue;
-    }
-
-    // Arrow `=>` allows a following regex literal
-    if (ch === "=" && next === ">") {
-      out.push("=>");
-      lastTokenType = "punct";
-      lastTokenValue = "=";
-      i += 2;
-      continue;
-    }
-
-    out.push(ch);
-    lastTokenType = "punct";
-    lastTokenValue = ch;
-    i += 1;
-  }
-
-  return { code: out.join(""), strings };
+function allTypeOnly(bindings) {
+  const items = bindings?.elements;
+  return Boolean(items?.length) && items.every((item) => item.isTypeOnly);
 }
 
-function isNamedClauseAllTypeOnly(clause) {
-  const trimmed = clause.trim();
-  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) {
-    return false;
+function literalArgument(expr) {
+  while (expr && (
+    ts.isParenthesizedExpression(expr) ||
+    ts.isAsExpression(expr) ||
+    ts.isSatisfiesExpression(expr) ||
+    ts.isTypeAssertionExpression(expr) ||
+    ts.isNonNullExpression(expr)
+  )) {
+    expr = expr.expression;
   }
-  const inner = trimmed.slice(1, -1).trim();
-  if (!inner) return true;
-  const parts = inner
-    .split(",")
-    .map((p) => p.trim())
-    .filter(Boolean);
-  return parts.length > 0 && parts.every((p) => /^type\s+/.test(p));
+  return expr;
 }
 
-/**
- * Extract all static ESM imports, re-exports, and dynamic `import(...)` specifiers from TS/TSX source.
- * Returns `{ specifier: string, typeOnly: boolean }[]`.
- */
-export function extractImports(source, { isTsx = false } = {}) {
-  const { code, strings } = tokenizeForStaticScan(source, { isTsx });
-  const results = [];
+/** Parse each module once for both dependency edges and storage access. */
+function scanModule(source, { isTsx = false } = {}) {
+  const file = ts.createSourceFile(
+    isTsx ? "module.tsx" : "module.ts",
+    source,
+    ts.ScriptTarget.Latest
+  );
   const seen = new Map();
+  let usesLocalStorage = false;
 
-  function record(strId, typeOnly) {
-    const specifier = strings[Number(strId)];
-    if (typeof specifier !== "string" || specifier.length === 0) return;
-    const prev = seen.get(specifier);
-    if (prev === undefined) {
-      seen.set(specifier, typeOnly);
-    } else if (prev && !typeOnly) {
-      // A runtime import upgrades a prior type-only import of the same specifier.
-      seen.set(specifier, false);
+  function record(literal, typeOnly) {
+    if (!literal || !ts.isStringLiteralLike(literal) || !literal.text) return;
+    // A single runtime use takes precedence over any type-only references.
+    if (!seen.has(literal.text) || !typeOnly) seen.set(literal.text, typeOnly);
+  }
+
+  function visit(node) {
+    if (ts.isImportDeclaration(node)) {
+      const clause = node.importClause;
+      const typeOnly = clause?.isTypeOnly || (!clause?.name && allTypeOnly(clause?.namedBindings));
+      record(node.moduleSpecifier, typeOnly);
+    } else if (ts.isExportDeclaration(node)) {
+      record(node.moduleSpecifier, node.isTypeOnly || allTypeOnly(node.exportClause));
+    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      record(node.moduleReference.expression, node.isTypeOnly);
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+      record(node.argument.literal, true);
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      record(literalArgument(node.arguments[0]), false);
+    } else if (ts.isIdentifier(node) && node.text === "localStorage") {
+      usesLocalStorage = true;
     }
+    ts.forEachChild(node, visit);
   }
 
-  // 1. Side-effect static imports: `import "./foo";`
-  const sideEffectRe = /(?:^|[;\n])\s*import\s+__STR_(\d+)__/g;
-  let m;
-  while ((m = sideEffectRe.exec(code)) !== null) {
-    record(m[1], false);
-  }
+  visit(file);
+  const imports = Array.from(seen, ([specifier, typeOnly]) => ({ specifier, typeOnly }));
+  imports.sort((a, b) => compareLex(a.specifier, b.specifier));
+  return { imports, usesLocalStorage };
+}
 
-  // 2. Static `import ... from "..."` with strict import-clause grammar (never spans across statements)
-  const importFromRe =
-    /(?:^|[;\n])\s*import\s+(type\s+)?([A-Za-z_$][\w$]*(?:\s*,\s*(?:\*\s+as\s+[A-Za-z_$][\w$]*|\{[^;{}]*\}))?|\*\s+as\s+[A-Za-z_$][\w$]*|\{[^;{}]*\})\s+from\s+__STR_(\d+)__/g;
-  while ((m = importFromRe.exec(code)) !== null) {
-    const hasLeadingType = Boolean(m[1]);
-    const clause = m[2].trim();
-    const typeOnly = hasLeadingType || isNamedClauseAllTypeOnly(clause);
-    record(m[3], typeOnly);
-  }
+export function extractImports(source, options) {
+  return scanModule(source, options).imports;
+}
 
-  // 3. Static `export ... from "..."` re-exports
-  const exportFromRe =
-    /(?:^|[;\n])\s*export\s+(type\s+)?(\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^;{}]*\})\s+from\s+__STR_(\d+)__/g;
-  while ((m = exportFromRe.exec(code)) !== null) {
-    const hasLeadingType = Boolean(m[1]);
-    const clause = m[2].trim();
-    const typeOnly = hasLeadingType || isNamedClauseAllTypeOnly(clause);
-    record(m[3], typeOnly);
-  }
-
-  // 4. Dynamic imports: `import("./foo")` (excluding property calls like `obj.import(...)`)
-  const dynamicRe = /(?<![.\w$])import\s*\(\s*__STR_(\d+)__\s*\)/g;
-  while ((m = dynamicRe.exec(code)) !== null) {
-    record(m[1], false);
-  }
-
-  for (const [specifier, typeOnly] of seen.entries()) {
-    results.push({ specifier, typeOnly });
-  }
-  results.sort((a, b) => compareLex(a.specifier, b.specifier));
-  return results;
+export function detectLocalStorageAccess(source, options) {
+  return scanModule(source, options).usesLocalStorage;
 }
 
 /**
- * Detect actual identifier references to `localStorage` outside comments, strings, and regexes.
- */
-export function detectLocalStorageAccess(source, { isTsx = false } = {}) {
-  const { code } = tokenizeForStaticScan(source, { isTsx });
-  return /\blocalStorage\b/.test(code);
-}
-
-/**
- * Resolve a relative specifier from `fromRel` (POSIX path relative to `rootDir`) to a known
- * production source file in `knownFilesSet`, or `null` for non-TS assets (e.g. `.css`).
+ * Resolve imports relative to the module, TypeScript baseUrl or Vite root.
+ * Only production files present in the graph can contribute edges.
  */
 export function resolveRelativeImport(fromRel, specifier, knownFilesSet) {
-  if (!specifier.startsWith(".")) return null;
-
-  const fromDir = path.posix.dirname(fromRel);
-  const rawJoined = path.posix.normalize(path.posix.join(fromDir, specifier));
-
-  const ext = path.posix.extname(rawJoined);
-  if (ext) {
-    if (knownFilesSet.has(rawJoined)) return rawJoined;
-    if (ext === ".js" || ext === ".mjs") {
-      const stem = rawJoined.slice(0, -ext.length);
-      for (const candidateExt of [".ts", ".tsx"]) {
-        const candidate = `${stem}${candidateExt}`;
-        if (knownFilesSet.has(candidate)) return candidate;
-      }
-    }
+  let rawJoined;
+  if (specifier.startsWith(".")) {
+    rawJoined = path.posix.join(path.posix.dirname(fromRel), specifier);
+  } else if (/^\/?src\//.test(specifier)) {
+    rawJoined = path.posix.normalize(specifier.replace(/^\//, ""));
+  } else {
     return null;
   }
 
-  for (const suffix of [".ts", ".tsx", "/index.ts", "/index.tsx"]) {
+  if (knownFilesSet.has(rawJoined)) return rawJoined;
+  const ext = path.posix.extname(rawJoined);
+  if (ext === ".js" || ext === ".jsx" || ext === ".mjs") {
+    const stem = rawJoined.slice(0, -ext.length);
+    for (const suffix of [".ts", ".tsx"]) {
+      const candidate = `${stem}${suffix}`;
+      if (knownFilesSet.has(candidate)) return candidate;
+    }
+  }
+
+  // The last dot may belong to a basename such as "Internal.view.tsx".
+  const suffixes = rawJoined.endsWith("/")
+    ? ["index.ts", "index.tsx"]
+    : [".ts", ".tsx", "/index.ts", "/index.tsx"];
+  for (const suffix of suffixes) {
     const candidate = `${rawJoined}${suffix}`;
     if (knownFilesSet.has(candidate)) return candidate;
   }
@@ -600,46 +271,6 @@ export function findCycles(adjacency) {
   return [...cycles].sort(compareLex);
 }
 
-function isStoreFile(f) {
-  return f.startsWith("src/store/");
-}
-
-function isAgentFile(f) {
-  return f.startsWith("src/lib/agent/");
-}
-
-function isComponentFile(f) {
-  return f.startsWith("src/components/") || f === "src/App.tsx";
-}
-
-function isCommonComponentFile(f) {
-  return f.startsWith("src/components/common/");
-}
-
-function isBusinessComponentFile(f) {
-  return (
-    (f.startsWith("src/components/") &&
-      !f.startsWith("src/components/common/")) ||
-    f === "src/App.tsx"
-  );
-}
-
-function isTauriBridgeFile(f) {
-  return f.startsWith("src/lib/tauri/");
-}
-
-function isTypesFile(f) {
-  return f.startsWith("src/types/");
-}
-
-export function isPureLibFile(f) {
-  if (!f.startsWith("src/lib/")) return false;
-  if (NON_PURE_LIB_EXACT.has(f)) return false;
-  if (f.startsWith("src/lib/agent/")) return false;
-  if (f.startsWith("src/lib/tauri/")) return false;
-  return true;
-}
-
 /**
  * Analyze a list of `{ rel, source }` production modules for circular dependencies and DAG violations.
  */
@@ -660,7 +291,7 @@ export function analyzeModules(
 
   for (const mod of modules) {
     const isTsx = mod.rel.endsWith(".tsx");
-    const imports = extractImports(mod.source, { isTsx });
+    const { imports, usesLocalStorage } = scanModule(mod.source, { isTsx });
     const runtimeTargets = new Set();
 
     for (const imp of imports) {
@@ -675,32 +306,11 @@ export function analyzeModules(
         runtimeTargets.add(target);
       }
 
-      if (isStoreFile(mod.rel) && isAgentFile(target)) {
-        dagViolations.add(`store-no-agent: ${mod.rel} -> ${target}`);
-      }
-      if (isStoreFile(mod.rel) && isComponentFile(target)) {
-        dagViolations.add(`store-no-components: ${mod.rel} -> ${target}`);
-      }
-      if (isPureLibFile(mod.rel) && isStoreFile(target)) {
-        dagViolations.add(`pure-lib-no-store: ${mod.rel} -> ${target}`);
-      }
-      if (isPureLibFile(mod.rel) && isTauriBridgeFile(target)) {
-        dagViolations.add(`pure-lib-no-tauri: ${mod.rel} -> ${target}`);
-      }
-      if (isCommonComponentFile(mod.rel) && isStoreFile(target)) {
-        dagViolations.add(`common-no-store: ${mod.rel} -> ${target}`);
-      }
-      if (isCommonComponentFile(mod.rel) && isBusinessComponentFile(target)) {
-        dagViolations.add(
-          `common-no-feature-components: ${mod.rel} -> ${target}`
-        );
-      }
-      if (isTypesFile(mod.rel) && !isTypesFile(target)) {
-        dagViolations.add(`types-no-upward: ${mod.rel} -> ${target}`);
-      }
+      const violation = importViolation(mod.rel, target);
+      if (violation) dagViolations.add(`${violation}: ${mod.rel} -> ${target}`);
     }
 
-    if (isPureLibFile(mod.rel) && detectLocalStorageAccess(mod.source, { isTsx })) {
+    if (isPureLibFile(mod.rel) && usesLocalStorage) {
       dagViolations.add(`pure-lib-no-localstorage: ${mod.rel}`);
     }
 

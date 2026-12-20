@@ -182,7 +182,7 @@ All modals render through [src/components/common/ModalDialog.tsx](../../src/comp
 
 ## 5. Frontend Dependency Boundaries (`npm run check:cycles`)
 
-[scripts/check-cycles.mjs](../../scripts/check-cycles.mjs) statically analyzes `src/` production source on every `npm run verify:fe` and `npm run verify` run (baseline: `KNOWN_CYCLES = []`, `KNOWN_DAG_VIOLATIONS = []`) and enforces **8 DAG rules**:
+[scripts/check-cycles.mjs](../../scripts/check-cycles.mjs) analyzes production TypeScript modules in `src/` on every `npm run verify:fe` and `npm run verify` run. The [import rules](../../scripts/check-cycles/boundaries.mjs) cover runtime and type-only imports, re-exports and literal dynamic imports. Cycle detection uses runtime edges only. Both ratchets start empty.
 
 | Rule ID | Forbidden Edge | Architectural Rationale |
 | :--- | :--- | :--- |
@@ -193,6 +193,14 @@ All modals render through [src/components/common/ModalDialog.tsx](../../src/comp
 | `pure-lib-no-localstorage` | `src/lib/*` (pure modules) accessing `localStorage` | Prevents implicit coupling of pure algorithms to browser storage |
 | `common-no-store` | `src/components/common/*` → `src/store/*` | Ensures shared primitives remain pure props-driven and reusable |
 | `common-no-feature-components` | `src/components/common/*` → other `src/components/*` | Prevents common UI primitives from depending on feature components |
-| `types-no-upward` | `src/types/*` → non-`src/types/*` relative imports | Keeps type contracts at the bottom layer with zero upward runtime imports |
+| `no-cross-feature` | One feature directory under `src/components/` → another, except for the public modules below | Keeps viewer internals private and prevents unrelated features from depending on one another |
+| `types-no-upward` | `src/types/*` → other production directories | Keeps type contracts at the bottom layer with zero upward runtime imports |
 
-> **Additional UI constraints:** Presentational child components MUST NOT call `useAppStore.setState` or write-to-disk IPC directly; cross-feature imports are prohibited except `canvas/` assembling root entrypoints from `preview/`, `pdf/`, and `docx/`.
+Features can import their own modules and shared primitives in `common/`. The following additional imports are permitted between component directories.
+
+| Consumer | Public modules under `src/components/` |
+| :--- | :--- |
+| `canvas/` | `preview/PagedPreview`, `docx/DocxPreviewPane`, `docx/PdfPreviewPane`, `docx/RenderEngineSelector`, `docx/useDocxViewport` |
+| `canvas/`, `docx/`, `style-studio/` | [pdf/PdfJsSurface](../../src/components/pdf/PdfJsSurface.tsx), including its exported types and utilities. Other files in `pdf/` are private to the viewer. |
+
+Presentational child components MUST NOT call `useAppStore.setState` or write-to-disk IPC directly.

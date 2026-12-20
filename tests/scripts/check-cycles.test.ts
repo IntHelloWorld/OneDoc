@@ -85,6 +85,36 @@ describe("scripts/check-cycles.mjs", () => {
     ]);
   });
 
+  it("separates type queries from runtime imports and merges repeated edges", () => {
+    const source = `
+      type A = typeof import("./types").A;
+      import type Alias = require("./alias");
+      import{type X}from"./both";
+      export{type Y}from"./named";
+      export type * as Shapes from "./shapes";
+      const load = () => import(("./both" as const), { with: {} });
+      const other = () => import(\`./\${name}\`);
+    `;
+    expect(extractImports(source)).toEqual([
+      { specifier: "./alias", typeOnly: true },
+      { specifier: "./both", typeOnly: false },
+      { specifier: "./named", typeOnly: true },
+      { specifier: "./shapes", typeOnly: true },
+      { specifier: "./types", typeOnly: true },
+    ]);
+  });
+
+  it("keeps type queries out of runtime cycles while enforcing import boundaries", () => {
+    const result = analyzeModules([
+      { rel: "src/components/preview/Block.tsx", source: 'type A = import("../canvas/Canvas").A;' },
+      { rel: "src/components/canvas/Canvas.tsx", source: 'import "./../preview/Block";' },
+    ]);
+    expect(result.cycles).toEqual([]);
+    expect(result.dagViolations).toContain(
+      "no-cross-feature: src/components/preview/Block.tsx -> src/components/canvas/Canvas.tsx"
+    );
+  });
+
   it("detects real localStorage access while ignoring comments and strings", () => {
     expect(detectLocalStorageAccess(`// localStorage.getItem("k")`)).toBe(false);
     expect(detectLocalStorageAccess(`const k = "localStorage";`)).toBe(false);
@@ -171,6 +201,80 @@ describe("scripts/check-cycles.mjs", () => {
       "store-no-agent: src/store/useAppStore.ts -> src/lib/agent/index.ts",
       "store-no-components: src/store/useAppStore.ts -> src/components/Modal.tsx",
       "types-no-upward: src/types/bad.ts -> src/lib/pureAlgo.ts",
+    ]);
+  });
+
+  it("allows local components, common primitives and the declared preview entrypoints", () => {
+    const result = analyzeModules([
+      {
+        rel: "src/components/canvas/DocumentCanvas.tsx",
+        source: `
+          import "./nested/useSplit";
+          import "../common/Button";
+          import "../preview/PagedPreview";
+          import "../docx/DocxPreviewPane";
+          import "../docx/PdfPreviewPane";
+          import "../docx/RenderEngineSelector";
+          import "../docx/useDocxViewport";
+          import type { PdfJsSurfaceHandle } from "../pdf/PdfJsSurface";
+        `,
+      },
+      {
+        rel: "src/components/docx/DocxPreviewPane.tsx",
+        source: 'import { PdfJsSurface } from "../pdf/PdfJsSurface";',
+      },
+      {
+        rel: "src/components/style-studio/nested/Preview.tsx",
+        source: 'const surface = import("../../pdf/PdfJsSurface");',
+      },
+      ...[
+        "canvas/nested/useSplit.ts", "common/Button.tsx", "preview/PagedPreview.tsx",
+        "docx/PdfPreviewPane.tsx", "docx/RenderEngineSelector.tsx",
+        "docx/useDocxViewport.ts", "pdf/PdfJsSurface.tsx",
+      ].map((file) => ({ rel: `src/components/${file}`, source: "" })),
+    ]);
+    expect(result.dagViolations).toEqual([]);
+  });
+
+  it.each([
+    ["agent", 'import "../sidebar/Tree";', "sidebar/Tree.tsx"],
+    ["canvas", 'import "../preview/BlockCard";', "preview/BlockCard.tsx"],
+    ["canvas", 'export * from "../docx/private";', "docx/private/index.ts"],
+    ["canvas", 'import{X}from"../docx/Internal";', "docx/Internal.tsx"],
+    ["canvas", 'export*from "../docx/Internal";', "docx/Internal.tsx"],
+    ["canvas", 'import(`../docx/Internal`);', "docx/Internal.tsx"],
+    ["canvas", 'import("../docx/Internal", {with:{}});', "docx/Internal.tsx"],
+    ["canvas", 'import "../docx/Internal.view";', "docx/Internal.view.tsx"],
+    ["canvas", 'import "../docx/Internal.view.jsx";', "docx/Internal.view.tsx"],
+    ["canvas", 'import "../docx/private/";', "docx/private/index.ts"],
+    ["style-studio", 'import type { State } from "../pdf/pdfSurfaceHelpers";', "pdf/pdfSurfaceHelpers.ts"],
+    ["docx", 'export type { Options } from "../pdf/internal";', "pdf/internal.ts"],
+    ["preview", 'const load = () => import("../pdf/PdfJsSurface");', "pdf/PdfJsSurface.tsx"],
+    ["pdf", 'import "../canvas/DocumentCanvas";', "canvas/DocumentCanvas.tsx"],
+    ["settings", 'import "src/components/docx/PdfPreviewPane";', "docx/PdfPreviewPane.tsx"],
+    ["sidebar", 'import "/src/components/agent/AgentPanel.tsx";', "agent/AgentPanel.tsx"],
+  ])("rejects imports from %s to undeclared entrypoints via %s", (feature, source, target) => {
+    const from = `src/components/${feature}/Entry.tsx`;
+    const to = `src/components/${target}`;
+    const result = analyzeModules([{ rel: from, source }, { rel: to, source: "" }]);
+    expect(result.unexpectedDagViolations).toEqual([`no-cross-feature: ${from} -> ${to}`]);
+    expect(result.ok).toBe(false);
+  });
+
+  it("keeps PDF internals private even when the app root composes feature panes", () => {
+    const result = analyzeModules([
+      {
+        rel: "src/App.tsx",
+        source: `
+          import "./components/canvas/DocumentCanvas";
+          import "./components/pdf/pdfSurfaceHelpers";
+        `,
+      },
+      { rel: "src/components/canvas/DocumentCanvas.tsx", source: "" },
+      { rel: "src/components/pdf/pdfSurfaceHelpers.ts", source: "" },
+    ]);
+    expect(result.unexpectedDagViolations).toEqual([
+      "no-cross-feature: src/App.tsx -> src/components/pdf/pdfSurfaceHelpers.ts",
     ]);
   });
 

@@ -1,9 +1,5 @@
 import { dedupeTemplateColors } from "../../presets/colorPalette";
-import {
-  BUILTIN_STYLE_PRESETS,
-  DEFAULT_UNNUMBERED_TITLES,
-  cloneStyleProfile,
-} from "../../presets/stylePresets";
+import { DEFAULT_UNNUMBERED_TITLES } from "../../presets/stylePresets";
 import {
   NUMBERING_PRESET_SCHEMES,
   parseUnnumberedTitlesText,
@@ -157,11 +153,6 @@ export const SAMPLE_OUTLINE_BLOCKS: DocBlock[] = [
   { type: "heading", id: "outline-h2-2", level: 2, text: "总体技术路线" },
   { type: "heading", id: "outline-h1-2", level: 1, text: "实施方案与进度" },
   { type: "heading", id: "outline-ref", level: 1, text: "参考文献" },
-];
-
-export const SPECIMEN_HEADING_BLOCKS: DocBlock[] = [
-  { type: "heading", id: "spec-h1", level: 1, text: "项目背景与目标" },
-  { type: "heading", id: "spec-h2", level: 2, text: "核心技术路线" },
 ];
 
 export const PAGE_SIZES: Record<string, { w: number; h: number }> = {
@@ -377,41 +368,6 @@ export function buildAddedUnnumberedTitles(
     }
   }
   return { ...prev, unnumberedTitles: nextList };
-}
-
-export function prepareProfileForSaveAsTemplate(
-  effectiveDraft: StyleProfile,
-  isInstalledCustomDraft: boolean
-): { prepared: StyleProfile; isUpdatingExisting: boolean } {
-  const builtinMatch = BUILTIN_STYLE_PRESETS.find(
-    (b) => b.id === effectiveDraft.id
-  );
-  const isBuiltinId = Boolean(builtinMatch);
-  const isUpdatingExisting = isInstalledCustomDraft && !isBuiltinId;
-  const trimmedName = effectiveDraft.name.trim() || "自定义样式模板";
-  const sanitizedCustomId =
-    effectiveDraft.id
-      .trim()
-      .replace(/[^A-Za-z0-9_-]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 96) || `custom-${Date.now().toString(36)}`;
-  const prepared: StyleProfile = isBuiltinId
-    ? {
-        ...cloneStyleProfile(effectiveDraft),
-        id: `custom-${Date.now().toString(36)}`,
-        name:
-          trimmedName === builtinMatch?.name && !trimmedName.endsWith("(自定义)")
-            ? `${trimmedName} (自定义)`
-            : trimmedName,
-        category: "custom",
-      }
-    : {
-        ...cloneStyleProfile(effectiveDraft),
-        id: sanitizedCustomId,
-        name: trimmedName,
-        category: effectiveDraft.category || "custom",
-      };
-  return { prepared, isUpdatingExisting };
 }
 
 export interface ExportLeakRiskSummary {

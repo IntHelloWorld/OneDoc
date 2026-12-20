@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import vitestConfig from "../../vitest.config";
 import {
   REPO_ROOT,
   readRepoJsonFile,
@@ -156,17 +157,18 @@ function findIntegrationLayoutViolations(relPaths: string[]): {
       continue;
     }
 
-    testFileCount += 1;
-    if (!/\.test\.(ts|mjs)$/.test(base)) {
+    if (!base.endsWith(".test.mjs")) {
       violations.push(
-        `${rel}: integration test files must match *.test.ts or *.test.mjs`
+        `${rel}: integration test files must match *.test.mjs`
       );
+      continue;
     }
+    testFileCount += 1;
   }
 
   if (testFileCount === 0) {
     violations.push(
-      "tests/integration/: must contain at least one *.test.ts or *.test.mjs file"
+      "tests/integration/: must contain at least one *.test.mjs file"
     );
   }
 
@@ -471,9 +473,10 @@ describe("Test directory layout & isolation contract", () => {
 
     const intPass = findIntegrationLayoutViolations([
       "tests/integration/agent-engine-core.test.mjs",
+      "tests/integration/nested/workspace.test.mjs",
       "tests/integration/helpers/agentEngineHarness.mjs",
     ]);
-    expect(intPass.testFileCount).toBe(1);
+    expect(intPass.testFileCount).toBe(2);
     expect(intPass.violations).toEqual([]);
 
     const intFail = findIntegrationLayoutViolations([
@@ -482,20 +485,24 @@ describe("Test directory layout & isolation contract", () => {
       "tests/integration/helpers/nested/harness.mjs",
       "tests/integration/helpers/harness.ts",
       "tests/integration/loose.mjs",
+      "tests/integration/wrong-runner.test.ts",
     ]);
+    expect(intFail.testFileCount).toBe(0);
     expect(intFail.violations).toEqual([
       "tests/integration/helpers/bad.test.mjs: test/spec files are forbidden inside tests/integration/helpers/",
       "tests/integration/helpers/bad.spec.mjs: test/spec files are forbidden inside tests/integration/helpers/",
       "tests/integration/helpers/nested/harness.mjs: tests/integration/helpers/ only allows direct *.mjs files",
       "tests/integration/helpers/harness.ts: tests/integration/helpers/ only allows direct *.mjs files",
-      "tests/integration/loose.mjs: integration test files must match *.test.ts or *.test.mjs",
+      "tests/integration/loose.mjs: integration test files must match *.test.mjs",
+      "tests/integration/wrong-runner.test.ts: integration test files must match *.test.mjs",
+      "tests/integration/: must contain at least one *.test.mjs file",
     ]);
 
     const intEmpty = findIntegrationLayoutViolations([
       "tests/integration/helpers/onlyHelper.mjs",
     ]);
     expect(intEmpty.violations).toEqual([
-      "tests/integration/: must contain at least one *.test.ts or *.test.mjs file",
+      "tests/integration/: must contain at least one *.test.mjs file",
     ]);
 
     expect(
@@ -597,10 +604,12 @@ describe("Test directory layout & isolation contract", () => {
       expect.arrayContaining(["src", "tests/contracts", "tests/setup"])
     );
 
-    const vitestCfg = readRepoTextFile("vitest.config.ts");
-    expect(vitestCfg).toContain('"src/**/*.test.ts"');
-    expect(vitestCfg).toContain('"src/**/*.test.tsx"');
-    expect(vitestCfg).toContain('"tests/**/*.test.ts"');
+    expect(vitestConfig.test?.include).toEqual([
+      "src/**/*.test.ts",
+      "src/**/*.test.tsx",
+      "tests/contracts/**/*.test.ts",
+      "tests/scripts/**/*.test.ts",
+    ]);
 
     const checkCyclesSrc = readRepoTextFile("scripts", "check-cycles.mjs");
     expect(checkCyclesSrc).toContain('entry.name === "__tests__"');

@@ -1,69 +1,15 @@
 // @vitest-environment happy-dom
+import "./helpers/setupPreviewPanes";
 import { createRef } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   renderHook,
   screen,
   waitFor,
 } from "@testing-library/react";
-
-vi.mock("@tauri-apps/api/core", async () => {
-  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
-  return { convertFileSrc: pdfViewerMocks.convertFileSrc };
-});
-
-vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
-  default: "/assets/pdf.worker.min.mjs",
-}));
-
-vi.mock("pdfjs-dist/web/pdf_viewer.css", () => ({}));
-
-vi.mock("pdfjs-dist", async () => {
-  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
-  return {
-    GlobalWorkerOptions: pdfViewerMocks.globalWorkerOptions,
-    getDocument: pdfViewerMocks.getDocument,
-  };
-});
-
-vi.mock("pdfjs-dist/web/pdf_viewer.mjs", async () => {
-  const { createPdfJsViewerModuleMock } = await import(
-    "./helpers/pdfViewerMocks"
-  );
-  return createPdfJsViewerModuleMock();
-});
-
-vi.mock("docx-preview", async () => {
-  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
-  return { renderAsync: pdfViewerMocks.approxMocks.renderAsync };
-});
-
-vi.mock("../../lib/paginator", async () => {
-  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
-  return {
-    waitForDocxResources: pdfViewerMocks.approxMocks.waitForDocxResources,
-    paginateDocxContainer: pdfViewerMocks.approxMocks.paginateDocxContainer,
-  };
-});
-
-vi.mock("../../lib/tauri", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../lib/tauri")>();
-  const { createTauriModuleMock } = await import("./helpers/pdfViewerMocks");
-  return createTauriModuleMock(actual);
-});
-
-vi.mock("../../lib/tauri/runtime", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../lib/tauri/runtime")>();
-  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
-  return {
-    ...actual,
-    isTauriRuntime: pdfViewerMocks.tauriMocks.isTauriRuntime,
-  };
-});
 
 import { blockBookmarkName } from "../../lib/pdf/layoutMap";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
@@ -78,9 +24,7 @@ import {
   type PdfJsSurfaceHandle,
 } from "../pdf/PdfJsSurface";
 import { PagedPreview } from "../preview/PagedPreview";
-import { pdfViewerMocks, resetPdfViewerMocks } from "./helpers/pdfViewerMocks";
-
-const INITIAL_STORE_STATE = useAppStore.getState();
+import { pdfViewerMocks } from "./helpers/pdfViewerMocks";
 
 function makeDoc(blocks: DocDocument["blocks"], id = "doc-e03-t02"): DocDocument {
   return {
@@ -159,20 +103,6 @@ function configureSlotPageMetrics(container: HTMLElement, slotIndex: 0 | 1) {
   });
   return { slot, pages };
 }
-
-beforeEach(() => {
-  resetPdfViewerMocks();
-  useAppStore.setState(
-    { ...INITIAL_STORE_STATE, renderEnginePreference: "auto" },
-    true
-  );
-});
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  vi.useRealTimers();
-});
 
 describe("PdfJsSurface ref API, click hit-testing, standby anchor restore & ResizeObserver (E03-T02)", () => {
   it("exposes handle methods, resolves page clicks when no text selected, and restores viewport blockId on standby swap", async () => {

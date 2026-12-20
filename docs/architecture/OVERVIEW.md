@@ -14,7 +14,8 @@ flowchart TD
     APP["App.tsx (56L Thin Shell)"]
     HOOKS["src/hooks/* (useWorkspaceSync / useGlobalShortcuts / useJumpToBlock)"]
     UI_COMMON["components/common/* (ModalDialog / FormControls / ColorPickerField)"]
-    UI_FEAT["Feature Modules (titlebar / sidebar / canvas / preview / docx / pdf / style-studio / settings / agent)"]
+    UI_FEAT["Feature Modules (titlebar / sidebar / canvas / preview / docx / style-studio / settings / agent)"]
+    UI_PDF["Shared PDF viewer (pdf/PdfJsSurface)"]
   end
 
   subgraph FE_STATE["Frontend State & Agent Orchestration"]
@@ -52,7 +53,7 @@ flowchart TD
   end
 
   APP --> UI_FEAT & UI_COMMON & HOOKS
-  UI_FEAT --> UI_COMMON & HOOKS & STORE & AGENT & PURE_LIB
+  UI_FEAT --> UI_PDF & UI_COMMON & HOOKS & STORE & AGENT & PURE_LIB
   HOOKS --> STORE & AGENT & TAURI_API & PURE_LIB
   AGENT --> EVENTS & STORE & TAURI_API & PURE_LIB & PROTO
   STORE --> EVENTS & TAURI_API & PURE_LIB & TYPES
@@ -121,7 +122,7 @@ Named [table layouts](../specs/STYLE_AND_OOXML.md#named-table-layouts) belong to
   - `src/types/`: TypeScript contracts aligned with Rust `models` and `@onedoc/agent-protocol`.
   - `src/presets/`: 4 built-in style presets (`stylePresets.ts`), color palette (`colorPalette.ts`), and welcome document (`welcomeDocument.ts`).
   - `src/lib/`: Pure subsystems (`odxml/`, `numbering/`, `markdown/`, `style/`, `paginator/`, `workspace/`, `crypto/canonicalHash.ts`, `imagePolicy.ts`, `assertNever.ts`, `docDiff.ts`, `docLinter.ts`, `docSearch.ts`, `docUtils.ts`, `paneLayout.ts`, `pathUtils.ts`, `providerCatalog.ts`, `providerValidation.ts`, `renderDisplay.ts`, `templateFields.ts`, `templatePayload.ts`), IPC bridges (`tauri/*`), live preview controller (`odPreviewController.ts`), provider storage & status helpers (`providerUtils.ts`), and Agent client/tool executors (`agent/*`).
-  - `src/store/`, `src/hooks/`, `src/components/`: See [FRONTEND_AND_STATE.md](./FRONTEND_AND_STATE.md).
+  - `src/store/`, `src/hooks/`, `src/components/` follow the [frontend dependency rules](./FRONTEND_AND_STATE.md). The shared PDF viewer exposes `pdf/PdfJsSurface` to the canvas, document panes and Studio. Export and Save As use the same output path resolver in `src/lib/pathUtils.ts`.
 
 ### 2.3 Pi Agent Sidecar Architecture (`agent-sidecar/`)
 

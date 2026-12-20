@@ -1,68 +1,14 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "./helpers/setupPreviewPanes";
+import { describe, expect, it, vi } from "vitest";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-
-vi.mock("@tauri-apps/api/core", async () => {
-  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
-  return { convertFileSrc: pdfViewerMocks.convertFileSrc };
-});
-
-vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
-  default: "/assets/pdf.worker.min.mjs",
-}));
-
-vi.mock("pdfjs-dist/web/pdf_viewer.css", () => ({}));
-
-vi.mock("pdfjs-dist", async () => {
-  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
-  return {
-    GlobalWorkerOptions: pdfViewerMocks.globalWorkerOptions,
-    getDocument: pdfViewerMocks.getDocument,
-  };
-});
-
-vi.mock("pdfjs-dist/web/pdf_viewer.mjs", async () => {
-  const { createPdfJsViewerModuleMock } = await import(
-    "./helpers/pdfViewerMocks"
-  );
-  return createPdfJsViewerModuleMock();
-});
-
-vi.mock("docx-preview", async () => {
-  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
-  return { renderAsync: pdfViewerMocks.approxMocks.renderAsync };
-});
-
-vi.mock("../../lib/paginator", async () => {
-  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
-  return {
-    waitForDocxResources: pdfViewerMocks.approxMocks.waitForDocxResources,
-    paginateDocxContainer: pdfViewerMocks.approxMocks.paginateDocxContainer,
-  };
-});
-
-vi.mock("../../lib/tauri", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../lib/tauri")>();
-  const { createTauriModuleMock } = await import("./helpers/pdfViewerMocks");
-  return createTauriModuleMock(actual);
-});
-
-vi.mock("../../lib/tauri/runtime", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../lib/tauri/runtime")>();
-  const { pdfViewerMocks } = await import("./helpers/pdfViewerMocks");
-  return {
-    ...actual,
-    isTauriRuntime: pdfViewerMocks.tauriMocks.isTauriRuntime,
-  };
-});
 
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { useAppStore } from "../../store/useAppStore";
@@ -73,22 +19,7 @@ import { DocxPreviewPane } from "../docx/DocxPreviewPane";
 import { PdfPreviewPane } from "../docx/PdfPreviewPane";
 import { PdfJsSurface } from "../pdf/PdfJsSurface";
 import { TitleBar } from "../titlebar/TitleBar";
-import { pdfViewerMocks, resetPdfViewerMocks } from "./helpers/pdfViewerMocks";
-
-const INITIAL_STORE_STATE = useAppStore.getState();
-
-beforeEach(() => {
-  resetPdfViewerMocks();
-  useAppStore.setState(
-    { ...INITIAL_STORE_STATE, renderEnginePreference: "auto" },
-    true
-  );
-});
-
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-});
+import { pdfViewerMocks } from "./helpers/pdfViewerMocks";
 
 describe("PdfJsSurface, PdfPreviewPane & Preview Toolbar Chrome (E01-T05)", () => {
   it("retires a form preview without an eager page loop and restores normal loading for the next file", async () => {
