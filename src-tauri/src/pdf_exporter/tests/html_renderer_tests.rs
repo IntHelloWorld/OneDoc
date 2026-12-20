@@ -151,6 +151,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                 runs: vec![
                     TextRun::plain("行1\n行2"),
                     TextRun {
+                        field_ref: None,
                         math: None,
                         text: "全样式".to_string(),
                         bold: Some(true),
@@ -179,6 +180,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                 items: vec![
                     vec![TextRun::plain("有序项一")],
                     vec![TextRun {
+                        field_ref: None,
                         math: None,
                         text: "有序项二".to_string(),
                         bold: Some(true),
@@ -211,6 +213,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                 col_aligns: None,
                 header_runs: Some(vec![
                     vec![TextRun {
+                        field_ref: None,
                         math: None,
                         text: "富文本指标".to_string(),
                         bold: Some(true),
@@ -226,6 +229,7 @@ fn test_g5_render_document_html_all_13_doc_blocks_golden_snapshot() {
                 grid: None,
                 row_runs: Some(vec![vec![
                     vec![TextRun {
+                        field_ref: None,
                         math: None,
                         text: "富文本值".to_string(),
                         bold: None,

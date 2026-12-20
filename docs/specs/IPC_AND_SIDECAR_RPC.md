@@ -134,7 +134,7 @@ Both session kinds start with `fieldRevision: 0`. Session inspection, editing, r
 
 #### Writing documents with protected edges
 
-`read_od_file` validates `manifest.format = onedoc-protected-document`, `schemaVersion = 1`, the exact `requiredCapabilities` list containing only `fixed-edges-v1`, and the embedded snapshot before returning editable state. `nativeTemplate.sourceKind = protected_writing` carries a `writingPolicy` with version 1, the document ID, ordered `prefixIds` and `suffixIds`, and `editableFieldKeys`. These claims must agree with the physical document, current profile, canonical fixed blocks and embedded assets. A missing, incompatible or corrupt binding stops the read. An ordinary document omits the capability and policy fields.
+`read_od_file` validates `manifest.format = onedoc-protected-document`, `schemaVersion = 1`, the exact [ordered capabilities](./OD_FORMAT_AND_ODXML.md#17-inline-writing-fields) for fixed edges and inline fields, and the embedded snapshot before returning editable state. `nativeTemplate.sourceKind = protected_writing` carries a `writingPolicy` with version 1, the document ID, ordered `prefixIds` and `suffixIds`, `editableFieldKeys` and optional `form`. These claims must agree with the physical document, current profile, canonical fixed blocks and embedded assets. A missing, incompatible or corrupt binding stops the read. An ordinary document omits the capability and policy fields.
 
 Creation binds a protected master's fixed edges to fresh instance IDs. Existing-file writes and Save As validate the proposed document against the reviewed source on disk. The client cannot supply a replacement policy. Preview and export check the pinned writing snapshot, including both sides of a redline, before handing the reconstructed shell to the compiler. Keep the document ID, template ID, shell hash and revision together. Do not send numbering changes, new bindings or overrides on this path. A rejection with `[OD_PROTECTED]` must preserve the active draft and the existing file. See [the writing format](./OD_FORMAT_AND_ODXML.md) and [Agent edit rules](./AGENT_TOOLS_AND_LINTER.md).
 
@@ -166,19 +166,24 @@ The sole permitted gap is a generated table spacer. A compiled row carries `unit
 
 ##### Editing a direct master
 
-Only the direct authoring response includes `directContent`. Its `blocks` are the ordered native blocks used for this print, including stable IDs and embedded picture data. Optional `protection` reports the existing `prefixIds`, `suffixIds` and `editableFieldKeys`. The 64-character lowercase hexadecimal `baseHash` identifies the pinned session and its original logical content. It survives repagination, profile renaming and undo. Opening a new session invalidates it. It conveys no page, character or write authority.
+Only the direct authoring response includes `directContent`. Its `blocks` are the ordered native blocks used for this print, including stable IDs and embedded picture data. Optional `protection` reports the existing `prefixIds`, `suffixIds` and `editableFieldKeys`. Optional `form` returns the [master definitions and UTF-16 occurrences](./STYLE_AND_OOXML.md#direct-authoring-masters) for this print. The 64-character lowercase hexadecimal `baseHash` identifies the pinned session and its original logical content. It survives repagination, profile renaming and undo. Opening a new session invalidates it. It conveys no page, character or write authority.
 
 Send the same `{baseHash, operations}` as `directDraft.changes` when printing and `directChanges` when saving. Omit the property for an unchanged baseline. A plan contains 1–256 operations and at most 16 MiB of compact JSON. Each operation has a `type` and exactly the fields listed below. Unknown properties, including those within a submitted block, fail decoding.
 
 | Type | Other fields | Effect |
 | --- | --- | --- |
 | `update` | `index`, `id`, `block` | Change text, one origin cell or a picture source while retaining the target type and identity. |
-| `remove` | `index`, `id` | Remove one supported whole item. Refuse removal that would discard a caption or anchor text. |
+| `bind` | `index`, `id`, `occurrence`, `expected`, optional `definition` | Verify the exact proof substring. Supply a new definition or explicitly link to an existing key by omitting it. |
+| `editField` | `index`, `id`, `occurrenceId`, `definition` | Change a label or initial value for all occurrences of the same key. |
+| `unbind` | `index`, `id`, `occurrenceId` | Restore the original proof at this location and retire an unused definition. |
+| `remove` | `index`, `id`, optional `unbindIds` | Remove one supported whole item. Refuse removal that would discard a caption or anchor text. |
 | `insert` | `index`, `id`, `side`, `block` | Insert a new item immediately `before` or `after` the target. |
 | `first` | `block` | Insert into an empty master only. |
 | `setFixed` | `edge`, `index`, `id`, `ids` | Assign or resize a complete `prefix` or `suffix`. An empty `ids` releases that edge. |
 
 Replay starts from the native baseline for every request. At each step the zero-based `index` must still contain the expected target `id`. A mismatch or stale baseline produces `[STUDIO_PAGE_STALE]`. New IDs use `b-` followed by 32 lowercase hexadecimal digits. A removed ID remains reserved for the entire replay. Each step must retain the ordered fixed edges and a writable middle when protection exists. The final content must pass layout, ODXML, package, asset and reopen checks. Failed operations do not publish a partial draft.
+
+A bound paragraph or bound cell cannot be updated until unbound. Other cells remain editable. Deleting a bound host requires its complete `unbindIds` list in current occurrence order. Omit the property when the host has no bindings. Retire removed keys and occurrence IDs until replay ends. Fixed-range changes preserve the occurrence graph. Recheck definitions, positions and each host on package reopen. Creation returns only the [detached writing form](./OD_FORMAT_AND_ODXML.md#17-inline-writing-fields).
 
 - Text edits support titles, subtitles, headings and paragraphs without artwork or equations. Preserve numbering, run formatting and the sequence of tabs and line breaks. Titles, subtitles and headings require visible text.
 - A cell edit changes one visible origin in an explicit grid. Text and rich runs must agree. Preserve the grid, merges, widths and all other cells.

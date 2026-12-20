@@ -1,4 +1,4 @@
-use super::{DocBlock, DocDocument};
+use super::{DocBlock, DocDocument, WritingFieldForm};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -10,6 +10,12 @@ pub struct WritingPolicy {
     pub prefix_ids: Vec<String>,
     pub suffix_ids: Vec<String>,
     pub editable_field_keys: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::run_typography::present"
+    )]
+    pub form: Option<WritingFieldForm>,
 }
 
 impl DocBlock {
@@ -50,8 +56,8 @@ impl DocBlock {
     }
 }
 
-fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id == id.trim() && id.len() <= 128
+pub(super) fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id == id.trim() && id == id.trim_matches('\u{feff}') && id.len() <= 128
 }
 
 fn valid_key(key: &str) -> bool {
@@ -73,7 +79,7 @@ impl WritingPolicy {
         let mut keys = HashSet::new();
         if self.version != 1
             || !valid_id(&self.doc_id)
-            || (self.prefix_ids.is_empty() && self.suffix_ids.is_empty())
+            || (self.prefix_ids.is_empty() && self.suffix_ids.is_empty() && self.form.is_none())
             || self
                 .prefix_ids
                 .iter()
@@ -82,9 +88,12 @@ impl WritingPolicy {
             || self
                 .editable_field_keys
                 .iter()
-                .any(|key| !valid_key(key) || !keys.insert(key))
+                .any(|key| !valid_key(key) || !keys.insert(key.as_str()))
         {
             return Err("[OD_PROTECTED] 文档保护规则无效".into());
+        }
+        if let Some(form) = &self.form {
+            form.validate(&keys)?;
         }
         Ok(())
     }
@@ -109,6 +118,11 @@ impl WritingPolicy {
         {
             return Err("[OD_PROTECTED] 必须保留固定区域的位置、标识和一个可编辑正文区".into());
         }
+        if let Some(form) = &self.form {
+            form.checked_runs(blocks)?;
+        } else if blocks.iter().any(DocBlock::has_field_refs) {
+            return Err("[OD_PROTECTED] 文档缺少填写项定义".into());
+        }
         Ok(())
     }
 
@@ -117,6 +131,9 @@ impl WritingPolicy {
         if self.doc_id != doc.id
             || doc.fields.iter().flatten().any(|(key, value)| {
                 !self.editable_field_keys.contains(key)
+                    || (self.form.is_some()
+                        && !value.is_empty()
+                        && !super::studio_form::valid_value(value))
                     || value.encode_utf16().count() > 4096
                     || value
                         .chars()

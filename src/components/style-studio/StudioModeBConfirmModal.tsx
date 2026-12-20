@@ -292,7 +292,8 @@ function StudioModeBConfirmModalBody({
           </p>}
           {directAuthoring && (
             <p className="rounded-lg bg-blue-50 px-3 py-2 text-blue-900 leading-5">
-              模板将保留全部文字、表格和图片。新文档中的固定范围受到保护，其余内容可独立编辑。请先核对其中的个人信息。
+              模板将保留全部文字、表格和图片，包括填写项的示例原文和初始值。保存前请核对个人信息。
+              新文档的填写项只带入明确设置的初始值，未设置时留空。固定范围内也可填写，其他固定内容受保护。
             </p>
           )}
           {!directAuthoring && hasStructuralChanges && !saveAsNew && (

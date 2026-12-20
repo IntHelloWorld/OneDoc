@@ -64,6 +64,8 @@ export interface PdfJsSurfaceProps {
   pdfPath: string | null;
   resetKey?: string;
   reloadNonce?: number;
+  /** Leave background page initialization to the viewport and layout reader. */
+  loadPagesOnDemand?: boolean;
   visible?: boolean;
   scaleMode?: PdfZoomMode;
   fitWidthNonce?: number;
@@ -91,6 +93,7 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
       pdfPath,
       resetKey,
       reloadNonce = 0,
+      loadPagesOnDemand = false,
       visible = true,
       scaleMode = "auto",
       fitWidthNonce = 0,
@@ -380,7 +383,12 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
         let paint: ReturnType<typeof trackStandbyPaint> | undefined;
         let candidate: pdfjsLib.PDFDocumentProxy | undefined;
         try {
-          const task = pdfjsLib.getDocument({ url: resolvePdfSourceUrl(pdfPath) });
+          const task = pdfjsLib.getDocument({
+            url: resolvePdfSourceUrl(pdfPath),
+            // PDFViewer otherwise starts its own eager getPage loop after the
+            // first paint. That loop can outlive a superseded writing preview.
+            ...(loadPagesOnDemand && { disableAutoFetch: true }),
+          });
           loadingTaskRef.current = task;
           const pdfDoc = await task.promise;
           if (cancelled || loadGenRef.current !== gen) {
@@ -562,7 +570,7 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
         cancelled = true;
         paintController.abort();
       };
-    }, [pdfPath, resetKey, reloadNonce]);
+    }, [pdfPath, resetKey, reloadNonce, loadPagesOnDemand]);
 
     // Re-extract LayoutMap when block IDs or external mode change for an already-loaded document.
     useEffect(() => {

@@ -19,7 +19,7 @@ fn decode(changes: Value) -> Result<StudioDirectChanges, String> {
 fn replay(baseline: Value, operations: Value) -> Result<Value, String> {
     let mut blocks = serde_json::from_value(baseline).unwrap();
     let changes = decode(json!({"baseHash":HASH,"operations":operations}))?;
-    apply(&mut blocks, HASH, changes, &mut None)?;
+    apply(&mut blocks, HASH, changes, &mut None, &mut None)?;
     Ok(serde_json::to_value(blocks).unwrap())
 }
 

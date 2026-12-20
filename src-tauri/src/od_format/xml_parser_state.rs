@@ -109,6 +109,14 @@ impl InlineRunBuilder {
     }
 
     pub(super) fn push_text(&mut self, text: &str) {
+        self.push_fragment(text, None);
+    }
+
+    pub(super) fn push_ref(&mut self, id: String) {
+        self.push_fragment("\u{fffc}", Some(id));
+    }
+
+    fn push_fragment(&mut self, text: &str, field_ref: Option<String>) {
         if text.is_empty() {
             return;
         }
@@ -125,6 +133,8 @@ impl InlineRunBuilder {
 
         if let Some(last) = self.runs.last_mut() {
             if last.math.is_none()
+                && last.field_ref.is_none()
+                && field_ref.is_none()
                 && last.bold == bold
                 && last.italic == italic
                 && last.underline == underline
@@ -138,6 +148,7 @@ impl InlineRunBuilder {
             }
         }
         self.runs.push(TextRun {
+            field_ref,
             math: None,
             text: text.to_string(),
             bold,

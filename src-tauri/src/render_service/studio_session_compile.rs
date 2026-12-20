@@ -215,6 +215,13 @@ pub(crate) fn compile_studio_draft_docx_bytes(
     heading_numbering_mode: Option<&str>,
     doc: &DocDocument,
 ) -> Result<CompiledStudioDraftOutput, String> {
+    if doc
+        .blocks
+        .iter()
+        .any(crate::models::DocBlock::has_field_refs)
+    {
+        return Err("旧版模板草稿不能使用写作文档的填写项引用".into());
+    }
     let active_role_map = role_map_override.unwrap_or(base_role_map);
 
     let bake_request = TemplateBakeRequest {

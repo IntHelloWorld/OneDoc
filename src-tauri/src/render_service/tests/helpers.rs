@@ -34,6 +34,7 @@ pub(super) fn sample_doc(id: &str, text: &str) -> DocDocument {
             id: "p1".to_string(),
             layout_ref: None,
             runs: vec![TextRun {
+                field_ref: None,
                 math: None,
                 text: text.to_string(),
                 bold: None,

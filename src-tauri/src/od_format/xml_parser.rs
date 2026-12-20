@@ -406,6 +406,9 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
+                if e.name().as_ref() == b"od-ref" {
+                    return Err("填写项引用必须是自闭合元素".into());
+                }
                 if e.name().as_ref() == b"math" {
                     if e.attributes().next().is_some() {
                         return Err("行内公式不支持属性".into());
@@ -506,6 +509,32 @@ pub fn od_xml_to_document(xml: &str) -> Result<ParsedOdDocument, String> {
                 }
             }
             Ok(Event::Empty(ref e)) => {
+                if e.name().as_ref() == b"od-ref" {
+                    let mut attrs = e.attributes();
+                    let id = attrs
+                        .next()
+                        .transpose()
+                        .map_err(|e| e.to_string())?
+                        .filter(|a| a.key.as_ref() == b"id" && attrs.next().is_none())
+                        .ok_or("填写项引用只能有一个 id 属性")?;
+                    let id = std::str::from_utf8(&id.value).map_err(|e| e.to_string())?;
+                    if !crate::models::studio_form::valid_occurrence_id(id)
+                        || !matches!(parents.last(), Some(SpanContext::Text | SpanContext::Cell))
+                    {
+                        return Err("填写项引用标识或位置无效".into());
+                    }
+                    match &mut active {
+                        Some(ActiveBlock::Paragraph {
+                            inline,
+                            artwork: None,
+                            ..
+                        }) => inline.push_ref(id.into()),
+                        Some(ActiveBlock::Table(table)) => table.push_ref(id.into())?,
+                        _ => return Err("填写项仅能位于普通段落或表格单元格中".into()),
+                    }
+                    buf.clear();
+                    continue;
+                }
                 if e.name().as_ref() == b"math" {
                     return Err("行内公式不能为空".into());
                 }

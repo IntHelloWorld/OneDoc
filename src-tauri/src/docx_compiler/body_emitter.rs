@@ -186,6 +186,9 @@ pub(super) fn emit_body_fragment_with_mode(
     mode: &EmissionMode,
     field_cache_hints: Option<&FieldCacheHints>,
 ) -> Result<(BodyFragment, EmissionLedger), String> {
+    if doc.blocks.iter().any(DocBlock::has_field_refs) {
+        return Err("[OD_PROTECTED] 需先核对写作快照并解析填写项".into());
+    }
     crate::models::validate_heading_ids(&doc.blocks)?;
     crate::models::validate_paragraph_artwork(&doc.blocks)?;
     style.validate_layouts()?;

@@ -420,6 +420,7 @@ fn test_e02_t06_native_shell_styleref_diff_patch_preserves_snaptogrid_and_kinsok
                 runs: vec![
                     TextRun::plain("纯正继承母版样式"),
                     TextRun {
+                        field_ref: None,
                         math: None,
                         text: "局部加粗".to_string(),
                         bold: Some(true),

@@ -1,5 +1,5 @@
 //! Session-local editing protocol. The native baseline itself is output only.
-use super::DocBlock;
+use super::{DocBlock, StudioFieldDefinition, StudioFieldForm, StudioFieldOccurrence};
 use serde::{de::Error, Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -8,6 +8,8 @@ use serde_json::Value;
 pub struct StudioDirectContent {
     pub base_hash: String,
     pub blocks: Vec<DocBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<StudioFieldForm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protection: Option<StudioDirectProtection>,
 }
@@ -35,7 +37,30 @@ pub enum StudioDirectOperation {
         id: String,
         block: Box<DocBlock>,
     },
+    Bind {
+        index: usize,
+        id: String,
+        occurrence: StudioFieldOccurrence,
+        expected: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        definition: Option<StudioFieldDefinition>,
+    },
+    EditField {
+        index: usize,
+        id: String,
+        #[serde(rename = "occurrenceId")]
+        occurrence_id: String,
+        definition: StudioFieldDefinition,
+    },
+    Unbind {
+        index: usize,
+        id: String,
+        #[serde(rename = "occurrenceId")]
+        occurrence_id: String,
+    },
     Remove {
+        #[serde(rename = "unbindIds", default, skip_serializing_if = "Option::is_none")]
+        unbind_ids: Option<Vec<String>>,
         index: usize,
         id: String,
     },

@@ -7,6 +7,7 @@ import {
   compareCodePoint,
   normalizeDocumentFields,
 } from "../../lib/templateFields";
+import { writingFieldRows } from "../../lib/writingFields";
 import type { DocDocument } from "../../types/document";
 import type { DotxTemplateEntry, TemplateFieldDef } from "../../types/style";
 import { UI_INPUT_CLS } from "../common/FormControls";
@@ -27,6 +28,7 @@ interface MergedFieldRow {
   badges: string[];
   hasFallbackCoverage?: boolean;
   isOrphanValue: boolean;
+  bound?: boolean;
 }
 
 export function DocumentFieldsForm({
@@ -44,7 +46,8 @@ export function DocumentFieldsForm({
       ? nativeTemplate
       : null;
 
-  const writableKeys = matchedTemplate?.writingPolicy?.editableFieldKeys;
+  const policy = matchedTemplate?.writingPolicy;
+  const writableKeys = policy?.editableFieldKeys;
   const templateFields = useMemo(() => {
     const fields = matchedTemplate?.fields ?? [];
     return writableKeys ? fields.filter(field => writableKeys.includes(field.key)) : fields;
@@ -57,6 +60,19 @@ export function DocumentFieldsForm({
   const rows = useMemo<MergedFieldRow[]>(() => {
     const out: MergedFieldRow[] = [];
     const seenKeys = new Set<string>();
+    if (policy?.form) {
+      const fixed = new Set([...policy.prefixIds, ...policy.suffixIds]);
+      for (const { key, label, occurrences } of writingFieldRows(policy.form)) {
+        seenKeys.add(key);
+        const badges = new Set<string>(occurrences.map(o => fixed.has(o.blockId) ? "固定区" : "正文"));
+        if (occurrences.length > 1) badges.add(occurrences.length + " 处联动");
+        else if (occurrences[0].cell) {
+          const { row, col } = occurrences[0].cell;
+          badges.add("表格第 " + (row + 1) + " 行第 " + (col + 1) + " 列");
+        }
+        out.push({ key, label, badges: [...badges], required: false, isOrphanValue: false, bound: true });
+      }
+    }
     for (const def of templateFields) {
       const key = def.key.trim();
       if (!key || seenKeys.has(key)) continue;
@@ -84,7 +100,7 @@ export function DocumentFieldsForm({
       });
     }
     return out;
-  }, [templateFields, docFields, writableKeys]);
+  }, [templateFields, docFields, writableKeys, policy]);
 
   const missingRequired = useMemo<TemplateFieldDef[]>(
     () => collectMissingRequiredFields(templateFields, docFields),
@@ -162,7 +178,7 @@ export function DocumentFieldsForm({
                           *
                         </span>
                       )}
-                      {row.label !== row.key && (
+                      {!row.bound && row.label !== row.key && (
                         <span className="text-[10px] font-mono text-[#94A3B8]">
                           ({row.key})
                         </span>
@@ -187,6 +203,7 @@ export function DocumentFieldsForm({
                     id={inputId}
                     type="text"
                     readOnly={readOnly}
+                    maxLength={writableKeys ? 4096 : undefined}
                     disabled={readOnly}
                     value={currentValue}
                     onChange={(e) => onChangeField(row.key, e.target.value)}
@@ -206,7 +223,7 @@ export function DocumentFieldsForm({
                       AI 建议{nextValue === undefined ? "清除填写值" : nextValue === "" ? "留空" : `改为「${nextValue}」`}
                     </p>
                   )}
-                  {!row.isOrphanValue && currentValue === "" && (
+                  {!row.bound && !row.isOrphanValue && currentValue === "" && (
                     <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
                       <input
                         type="checkbox"

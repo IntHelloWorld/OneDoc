@@ -6,12 +6,14 @@ import { findFragments, hitPage, pagePoint, sameScale, type PageFragment, type P
   type TargetKind, type TargetMap } from "../../lib/studioPageMap/targets";
 import type { Point, StudioDirectContent, StudioWordLayout } from "../../types/studioPageMap";
 import { readPrintedPage } from "./studioPdfObjects";
+import { validateStudioFields } from "./directFieldPlan";
 import { renderStudioPages } from "../../lib/tauri";
 import type { RenderStudioPagesRequest, StudioPagination } from "../../types/studioCompare";
 
 const DPI_SCALE = 2; // 144 DPI
 const MAX_PIXELS = 6_000_000;
-const PAGE_LIMIT = 5;
+export const PAGE_LIMIT = 5;
+const encoder = new TextEncoder();
 
 type Pagination = Readonly<Omit<StudioPagination, "pdfBase64" | "layout" | "directContent">>;
 
@@ -309,11 +311,15 @@ export class StudioWordPages {
       if (!accepts(snapshot, pagination)) {
         throw new Error("排版结果不是当前版本的 Word 页面，其他引擎或近似预览无法用于定位");
       }
-      if (directContent && (!snapshot.directDraft || pagination.mode !== "authoring"
-          || !/^[0-9a-f]{64}$/.test(directContent.baseHash) || !Array.isArray(directContent.blocks)
-          || new Set(directContent.blocks.map(b => b.id)).size !== directContent.blocks.length
-          || directContent.blocks.some(b => !b.id?.trim()))) {
-        throw new Error("页面内容与模板草稿不一致");
+      if (directContent !== undefined) {
+        if (!directContent || !snapshot.directDraft || pagination.mode !== "authoring"
+            || typeof directContent.baseHash !== "string" || !/^[0-9a-f]{64}$/.test(directContent.baseHash)
+            || !Array.isArray(directContent.blocks) || directContent.blocks.some(b => typeof b?.id !== "string"
+              || !b.id || b.id.trim() !== b.id || encoder.encode(b.id).length > 128)
+            || new Set(directContent.blocks.map(b => b.id)).size !== directContent.blocks.length) {
+          throw new Error("页面内容与模板草稿不一致");
+        }
+        validateStudioFields(directContent);
       }
       if (snapshot.directDraft?.changes && snapshot.directDraft.changes.baseHash !== directContent?.baseHash) {
         throw new Error("编辑所用的模板版本已失效");

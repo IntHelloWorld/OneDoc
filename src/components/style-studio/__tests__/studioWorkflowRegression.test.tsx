@@ -334,6 +334,8 @@ describe("manual studio workflow across the overlay and application store", () =
     fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
     const dialog = await screen.findByRole("dialog", { name: "确认保存范围与目标" });
     expect(dialog.textContent).toContain("全部文字、表格和图片");
+    expect(dialog.textContent).toContain("示例原文和初始值");
+    expect(dialog.textContent).toContain("只带入明确设置的初始值，未设置时留空");
     expect(dialog.textContent).not.toContain("同时升级当前文档");
     expect(within(dialog).queryByRole("button", { name: "保存模板并新建文档" })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "确认保存" }));
@@ -369,6 +371,7 @@ describe("manual studio workflow across the overlay and application store", () =
     fireEvent.click(screen.getByTestId("studio-more-export-odtpl"));
     const confirm = await screen.findByRole("dialog", { name: "导出完整模板" });
     expect(confirm.textContent).toContain("全部文字、表格和图片");
+    expect(confirm.textContent).toContain("示例原文和初始值也会导出");
     expect(native.pickSaveOdtplPath).not.toHaveBeenCalled();
     fireEvent.click(within(confirm).getByRole("button", { name: "确认导出" }));
     await waitFor(() => expect(native.exportOdtplTemplate).toHaveBeenCalledWith(expect.objectContaining({

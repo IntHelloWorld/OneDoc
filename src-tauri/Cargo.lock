@@ -2569,6 +2569,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tokio",
+ "unicode-segmentation",
  "uuid",
  "walkdir",
  "windows",

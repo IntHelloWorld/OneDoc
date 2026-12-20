@@ -312,7 +312,7 @@ fn check_docx(path: &Path, entry: &DotxTemplateEntry, client: &str, other: &str,
     assert_eq!(native.double_numbering, entry.double_numbering);
     let dotx = od_format::resolve_native_shell_for_export(
         None,
-        &[&reopened.document],
+        &mut [&mut reopened.document.clone()],
         &reopened.template_snapshot,
         Some(&entry.id),
         Some(&entry.shell_hash),

@@ -8,7 +8,7 @@ use crate::docx_compiler::{
 };
 use crate::models::{
     DocBlock, DocDocument, StudioDirectChanges, StudioDirectDraft, StudioDirectProtection,
-    StyleProfile,
+    StudioFieldForm, StyleProfile,
 };
 use crate::od_format;
 use crate::style_store;
@@ -24,7 +24,56 @@ pub(crate) struct PreparedMaster {
     pub(crate) outcome: TemplateBakeOutcome,
 }
 
-pub(crate) fn validate_projection(blocks: &[DocBlock]) -> Result<Vec<DocBlock>, String> {
+pub(crate) fn initialize_writing(
+    doc: &mut DocDocument,
+    blocks: Vec<DocBlock>,
+    form: Option<StudioFieldForm>,
+    protection: Option<authoring::writing::Protection>,
+) -> Result<Option<crate::models::WritingPolicy>, String> {
+    let old_ids = blocks.iter().map(|b| b.id().to_owned()).collect::<Vec<_>>();
+    doc.blocks = authoring::writing_blocks(blocks);
+    let form = form
+        .map(|source| crate::models::WritingFieldForm::initialize(source, &old_ids, doc))
+        .transpose()?;
+    let guarded = protection.is_some() || form.is_some();
+    let canonical = validate_projection(&doc.blocks)?;
+    if guarded {
+        doc.blocks = canonical;
+        let protection = protection.unwrap_or_else(|| authoring::writing::Protection {
+            prefix_ids: vec![],
+            suffix_ids: vec![],
+            editable_field_keys: vec![],
+        });
+        Ok(Some(protection.bind(doc, form)?))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Exercise the same substitution and disk round trip as creation before a
+/// field-bearing master can be published or accepted from the library.
+pub(crate) fn validate_master(master: &authoring::OpenMaster) -> Result<(), String> {
+    validate_projection(&master.blocks)?;
+    if master.form.is_some() {
+        let mut doc = DocDocument {
+            id: "preflight".into(),
+            title: String::new(),
+            style_profile_id: String::new(),
+            blocks: Vec::new(),
+            fields: None,
+            updated_at: String::new(),
+        };
+        initialize_writing(
+            &mut doc,
+            master.blocks.clone(),
+            master.form.clone(),
+            master.protection.clone(),
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_projection(blocks: &[DocBlock]) -> Result<Vec<DocBlock>, String> {
     let xml = od_format::try_document_to_od_xml(blocks, None)?;
     let mut parsed = od_format::od_xml_to_document(&xml)?;
     if parsed.blocks.len() != blocks.len()
@@ -52,41 +101,41 @@ pub(crate) fn prepare(
         return Err("标题编号策略无效".into());
     }
     style_store::validate_style_profile(&profile)?;
-    let (shell, mut blocks, mut protection): (_, Vec<DocBlock>, _) = match &fields.library {
-        Some(_) => {
-            let master = authoring::open(&fields.bytes)?;
-            (master.shell, master.blocks, master.protection)
-        }
-        None => {
-            super::check_print_source(&fields.bytes)?;
-            let mut shell = template_pkg::sanitize_source_word_bytes_with_mode(
-                &fields.bytes,
-                SlotExtractionRequest::StyleOnly,
-            )?;
-            authoring::prepare_source_stories(&fields.bytes, &mut shell)?;
-            shell.existing_meta = None;
-            shell.existing_item_id = None;
-            let mut blocks =
-                crate::docx_inspector::convert_ordinary_content(&fields.bytes, &mut profile)?;
-            // Source order is immutable within the session. The importer normally
-            // mints new IDs, so bind each ordinal to this pinned source instead.
-            for (index, block) in blocks.iter_mut().enumerate() {
-                let key = sha256_hex(format!("{draft_id}:{index}").as_bytes());
-                *block.id_mut() = format!("b-{}", &key[..32]);
+    let (shell, mut blocks, mut protection, mut form): (_, Vec<DocBlock>, _, _) =
+        match &fields.library {
+            Some(_) => {
+                let master = authoring::open(&fields.bytes)?;
+                (master.shell, master.blocks, master.protection, master.form)
             }
-            (shell, blocks, None)
-        }
-    };
+            None => {
+                super::check_print_source(&fields.bytes)?;
+                let mut shell = template_pkg::sanitize_source_word_bytes_with_mode(
+                    &fields.bytes,
+                    SlotExtractionRequest::StyleOnly,
+                )?;
+                authoring::prepare_source_stories(&fields.bytes, &mut shell)?;
+                shell.existing_meta = None;
+                shell.existing_item_id = None;
+                let mut blocks =
+                    crate::docx_inspector::convert_ordinary_content(&fields.bytes, &mut profile)?;
+                // Source order is immutable within the session. The importer normally
+                // mints new IDs, so bind each ordinal to this pinned source instead.
+                for (index, block) in blocks.iter_mut().enumerate() {
+                    let key = sha256_hex(format!("{draft_id}:{index}").as_bytes());
+                    *block.id_mut() = format!("b-{}", &key[..32]);
+                }
+                (shell, blocks, None, None)
+            }
+        };
     // Save As rewrites the profile identity. The observed content, native
     // draft identity and session stay constant through every replay.
-    let baseline = (&fields.session_id, draft_id, &blocks, &protection);
+    let baseline = (&fields.session_id, draft_id, &blocks, &protection, &form);
     let base_hash = sha256_hex(&serde_json::to_vec(&baseline).map_err(|e| e.to_string())?);
     if let Some(changes) = changes {
-        edits::apply(&mut blocks, &base_hash, changes, &mut protection)?;
+        edits::apply(&mut blocks, &base_hash, changes, &mut protection, &mut form)?;
     }
     style_store::validate_style_profile(&profile)?;
     profile.validate_layout_references(&blocks)?;
-    validate_projection(&blocks)?;
     let (writing, _, outcome) = bake_sanitized_shell_to_dotx(
         shell,
         &profile.id,
@@ -104,13 +153,18 @@ pub(crate) fn prepare(
     )?;
     // A plain heading omits redundant run segmentation on the wire.
     // Verify both the canonical content and the exact fixed identities.
-    let canonical = serde_json::to_vec(&(&blocks, &protection)).map_err(|e| e.to_string())?;
-    let bytes = authoring::encode(&writing, blocks, protection)?;
+    let canonical =
+        serde_json::to_vec(&(&blocks, &protection, &form)).map_err(|e| e.to_string())?;
+    let bytes = authoring::encode(&writing, blocks, protection, form)?;
     let prospective = authoring::open(&bytes)?;
     let entry = &prospective.entry;
     if entry.id != profile.id
-        || serde_json::to_vec(&(&prospective.blocks, &prospective.protection))
-            .map_err(|e| e.to_string())?
+        || serde_json::to_vec(&(
+            &prospective.blocks,
+            &prospective.protection,
+            &prospective.form,
+        ))
+        .map_err(|e| e.to_string())?
             != canonical
         || style_store::compute_style_hash(&profile)
             != style_store::compute_style_hash(&entry.profile)
@@ -118,6 +172,7 @@ pub(crate) fn prepare(
         return Err("可编辑模板重开校验失败".into());
     }
 
+    validate_master(&prospective)?;
     Ok(PreparedMaster {
         bytes,
         base_hash,
@@ -132,6 +187,7 @@ pub(crate) struct CompiledMaster {
     pub ledger: EmissionLedger,
     pub base_hash: String,
     pub protection: Option<StudioDirectProtection>,
+    pub form: Option<StudioFieldForm>,
 }
 
 /// Print the exact writing shell and ordinary content accepted by save, keeping
@@ -160,6 +216,7 @@ pub(crate) fn compile(
         doc,
         ledger,
         base_hash,
+        form: master.form,
         protection: master.protection.map(|p| StudioDirectProtection {
             prefix_ids: p.prefix_ids,
             suffix_ids: p.suffix_ids,

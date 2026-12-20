@@ -4,9 +4,11 @@ import { isSafeRasterDataUri } from "../../lib/imagePolicy";
 import { readLocalImageDataUri } from "../../lib/tauri/documentApi";
 import { pickImageFile } from "../../lib/tauri/runtime";
 import type { DocBlock } from "../../types/document";
-import type { StudioDirectContent, StudioDirectOperation } from "../../types/studioPageMap";
+import type { StudioDirectContent, StudioDirectOperation, StudioFieldOccurrence } from "../../types/studioPageMap";
 import { getModalStackDepth, ModalDialog } from "../common/ModalDialog";
 import { FixedRangeActions } from "./FixedRangeActions";
+import { DirectFieldActions } from "./DirectFieldActions";
+import { onTarget } from "./directFieldPlan";
 import { DirectTableField, DirectTextField, type ReadBlock } from "./DirectEditorFields";
 import { resolveDirectTarget, STALE_TARGET, type EditTarget } from "./directEditTarget";
 import type { RailFeedback } from "./useWordRailGesture";
@@ -14,6 +16,7 @@ import type { RailFeedback } from "./useWordRailGesture";
 export interface DirectEditorContext {
   content: StudioDirectContent;
   commit(operation: StudioDirectOperation, range?: readonly [string, string]): void;
+  locate?(occurrence: StudioFieldOccurrence): void;
   disabled: boolean;
   restoreId?: string;
   restoreRange?: readonly [string, string];
@@ -33,6 +36,7 @@ type Action = "update" | "insert" | "remove";
 
 interface Request {
   action: Action;
+  content: StudioDirectContent;
   target?: EditTarget;
   before: boolean;
   after: boolean;
@@ -101,18 +105,19 @@ export function DirectContentEditor({ editor, feedback, editTrigger, emptyCurren
   const view = useMemo(() => actions(content,feedback),
     [content,feedback.selection,feedback.reason,feedback.editable]);
   const { target, first, remove, before, after } = view;
+  const bound = target?.text && content.form?.occurrences.some(at => onTarget(target,at));
   const stale = !!miss && miss === feedback.selection;
-  const hint = stale ? STALE_TARGET : view.hint;
+  const hint = stale ? STALE_TARGET : bound ? "此处含填写项。要编辑原文，请先在「填写项」中解除关联。" : view.hint;
 
   function open(action: Action, trigger: HTMLButtonElement) {
-    if (disabled || getModalStackDepth() || request) return;
+    if (disabled || getModalStackDepth() || request || (bound && action === "update")) return;
     const current = first ? emptyCurrent : feedback.canEdit;
     if (!current?.() || (!first && (!target || content.blocks[target.index] !== target.block))) {
       setMiss(feedback.selection);
       return;
     }
     setRequest({
-      action, target, trigger, current, before: !!before, after: !!after,
+      action, target, trigger, current, content, before: !!before, after: !!after,
       commit: editor.commit,
     });
   }
@@ -125,10 +130,12 @@ export function DirectContentEditor({ editor, feedback, editTrigger, emptyCurren
   return <>
     <div data-testid="studio-edit-toolbar" role="group" aria-label="编辑所选内容"
       className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-slate-200 bg-white px-4 text-xs">
-      {target && !target.wholeTable && <button ref={editTrigger} type="button" disabled={disabled || stale}
+      {target && !bound && !target.wholeTable && <button ref={editTrigger} type="button" disabled={disabled || stale}
         data-testid="studio-edit-open" className={actionButton} onClick={e => open("update",e.currentTarget)}>
         <Pencil size={14} />{target.text ? "编辑"+target.label : "替换图片"}
       </button>}
+      <DirectFieldActions editor={editor} target={target} canEdit={feedback.canEdit}
+        pageCurrent={emptyCurrent} listTrigger={bound ? editTrigger : undefined} />
       {(first || after || before) && <button type="button" data-testid="studio-edit-insert"
         disabled={disabled || stale} className={actionButton} onClick={e => open("insert",e.currentTarget)}>
         <Plus size={15} />插入内容
@@ -141,7 +148,8 @@ export function DirectContentEditor({ editor, feedback, editTrigger, emptyCurren
       {(!feedback.selection || target || !feedback.assignable) &&
         <span role="status" title={hint} className="truncate text-slate-600">{hint}</span>}
     </div>
-    {request && <FocusedEditor request={request} disabled={disabled} close={close} onOpenChange={editor.onOpenChange} />}
+    {request && <FocusedEditor request={request} disabled={disabled || request.content !== content}
+      close={close} onOpenChange={editor.onOpenChange} />}
   </>;
 }
 
@@ -151,9 +159,11 @@ function FocusedEditor({ request, close, disabled, onOpenChange }: {
   disabled: boolean;
   onOpenChange?: DirectEditorContext["onOpenChange"];
 }) {
-  const { target, action } = request;
+  const { target, action, content } = request;
   const insert = action === "insert";
   const remove = action === "remove";
+  const bindings = remove && target ? content.form?.occurrences.filter(at => onTarget(target,at)) : undefined;
+  const [unbind,setUnbind] = useState(false);
   const [kind,setKind] = useState(insert || target?.text ? "paragraph" : "image");
   const [side,setSide] = useState<"before" | "after">(request.after ? "after" : "before");
   const [src,setSrc] = useState("");
@@ -231,7 +241,11 @@ function FocusedEditor({ request, close, disabled, onOpenChange }: {
       } else {
         if (!target) throw Error(STALE_TARGET);
         const { index,block: { id } } = target;
-        operation = remove ? { type: "remove", index,id } : { type: "update", index,id, block: block(id) };
+        if (remove && bindings?.length && !unbind) throw Error("请确认同时移除这些填写位置后再删除。");
+        operation = remove ? {
+          type: "remove", index, id,
+          ...(bindings?.length && { unbindIds:bindings.map(at => at.occurrenceId) }),
+        } : { type: "update", index,id, block: block(id) };
       }
       request.commit(operation);
       live.current = false;
@@ -257,7 +271,23 @@ function FocusedEditor({ request, close, disabled, onOpenChange }: {
         }
       }}>
       <h2 className="text-base font-semibold text-slate-900">{title}</h2>
-      {remove ? <p>将删除选中的整个{target!.label}。可在模板中撤销此操作。</p> : <>
+      {remove ? <>
+        <p>将删除选中的整个{target!.label}。可在模板中撤销此操作。</p>
+        {!!bindings?.length && <div className="space-y-2 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-950">
+          <p>将同时移除以下 {bindings.length} 处填写位置。仅在此处使用的填写项也会删除。</p>
+          <ul className="list-inside list-disc break-words">
+            {bindings.map(at => <li key={at.occurrenceId}>
+              {content.form!.definitions.find(d => d.key === at.key)!.label}
+              {at.cell && " · 第 "+(at.cell.row+1)+" 行第 "+(at.cell.col+1)+" 列"}
+            </li>)}
+          </ul>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" data-testid="studio-edit-unbind" checked={unbind}
+              onChange={e => { setUnbind(e.target.checked); setIssue(""); }} />
+            同时移除这些填写位置
+          </label>
+        </div>}
+      </> : <>
         {insert && <div className="flex flex-wrap items-center gap-3">
           <label>类型 <select data-testid="studio-edit-kind" className={select} disabled={busy} value={kind}
             onChange={e => { setKind(e.target.value); setIssue(""); }}>
@@ -284,7 +314,8 @@ function FocusedEditor({ request, close, disabled, onOpenChange }: {
         {!remove && <span className="mr-auto text-xs text-slate-500">Ctrl + Enter 确认</span>}
         <button type="button" autoFocus={remove} disabled={busy} data-testid="studio-edit-cancel"
           className="rounded-md px-3 py-1.5 hover:bg-slate-100" onClick={close}>取消</button>
-        <button type="button" data-testid="studio-edit-confirm" disabled={busy || disabled || (!remove && kind === "image" && !src)}
+        <button type="button" data-testid="studio-edit-confirm"
+          disabled={busy || disabled || (!!bindings?.length && !unbind) || (!remove && kind === "image" && !src)}
           className={"rounded-md px-3 py-1.5 font-medium text-white disabled:opacity-40 "+
             (remove ? "bg-red-600 hover:bg-red-700" : "bg-blue-600 hover:bg-blue-700")}
           onClick={apply}>{remove ? "确认删除" : insert ? "插入" : "应用修改"}</button>

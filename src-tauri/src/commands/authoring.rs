@@ -5,7 +5,9 @@ use crate::models::{
     StudioTemplateSaveResult, StyleProfile,
 };
 use crate::od_format::{self, OdTemplateDotxWrite, OdWriteOptions};
-use crate::render_service::studio_authoring::{prepare, validate_projection, PreparedMaster};
+use crate::render_service::studio_authoring::{
+    initialize_writing, prepare, validate_master, PreparedMaster,
+};
 use crate::render_service::StudioFields;
 use crate::style_store;
 use crate::template_pkg::{self, authoring, TEMPLATE_CAS_CONFLICT_MSG};
@@ -140,6 +142,7 @@ pub(super) fn import(
     name_override: Option<&str>,
 ) -> Result<DotxTemplateEntry, String> {
     let master = authoring::open(bytes)?;
+    validate_master(&master)?;
     let entry = master.entry;
     if style_store::is_builtin_style_id(&entry.id)
         || name_override.is_some_and(|name| !name.trim().is_empty() && name.trim() != entry.name)
@@ -147,7 +150,6 @@ pub(super) fn import(
         return Err("请按原名导入可编辑模板，然后在模板工作室另存为新模板".into());
     }
     style_store::validate_style_profile(&entry.profile)?;
-    validate_projection(&master.blocks)?;
     template_pkg::with_template_write_lock(&entry.id, || {
         if let Some(previous) = template_pkg::load_dotx_bytes(dir, &entry.id)? {
             if previous != bytes {
@@ -193,19 +195,11 @@ pub(super) fn create(
             return Err(TEMPLATE_CAS_CONFLICT_MSG.into());
         }
         style_store::validate_style_profile(&entry.profile)?;
-        doc.blocks = authoring::writing_blocks(master.blocks);
-        let canonical = validate_projection(&doc.blocks)?;
-        if master.protection.is_some() {
-            doc.blocks = canonical;
-        }
+        let policy = initialize_writing(&mut doc, master.blocks, master.form, master.protection)?;
         let opts = OdWriteOptions {
             create_new: true,
             ..Default::default()
         };
-        let policy = master
-            .protection
-            .map(|protection| protection.bind(&doc))
-            .transpose()?;
         od_format::write_od_file_with_template(
             target,
             &doc,

@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 
 #[path = "template_studio_fixed_range_tests.rs"]
 mod fixed_range_tests;
+#[path = "template_studio_inline_tests.rs"]
+mod inline_tests;
 
 const P: &str = "b-11111111111111111111111111111111";
 const T: &str = "b-22222222222222222222222222222222";
@@ -18,7 +20,7 @@ fn open(
     blocks: Vec<DocBlock>,
     fixed: Option<Protection>,
 ) -> StudioTemplateSaveRequest {
-    let bytes = package::encode(&writing_fixture(), blocks, fixed).unwrap();
+    let bytes = package::encode(&writing_fixture(), blocks, fixed, None).unwrap();
     let entry = authoring::import(dir, &bytes, None).unwrap();
     open_library(dir, manager, &entry)
 }

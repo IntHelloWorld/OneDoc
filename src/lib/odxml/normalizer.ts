@@ -7,6 +7,7 @@ import type { StyleProfile, WritingPolicy } from "../../types/style";
 import { assertNever } from "../assertNever";
 import { assertParagraphArtwork } from "../artwork/document";
 import { assertHeadingRuns, withHeadingPrefix, withHeadingRuns } from "../headingRuns";
+import { isFieldHost } from "../writingFields";
 import { resolveTableGrid } from "../tableGrid";
 import {
   computeHeadingNumbers,
@@ -19,7 +20,7 @@ import {
   isSafeColorValue,
   normalizeHexColorLower,
 } from "../style/color";
-import { hasAnyRunFormatting, mergeRuns, runsListEqual } from "./inlineRuns";
+import { assertRunFormatting, hasAnyRunFormatting, mergeRuns, runsListEqual } from "./inlineRuns";
 import type { XmlElementNode } from "./xmlParser";
 import { typographyAttributes } from "./runTypography";
 import { assertPictureLayout, pictureAttributes } from "./pictureLayout";
@@ -58,7 +59,7 @@ export function stripRedundantColorsFromRuns(
 ): TextRun[] {
   const cleaned = mergeRuns(
     runs.map((r) => {
-      if (r.math !== undefined) return r;
+      if (r.math !== undefined || r.fieldRef !== undefined) return r;
       if (!isRedundantRunColor(r.color, roleDefaultColor)) return r;
       const { color: _omit, ...rest } = r;
       return rest;
@@ -93,6 +94,7 @@ export interface NormalizeAgainstProfileResult {
 
 /**
  * Normalize `DocBlock[]` against an active `StyleProfile`:
+ * - Preserves explicit defaults throughout paragraphs and grids containing a bound field.
  * - Strips redundant body alignment on unassigned paragraphs. Named layouts preserve the direct alignment.
  * - Strips `image.align` when `"center"`, except on named paragraphs or anchors sharing a text paragraph.
  * - Strips `TextRun.color` when matching the role's default color or black/near-black.
@@ -164,6 +166,10 @@ export function normalizeBlocksAgainstProfile(
         }
 
         case "paragraph": {
+          if (isFieldHost(block)) {
+            block.runs.forEach(assertRunFormatting);
+            return block;
+          }
           const dropAlign = block.layoutRef === undefined && isDefaultParagraphAlign(block.align, profile);
           const nextRuns = stripRedundantColorsFromRuns(
             block.runs,
@@ -210,6 +216,12 @@ export function normalizeBlocksAgainstProfile(
         case "table": {
           // Validate before normalization can discard redundant rich matrices.
           resolveTableGrid(block);
+          if (isFieldHost(block)) {
+            const checkCell = (runs: TextRun[]) => runs.forEach(assertRunFormatting);
+            block.headerRuns?.forEach(checkCell);
+            block.rowRuns?.forEach(row => row.forEach(checkCell));
+            return block;
+          }
           let headerChanged = false;
           let nextHeaderRuns = block.headerRuns?.map((cellRuns) => {
             if (block.grid && !cellRuns.length) return cellRuns;

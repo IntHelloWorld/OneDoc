@@ -29,9 +29,10 @@ pub async fn export_docx_redline(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(Path::new);
+        let (mut base_doc, mut proposed_doc) = (base_doc, proposed_doc);
         let native_dotx = resolve_native_shell_for_export(
             templates_dir.as_deref(),
-            &[&base_doc, &proposed_doc],
+            &mut [&mut base_doc, &mut proposed_doc],
             &style,
             native_template_id.as_deref(),
             native_shell_hash.as_deref(),
@@ -209,6 +210,7 @@ mod tests {
                     id: "p1".to_string(),
                     layout_ref: None,
                     runs: vec![TextRun {
+                        field_ref: None,
                         math: None,
                         text: "这是异步解析验证正文段落内容。".to_string(),
                         bold: None,

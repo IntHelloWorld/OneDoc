@@ -4,6 +4,7 @@ import type { TargetKind } from "../../lib/studioPageMap/targets";
 import type { PageHit, StudioWordPages, StudioWordPageState } from "./studioWordPages";
 import { canvasTransform, useWordRailGesture, type RailFeedback } from "./useWordRailGesture";
 import { pageRectangle, WordPaper, WordRailPage } from "./WordRailPage";
+import type { FieldLocation } from "./directFieldLocation";
 import { DirectContentEditor, type DirectEditorContext } from "./DirectContentEditor";
 
 const names: Record<TargetKind, string> = {
@@ -56,6 +57,7 @@ export function WordPageControls({ state, show, visible }: {
 interface Props {
   controls?: ReactNode;
   editor?: DirectEditorContext;
+  location?: FieldLocation;
   preview?: boolean;
   viewer: StudioWordPages;
   state: StudioWordPageState;
@@ -95,7 +97,7 @@ function railStatus({ selection, pending, dragging, reason, hover, editable, ass
 
 const markLegend = "¶ 段落或空段，→ 制表符，↵ 换行，· 空格，¤ 单元格结束，§ 分节，↡ 分页符，↥ 段前分页";
 
-export function WordTargetInspector({ viewer, state, locate, controls, preview, onVisible, editor }: Props) {
+export function WordTargetInspector({ viewer, state, locate, controls, preview, onVisible, editor, location }: Props) {
   const raster = useRef<HTMLDivElement>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
   const position = useRef<ViewAnchor | undefined>(undefined);
@@ -157,7 +159,7 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
     remember();
   }, [state,sheet,zoom]);
 
-  const feedback = useWordRailGesture(raster, viewer, sheet, zoom, mode, active?.content, active?.restoreId, active?.restoreRange);
+  const feedback = useWordRailGesture(raster, viewer, sheet, zoom, mode, active?.content, active?.restoreId, active?.restoreRange, location);
   const { hover, selection, pending, editable, dragging, reason } = sheet ? feedback : {};
   const ordinal = hover?.unit.owner.unit?.ordinal;
   const policy = active?.content.protection;
@@ -198,7 +200,7 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
       </button>)}
     </div>
     {active && page && <DirectContentEditor editor={active} feedback={feedback} editTrigger={editTrigger}
-      emptyCurrent={() => viewer.state === state && raster.current?.contains(page.canvas) === true} />}
+      emptyCurrent={() => viewer.state === state && (!sheet || viewer.isLive(sheet)) && raster.current?.contains(page.canvas) === true} />}
     <div data-testid="studio-word-raster" ref={raster} aria-busy={status === "loading"}
       tabIndex={sheet ? 0 : undefined} role={sheet ? "group" : undefined}
       aria-label={sheet ? "页边选择，上下键切换段落，按住 Shift 扩选，Esc 取消" : undefined}

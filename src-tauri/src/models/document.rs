@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 #[serde(remote = "Self", rename_all = "camelCase")]
 pub struct TextRun {
     pub text: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::run_typography::present"
+    )]
+    pub field_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub math: Option<MathKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,6 +66,7 @@ impl Serialize for TextRun {
 impl<'de> Deserialize<'de> for TextRun {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let run = Self::deserialize(deserializer)?;
+        run.validate_field_ref().map_err(serde::de::Error::custom)?;
         if run.math.is_some() {
             if run.bold.is_some()
                 || run.italic.is_some()
@@ -78,7 +85,20 @@ impl<'de> Deserialize<'de> for TextRun {
 }
 
 impl TextRun {
+    pub(crate) fn validate_field_ref(&self) -> Result<(), String> {
+        if let Some(id) = &self.field_ref {
+            if self.text != "\u{fffc}"
+                || self.math.is_some()
+                || !super::studio_form::valid_occurrence_id(id)
+            {
+                return Err("[OD_PROTECTED] 填写项引用无效".into());
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_typography(&self) -> Result<(), String> {
+        self.validate_field_ref()?;
         if let Some(properties) = &self.typography {
             if self.math.is_some() {
                 return Err("行内公式不能带有文字样式".into());
@@ -89,7 +109,8 @@ impl TextRun {
     }
 
     pub(crate) fn has_text_style(&self) -> bool {
-        self.bold == Some(true)
+        self.field_ref.is_some()
+            || self.bold == Some(true)
             || self.italic == Some(true)
             || self.underline == Some(true)
             || self.superscript == Some(true)
@@ -109,6 +130,7 @@ impl TextRun {
     pub fn plain(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
+            field_ref: None,
             math: None,
             bold: None,
             italic: None,
@@ -373,6 +395,34 @@ pub enum DocBlock {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
+}
+
+impl DocBlock {
+    pub(crate) fn has_field_refs(&self) -> bool {
+        let marker = |r: &TextRun| r.field_ref.is_some();
+        match self {
+            Self::Paragraph { runs, .. } => runs.iter().any(marker),
+            Self::Heading { runs, .. } => runs.iter().flatten().any(marker),
+            Self::List { items, .. } => items.iter().flatten().any(marker),
+            Self::Table {
+                header_runs,
+                row_runs,
+                ..
+            } => {
+                header_runs.iter().flatten().flatten().any(marker)
+                    || row_runs.iter().flatten().flatten().flatten().any(marker)
+            }
+            Self::Title { .. }
+            | Self::Subtitle { .. }
+            | Self::Quote { .. }
+            | Self::CodeBlock { .. }
+            | Self::Divider { .. }
+            | Self::Image { .. }
+            | Self::PageBreak { .. }
+            | Self::SectionBreak { .. }
+            | Self::Toc { .. } => false,
+        }
+    }
 }
 
 impl Serialize for DocBlock {

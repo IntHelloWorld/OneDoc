@@ -1,7 +1,7 @@
 //! Closed v3 writing snapshot. The compiler receives only the reconstructed,
 //! independently validated v2 shell. It never consumes the policy envelope.
 use super::*;
-use crate::models::{DocDocument, WritingPolicy};
+use crate::models::{DocDocument, WritingFieldForm, WritingPolicy};
 
 pub(crate) const KIND: &str = "protected_writing";
 const HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8"?><onedocTemplate xmlns="urn:onedoc:template:v3" metaVersion="3" purpose="writing"><writingJson>"#;
@@ -23,6 +23,7 @@ impl Protection {
             prefix_ids: self.prefix_ids.clone(),
             suffix_ids: self.suffix_ids.clone(),
             editable_field_keys: self.editable_field_keys.clone(),
+            form: None,
         }
     }
 
@@ -32,8 +33,18 @@ impl Protection {
 
     // An instance has new identities, assigned in the same order as the
     // validated master. Never search for boundaries by text or style.
-    pub(crate) fn bind(self, doc: &DocDocument) -> Result<WritingPolicy, String> {
+    pub(crate) fn bind(
+        self,
+        doc: &DocDocument,
+        form: Option<WritingFieldForm>,
+    ) -> Result<WritingPolicy, String> {
         let mut policy = self.policy_for(&doc.id);
+        if let Some(form) = form {
+            policy
+                .editable_field_keys
+                .extend(form.keys().map(str::to_string));
+            policy.form = Some(form);
+        }
         if policy.prefix_ids.len() + policy.suffix_ids.len() >= doc.blocks.len() {
             return Err("[OD_PROTECTED] 缺少可编辑正文".into());
         }
@@ -57,6 +68,8 @@ pub(crate) struct Bindings {
     pub prefix_hash: String,
     pub suffix_hash: String,
     pub asset_hashes: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marker_hash: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]

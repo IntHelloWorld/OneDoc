@@ -365,6 +365,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
         (writingPolicy?.editableFieldKeys.length ?? 0) > 0 ||
         Object.keys(doc.fields ?? {}).length > 0
     );
+  const hasFixedBlocks = Boolean(writingPolicy?.prefixIds.length || writingPolicy?.suffixIds.length);
   const showEditableBodyBoundary =
     isRichSemanticDoc &&
     (showFieldsForm ||
@@ -393,12 +394,23 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
     <div className="w-full flex flex-col items-center">
       {showFieldsForm && (
         <DocumentFieldsForm
+          key={doc.id}
           doc={doc}
           nativeTemplate={matchedNativeTemplate}
           readOnly={Boolean(writingPolicy && pendingDiff)}
           proposedFields={writingPolicy ? pendingDiff?.proposedFields : undefined}
           compactFluid={effectiveViewMode === "split"}
-          onChangeField={updateDocumentField}
+          onChangeField={(key, value) => {
+            if (writingPolicy) {
+              const current = useAppStore.getState();
+              if (current.document.id !== doc.id || current.activeFilePath !== activeFilePath ||
+                  current.activeNativeTemplate?.writingPolicy !== writingPolicy || current.pendingDiff) {
+                showToast("error", STALE_WRITING_ERROR);
+                return;
+              }
+            }
+            updateDocumentField(key, value);
+          }}
         />
       )}
       {matchedNativeTemplate && hasNativePrefix && (
@@ -431,7 +443,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
       >
         <div className="h-px flex-1 bg-[rgba(15,23,42,0.08)]" />
         <span className="px-2 py-0.5 rounded-full bg-[#F1F5F9] text-[#475569] border border-[rgba(15,23,42,0.06)]">
-          {writingPolicy ? "正文 · 锁定标记处仅供查看" : "OneDoc 可编辑正文"}
+          {hasFixedBlocks ? "正文 · 锁定标记处仅供查看" : "OneDoc 可编辑正文"}
         </span>
         <div className="h-px flex-1 bg-[rgba(15,23,42,0.08)]" />
       </div>
@@ -512,7 +524,13 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
 
   return (
     <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[var(--surface-canvas)]">
-      {writingPolicy && (
+      {writingPolicy && !hasFixedBlocks && (
+        <div className="no-print shrink-0 border-b border-[var(--border-hairline)] bg-white px-4 py-2 text-xs text-slate-600">
+          <strong className="mr-2 text-slate-800">填写项受保护</strong>
+          正文可以编辑，请在文档字段表单中填写对应内容。
+        </div>
+      )}
+      {writingPolicy && hasFixedBlocks && (
         <div className="no-print shrink-0 border-b border-[var(--border-hairline)] bg-white px-4 py-2 text-xs text-slate-600">
           <strong className="mr-2 text-slate-800">固定内容受保护</strong>
           {[writingPolicy.prefixIds.length ? `开头 ${writingPolicy.prefixIds.length} 块` : "",

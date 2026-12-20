@@ -12,6 +12,7 @@ import {
 import type { BlockDiffEntry } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
 import { OneDocAiPrismIcon } from "../common/BrandIcons";
+import { ShowOriginalFields } from "./WritingFields";
 import { BlockContent } from "./BlockContent";
 import { renderInlineDiffSpans } from "./InlineRenderers";
 import type { HeadingBlock } from "./previewHelpers";
@@ -207,6 +208,7 @@ export function DiffReviewBlock({
     isMod &&
       entry.inlineDiff &&
       entry.inlineDiff.length > 0 &&
+      !(entry.newBlock?.type === "paragraph" && entry.newBlock.runs.some(run => run.fieldRef)) &&
       !headingPrefixChanged
   );
   const showInline = hasInlineDiff && !forceBlockDiff;
@@ -318,14 +320,16 @@ export function DiffReviewBlock({
         <>
           {(isDel || isMod) && entry.oldBlock && (
             <div className="rounded-lg bg-[#FDECEE]/80 px-2.5 py-1.5 mb-1.5 line-through decoration-[#C2253A]/75 text-[#C2253A]">
-              <BlockContent
-                block={entry.oldBlock}
-                style={style}
-                odAssets={odAssets}
-                allHeadings={allHeadings}
-                onJumpToHeading={onJumpToHeading}
-                headingDisplayMap={baseHeadingDisplayMap}
-              />
+              <ShowOriginalFields.Provider value>
+                <BlockContent
+                  block={entry.oldBlock}
+                  style={style}
+                  odAssets={odAssets}
+                  allHeadings={allHeadings}
+                  onJumpToHeading={onJumpToHeading}
+                  headingDisplayMap={baseHeadingDisplayMap}
+                />
+              </ShowOriginalFields.Provider>
             </div>
           )}
 

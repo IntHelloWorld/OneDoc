@@ -11,6 +11,7 @@ mod run_typography;
 mod source_format;
 mod studio_compare;
 mod studio_direct;
+pub(crate) mod studio_form;
 mod studio_pages;
 mod style;
 mod table_grid;
@@ -30,12 +31,17 @@ pub use run_typography::{RunFontHint, RunTypography};
 pub use source_format::*;
 pub use studio_compare::*;
 pub use studio_direct::*;
+pub use studio_form::{
+    StudioFieldCell, StudioFieldDefinition, StudioFieldForm, StudioFieldOccurrence,
+};
 pub use studio_pages::*;
 pub use style::*;
+mod writing_fields;
 mod writing_policy;
 pub use table_grid::*;
 pub use table_layout::*;
 pub use template_studio::*;
+pub use writing_fields::WritingFieldForm;
 pub use writing_policy::WritingPolicy;
 
 #[cfg(test)]

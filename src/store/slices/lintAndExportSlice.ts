@@ -230,9 +230,17 @@ export function createLintAndExportSlice(
   },
 
   exportActivePdf: async (explicitPath) => {
+    // A live review can display proposed values. Only the checked, captured
+    // version may be used to print a document with inline references.
+    const rejectLivePrint = () => {
+      const message = "含填写项的 PDF 需要桌面版的 Word 或 LibreOffice 导出引擎，无法直接打印当前窗口。";
+      get().showToast("error", message);
+      return { ok: false, message };
+    };
     const state = get();
     if (!canExportLayouts(state, state.document.blocks)) return null;
     if (!isTauriRuntime()) {
+      if (state.activeNativeTemplate?.writingPolicy?.form) return rejectLivePrint();
       if (state.document.blocks.some(block => block.type === "paragraph" && block.artwork)) {
         state.showToast("error", "含静态绘图的 PDF 需要桌面版的 Word 或 LibreOffice 导出引擎");
         return null;
@@ -280,9 +288,14 @@ export function createLintAndExportSlice(
           get().showToast("success", res.message || `已导出 PDF 文档：${res.outputPath}`);
         }
       } else if (res.fallbackPrint) {
+        if (native?.writingPolicy?.form || get().activeNativeTemplate?.writingPolicy?.form) {
+          return rejectLivePrint();
+        }
         get().triggerPrintFallback();
         if (typeof window !== "undefined" && typeof window.print === "function") {
-          window.setTimeout(() => window.print(), 60);
+          window.setTimeout(() => {
+            if (!get().activeNativeTemplate?.writingPolicy?.form) window.print();
+          }, 60);
         }
         get().showToast("info", res.message);
       } else {

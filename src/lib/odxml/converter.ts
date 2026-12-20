@@ -4,6 +4,7 @@ import type {
   XmlNormalizeWarning,
 } from "../../types/document";
 import type { HeadingNumbering, StyleProfile, WritingPolicy } from "../../types/style";
+import { writingMarkerIssue } from "../writingFields";
 import { fieldIssue, fixedBlocks, FIXED_SOURCE_ERROR } from "../writingPolicy";
 import {
   collectPlainText,
@@ -513,7 +514,7 @@ export function parseOdXmlInternal(
   errorLine?: number;
 } {
   const warnings: XmlNormalizeWarning[] = [];
-  const parsed = parseXmlTree(xml, warnings);
+  const parsed = parseXmlTree(xml, warnings, opts?.protectedSource?.policy.form?.occurrences);
   if (parsed.error || !parsed.root) {
     return {
       items: [],
@@ -567,6 +568,8 @@ export function parseOdXmlInternal(
   }
   if (opts?.protectedSource) {
     const { policy, blocks } = opts.protectedSource;
+    const markerError = writingMarkerIssue(items.map(item => item.block), policy.form, blocks);
+    if (markerError) return { items: [], warnings, error: markerError };
     const fixed = fixedBlocks(blocks, policy);
     if (items.length <= fixed.length || warnings.some(w => w.kind === "duplicate-id" ||
         w.kind === "stripped-attribute" || w.kind === "stripped-tag" || w.kind === "syntax-recovered")) {
@@ -626,14 +629,11 @@ export function odXmlToBlocks(
   }
 
   const blocks = res.items.map((x) => x.block);
-  const serializeOpts =
-    opts?.profile || res.fields
-      ? {
-          ...(opts?.profile ? { profile: opts.profile } : {}),
-          ...(res.fields ? { fields: res.fields } : {}),
-        }
-      : undefined;
-  const normalizedXml = blocksToOdXml(blocks, serializeOpts);
+  const normalizedXml = blocksToOdXml(blocks, {
+    includeIds: Boolean(opts?.protectedSource),
+    profile: opts?.profile,
+    fields: res.fields,
+  });
   return {
     blocks,
     ...(res.fields ? { fields: res.fields } : {}),

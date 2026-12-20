@@ -100,6 +100,7 @@ impl DocParaParser {
             self.cur_runs.push((
                 TextRun {
                     text: std::mem::take(&mut self.cur_run_text),
+                    field_ref: None,
                     math: None,
                     bold: if self.cur_r_bold == Some(true) {
                         Some(true)

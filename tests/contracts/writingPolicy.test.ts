@@ -1,17 +1,28 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { writingFieldRows } from "../../src/lib/writingFields";
 import { executeTool } from "../../src/lib/agent/toolRegistry";
-import { blocksToOdXml } from "../../src/lib/odxml";
-import { FIXED_FORMAT, writingChangeIssue } from "../../src/lib/writingPolicy";
+import { blocksToOdXml, odXmlToBlocks } from "../../src/lib/odxml";
+import { FIXED_FORMAT, writingChangeIssue, writingContextIssue } from "../../src/lib/writingPolicy";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../src/presets/stylePresets";
 import { useAppStore } from "../../src/store/useAppStore";
 import type { DocBlock, DocDocument, OdPackagePayload } from "../../src/types/document";
-import type { DotxTemplateEntry, WritingPolicy } from "../../src/types/style";
+import type { DotxTemplateEntry, WritingFieldForm, WritingPolicy } from "../../src/types/style";
+
+it("keeps duplicate display names distinct from a literal numbered name", () => {
+  const definitions = ["Name","Name","Name（1）"].map((label,i) => ({ label,key:"f_"+String(i).repeat(32) }));
+  const occurrences = definitions.map(({key},i) => ({
+    key,blockId:"b",occurrenceId:"o_"+String(i).repeat(32),
+  }));
+  const rows = writingFieldRows({ definitions,occurrences });
+  expect(rows.map(r => r.label)).toEqual(["Name（2）","Name（3）","Name（1）"]);
+  expect(rows.flatMap(r => r.occurrences)).toEqual(occurrences);
+});
 
 const bridge = vi.hoisted(() => ({
   readOdFile: vi.fn(), writeOdFile: vi.fn(), loadRecoveryDraft: vi.fn(),
   clearRecoveryDraft: vi.fn(), saveRecoveryDraft: vi.fn(), checkInstalledFonts: vi.fn(),
-  exportDocx: vi.fn(), exportDocxRedline: vi.fn(),
+  exportDocx: vi.fn(), exportDocxRedline: vi.fn(), exportPdf: vi.fn(),
 }));
 vi.mock("../../src/lib/tauri", async original => ({
   ...await original<typeof import("../../src/lib/tauri")>(),
@@ -397,5 +408,204 @@ describe("Agent and review contracts for protected writing", () => {
     expect((await tool("od_edit", { edits: [{ oldText: "Fixed cell", newText: "Changed" }] })).isError).toBe(false);
     state().acceptAllDiffs();
     expect(state().odDocXml).toContain("Changed");
+  });
+});
+
+describe("detached inline field references", () => {
+  const key = "f_" + "a".repeat(32);
+  const other = "f_" + "b".repeat(32);
+  const [first, second, third] = ["1", "2", "3"].map(n => "o_" + n.repeat(32));
+  const marker = (fieldRef: string) => ({ text: "\ufffc", fieldRef });
+  const form: WritingFieldForm = {
+    definitions: [{ key, label: "姓名" }, { key: other, label: "姓名" }],
+    occurrences: [
+      { key, occurrenceId: first, blockId: "cover" },
+      { key, occurrenceId: second, blockId: "table", cell: { row: 1, col: 1 } },
+      { key: other, occurrenceId: third, blockId: "body" },
+    ],
+  };
+  const table: Extract<DocBlock, { type: "table" }> = {
+    type: "table", id: "table", grid: { cells: [{ row: 0, col: 0, rowSpan: 2 }] },
+    headers: ["Author", "Name"], rows: [["", "\ufffc"]], rowRuns: [[[], [marker(second)]]],
+  };
+  const marked = { ...marker(third), bold: true, color: "#000000", typography: { sizeHalfPt: 23 } };
+  const body: Extract<DocBlock, { type: "paragraph" }> = {
+    type: "paragraph", id: "body", runs: [{ text: "left" }, marked, { text: "right" }],
+  };
+  const guarded: DocDocument = {
+    ...doc, fields: { [other]: "Initial" },
+    blocks: [
+      { type: "paragraph", id: "cover", runs: [{ text: "{{room}}\ufffc" }, marker(first)] },
+      table, body,
+    ],
+  };
+  const boundPolicy: WritingPolicy = {
+    ...policy, prefixIds: [], suffixIds: [], editableFieldKeys: [key, other, "client"], form,
+  };
+  const guardedPayload = {
+    ...payload, manifest: { ...payload.manifest, requiredCapabilities: ["inline-fields-v1"] },
+    document: guarded, nativeTemplate: { ...writing, writingPolicy: boundPolicy },
+    docXml: blocksToOdXml(guarded.blocks, { fields: guarded.fields }),
+  };
+  beforeEach(async () => {
+    bridge.readOdFile.mockResolvedValue(guardedPayload);
+    await state().openFileNode(node);
+    expect(state().document).toEqual(guarded);
+  });
+
+  it("never prints a live review as the accepted PDF when native engines cannot print a form", async () => {
+    bridge.exportPdf.mockResolvedValue({ ok:false, fallbackPrint:true, message:"engine unavailable" });
+    const nonce = state().printRequestedNonce;
+    const print = vi.spyOn(window,"print").mockImplementation(() => {});
+    try {
+      const result = await state().exportActivePdf("C:/ws/out.pdf");
+      expect(bridge.exportPdf).toHaveBeenCalledOnce();
+      expect(result?.ok).toBe(false);
+      expect(result?.fallbackPrint).toBeUndefined();
+      expect(result?.message).toContain("填写项");
+      expect(state().printRequestedNonce).toBe(nonce);
+      await vi.advanceTimersByTimeAsync(80);
+      expect(print).not.toHaveBeenCalled();
+    } finally {
+      print.mockRestore();
+    }
+  });
+
+  it("roundtrips a styled body and plain grid reference without fixed edges and preserves editable neighbors", () => {
+    const xml = state().odDocXml;
+    expect(xml).toContain('{{room}}\ufffc<od-ref id="' + first + '"/>');
+    expect(xml).toContain('<td><od-ref id="' + second + '"/></td>');
+    expect(xml).toContain('color="#000000"');
+    expect(odXmlToBlocks(xml).error).toContain("[OD_PROTECTED]");
+    const options = { profile, protectedSource: { policy: boundPolicy, blocks: guarded.blocks } };
+    const normalized = odXmlToBlocks(xml, options).normalizedXml;
+    expect(odXmlToBlocks(normalized, options).blocks).toEqual(guarded.blocks);
+    expect(state().updateOdDocXml(xml.replace("left", "before").replace("right", "after"))).toBe(true);
+    expect(state().document.blocks).toEqual([
+      guarded.blocks[0], table, { ...body, runs: [{ text: "before" }, marked, { text: "after" }] },
+    ]);
+    expect(state().replaceAllInDocument("\ufffc", "literal")).toBe(1);
+    expect(state().odDocXml).toContain('{{room}}literal<od-ref id="' + first + '"/>');
+    expect(state().replaceAllInDocument("before", "revised")).toBe(1);
+    state().updateDocumentField(key, "New");
+    expect(state().document.fields).toEqual({ [key]: "New", [other]: "Initial" });
+    state().updateDocumentField(other, "");
+    expect(state().document.fields).toEqual({ [key]: "New" });
+    state().updateDocumentField("client", "Loose value");
+    expect(state().document.fields?.client).toBe("Loose value");
+  });
+
+  it("retains the entire host formatting through a field-only Agent review and source edit", async () => {
+    const dark = cloneStyleProfile(profile);
+    dark.typography.body.align = "left";
+    for (const role of ["body", "tableCell", "tableHeader"] as const) dark.typography[role].color = "#123456";
+    const blocks: DocBlock[] = [
+      guarded.blocks[0],
+      {
+        ...table, rows: [["", "ID: \ufffc"]],
+        headerRuns: [[{ text: "Author", color: "#111111" }], [{ text: "Name", color: "#123456" }]],
+        rowRuns: [[[], [{ text: "ID: ", color: "#333333" }, marker(second)]]],
+      },
+      {
+        ...body, align: "left", indent: false,
+        runs: [{ text: "Name: ", color: "#222222" }, marked, { text: " Jr.", color: "#123456", italic: true }],
+      },
+    ];
+    bridge.readOdFile.mockResolvedValueOnce({
+      ...guardedPayload, templateSnapshot: dark, nativeTemplate: { ...guardedPayload.nativeTemplate, profile: dark },
+      document: { ...guarded, blocks }, docXml: blocksToOdXml(blocks, { fields: guarded.fields }),
+    });
+    await state().openFileNode(node);
+    const { docRevision: expectedRevision } = await tool("od_tree");
+    const proposal = await tool("od_edit", { expectedRevision, edits: [
+      { oldText: "Initial", newText: "Filled" },
+    ] });
+    expect(proposal).toMatchObject({ ok: true, isError: false });
+    expect(state().pendingDiff?.proposedBlocks).toStrictEqual(blocks);
+    expect(state().pendingDiff?.entries.every(entry => entry.kind === "unchanged")).toBe(true);
+    state().acceptAllDiffs();
+    expect(state().document.fields).toEqual({ [other]: "Filled" });
+    expect(state().document.blocks).toStrictEqual(blocks);
+    const xml = state().odDocXml;
+    expect(xml).toContain('color="#222222"');
+    expect(xml).toContain('align="left"');
+    expect(xml).toContain('color="#111111"');
+    expect(xml).toContain('color="#333333"');
+    expect(state().updateOdDocXml(xml.replace("Filled", "Via source"))).toBe(true);
+    expect(state().document.fields).toEqual({ [other]: "Via source" });
+    expect(state().document.blocks).toStrictEqual(blocks);
+  });
+
+  it("requires exactly the declared capabilities, bindings, valid origins and detached definitions", () => {
+    const issue = (next: WritingPolicy, requiredCapabilities = ["inline-fields-v1"]) =>
+      writingContextIssue({ ...state(), activeNativeTemplate: { ...writing, writingPolicy: next },
+        odManifest: { ...payload.manifest, requiredCapabilities } });
+    expect(issue(boundPolicy)).toBeNull();
+    expect(issue(boundPolicy, ["fixed-edges-v1"])).toContain("[OD_PROTECTED]");
+    const fixed = { ...boundPolicy, prefixIds: ["cover"] };
+    expect(issue(fixed)).toContain("[OD_PROTECTED]");
+    expect(issue(fixed, ["fixed-edges-v1", "inline-fields-v1"])).toBeNull();
+    const { definitions, occurrences } = form;
+    for (const invalid of [
+      { ...form, definitions: [definitions[0], definitions[0]] },
+      { ...form, definitions: [{ ...definitions[0], initial: "proof" }, definitions[1]] },
+      { ...form, definitions: [{ ...definitions[0], label: "bad\u2028label" }, definitions[1]] },
+      { ...form, occurrences: [occurrences[0], ...occurrences] },
+      { ...form, occurrences: [occurrences[0], { ...occurrences[1], cell: { row: 1, col: 0 } }, occurrences[2]] },
+      { ...form, occurrences: [occurrences[0], occurrences[1], { ...occurrences[2], start: 0 }] },
+      { ...form, occurrences: occurrences.slice(0, 2) },
+      { ...form, occurrences: [...occurrences].reverse() },
+    ]) expect(issue({ ...boundPolicy, form: invalid })).toContain("[OD_PROTECTED]");
+    const before = draft();
+    state().updateDocumentField(key, "\u0081");
+    state().updateDocumentField(key, "A\u2028B");
+    expect(draft()).toEqual(before);
+  });
+
+  it("refuses raw, AST and Agent marker substitution, duplication, relocation and formatting changes", async () => {
+    const before = draft();
+    const xml = before.xml;
+    const ref = '<od-ref id="' + third + '"/>';
+    for (const next of [
+      xml.replace(ref, ""), xml.replace(ref, "\ufffc"), xml.replace(ref, ref + ref),
+      xml.replace(ref, "<i>" + ref + "</i>"), xml.replace('color="#000000"', 'color="#111111"'),
+      xml.replace(ref, '<od-ref id="' + third + '" id="' + third + '"/>'),
+      xml.replace(ref, '<od-ref id="' + third + '"></od-ref>'),
+      xml.replace('id="body"', 'id="moved"'), xml.replace(third, first), xml.replace(ref, "{{name}}"),
+      xml.replace('id="body"', 'id="moved" id="body"'), xml.replace('id="body"', 'id=" body "'),
+      xml.replace('key="' + other + '"', 'key="unbound" key="' + other + '"'),
+      xml.replace("Author", "<od-ref/>"), xml.replace("</od-doc>", "<h1>" + ref + "</h1></od-doc>"),
+    ]) expect(state().updateOdDocXml(next)).toBe(false);
+    for (const changed of [
+      { ...body, runs: [marker(third)] }, { ...body, runs: [...body.runs, marker(first)] },
+      { ...body, runs: [{ ...marked, text: "name" }] },
+      { ...body, runs: [{ ...marked, math: "omml" as const }] },
+    ]) expect(state().updateDocument({ ...guarded, blocks: [guarded.blocks[0], table, changed] })).toBe(false);
+    for (const changed of [
+      { ...table, grid: undefined }, { ...table, caption: "title" }, { ...table, rows: [["", "bad"]] },
+    ]) expect(state().updateDocument({ ...guarded, blocks: [guarded.blocks[0], changed, body] })).toBe(false);
+    const tree = await tool("od_tree");
+    expect(tree.protectedWriting.form).toEqual(form);
+    const proposal = await tool("od_edit", { expectedRevision: tree.docRevision, edits: [
+      { oldText: "Initial", newText: "Mixed" }, { oldText: ref, newText: "" },
+    ] });
+    expect(proposal).toMatchObject({ isError: true, code: "OD_PROTECTED" });
+    expect(draft()).toEqual(before);
+  });
+
+  it("keeps submitted values in review, preserving the bound baseline and rejecting stale Agent edits", async () => {
+    const tree = await tool("od_tree");
+    const xml = state().odDocXml.replace("Initial", "Proposed").replace("left", "Revised");
+    const response = await tool("od_write", { expectedRevision: tree.docRevision, xml });
+    expect(response).toMatchObject({ ok: true, isError: false });
+    expect(state().document).toEqual(guarded);
+    expect(state().pendingDiff?.proposedFields).toEqual({ [other]: "Proposed" });
+    state().acceptAllDiffs();
+    expect(state().document.fields).toEqual({ [other]: "Proposed" });
+    expect(state().odDocXml).toContain("Revised");
+    state().undo();
+    expect(state().document).toEqual(guarded);
+    expect(await tool("od_write", { expectedRevision: tree.docRevision, xml }))
+      .toMatchObject({ conflict: true, isError: true });
   });
 });

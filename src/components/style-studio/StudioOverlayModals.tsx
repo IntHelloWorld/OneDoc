@@ -100,7 +100,7 @@ export function StudioOverlayModals({
         <h2 id="studio-export-direct" className="font-semibold text-slate-900">导出完整模板</h2>
         <p className="my-4 text-sm text-slate-700 leading-6">
           「{studio.pendingDirectExport?.defaultName}」已保存的全部文字、表格和图片都会随模板导出。
-          请确认其中没有不宜分享的内容。未保存的修改不会导出。
+          填写项的示例原文和初始值也会导出，请确认适合分享。未保存的修改不会导出。
         </p>
         <div className="flex justify-end gap-4 text-sm">
           <button type="button" autoFocus onClick={studio.cancelDirectExport}>取消</button>

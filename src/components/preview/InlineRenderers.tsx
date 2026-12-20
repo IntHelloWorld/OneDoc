@@ -1,4 +1,5 @@
 import { createElement, type ReactElement } from "react";
+import { WritingValue } from "./WritingFields";
 import { findAllRanges } from "../../lib/docSearch";
 import { sliceTextRuns } from "../../lib/odxml/inlineRuns";
 import { parseInlineMath, type MathNode } from "../../lib/inlineMath";
@@ -87,8 +88,12 @@ export function InlineEquation({ source }: { source: string }) {
   );
 }
 
-function styledRuns(runs: TextRun[]) {
+function styledRuns(runs: TextRun[]): ReactElement[] {
   return runs.flatMap((r, idx) => {
+    if (r.fieldRef !== undefined) {
+      const { fieldRef, ...marks } = r;
+      return <WritingValue key={fieldRef} id={fieldRef} render={text => styledRuns([{ ...marks, text }])} />;
+    }
     if (r.math === "omml") return <InlineEquation key={idx} source={r.text} />;
     const cls = [
       r.code
@@ -118,18 +123,17 @@ function styledRuns(runs: TextRun[]) {
 /** Search text as one label, even when a match crosses font or mark boundaries. */
 export function renderRuns(runs: TextRun[], hl?: HighlightConfig) {
   if (!hl?.query.trim()) return styledRuns(runs);
-  if (!runs.some(run => run.math)) return highlightTextRuns(runs, hl);
+  if (!runs.some(run => run.math || run.fieldRef !== undefined)) return highlightTextRuns(runs, hl);
 
-  // Keep the same search boundaries as docSearch. An equation is indivisible,
-  // but ordinary text on either side can span several scripts and runs.
+  // Match docSearch boundaries. Equations and bound values are indivisible.
   const groups: ReactElement[] = [];
   let start = 0;
   for (const [index, run] of runs.entries()) {
-    if (!run.math) continue;
+    if (!run.math && run.fieldRef === undefined) continue;
     if (start < index) {
       groups.push(<span key={start}>{highlightTextRuns(runs.slice(start, index), hl)}</span>);
     }
-    groups.push(<InlineEquation key={index} source={run.text} />);
+    groups.push(<span key={index}>{styledRuns([run])}</span>);
     start = index + 1;
   }
   if (start < runs.length) {

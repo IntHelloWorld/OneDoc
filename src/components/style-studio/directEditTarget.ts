@@ -15,6 +15,8 @@ export interface EditTarget {
   index: number;
   block: DocBlock;
   label: string;
+  /** Zero-based origin in the same header-first matrix as the native draft. */
+  cell?: { row: number; col: number };
   text?: {
     runs: TextRun[];
     selection?: TextPosition;
@@ -89,7 +91,7 @@ export function resolveDirectTarget(content: StudioDirectContent, range: RailRan
     const text = data < 0 ? block.headers[col] : block.rows[data][col];
     const rich = data < 0 ? block.headerRuns?.[col] : block.rowRuns?.[data][col];
     return {
-      ...base, removable: false, label: "第 " + cell.row + " 行第 " + cell.col + " 列",
+      ...base, cell: { row, col }, removable: false, label: "第 " + cell.row + " 行第 " + cell.col + " 列",
       text: textTarget(range,rich ?? [{ text }],runs => editTableGrid(block,
         c => c.row === row && c.col === col ? runs : undefined)),
     };

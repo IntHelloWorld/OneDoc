@@ -14,8 +14,8 @@ use crate::common::image::{asset_bytes_to_data_uri, decode_data_uri_image, sniff
 use crate::common::xml::escape_xml_text;
 use crate::common::zip_guard::read_archive_ordered_entries_safely;
 use crate::models::{
-    validate_paragraph_artwork, DocBlock, DotxMetadata, DotxTemplateEntry, TemplateSlotKind,
-    TextRun,
+    validate_paragraph_artwork, DocBlock, DotxMetadata, DotxTemplateEntry, StudioFieldForm,
+    TemplateSlotKind, TextRun,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -55,6 +55,8 @@ struct Master {
     ordinary_blocks: Vec<DocBlock>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     protection: Option<writing::Protection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    form: Option<StudioFieldForm>,
 }
 
 pub(crate) struct OpenMaster {
@@ -63,6 +65,7 @@ pub(crate) struct OpenMaster {
     pub shell: SanitizedDotxShell,
     pub writing_bytes: Vec<u8>,
     pub protection: Option<writing::Protection>,
+    pub form: Option<StudioFieldForm>,
 }
 
 pub(crate) fn writing_blocks(mut blocks: Vec<DocBlock>) -> Vec<DocBlock> {
@@ -100,8 +103,15 @@ fn validate_content(meta: &DotxMetadata, blocks: &mut [DocBlock]) -> Result<(), 
     }
     let mut ids = HashSet::new();
     for block in &mut *blocks {
+        if block.has_field_refs() {
+            return Err("母版原文不能包含写作文档专用的填写标记".into());
+        }
         let id = block.id_mut();
-        if id.trim().is_empty() || id.len() > 128 || !ids.insert(id.clone()) {
+        if id.is_empty()
+            || id.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}') != id
+            || id.len() > 128
+            || !ids.insert(id.clone())
+        {
             return Err("模板内容标识无效或重复".into());
         }
         // ODXML normalizes heading and contents levels on write. Reject
@@ -142,6 +152,7 @@ fn write_parts(
     writing: &DotxMetadata,
     blocks: Vec<DocBlock>,
     protection: Option<writing::Protection>,
+    form: Option<StudioFieldForm>,
 ) -> Result<Parts, String> {
     stories::validate(shell)?;
     if !shell.fields.is_empty()
@@ -156,6 +167,7 @@ fn write_parts(
         metadata: writing.clone(),
         ordinary_blocks: blocks,
         protection,
+        form,
     };
     let meta = &mut master.metadata;
     meta.meta_version = 3;
@@ -163,6 +175,21 @@ fn write_parts(
     validate_content(meta, &mut master.ordinary_blocks)?;
     if let Some(protection) = &master.protection {
         protection.validate(&master.ordinary_blocks)?;
+    }
+    if let Some(form) = &master.form {
+        if master.protection.is_none()
+            && master
+                .ordinary_blocks
+                .iter()
+                .any(|b| matches!(b, DocBlock::SectionBreak { .. }))
+        {
+            return Err("填写项需要一个连续的正文区，请先处理分节符".into());
+        }
+        let reserved = master
+            .protection
+            .as_ref()
+            .map_or(&[][..], |p| p.editable_field_keys.as_slice());
+        form.validate(&master.ordinary_blocks, reserved)?;
     }
     let mut parts = assemble_dotx_zip_entries(shell, writing)?;
     let mut types = String::new();
@@ -214,11 +241,12 @@ pub(crate) fn encode(
     writing_bytes: &[u8],
     blocks: Vec<DocBlock>,
     protection: Option<writing::Protection>,
+    form: Option<StudioFieldForm>,
 ) -> Result<Vec<u8>, String> {
     let mut shell = super::sanitize_dotx_bytes(writing_bytes)?;
     let meta = shell.existing_meta.take().ok_or("缺少写作版式")?;
     shell.existing_item_id = None;
-    let parts = write_parts(&shell, &meta, blocks, protection)?;
+    let parts = write_parts(&shell, &meta, blocks, protection, form)?;
     serialize_dotx_zip_entries(&parts, true)
 }
 
@@ -319,6 +347,7 @@ pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
         mut metadata,
         mut ordinary_blocks,
         protection,
+        form,
     } = serde_json::from_str(&text).map_err(|e| format!("模板内容无效：{e}"))?;
     validate_content(&metadata, &mut ordinary_blocks)?;
 
@@ -365,6 +394,7 @@ pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
         &metadata,
         ordinary_blocks.clone(),
         protection.clone(),
+        form.clone(),
     )?;
     verify_parts(&parts, &checked)?;
 
@@ -381,5 +411,6 @@ pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
         shell,
         writing_bytes,
         protection,
+        form,
     })
 }

@@ -83,6 +83,7 @@ fn make_doc(id: &str, style: &StyleProfile, text: &str) -> DocDocument {
             id: "p-main".to_string(),
             layout_ref: None,
             runs: vec![TextRun {
+                field_ref: None,
                 math: None,
                 text: text.to_string(),
                 bold: None,
@@ -461,6 +462,7 @@ xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\
 
 fn plain_run(text: &str) -> TextRun {
     TextRun {
+        field_ref: None,
         math: None,
         text: text.to_string(),
         bold: None,

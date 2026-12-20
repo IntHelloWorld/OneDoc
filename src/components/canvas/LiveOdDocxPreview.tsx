@@ -409,6 +409,7 @@ export const LiveOdDocxPreview = forwardRef<
                 pdfPath={truth.truthPdf?.pdfPath ?? null}
                 resetKey={docIdentityKey}
                 reloadNonce={truth.pdfVisualNonce}
+                loadPagesOnDemand={!!activeNativeTemplate?.writingPolicy?.form}
                 visible={isVisible}
                 scaleMode={truth.truthScaleMode}
                 fitWidthNonce={truth.fitWidthNonce}

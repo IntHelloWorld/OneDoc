@@ -9,6 +9,7 @@ import { isSafeColorValue } from "../style/color";
 import { isLayoutId } from "../style/headingLayouts";
 import { resolveTableGrid, splitCellParagraphs } from "../tableGrid";
 import { compareCodePoint, normalizeDocumentFields } from "../templateFields";
+import { isFieldHost } from "../writingFields";
 import { assertRunFormatting } from "./inlineRuns";
 import { serializeTypographyAttributes } from "./runTypography";
 import { serializePictureAttributes } from "./pictureLayout";
@@ -81,7 +82,8 @@ function serializeRuns(
         parseInlineMath(run.text);
         return `<math>${escapeXmlText(run.text)}</math>`;
       }
-      let inner = serializeInlineTextWithBreaks(run.text);
+      let inner = run.fieldRef === undefined ? serializeInlineTextWithBreaks(run.text)
+        : '<od-ref id="' + run.fieldRef + '"/>';
       const color = run.color && isSafeColorValue(run.color) &&
         (!stripDefaults || !isRedundantRunColor(run.color, roleDefaultColor)) ? run.color : undefined;
       if (color || run.typography) {
@@ -121,7 +123,7 @@ function serializeBlock(
 ): string {
   const includeIds = options?.includeIds ?? false;
   const profile = options?.profile;
-  const stripDefaults = Boolean(profile);
+  const stripDefaults = profile !== undefined && !isFieldHost(block);
   if ((block.type === "heading" || block.type === "paragraph" || block.type === "page_break") &&
       block.layoutRef !== undefined && !isLayoutId(block.layoutRef)) {
     throw new Error("版式标识 layoutRef 无效");
@@ -170,7 +172,7 @@ function serializeBlock(
 
     case "paragraph": {
       const effectiveAlign =
-        profile && block.layoutRef === undefined && isDefaultParagraphAlign(block.align, profile)
+        stripDefaults && block.layoutRef === undefined && isDefaultParagraphAlign(block.align, profile)
           ? undefined
           : nonEmptyAttr(block.align);
       const attrs = attrsToString([
@@ -402,7 +404,7 @@ function serializeBlock(
  * - Defaults `includeIds = false` (clean semantic XML without `id` attributes).
  * - When `options?.profile?.numbering.enabled` is `true`, omits `<num>` tags.
  * - When `options?.profile` is provided, strips default `align`, `figure@data-align="center"`,
- *   and default/near-black `TextRun.color`.
+ *   and default/near-black `TextRun.color`. Bound paragraphs and grids retain their direct settings.
  */
 export function serializeBlocksWithLineMap(
   blocks: DocBlock[],

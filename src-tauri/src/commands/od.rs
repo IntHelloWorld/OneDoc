@@ -163,9 +163,10 @@ fn compile_od_preview_base64_inner(
         Some(p) if p.is_file() => Some(od_format::load_od_assets_map(p)?),
         _ => None,
     };
+    let mut doc = doc.clone();
     let native_dotx = resolve_native_shell_for_export(
         templates_dir,
-        &[doc],
+        &mut [&mut doc],
         style,
         native_template_id,
         native_shell_hash,
@@ -175,7 +176,7 @@ fn compile_od_preview_base64_inner(
     )?;
     let docx_bytes = if let Some(dotx_bytes) = native_dotx {
         let (bytes, _) = docx_compiler::compile_docx_with_native_shell_and_ledger(
-            doc,
+            &doc,
             style,
             &dotx_bytes,
             heading_numbering_mode,
@@ -186,7 +187,7 @@ fn compile_od_preview_base64_inner(
         bytes
     } else {
         docx_compiler::compile_docx_bytes_with_assets_with_compression(
-            doc,
+            &doc,
             style,
             workspace_root,
             assets_map.as_ref(),

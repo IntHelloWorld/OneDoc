@@ -42,6 +42,7 @@ pub fn create_sample_workspace(target_dir: &str) -> Result<String, String> {
                 runs: vec![
                     TextRun::plain("当前通用大模型在生成正式 Word（.docx）文档时普遍存在"),
                     TextRun {
+                        field_ref: None,
                         math: None,
                         text: "内容与版式强耦合、多级标题编号错乱、中西文字体混排失真".to_string(),
                         bold: Some(true),

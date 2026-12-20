@@ -316,7 +316,13 @@ export interface DeleteDotxTemplateRequest {
   expectedRevision: string;
 }
 
+export interface WritingFieldForm {
+  definitions: { key: string; label: string }[];
+  occurrences: { occurrenceId: string; key: string; blockId: string; cell?: { row: number; col: number } }[];
+}
+
 export interface WritingPolicy {
+  form?: WritingFieldForm;
   version: 1;
   docId: string;
   prefixIds: string[];

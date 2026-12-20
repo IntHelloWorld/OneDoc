@@ -17,6 +17,8 @@ export interface RunTypography {
 }
 
 export interface TextRun {
+  /** A single U+FFFC in a guarded writing copy, resolved only for output. */
+  fieldRef?: string;
   text: string;
   /** A standalone, unstyled inline equation. text is its editable linear expression. */
   math?: "omml";

@@ -231,6 +231,7 @@ pub fn golden_doc_document() -> DocDocument {
                 runs: vec![
                     TextRun::plain("普通文本与"),
                     TextRun {
+                        field_ref: None,
                         math: None,
                         text: "重点强调".to_string(),
                         bold: Some(true),
@@ -273,6 +274,7 @@ pub fn golden_doc_document() -> DocDocument {
                 col_aligns: Some(vec!["left".to_string(), "right".to_string()]),
                 header_runs: Some(vec![
                     vec![TextRun {
+                        field_ref: None,
                         math: None,
                         text: "指标".to_string(),
                         bold: Some(true),
@@ -289,6 +291,7 @@ pub fn golden_doc_document() -> DocDocument {
                 row_runs: Some(vec![vec![
                     vec![TextRun::plain("一致性")],
                     vec![TextRun {
+                        field_ref: None,
                         math: None,
                         text: "100%".to_string(),
                         bold: Some(true),

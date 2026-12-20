@@ -1,6 +1,7 @@
 import type { ParagraphArtwork } from "../../types/artwork";
 import type { PictureLayout, RunTypography, XmlNormalizeWarning } from "../../types/document";
 import { parseParagraphArtwork } from "../artwork/validation";
+import { FIELD_SOURCE_ERROR, validOccurrenceId } from "../writingFields";
 import { inlineMathError } from "../inlineMath";
 import { isLayoutId } from "../style/headingLayouts";
 import { parsePictureLayout, pictureAttributes, PictureLayoutError } from "./pictureLayout";
@@ -174,17 +175,20 @@ function invalidScalarReference(text: string): boolean {
   return false;
 }
 
-function inRunContext(stack: XmlElementNode[]): boolean {
+function inRunContext(stack: XmlElementNode[], field = false): boolean {
   let i = stack.length - 1;
   while (i > 0 && /^(span|b|strong|i|em|u|sup|code)$/.test(stack[i].tag)) i--;
   const path = stack.slice(1, i + 1).map(node => node.tag).join("/");
+  if (field) return /^(?:p|table\/(?:thead\/|tbody\/)?tr\/t[dh])$/.test(path);
   return /^(?:p|h[1-4]|[ou]l\/li|table\/(?:thead\/|tbody\/)?tr\/t[dh](?:\/p)?)$/.test(path);
 }
 
 export function parseXmlTree(
   rawXml: string,
-  warnings: XmlNormalizeWarning[]
+  warnings: XmlNormalizeWarning[],
+  occurrences?: readonly { occurrenceId: string; blockId: string }[],
 ): XmlParseResult {
+  let markerIndex = 0;
   const xml = rawXml.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const len = xml.length;
   let pos = 0;
@@ -458,6 +462,9 @@ export function parseXmlTree(
         // Boolean attribute shorthand
         attrVal = "true";
       }
+      if (occurrences && (!hasValue || attrs.has(attrName))) {
+        return { error: FIELD_SOURCE_ERROR, errorLine: attrLine };
+      }
       if (pictureAttr && (tagName !== "figure" || stack.length !== 1 || stack[0].tag !== "od-doc" ||
           !hasValue || attrs.has(attrName))) {
         return {
@@ -539,6 +546,16 @@ export function parseXmlTree(
     if (preciseChild && attrs.has("data-width-mm")) invalidPictureAttr = "data-width-mm";
     if (invalidPictureAttr && (pictureLayout || preciseChild)) {
       return { error: `第 ${tagStartLine} 行图片属性 ${invalidPictureAttr} 重复或无效`, errorLine: tagStartLine };
+    }
+    if (tagName === "od-ref") {
+      const id = attrs.get("id");
+      const expected = occurrences?.[markerIndex];
+      if (!expected || !selfClosing || !validOccurrenceId(id) || id !== expected.occurrenceId ||
+          stack[1]?.attrs.get("id") !== expected.blockId ||
+          !inRunContext(stack, true) || !/^od-ref\s+id\s*=\s*(["'])o_[a-f0-9]{32}\1\s*\/>$/.test(xml.slice(nameStart, pos))) {
+        return { error: FIELD_SOURCE_ERROR, errorLine: tagStartLine };
+      }
+      markerIndex++;
     }
     if (tagName === "math") {
       const inParagraph = stack.length === 2 && stack[1].tag === "p";

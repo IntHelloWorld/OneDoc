@@ -77,7 +77,8 @@ function useDirectHistory(studio: Studio) {
       record({ profile: draft, changes, restoreRange }, undefined, { ...current, restoreId: undefined, restoreRange });
       return;
     }
-    const restoreId = operation.type === "remove" ? undefined : operation.block.id;
+    const restoreId = operation.type === "remove" ? undefined
+      : "block" in operation ? operation.block.id : operation.id;
     const prior = { ...current, restoreRange: undefined, restoreId: operation.type === "first" ? undefined : operation.id };
     record({ profile: draft, changes, restoreId }, undefined, prior);
   }

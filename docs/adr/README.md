@@ -28,6 +28,7 @@ This directory stores OneDoc's architectural, formatting, and security trade-off
 | **ADR-0013** | [0013-inline-office-math.md](./0013-inline-office-math.md) | Editable equations in ordered text runs | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
 | **ADR-0014** | [0014-passive-body-artwork.md](./0014-passive-body-artwork.md) | Passive artwork and paragraph wrapping | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
 | **ADR-0015** | [0015-direct-template-authoring.md](./0015-direct-template-authoring.md) | Editable template masters, isolated writing documents and Word page selection | Accepted | [TEMPLATE_AUTHORING.md](../specs/TEMPLATE_AUTHORING.md) |
+| **ADR-0016** | [0016-inline-writing-fields.md](./0016-inline-writing-fields.md) | Typed inline fields in detached writing documents | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
 
 ---
 

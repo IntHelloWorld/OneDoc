@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub(super) const FORMAT: &str = "onedoc-protected-document";
-pub(super) const CAPABILITY: &str = "fixed-edges-v1";
+const FIXED: &str = "fixed-edges-v1";
+const FIELDS: &str = "inline-fields-v1";
 pub(super) const LOCKED: &str = "[OD_PROTECTED] 固定区域、样式或模板绑定已更改，操作已取消";
 
 type Entries = BTreeMap<String, Vec<u8>>;
@@ -22,6 +23,17 @@ pub(crate) struct Checked {
     pub compiler_shell: Option<Vec<u8>>,
 }
 
+pub(super) fn capabilities(policy: &WritingPolicy) -> Vec<String> {
+    let mut required = Vec::new();
+    if !policy.prefix_ids.is_empty() || !policy.suffix_ids.is_empty() {
+        required.push(FIXED.into());
+    }
+    if policy.form.is_some() {
+        required.push(FIELDS.into());
+    }
+    required
+}
+
 pub(super) fn is_protected(manifest: &OdManifest) -> Result<bool, String> {
     match manifest.format.as_str() {
         OD_FORMAT if manifest.schema_version >= 1 && manifest.required_capabilities.is_none() => {
@@ -29,7 +41,8 @@ pub(super) fn is_protected(manifest: &OdManifest) -> Result<bool, String> {
         }
         FORMAT
             if manifest.schema_version == 1
-                && matches!(manifest.required_capabilities.as_deref(), Some([cap]) if cap == CAPABILITY) =>
+                && (matches!(manifest.required_capabilities.as_deref(), Some([cap]) if cap == FIXED || cap == FIELDS)
+                    || matches!(manifest.required_capabilities.as_deref(), Some([a,b]) if a == FIXED && b == FIELDS)) =>
         {
             Ok(true)
         }
@@ -74,6 +87,15 @@ fn bindings(
         }
     }
     Ok(Bindings {
+        marker_hash: policy
+            .form
+            .as_ref()
+            .map(|form| {
+                let runs = form.checked_runs(&doc.blocks)?;
+                let bytes = serde_json::to_vec(&runs).map_err(|e| e.to_string())?;
+                Ok::<_, String>(sha256_hex(&bytes))
+            })
+            .transpose()?,
         prefix_hash: digest(policy, prefix)?,
         suffix_hash: digest(policy, suffix)?,
         asset_hashes,
@@ -81,7 +103,7 @@ fn bindings(
 }
 
 // The canonical ODXML writer omits block IDs. Only a checked disk read
-// reattaches the exact fixed IDs by ordinal, before computing both bindings.
+// reattaches exact fixed IDs by ordinal and field hosts by occurrence ID.
 fn restore(policy: &WritingPolicy, doc: &mut DocDocument) -> Result<(), String> {
     let start = policy.prefix_ids.len();
     let end = doc.blocks.len().saturating_sub(policy.suffix_ids.len());
@@ -93,6 +115,9 @@ fn restore(policy: &WritingPolicy, doc: &mut DocDocument) -> Result<(), String> 
     }
     for (block, id) in doc.blocks[end..].iter_mut().zip(&policy.suffix_ids) {
         block.id_mut().clone_from(id);
+    }
+    if let Some(form) = &policy.form {
+        form.restore_hosts(&mut doc.blocks, start..end)?;
     }
     policy.validate_document(doc)
 }
@@ -122,6 +147,7 @@ pub(super) fn check_read(
     let style = &payload.template_snapshot;
     matches_style(entry, style)?;
     if payload.error.is_some()
+        || payload.manifest.required_capabilities.as_ref() != Some(&capabilities(policy))
         || !payload.warnings.is_empty()
         || !payload.doc_overrides.is_empty()
         || payload.manifest.template_id != entry.id
@@ -199,16 +225,22 @@ impl Checked {
         {
             return Err(LOCKED.into());
         }
+        if let Some(form) = &policy.form {
+            if form.checked_runs(&doc.blocks)? != form.checked_runs(&original.document.blocks)? {
+                return Err(LOCKED.into());
+            }
+        }
         Ok(())
     }
 }
 
 /// Resolve protection before legacy ID and hash fallbacks, including explicit
 /// template removal. Both revisions of a tracked export must be admissible.
+/// Only after that check expand each temporary copy using its own values.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_native_shell_for_export(
     templates_dir: Option<&Path>,
-    docs: &[&DocDocument],
+    docs: &mut [&mut DocDocument],
     style: &StyleProfile,
     id: Option<&str>,
     hash: Option<&str>,
@@ -223,8 +255,22 @@ pub(crate) fn resolve_native_shell_for_export(
             if docs.is_empty() {
                 return Err(LOCKED.into());
             }
-            for doc in docs {
+            for doc in docs.iter() {
                 checked.validate_edit(doc, style)?;
+            }
+            if let Some(form) = checked
+                .payload
+                .native_template
+                .as_ref()
+                .and_then(|t| t.writing_policy.as_ref())
+                .and_then(|p| p.form.as_ref())
+            {
+                if let [base, proposed] = docs {
+                    form.check_tracked(base, proposed)?;
+                }
+                for doc in docs.iter_mut() {
+                    form.project(doc)?;
+                }
             }
             return Ok(checked.compiler_shell);
         }
@@ -232,6 +278,12 @@ pub(crate) fn resolve_native_shell_for_export(
     } else {
         None
     };
+    if docs
+        .iter()
+        .any(|d| d.blocks.iter().any(DocBlock::has_field_refs))
+    {
+        return Err(LOCKED.into());
+    }
     crate::template_pkg::resolve_native_shell_bytes_by_revision(
         templates_dir,
         &style.id,

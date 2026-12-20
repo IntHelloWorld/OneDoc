@@ -2,6 +2,9 @@ use super::*;
 use crate::models::{OdPackagePayload, OdSaveResult, WritingPolicy};
 use package::writing::Protection;
 
+#[path = "template_studio_field_guard_tests.rs"]
+mod field_guard_tests;
+
 fn fixture_doc() -> (DocDocument, StyleProfile, Vec<u8>, WritingPolicy) {
     let shell = writing_fixture();
     let entry = template_pkg::read_dotx_entry_from_bytes(&shell).unwrap();
@@ -17,6 +20,7 @@ fn fixture_doc() -> (DocDocument, StyleProfile, Vec<u8>, WritingPolicy) {
         make_paragraph("fixed-end", "固定区域 · 请保留"),
     ];
     let policy = WritingPolicy {
+        form: None,
         version: 1,
         doc_id: doc.id.clone(),
         prefix_ids: vec!["fixed-start".into(), "fixed-duplicate".into()],
@@ -319,9 +323,9 @@ fn master_rebinds_table_and_raster_once_and_rejects_modified_content() {
         editable_field_keys: vec!["client".into()],
     };
     let shell = writing_fixture();
-    let bytes = package::encode(&shell, blocks.clone(), Some(plan.clone())).unwrap();
+    let bytes = package::encode(&shell, blocks.clone(), Some(plan.clone()), None).unwrap();
     plan.prefix_ids.remove(1);
-    assert!(package::encode(&shell, blocks, Some(plan)).is_err());
+    assert!(package::encode(&shell, blocks, Some(plan), None).is_err());
     let entry = authoring::import(tmp.path(), &bytes, None).unwrap();
     let saved = create(tmp.path(), &path, &entry).unwrap();
     let embedded = od_format::load_od_template_dotx(&path).unwrap().unwrap();
@@ -419,7 +423,7 @@ fn v3_is_never_accepted_as_a_legacy_shell_or_repaired_as_corrupt_source() {
         ("template.dotx", Some(writing_fixture())),
         (
             "template.dotx",
-            Some(package::encode(&writing_fixture(), vec![], None).unwrap()),
+            Some(package::encode(&writing_fixture(), vec![], None, None).unwrap()),
         ),
         ("doc.xml", Some(b"<od-doc><p>".to_vec())),
         (
@@ -484,7 +488,7 @@ fn every_protected_native_export_and_write_must_retain_the_binding() {
     for (index, (id, hash, rev, mode)) in pins.into_iter().enumerate() {
         let shell = od_format::resolve_native_shell_for_export(
             None,
-            &[&original.document],
+            &mut [&mut original.document.clone()],
             &original.template_snapshot,
             id,
             hash,
@@ -527,7 +531,7 @@ fn every_protected_native_export_and_write_must_retain_the_binding() {
     ] {
         assert!(od_format::resolve_native_shell_for_export(
             None,
-            &docs,
+            &mut [&mut docs[0].clone(), &mut docs[1].clone()],
             &original.template_snapshot,
             id,
             hash,

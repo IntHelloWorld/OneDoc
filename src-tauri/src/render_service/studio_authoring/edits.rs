@@ -1,12 +1,14 @@
 //! Replay against session-owned content. Each operation modifies a single
 //! verified block or one complete outer edge of the existing master.
 use crate::models::{
-    DocBlock, StudioDirectChanges, StudioDirectOperation, StudioInsertSide, TableGrid, TextRun,
+    DocBlock, StudioDirectChanges, StudioDirectOperation, StudioFieldForm, StudioInsertSide,
+    TableGrid, TextRun,
 };
 use crate::template_pkg::authoring::writing::Protection;
 use std::collections::HashSet;
 
 use super::raster;
+mod fields;
 mod fixed;
 mod text;
 
@@ -22,6 +24,7 @@ pub(super) fn apply(
     base_hash: &str,
     changes: StudioDirectChanges,
     protection: &mut Option<Protection>,
+    form: &mut Option<StudioFieldForm>,
 ) -> Result<(), String> {
     if changes.base_hash != base_hash {
         return Err(STALE.into());
@@ -29,6 +32,7 @@ pub(super) fn apply(
     // Keep retired IDs reserved too. A removed target must never come back
     // as an unrelated insertion later in the same replay.
     let mut issued: HashSet<String> = blocks.iter().map(|b| b.id().to_owned()).collect();
+    fields::reserve(form, &mut issued);
     for op in changes.operations {
         match op {
             StudioDirectOperation::SetFixed {
@@ -59,7 +63,49 @@ pub(super) fn apply(
                     *block,
                 );
             }
-            StudioDirectOperation::Remove { index, id } => {
+            StudioDirectOperation::Bind {
+                index,
+                id,
+                occurrence,
+                definition,
+                expected,
+            } => {
+                let host = target(blocks, index, &id)?;
+                let reserved = protection
+                    .as_ref()
+                    .map_or(&[][..], |p| p.editable_field_keys.as_slice());
+                fields::bind(
+                    form,
+                    &mut issued,
+                    host,
+                    occurrence,
+                    definition,
+                    &expected,
+                    reserved,
+                )?;
+            }
+            StudioDirectOperation::EditField {
+                index,
+                id,
+                occurrence_id,
+                definition,
+            } => {
+                target(blocks, index, &id)?;
+                fields::edit(form, &id, &occurrence_id, definition)?;
+            }
+            StudioDirectOperation::Unbind {
+                index,
+                id,
+                occurrence_id,
+            } => {
+                target(blocks, index, &id)?;
+                fields::unbind(form, &id, &occurrence_id)?;
+            }
+            StudioDirectOperation::Remove {
+                index,
+                id,
+                unbind_ids,
+            } => {
                 let current = target(blocks, index, &id)?;
                 if matches!(
                     current,
@@ -74,10 +120,12 @@ pub(super) fn apply(
                 {
                     return Err("移除对象会同时删除题注或锚点文字，请先选择独立对象".into());
                 }
+                fields::remove(form, &id, unbind_ids)?;
                 blocks.remove(index);
             }
             StudioDirectOperation::Update { index, id, block } => {
                 let current = target(blocks, index, &id)?;
+                fields::check_update(form.as_ref(), current, &block)?;
                 update(current, &block)?;
             }
         }

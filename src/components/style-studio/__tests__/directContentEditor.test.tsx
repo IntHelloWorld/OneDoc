@@ -96,7 +96,8 @@ function mappedSheet(seq: number, empty: boolean) {
   return sheet;
 }
 
-function fixture(blocks: DocBlock[] = [paragraph,table,image], protection?: StudioDirectContent["protection"]) {
+function fixture(blocks: DocBlock[] = [paragraph,table,image], protection?: StudioDirectContent["protection"],
+  form?: StudioDirectContent["form"]) {
   const geometry = { top: 20, scale: 1, live: true, allowed: true };
   let port: HTMLDivElement;
   function refresh(seq: number, blocks: DocBlock[]): StudioWordPageState {
@@ -105,7 +106,7 @@ function fixture(blocks: DocBlock[] = [paragraph,table,image], protection?: Stud
     page.canvas.getBoundingClientRect = () => new DOMRect(50,geometry.top-(port?.scrollTop ?? 0),
       200*geometry.scale,240*geometry.scale);
     return { page, railWindow: blocks.length ? sheet : undefined, status: "ready", stale: false,
-      directContent: { baseHash: "fixture",blocks,protection } };
+      directContent: { baseHash: "fixture",blocks,protection,form } };
   }
   let state = refresh(1,blocks);
   const viewer = {
@@ -116,9 +117,11 @@ function fixture(blocks: DocBlock[] = [paragraph,table,image], protection?: Stud
   } as unknown as StudioWordPages;
   const commit = vi.fn<(_op: StudioDirectOperation) => void>();
   const onOpenChange = vi.fn();
+  const onLocate = vi.fn();
   function display(restoreId?: string, preview = false, disabled = false) {
     return <WordTargetInspector state={state} viewer={viewer} controls={<span>Word</span>}
-      locate={vi.fn()} preview={preview} editor={{ content: state.directContent!, commit, disabled, restoreId, onOpenChange }} />;
+      locate={vi.fn()} preview={preview} editor={{ content: state.directContent!, commit, disabled, restoreId, onOpenChange,
+        locate:onLocate }} />;
   }
   const ui = render(display());
   port = screen.getByTestId<HTMLDivElement>("studio-word-raster");
@@ -137,8 +140,195 @@ function fixture(blocks: DocBlock[] = [paragraph,table,image], protection?: Stud
     state = refresh(2,next);
     ui.rerender(display(restoreId));
   }
-  return { commit,geometry,viewer,port,click,reflow,ui,display,onOpenChange };
+  return { commit,geometry,viewer,port,click,reflow,ui,display,onOpenChange,onLocate };
 }
+
+const item = (name: string) => screen.getByTestId("studio-field-"+name);
+const choose = (name: string) => fireEvent.click(item(name));
+const fill = (name: string,value: string) => fireEvent.change(item(name),{ target:{ value } });
+const source = () => item("text") as HTMLTextAreaElement;
+function mark(start: number, end = start) {
+  source().setSelectionRange(start,end);
+  fireEvent.select(source());
+}
+const key = "f_"+"a".repeat(32);
+const pair = {
+  definitions:[{ key,label:"姓名",initial:"默认值" }],
+  occurrences:[
+    { blockId:"letter",key,occurrenceId:"o_"+"a".repeat(32),start:0,end:1 },
+    { blockId:"details",key,occurrenceId:"o_"+"b".repeat(32),cell:{row:0,col:1},start:0,end:2 },
+  ],
+};
+
+describe("template field authoring", () => {
+  it("preselects a verified repeated glyph and creates an independent field with the same label", () => {
+    const { click,commit } = fixture(undefined,undefined,pair);
+    click(40,100);
+    expect(screen.queryByTestId("studio-edit-open")).toBeNull();
+    choose("open");
+    expect(source().selectionStart).toBe(1);
+    expect(source().selectionEnd).toBe(2);
+    expect(item("dialog").textContent).toContain("「甲」");
+    fill("label"," 姓名 ");
+    choose("confirm");
+    expect(commit).toHaveBeenCalledOnce();
+    expect(commit.mock.calls[0][0]).toEqual({
+      type:"bind",index:0,id:"letter",expected:"甲",
+      definition:{key:expect.stringMatching(/^f_[0-9a-f]{32}$/),label:"姓名"},
+      occurrence:{blockId:"letter",key:expect.not.stringMatching(key),start:1,end:2,
+        occurrenceId:expect.stringMatching(/^o_[0-9a-f]{32}$/)},
+    });
+  });
+
+  it("binds only explicit ranges from a paragraph strip and refuses guessed offsets or a broken grapheme", () => {
+    const { click,commit } = fixture([{type:"paragraph",id:"letter",runs:[
+      { text:"💡",bold:true },{ text:"文\t字\n" },
+    ]},table,image]);
+    click(40);
+    choose("open");
+    fill("label","作者");
+    choose("confirm");
+    expect(item("issue").textContent).toContain("原文");
+    mark(1,2);
+    choose("confirm");
+    expect(item("issue").textContent).toContain("完整");
+    mark(2,4);
+    choose("confirm");
+    expect(item("issue").textContent).toContain("制表符");
+    expect(commit).not.toHaveBeenCalled();
+    mark(0,3);
+    fill("initial","新文档");
+    choose("confirm");
+    expect(commit.mock.calls[0][0]).toMatchObject({
+      expected:"💡文",occurrence:{start:0,end:3},definition:{label:"作者",initial:"新文档"},
+    });
+  });
+
+  it("treats an empty paragraph as an explicit blank and never defaults to the proof", () => {
+    const { click,commit } = fixture([{type:"paragraph",id:"letter",runs:[]},table,image]);
+    click(40);
+    choose("open");
+    fill("label","填空");
+    choose("confirm");
+    expect(commit.mock.calls[0][0]).toMatchObject({ expected:"",occurrence:{start:0,end:0} });
+  });
+
+  it("refuses the first field when an unprotected section break would invalidate the writing policy", () => {
+    const { click,commit } = fixture([paragraph,table,image,{type:"section_break",id:"end"}]);
+    click(40,100);
+    choose("open");
+    fill("label","作者");
+    choose("confirm");
+    expect(item("issue").textContent).toContain("分节符");
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it("rejects overlapping substitutions and touching insertion points, then links an explicit caret", () => {
+    const { click,commit } = fixture(undefined,undefined,pair);
+    click(40);
+    choose("open");
+    fill("link",key);
+    expect(item("dialog").textContent).toContain("默认值");
+    expect(screen.queryByTestId("studio-field-label")).toBeNull();
+    for (const [start,end] of [[0,2],[0,0],[1,1]]) {
+      mark(start,end);
+      choose("confirm");
+      expect(item("issue").textContent).toContain("已有填写项");
+    }
+    expect(commit).not.toHaveBeenCalled();
+    mark(2);
+    choose("confirm");
+    expect(commit).toHaveBeenCalledExactlyOnceWith({
+      type:"bind",index:0,id:"letter",expected:"",
+      occurrence:{key,occurrenceId:expect.stringMatching(/^o_/),blockId:"letter",start:2,end:2},
+    });
+  });
+
+  it("accepts an entire merged cell origin, never an unrelated cell or a guessed space", () => {
+    const { click,commit } = fixture(undefined,undefined,pair);
+    locate("mark");
+    click(40,116);
+    expect(screen.queryByTestId("studio-field-open")).toBeNull();
+    locate("cell");
+    click(80,160);
+    expect(screen.queryByTestId("studio-edit-open")).toBeNull();
+    click(105,80);
+    expect(by("open")).toBeTruthy();
+    choose("open");
+    fill("link",key);
+    choose("confirm");
+    expect(commit.mock.calls[0][0]).toMatchObject({
+      type:"bind",id:"details",expected:"示例",occurrence:{cell:{row:1,col:0},key,start:0,end:2},
+    });
+  });
+
+  it("locates existing positions without selection but only changes a freshly verified owner", () => {
+    const { click,commit,onLocate,geometry } = fixture(undefined,undefined,pair);
+    choose("list");
+    expect(screen.queryByTestId("studio-field-edit")).toBeNull();
+    fireEvent.click(screen.getAllByTestId("studio-field-locate")[1]);
+    expect(onLocate).toHaveBeenCalledExactlyOnceWith(pair.occurrences[1]);
+    click(40);
+    choose("list");
+    choose("edit");
+    expect(item("dialog").textContent).toContain("2 处位置");
+    fill("label","撰稿人");
+    fill("initial","");
+    choose("confirm");
+    expect(commit).toHaveBeenCalledExactlyOnceWith({
+      type:"editField",index:0,id:"letter",occurrenceId:pair.occurrences[0].occurrenceId,
+      definition:{key,label:"撰稿人"},
+    });
+    choose("list");
+    choose("unbind");
+    expect(item("dialog").textContent).toContain("带入新文档");
+    geometry.allowed = false;
+    choose("confirm");
+    expect(item("issue").textContent).toContain("重新选择");
+    choose("cancel");
+    expect(commit).toHaveBeenCalledOnce();
+    geometry.allowed = true;
+    choose("list");
+    choose("unbind");
+    choose("confirm");
+    expect(commit).toHaveBeenLastCalledWith({
+      type:"unbind",index:0,id:"letter",occurrenceId:pair.occurrences[0].occurrenceId,
+    });
+  });
+
+  it("keeps dependent removals atomic and requires the specific conflict acknowledgement", () => {
+    const { click,commit } = fixture(undefined,undefined,pair);
+    click(82);
+    press("remove");
+    expect(by("dialog").textContent).toContain("姓名 · 第 1 行第 2 列");
+    fireEvent.keyDown(by("dialog"),{key:"Enter",ctrlKey:true});
+    expect(commit).not.toHaveBeenCalled();
+    press("cancel");
+    press("remove");
+    press("unbind");
+    press("confirm");
+    expect(commit).toHaveBeenCalledExactlyOnceWith({
+      type:"remove",index:1,id:"details",unbindIds:[pair.occurrences[1].occurrenceId],
+    });
+  });
+
+  it("rejects changed geometry on open and an obsolete generation on commit", () => {
+    const { click,geometry,commit,reflow } = fixture();
+    click(40);
+    geometry.top++;
+    choose("open");
+    expect(screen.queryByTestId("studio-field-dialog")).toBeNull();
+    geometry.top--;
+    click(40);
+    choose("open");
+    mark(1,2);
+    fill("label","填写项");
+    reflow("letter");
+    choose("confirm");
+    expect(commit).not.toHaveBeenCalled();
+    expect(item("issue").textContent).toContain("重新选择");
+  });
+});
 
 describe("focused editing on verified Word pages", () => {
   it.each([["X","B"],["A","X"],["👋","B"]])(

@@ -110,6 +110,35 @@ async fn immutable_session_repaints_same_revision_and_leaves_no_cache() {
 }
 
 #[tokio::test]
+async fn legacy_pages_refuse_unresolved_writing_occurrences_before_worker_dispatch() {
+    let f = setup(vec![], false).await;
+    let mut req = f.request;
+    req.document_id = "legacy".into();
+    req.mode = StudioPageMode::Authoring;
+    let mut doc = sample_doc("legacy", "text");
+    doc.blocks = serde_json::from_value(serde_json::json!([{
+        "type":"paragraph","id":"host","runs":[
+            {"text":"\u{fffc}","fieldRef":"o_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+        ]
+    }]))
+    .unwrap();
+    req.draft = Some(Box::new(StudioPageDraft {
+        doc,
+        effective_profile: preset_modern_report(),
+        role_map: None,
+        heading_numbering_mode: None,
+        zone_selection: Some(StudioZoneSelection::StyleOnly),
+    }));
+    assert!(f
+        .studio
+        .render_pages(&f.render, req)
+        .await
+        .unwrap_err()
+        .contains("填写项"));
+    assert!(f.stats.executed_requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn requires_matching_view_document_revision_and_explicit_draft() {
     let f = setup(vec![], false).await;
     let mut req = f.request;

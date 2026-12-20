@@ -13,6 +13,7 @@ import type { StyleProfile } from "../../types/style";
 import type { Heading } from "../../lib/style/headingLayouts";
 import { equationRows, InlineEquationEditor } from "./InlineEquationEditor";
 import { useParagraphArtworkEditor } from "./ParagraphArtworkEditor";
+import { WritingTextEditor } from "./WritingFields";
 import { TableGridEditor } from "./TableGridEditor";
 import {
   getInitialImageEditDraft,
@@ -84,6 +85,7 @@ export function BlockInlineEditor({
   const layouts = usesParagraphLayout ? style.paragraphLayouts ?? [] : style.headingLayouts?.filter(item => item.level === level) ?? [];
   const invalidLayout = isOdDocument && !!layoutRef && !layouts.some(layout => layout.id === layoutRef);
   const artwork = useParagraphArtworkEditor(block, isOdDocument, !equations && editDraft.length === 0);
+  const bound = typeof draft !== "string" && draft.some(run => run.fieldRef !== undefined);
   const blocked = invalidLayout || artwork.blocked;
   const layoutPicker = isOdDocument && (usesParagraphLayout || block.type === "heading") && (
     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
@@ -305,7 +307,7 @@ export function BlockInlineEditor({
       className="no-print my-1.5 p-2.5 rounded-lg bg-white ai-luminous-rim space-y-2"
     >
       {layoutPicker}
-      {artwork.controls}
+      {!bound && artwork.controls}
       {block.type === "heading" && level === block.level &&
         style.numbering.enabled &&
         isHeadingLevelManaged(block.level, style.numbering) &&
@@ -342,7 +344,7 @@ export function BlockInlineEditor({
             </div>
           );
         })()}
-      {!artwork.lockText && fileKind !== "txt" && (block.type === "paragraph" || (isOdDocument && block.type === "heading")) && (
+      {!bound && !artwork.lockText && fileKind !== "txt" && (block.type === "paragraph" || (isOdDocument && block.type === "heading")) && (
         <InlineRunTools
           kind={block.type}
           draft={draft}
@@ -351,7 +353,8 @@ export function BlockInlineEditor({
           onInsertEquation={isOdDocument && block.type === "paragraph" ? setEquations : undefined}
         />
       )}
-      {!originalBreak && <textarea
+      {bound && <WritingTextEditor label="正文" runs={draft} onChange={setDraft} />}
+      {!bound && !originalBreak && <textarea
         ref={textareaRef}
         disabled={artwork.lockText}
         hidden={artwork.lockText}

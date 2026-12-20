@@ -18,6 +18,9 @@ pub fn validate_blocks_pure_text_table(
     context_label: &str,
 ) -> Result<(), String> {
     for block in blocks {
+        if block.has_field_refs() {
+            return Err("常用内容不能包含写作文档的填写项引用".into());
+        }
         match block {
             DocBlock::Title { .. }
             | DocBlock::Subtitle { .. }
@@ -52,6 +55,9 @@ pub fn validate_template_skeleton(skeleton: &TemplateSkeleton) -> Result<(), Str
         ));
     }
     for block in &skeleton.blocks {
+        if block.has_field_refs() {
+            return Err("旧版模板纲要不能包含写作文档的填写项引用".into());
+        }
         match block {
             DocBlock::Heading { .. } => {}
             DocBlock::Image { .. } => {

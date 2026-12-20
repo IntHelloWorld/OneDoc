@@ -1,8 +1,12 @@
 import type { TextRun } from "../../types/document";
+import { FIELD_SOURCE_ERROR, validOccurrenceId } from "../writingFields";
 import { InlineMathError } from "../inlineMath";
 import { runTypographyError, sameTypography } from "./runTypography";
 
 export function assertRunFormatting(run: TextRun): void {
+  if (run.fieldRef !== undefined && (!validOccurrenceId(run.fieldRef) || run.text !== "\ufffc" || run.math !== undefined)) {
+    throw new Error(FIELD_SOURCE_ERROR);
+  }
   if (run.typography !== undefined) {
     if (run.math !== undefined) throw new InlineMathError("行内公式不能带有文字排版设置");
     const error = runTypographyError(run.typography);
@@ -26,7 +30,7 @@ function sameRunMarks(a: TextRun, b: TextRun): boolean {
 
 function textRunEqual(a: TextRun, b: TextRun): boolean {
   return a === b || (
-    a.text === b.text && a.math === b.math &&
+    a.text === b.text && a.math === b.math && a.fieldRef === b.fieldRef &&
     a.color === b.color && sameRunMarks(a, b)
   );
 }
@@ -44,8 +48,8 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
   const merged: TextRun[] = [];
   for (const r of runs) {
     assertRunFormatting(r);
-    // Formula boundaries are semantic, even between two adjacent equations.
-    if (r.math !== undefined) {
+    // Equations and field references are indivisible, including adjacent identical marks.
+    if (r.math !== undefined || r.fieldRef !== undefined) {
       merged.push({ ...r });
       continue;
     }
@@ -53,7 +57,7 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
     const prev = merged[merged.length - 1];
     if (
       prev &&
-      prev.math === undefined &&
+      prev.math === undefined && prev.fieldRef === undefined &&
       sameRunMarks(prev, r) &&
       (prev.color ?? "") === (r.color ?? "")
     ) {
@@ -75,7 +79,7 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
 
 export function hasAnyRunFormatting(runs: TextRun[]): boolean {
   return runs.some(
-    (r) => r.math !== undefined || r.bold || r.italic || r.underline ||
+    (r) => r.math !== undefined || r.fieldRef !== undefined || r.bold || r.italic || r.underline ||
       r.superscript || r.code || Boolean(r.color) || r.typography !== undefined
   );
 }
@@ -153,7 +157,9 @@ export function editTextRuns(runs: TextRun[], text: string, edit?: RunEdit): Tex
   if (insertion) {
     const source = start === end && start > 0 ? start - 1 : start;
     const [style] = sliceTextRuns(runs, source, source + 1);
-    next.push({ ...style, text: insertion });
+    // A boundary can supply marks but never an occurrence identity.
+    const { fieldRef: _omit, ...marks } = { ...style };
+    next.push({ ...marks, text: insertion });
   }
   return mergeRuns(next.concat(sliceTextRuns(runs, end, old.length)));
 }

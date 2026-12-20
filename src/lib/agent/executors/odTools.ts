@@ -93,6 +93,10 @@ export function executeOdTree(
         prefixIds: snapshot.protectedSource.policy.prefixIds,
         suffixIds: snapshot.protectedSource.policy.suffixIds,
         editableFieldKeys: snapshot.protectedSource.policy.editableFieldKeys,
+        ...(snapshot.protectedSource.policy.form && {
+          form: snapshot.protectedSource.policy.form,
+          instructions: "只在 od-fields 中按 key 填写值。同名项按 key 区分，保留原有 od-ref 标记、顺序、位置和格式。",
+        }),
         requiresExpectedRevision: true,
       },
     } : {}),

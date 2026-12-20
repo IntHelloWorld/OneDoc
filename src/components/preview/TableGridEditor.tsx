@@ -3,6 +3,7 @@ import { editTableGrid, replaceTableCellRanges, TableGridError } from "../../lib
 import { fitsTableLayout, tableLayoutIssue, withTableLayout } from "../../lib/style/tableLayouts";
 import type { DocBlock, TextRun } from "../../types/document";
 import type { StyleProfile } from "../../types/style";
+import { WritingTextEditor } from "./WritingFields";
 import { TableContent } from "./TableContent";
 
 type Table = Extract<DocBlock, { type: "table" }>;
@@ -123,10 +124,15 @@ export function TableGridEditor({ block, style, onCancel, onSave }: TableGridEdi
       <div className="max-h-[60vh] overflow-auto">
         <TableContent block={draft} style={style} renderInput={({ row, col }, runs) => {
           const key = row + ":" + col;
+          const label = "第 " + (row + 1) + " 行第 " + (col + 1) + " 列";
+          if (runs.some(run => run.fieldRef !== undefined)) {
+            return <WritingTextEditor label={label} runs={runs} disabled={stale}
+              onChange={updated => edits.current.set(key, updated)} />;
+          }
           const text = runs.map((r) => r.text).join("");
           return (
             <textarea
-              aria-label={"第 " + (row + 1) + " 行第 " + (col + 1) + " 列"}
+              aria-label={label}
               defaultValue={text}
               rows={Math.min(6, text.split("\n").length)}
               disabled={stale}

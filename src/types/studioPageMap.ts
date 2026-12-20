@@ -95,6 +95,7 @@ export interface PrintedPage {
 /** The native session owns the baseline and stable IDs. Content always
  * describes the validated master used for this particular Word print. */
 export interface StudioDirectContent {
+  form?: StudioFieldForm;
   baseHash: string;
   blocks: DocBlock[];
   protection?: {
@@ -104,11 +105,40 @@ export interface StudioDirectContent {
   };
 }
 
+export interface StudioFieldDefinition {
+  key: string;
+  label: string;
+  initial?: string;
+}
+
+export interface StudioFieldCell {
+  row: number;
+  col: number;
+}
+
+/** UTF-16 proof offsets within one host. Equal offsets indicate an insertion. */
+export interface StudioFieldOccurrence {
+  occurrenceId: string;
+  key: string;
+  blockId: string;
+  cell?: StudioFieldCell;
+  start: number;
+  end: number;
+}
+
+export interface StudioFieldForm {
+  definitions: StudioFieldDefinition[];
+  occurrences: StudioFieldOccurrence[];
+}
+
 export type FixedEdge = "prefix" | "suffix";
 export type StudioDirectOperation =
   | { type: "setFixed"; edge: FixedEdge; index: number; id: string; ids: string[] }
   | { type: "update"; index: number; id: string; block: DocBlock }
-  | { type: "remove"; index: number; id: string }
+  | { type: "bind"; index: number; id: string; occurrence: StudioFieldOccurrence; expected: string; definition?: StudioFieldDefinition }
+  | { type: "editField"; index: number; id: string; occurrenceId: string; definition: StudioFieldDefinition }
+  | { type: "unbind"; index: number; id: string; occurrenceId: string }
+  | { type: "remove"; index: number; id: string; unbindIds?: string[] }
   | { type: "insert"; index: number; id: string; side: "before" | "after"; block: DocBlock }
   | { type: "first"; block: DocBlock };
 

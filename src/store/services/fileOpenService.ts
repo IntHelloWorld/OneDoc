@@ -94,18 +94,18 @@ export function createFileOpenActions(
       if (node.kind === "od" || node.path.toLowerCase().endsWith(".od")) {
         const payload = await readOdFile(node.path);
         const embedded = payload.nativeTemplate;
-        const invalid = writingContextIssue({
-          activeFileKind: "od", odManifest: payload.manifest, activeNativeTemplate: embedded ?? null,
-          odDiskRevision: payload.diskRevision, document: payload.document,
-          templateSnapshot: payload.templateSnapshot, docOverrides: payload.docOverrides,
-        });
-        if (invalid) throw new Error(invalid);
         if (embedded?.sourceKind === "direct_master" ||
             (isWritingSnapshot(embedded) && (!embedded.templateRevision || !embedded.shellHash ||
               !payload.diskRevision || embedded.id !== payload.templateSnapshot.id ||
               embedded.id !== payload.document.styleProfileId || embedded.id !== embedded.profile.id))) {
           throw new Error("文档内嵌模板不是有效的写作快照，已停止打开。");
         }
+        const invalid = writingContextIssue({
+          activeFileKind: "od", odManifest: payload.manifest, activeNativeTemplate: embedded ?? null,
+          odDiskRevision: payload.diskRevision, document: payload.document,
+          templateSnapshot: payload.templateSnapshot, docOverrides: payload.docOverrides,
+        });
+        if (invalid) throw new Error(invalid);
         const templateSnapshot = normalizeProfileSchema(payload.templateSnapshot);
         const docOverrides = filterDocumentOverrides(payload.docOverrides ?? {});
         const effectiveStyle = deriveEffectiveStyle(
@@ -120,7 +120,7 @@ export function createFileOpenActions(
 
         if (embedded?.writingPolicy) {
           if (corruptError || payload.warnings.length) throw new Error(FIXED_SOURCE_ERROR);
-          // Rust verified the package and restored fixed IDs. Do not infer them from duplicate text.
+          // Rust verified the package and restored fixed and field host IDs. Do not infer them from duplicate text.
           loadedXml = serializeBlocksWithLineMap(loadedDoc.blocks, {
             profile: effectiveStyle, includeIds: true, fields: loadedDoc.fields,
           }).xml;

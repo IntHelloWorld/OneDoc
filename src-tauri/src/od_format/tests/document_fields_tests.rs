@@ -5,6 +5,58 @@ use crate::test_support::TempTestDir;
 use std::collections::BTreeMap;
 
 #[test]
+fn typed_refs_are_not_literal_tokens_and_do_not_merge_into_adjacent_runs() {
+    let id = "o_0123456789abcdef0123456789abcdef";
+    let other = "o_00000000000000000000000000000001";
+    let first = format!(r#"<od-ref id="{id}"/>"#);
+    let second = format!(r#"<od-ref id="{other}"/>"#);
+    let source = format!(
+        r#"<od-doc version="1"><p><b>姓名{first}后文</b>{{{{name}}}}&#xfffc;</p><table data-grid="true"><tbody><tr><td>{second}</td></tr></tbody></table></od-doc>"#
+    );
+    let parsed = od_xml_to_document(&source).unwrap();
+    assert!(parsed.warnings.is_empty());
+    let DocBlock::Paragraph { runs, .. } = &parsed.blocks[0] else {
+        panic!()
+    };
+    assert_eq!(runs.len(), 4);
+    assert_eq!(runs[1].field_ref.as_deref(), Some(id));
+    assert_eq!(runs[1].bold, Some(true));
+    assert_eq!(runs[3].text, "{{name}}\u{fffc}");
+    assert!(runs[3].field_ref.is_none());
+    let DocBlock::Table {
+        rows,
+        row_runs: Some(rr),
+        ..
+    } = &parsed.blocks[1]
+    else {
+        panic!()
+    };
+    assert_eq!(rows[0][0], "\u{fffc}");
+    assert_eq!(rr[0][0][0].field_ref.as_deref(), Some(other));
+    let xml = blocks_to_od_xml(&parsed.blocks);
+    assert!(xml.contains(&format!("<b>{first}</b>")));
+    assert!(xml.contains(&format!("<td>{second}</td>")));
+    let read = od_xml_to_document(&xml).unwrap();
+    assert_eq!(blocks_to_od_xml(&read.blocks), xml);
+    for bad in [
+        format!("<h1>{first}</h1>"),
+        format!("<ul><li>{first}</li></ul>"),
+        format!("<table><caption>{first}</caption></table>"),
+        format!(r#"<p><od-ref id="{id}" key="x"/></p>"#),
+        format!(r#"<p><od-ref id="{id}"></od-ref></p>"#),
+        format!(r#"<p><od-ref id="{id}" id="{id}"/></p>"#),
+        "<p><od-ref/></p>".into(),
+        r#"<p><od-ref id="o_x"/></p>"#.into(),
+        first,
+    ] {
+        assert!(
+            od_xml_to_document(&format!("<od-doc>{bad}</od-doc>")).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn test_od_xml_fields_codec_prescan_warnings_and_container_roundtrip() {
     let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <od-doc version="1">

@@ -401,7 +401,7 @@ pub(super) async fn prepare_docx_bytes_offloaded(
             .map_err(|e| format!("预处理外部 .docx 任务失败: {e}"))?
         }
         RenderSourceInput::OdCompiled(inner) => {
-            let doc_c = inner.doc.clone();
+            let mut doc_c = inner.doc.clone();
             let style_c = inner.style.clone();
             let ws_c = inner.workspace_root.clone();
             let od_c = inner.od_path.clone();
@@ -423,7 +423,7 @@ pub(super) async fn prepare_docx_bytes_offloaded(
                 };
                 let native_dotx = od_format::resolve_native_shell_for_export(
                     templates_dir.as_deref(),
-                    &[&doc_c],
+                    &mut [&mut doc_c],
                     &style_c,
                     native_id_c.as_deref(),
                     native_hash_c.as_deref(),

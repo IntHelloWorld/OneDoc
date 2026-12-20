@@ -102,6 +102,33 @@ describe("ordered template edge actions", () => {
     expect(commit.mock.calls).toEqual([[{ type:"setFixed",edge:"prefix",index:0,id:"a",ids:["a","b","c","d"] },["d","a"]]]);
   });
 
+  it("shows retained bindings and cell origins before releasing the scope, including cancellation", () => {
+    const content = draft(4);
+    const key = "f_"+"a".repeat(32);
+    content.form = {
+      definitions:[{ key,label:"作者" }],
+      occurrences:[
+        { key,occurrenceId:"o_"+"1".repeat(32),blockId:"b",start:0,end:0 },
+        { key,occurrenceId:"o_"+"2".repeat(32),blockId:"c",cell:{row:0,col:0},start:0,end:4 },
+      ],
+    };
+    const selection = select(content,0,3);
+    const commit = vi.fn();
+    render(<FixedRangeActions editor={{ content, commit, disabled:false }}
+      feedback={{ selection, assignable:true, canAssign:() => true }} />);
+    const click = (name: string) => fireEvent.click(screen.getByTestId("studio-fixed-"+name));
+    click("release");
+    expect(screen.getByTestId("studio-fixed-fields").textContent).toContain("关联将保留");
+    expect(screen.getByText(/作者（第 1 行第 1 列）/)).toBeTruthy();
+    click("cancel");
+    expect(commit).not.toHaveBeenCalled();
+    click("release");
+    click("confirm");
+    expect(commit).toHaveBeenCalledExactlyOnceWith(
+      { type:"setFixed",edge:"prefix",index:0,id:"a",ids:[] },["a","d"],
+    );
+  });
+
   it("requires a separate expansion decision for one cell and keeps the previous edge intact", () => {
     const content = draft(2);
     const selected = select(content,2,2);

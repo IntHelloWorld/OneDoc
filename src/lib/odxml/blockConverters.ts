@@ -12,7 +12,7 @@ import { hasAnyRunFormatting, mergeRuns } from "./inlineRuns";
 import { checkElementAttributes } from "./normalizer";
 import type { XmlElementNode, XmlNode } from "./xmlParser";
 
-type ActiveInlineStyle = Omit<TextRun, "text" | "math">;
+type ActiveInlineStyle = Omit<TextRun, "text" | "math" | "fieldRef">;
 
 /** Extracts formatted inline `TextRun[]` from ODXML inline child nodes with warning recovery. */
 export function extractInlineRuns(
@@ -32,6 +32,11 @@ export function extractInlineRuns(
     }
 
     const tag = node.tag;
+    if (tag === "od-ref") {
+      // The XML parser already checked the exact ID, owner context and syntax.
+      runs.push({ ...inherited, fieldRef: node.attrs.get("id")!, text: "\ufffc" });
+      continue;
+    }
     if (tag === "math") {
       // Context, structure and linear syntax were checked at the XML boundary.
       runs.push({ math: "omml", text: collectPlainText(node.children) });

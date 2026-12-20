@@ -1,9 +1,10 @@
 import { AlertCircle, LoaderCircle, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { StudioDirectChanges, StudioDirectContent, StudioDirectOperation } from "../../types/studioPageMap";
+import type { StudioDirectChanges, StudioDirectContent, StudioDirectOperation, StudioFieldOccurrence } from "../../types/studioPageMap";
 import type { StyleProfile } from "../../types/style";
 import type { RenderStudioPagesRequest } from "../../types/studioCompare";
-import { selectionPages, StudioWordPages, type StudioWordPageState } from "./studioWordPages";
+import { PAGE_LIMIT, selectionPages, StudioWordPages, type StudioWordPageState } from "./studioWordPages";
+import { locateField, type FieldLocation } from "./directFieldLocation";
 import type { RangeRestore } from "./useDirectStudioControls";
 import type { DirectSession } from "./useDirectStudioSession";
 import { WordPageControls, WordTargetInspector } from "./WordTargetInspector";
@@ -39,6 +40,7 @@ function SessionCanvas({
   session, view, profile, headingNumberingMode, onReadyChange, onCommit, onOpenChange, changes, restoreId, restoreRange, disabled,
 }: CanvasProps & { session: DirectSession }) {
   const [state, setState] = useState<StudioWordPageState>({ status: "empty", stale: false });
+  const [location, setLocation] = useState<FieldLocation>();
   const [viewer] = useState(() => new StudioWordPages(setState));
   const revision = useRef(0);
   const mapping = useRef(false);
@@ -59,6 +61,7 @@ function SessionCanvas({
   const layoutKey = reference ? source : JSON.stringify([layout,headingNumberingMode]);
 
   async function render(map: boolean, start = target.current, count = state.page?.identity.pageCount, restore = false) {
+    setLocation(undefined);
     if (map && !count) throw Error("需要先获取 Word 页数");
     const base = {
       sessionId: session.sessionId,
@@ -115,7 +118,7 @@ function SessionCanvas({
       if (retired || !page || (single && page.identity.pageCount === 1)
           || !viewer.state.directContent?.blocks.length || previewing.current) return;
       const { pageCount, pageNumber } = page.identity;
-      const start = Math.max(1, Math.min(pageNumber, pageCount - 4));
+      const start = Math.max(1, Math.min(pageNumber, pageCount - PAGE_LIMIT + 1));
       await render(true, start, pageCount, true);
     });
     return () => { retired = true; };
@@ -150,6 +153,20 @@ function SessionCanvas({
     return () => { active.current = undefined; };
   }, [editable, state, changes, layoutKey]);
 
+  function locate(at: StudioFieldOccurrence) {
+    if (active.current !== state || viewer.state !== state || !state.railWindow || !viewer.isLive(state.railWindow)) {
+      throw Error("当前页面已更新，请重新选择。");
+    }
+    // Wait for the field dialog to release its modal focus and gesture lock.
+    requestAnimationFrame(async () => {
+      if (active.current !== state || viewer.state !== state) return;
+      const found = await locateField(state,at,async (start,count) => {
+        if (await render(true,start,count)) return viewer.state;
+      });
+      if (found && found.state === viewer.state && !previewing.current) setLocation(found);
+    });
+  }
+
   function commit(operation: StudioDirectOperation, range?: readonly [string, string]) {
     if (!onCommit || !content || active.current !== state || viewer.state !== state
         || (operation.type !== "first" && (!state.railWindow || !viewer.isLive(state.railWindow)))) {
@@ -179,9 +196,10 @@ function SessionCanvas({
           </button>
         </div>}
         <WordTargetInspector viewer={viewer} state={state} preview={preview}
+          location={location?.state === state ? location : undefined}
           editor={current && !preview && onCommit && content && (state.railWindow || !content.blocks.length)
             ? {
-              content, commit, onOpenChange, disabled: !editable,
+              content, commit, locate, onOpenChange, disabled: !editable,
               ...(state.page?.identity.revision === restoreRevision.current && { restoreId, restoreRange: restoreRange?.ids }),
             } : undefined}
           locate={() => render(true)}
@@ -215,6 +233,10 @@ function SessionCanvas({
             </button>
           </>}
         />
+        {location?.state === state && !location.range && !preview && <p role="alert"
+          className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs text-amber-900">
+          当前排版无法确认完整位置，请从目标前一页重新定位。
+        </p>}
         {view === "authoring" && state.status === "ready" && !state.railWindow && content?.blocks.length !== 0 &&
           <div className="border-t border-slate-200 bg-white px-2 py-1.5 text-center text-xs text-slate-500">
             点击「选择段落和文字」，在页边拖动可选中整段或整表

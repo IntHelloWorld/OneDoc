@@ -35,9 +35,10 @@ async fn export_docx_inner_with_hints(
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .map(Path::new);
+        let mut doc = doc;
         let native_dotx = resolve_native_shell_for_export(
             templates_dir.as_deref(),
-            &[&doc],
+            &mut [&mut doc],
             &style,
             native_template_id.as_deref(),
             native_shell_hash.as_deref(),
@@ -154,9 +155,12 @@ pub async fn export_pdf(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(Path::new);
+        let mut doc = doc;
+        // A caller's HTML has not been bound to the checked writing snapshot.
+        let html_content = html_content.filter(|_| !doc.blocks.iter().any(|b| b.has_field_refs()));
         let native_dotx = resolve_native_shell_for_export(
             templates_dir.as_deref(),
-            &[&doc],
+            &mut [&mut doc],
             &style,
             native_template_id.as_deref(),
             native_shell_hash.as_deref(),
@@ -428,6 +432,7 @@ mod tests {
                 id: "p1".to_string(),
                 layout_ref: None,
                 runs: vec![TextRun {
+                    field_ref: None,
                     math: None,
                     text: "异步编译导出正文".to_string(),
                     bold: None,

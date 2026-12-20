@@ -91,6 +91,23 @@ afterEach(() => {
 });
 
 describe("PdfJsSurface, PdfPreviewPane & Preview Toolbar Chrome (E01-T05)", () => {
+  it("retires a form preview without an eager page loop and restores normal loading for the next file", async () => {
+    const old = vi.fn(async () => {});
+    pdfViewerMocks.docLoadQueue.push({
+      promise: Promise.resolve({ numPages:4, loadingTask:{ destroy:old } }),
+    });
+    const ready = vi.fn();
+    const { rerender } = render(
+      <PdfJsSurface pdfPath="form.pdf" resetKey="form" loadPagesOnDemand onFirstVisualReady={ready} />
+    );
+    await waitFor(() => expect(ready).toHaveBeenCalledOnce());
+    expect(pdfViewerMocks.getDocumentCalls[0]).toMatchObject({ disableAutoFetch:true });
+    rerender(<PdfJsSurface pdfPath="next.pdf" resetKey="next" onFirstVisualReady={ready} />);
+    await waitFor(() => expect(ready).toHaveBeenCalledTimes(2));
+    expect(old).toHaveBeenCalledOnce();
+    expect(pdfViewerMocks.getDocumentCalls[1]).not.toHaveProperty("disableAutoFetch");
+  });
+
   it("configures offline PDF.js worker, resolves local paths via convertFileSrc, and double-buffers swaps", async () => {
     expect(pdfViewerMocks.globalWorkerOptions.workerSrc).toBe(
       "/assets/pdf.worker.min.mjs"

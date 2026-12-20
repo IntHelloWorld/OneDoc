@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RenderStudioPagesRequest, StudioDraftSessionInfo, StudioPagination } from "../../../types/studioCompare";
+import type { StudioDirectContent } from "../../../types/studioPageMap";
 import { StudioWordPages } from "../studioWordPages";
 import * as gestures from "../useWordRailGesture";
 import { DirectStudioCanvas } from "../DirectStudioCanvas";
@@ -267,6 +268,65 @@ describe("on-demand Studio Word pages", () => {
     viewer.close();
   });
 
+  it("validates the complete native proof graph before publishing a direct page", async () => {
+    const direct = { ...request, draft:undefined,
+      directDraft:{ effectiveProfile:BUILTIN_STYLE_PRESETS[0] } } as RenderStudioPagesRequest;
+    const viewer = new StudioWordPages();
+    const key = "f_"+"a".repeat(32);
+    const definition = { key,label:"姓名",initial:"预填" };
+    const a = { blockId:"p",occurrenceId:"o_"+"1".repeat(32),key,start:0,end:2 };
+    const b = { ...a,key:"f_"+"b".repeat(32),occurrenceId:"o_"+"2".repeat(32),start:2,end:4 };
+    const c = { ...a,blockId:"t",occurrenceId:"o_"+"3".repeat(32),start:0,end:0,cell:{row:1,col:0} };
+    const definitions = [definition,{key:b.key,label:definition.label}];
+    const occurrences = [a,b,c];
+    const paragraph = { id:"p",type:"paragraph" as const,runs:[{text:"💡e\u0301\tEnd"}] };
+    const table = { id:"t",type:"table" as const,headers:["姓名","信息"],rows:[["示例",""]],
+      grid:{ cells:[{row:1,col:0,colSpan:2}] },rowRuns:[[[{text:"示例",bold:true}],[]]] };
+    const valid: StudioDirectContent = {
+      blocks:[paragraph,table],baseHash:"a".repeat(64),form:{definitions,occurrences},
+    };
+    const page = await pagination(direct);
+    renderPages.mockResolvedValueOnce({...page,directContent:valid});
+    await viewer.refresh(direct);
+    expect(viewer.state.status,viewer.state.error).toBe("ready");
+    expect(viewer.state.directContent).toBe(valid);
+    const wrong = (item: object) => ({ form:{ definitions, occurrences:[{ ...a,...item },b,c] } });
+    const wrongCell = (row: number,col: number) => ({
+      form:{ definitions, occurrences:[a,b,{ ...c,cell:{ row,col } }] },
+    });
+    for (const change of [
+      {form:null}, {form:{}}, {form:{definitions,occurrences,unknown:"x"}},
+      {form:{definitions:[],occurrences:[]}}, {form:{definitions:[...definitions,definition],occurrences}},
+      {form:{definitions,occurrences:[a,c]}}, {form:{definitions,occurrences:[a,b,c,c]}},
+      {form:{definitions,occurrences:[a,b,c,{ ...a,occurrenceId:"o_"+"4".repeat(32),start:2,end:2 }]}},
+      ...[{ label:"" },{ label:" 姓名" },{ label:"姓名\ufeff" },{ label:"A".repeat(81) },{ initial:"" },{ initial:null },
+        {initial:"\n"},{ initial:"\u0081" },{ initial:"A".repeat(4097) },{ extra:true }]
+        .map(patch => ({form:{ definitions:[{...definition,...patch},definitions[1]],occurrences }})),
+      {protection:{prefixIds:["p"],suffixIds:[],editableFieldKeys:[key]}},
+      {blocks:[paragraph,table,{type:"section_break",id:"s"}]},
+      {blocks:[paragraph,table,{type:"page_break",id:"\ufeffpage"}]},
+      {blocks:[paragraph,table,{type:"page_break",id:"字".repeat(43)}]},
+      wrong({key:"f_"+"c".repeat(32)}),wrong({blockId:"other"}),wrong({blockId:"t"}),
+      wrong({occurrenceId:"o_"+"F".repeat(32)}),wrong({occurrenceId:b.occurrenceId}),
+      wrong({start:-1}),wrong({start:2.2}),wrong({end:0,start:2}),wrong({end:1}),wrong({end:3}),
+      wrong({end:4}),wrong({start:4,end:5}),wrong({end:900}),wrong({extra:0}),
+      wrong({cell:{row:0,col:0}}),wrongCell(1,1),wrongCell(2,0),wrongCell(1.5,0),wrongCell(1,-1),
+      {blocks:[{...paragraph,runs:[{text:"💡e\u0301",math:"x"}]},table]},
+      {blocks:[{...paragraph,artwork:{}},table]}, {blocks:[{...paragraph,type:"heading"},table]},
+      {blocks:[{...paragraph,runs:[{text:"💡e\u0301",fieldRef:a.occurrenceId}]},table]},
+      {blocks:[paragraph,{...table,caption:"说明"}]}, {blocks:[paragraph,{...table,grid:undefined}]},
+      {blocks:[paragraph,{...table,rowRuns:undefined,rows:[["多\n段",""]],
+        grid:{cells:[{row:1,col:0,paragraphs:true}]}}]},
+    ]) {
+      renderPages.mockResolvedValueOnce({...page,directContent:{ ...valid,...change } as StudioDirectContent});
+      await viewer.refresh(direct);
+      expect(viewer.state.status,JSON.stringify(change).slice(0,240)).toBe("failed");
+      expect(viewer.state.directContent).toBeUndefined();
+      expect(viewer.state.stale).toBe(true);
+    }
+    viewer.close();
+  });
+
   it("pairs each authoring print with its native snapshot without putting content on the page identity", async () => {
     const content = { baseHash: "a".repeat(64), blocks: [
       { id: "p", type: "paragraph" as const, runs: [{ text: "Changed" }] },
@@ -417,7 +477,8 @@ describe("direct Studio print surface", () => {
       await screen.findByTestId("studio-word-location");
       expect(gesture.mock.calls.at(-1)![6]).toBe(block.id);
       fireEvent.click(screen.getByTestId("studio-word-refresh"));
-      fireEvent.click(await screen.findByTestId("studio-word-locate"));
+      await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("studio-word-locate").disabled).toBe(false));
+      fireEvent.click(screen.getByTestId("studio-word-locate"));
       await screen.findByTestId("studio-word-location");
       expect(gesture.mock.calls.at(-1)![6]).toBeUndefined();
       expect(renderPages.mock.calls.at(-1)![0].mapPages).toEqual([1,2,3,4,5]);

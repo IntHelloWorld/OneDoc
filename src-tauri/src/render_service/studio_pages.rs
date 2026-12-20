@@ -146,6 +146,7 @@ impl TemplateStudioSessionManager {
                             base_hash: master.base_hash,
                             blocks: master.doc.blocks,
                             protection: master.protection,
+                            form: master.form,
                         }),
                     )
                 }

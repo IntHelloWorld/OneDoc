@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { deepEqual } from "../../lib/style/pointer";
 import { isSafeImageSrc } from "../../lib/imagePolicy";
 import { STALE_WRITING_ERROR, writingRevision } from "../../lib/writingPolicy";
 import { artworkIssue } from "../../lib/artwork/document";
@@ -19,6 +20,7 @@ import {
 
 export function usePreviewBlockActions() {
   const docId = useAppStore((s) => s.document.id);
+  const form = useAppStore((s) => s.activeFileKind === "od" ? s.activeNativeTemplate?.writingPolicy?.form : undefined);
   const workspacePath = useAppStore((s) => s.workspacePath);
   const updateDocument = useAppStore((s) => s.updateDocument);
   const insertBlockAfterSelected = useAppStore(
@@ -30,6 +32,7 @@ export function usePreviewBlockActions() {
     docId: string;
     blockId: string;
     writingRevision?: string;
+    form?: typeof form;
   } | null>(null);
   const [manualImageOpen, setManualImageOpen] = useState(false);
   const [manualImageSrc, setManualImageSrc] = useState("");
@@ -40,7 +43,7 @@ export function usePreviewBlockActions() {
   } | null>(null);
 
   const editingId =
-    editingTarget && editingTarget.docId === docId
+    editingTarget && editingTarget.docId === docId && deepEqual(editingTarget.form, form)
       ? editingTarget.blockId
       : null;
 
@@ -123,6 +126,7 @@ export function usePreviewBlockActions() {
     setEditingTarget({
       docId: state.document.id,
       writingRevision: writingRevision(state),
+      form: policy?.form,
       blockId,
     });
   }, []);

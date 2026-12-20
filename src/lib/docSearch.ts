@@ -68,7 +68,7 @@ export function findAllRanges(
 }
 
 // Text search can cross ordinary styling boundaries, but must neither match
-// within an equation nor join the text on its two sides. Keep document offsets.
+// within an equation or bound value nor join its two sides. Keep document offsets.
 function findRunRanges(runs: TextRun[], query: string, caseSensitive: boolean) {
   let text = "";
   let offset = 0;
@@ -81,7 +81,7 @@ function findRunRanges(runs: TextRun[], query: string, caseSensitive: boolean) {
     text = "";
   };
   for (const run of runs) {
-    if (run.math) {
+    if (run.math || run.fieldRef !== undefined) {
       flush();
       offset += run.text.length;
     } else {
@@ -155,14 +155,14 @@ export function collectDocumentMatches(
         pushFromText(b.caption, b.id, "table_caption");
         b.headers.forEach((h, ci) => {
           const text = b.headerRuns?.[ci]?.length
-            ? b.headerRuns[ci].map((r) => r.text).join("")
+            ? b.headerRuns[ci]
             : h;
           pushFromText(text, b.id, "table_header", undefined, ci);
         });
         b.rows.forEach((row, ri) => {
           row.forEach((cell, ci) => {
             const text = b.rowRuns?.[ri]?.[ci]?.length
-              ? b.rowRuns[ri][ci].map((r) => r.text).join("")
+              ? b.rowRuns[ri][ci]
               : cell;
             pushFromText(text, b.id, "table_cell", ri, ci);
           });
@@ -404,7 +404,7 @@ export function replaceAllInDocumentBlocks(
     const updated = runs.map(run => {
       const start = offset;
       offset += run.text.length;
-      if (run.math) return run;
+      if (run.math || run.fieldRef !== undefined) return run;
       let text = "";
       while (next < ranges.length && ranges[next].start < offset) {
         const match = ranges[next++];
@@ -443,8 +443,8 @@ export function replaceAllInDocumentBlocks(
         return { ...b, code: rep(b.code) };
       case "table": {
         if (b.grid !== undefined) {
-          const table = editTableGrid(b, (_cell, text, runs) => {
-            const ranges = findAllRanges(text, find, caseSensitive);
+          const table = editTableGrid(b, (_cell, _text, runs) => {
+            const ranges = findRunRanges(runs, find, caseSensitive);
             if (!ranges.length) return;
             totalCount += ranges.length;
             return replaceTableCellRanges(runs, ranges, replace);

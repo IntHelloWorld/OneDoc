@@ -1,10 +1,14 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { undo } from "@codemirror/commands";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DotxTemplateEntry } from "../../types/style";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
+import { FIXED_FORMAT } from "../../lib/writingPolicy";
+import { useAppStore } from "../../store/useAppStore";
+import type { DocDocument } from "../../types/document";
+import { PagedPreview } from "../preview/PagedPreview";
 import { DocumentFieldsForm } from "../canvas/DocumentFieldsForm";
 import { CodeEditor } from "../CodeEditor";
 
@@ -61,5 +65,143 @@ describe("protected source editing", () => {
       readOnly proposedFields={{ client: "Suggested" }} />);
     expect(screen.getByText("AI 建议改为「Suggested」")).toBeTruthy();
     expect(input.hasAttribute("disabled")).toBe(true);
+  });
+});
+
+describe("inline field form and page editing", () => {
+  const initial = useAppStore.getState();
+  const state = useAppStore.getState;
+  const key = "f_" + "a".repeat(32);
+  const other = "f_" + "b".repeat(32);
+  const [first, second, third] = ["a", "b", "c"].map(n => "o_" + n.repeat(32));
+  const profile = BUILTIN_STYLE_PRESETS[0];
+  const nativeTemplate: DotxTemplateEntry = {
+    id: profile.id, profile, name: profile.name, category: profile.category, description: "",
+    sourceKind: "protected_writing", templateRevision: "tpl", shellHash: "shell",
+    roleMap: { body: "Normal" }, fonts: [], warnings: [],
+    writingPolicy: {
+      version: 1, docId: "doc", prefixIds: ["cover"], suffixIds: [], editableFieldKeys: [key, other],
+      form: {
+        definitions: [{ key, label: "姓名" }, { key: other, label: "姓名" }],
+        occurrences: [
+          { key, occurrenceId: first, blockId: "cover" },
+          { key, occurrenceId: second, blockId: "table", cell: { row: 0, col: 0 } },
+          { key: other, occurrenceId: third, blockId: "body" },
+        ],
+      },
+    },
+  };
+  const marker = { text: "\ufffc", fieldRef: third, italic: true };
+  const document: DocDocument = {
+    id: "doc", title: "Writing", styleProfileId: profile.id, updatedAt: "", fields: { [other]: "Body" },
+    blocks: [
+      { type: "paragraph", id: "cover", runs: [{ text: "Name " }, { text: "\ufffc", fieldRef: first, bold: true }] },
+      { type: "table", id: "table", grid: {}, headers: ["\ufffc"], rows: [], headerRuns: [[{ text: "\ufffc", fieldRef: second }]] },
+      { type: "paragraph", id: "body", runs: [{ text: "Left", bold: true }, marker, { text: "Right" }] },
+    ],
+  };
+  function FormAndPreview() {
+    const doc = useAppStore(s => s.document);
+    const pending = useAppStore(s => s.pendingDiff);
+    return <PagedPreview topSlot={<DocumentFieldsForm doc={doc} nativeTemplate={nativeTemplate}
+      readOnly={Boolean(pending)} proposedFields={pending?.proposedFields} onChangeField={state().updateDocumentField} />} />;
+  }
+  function setup() {
+    useAppStore.setState({
+      document, activeFileName: "file.od", activeFileKind: "od", odDiskRevision: "disk",
+      activeNativeTemplate: nativeTemplate, templateSnapshot: profile, effectiveStyle: profile, docOverrides: {},
+      odManifest: {
+        format: FIXED_FORMAT, schemaVersion: 1, requiredCapabilities: ["fixed-edges-v1", "inline-fields-v1"],
+        docId: document.id, title: document.title, updatedAt: "", templateId: profile.id,
+        templateName: profile.name, templateHash: "profile",
+      },
+      selectedBlockIds: [], pendingDiff: null, undoStack: [], redoStack: [],
+    });
+    const { container } = render(<FormAndPreview />);
+    return (id: string) => container.querySelector<HTMLElement>('[data-block-id="' + id + '"]')!;
+  }
+  afterEach(() => useAppStore.setState(initial, true));
+
+  it("shows duplicate labels without raw keys and fills only linked locations, including an empty header", () => {
+    const card = setup();
+    expect(screen.getByText("2 处联动")).toBeTruthy();
+    expect(screen.getByTestId("document-fields-form").textContent).not.toContain(key);
+    const name = screen.getByRole("textbox", { name: "姓名（1）" });
+    const body = screen.getByRole("textbox", { name: "姓名（2）" });
+    expect(card("cover").textContent).toContain("〔姓名（1）〕");
+    fireEvent.change(name, { target: { value: "Longer name" } });
+    expect(card("cover").textContent).toContain("Longer name");
+    expect(card("table").textContent).toContain("Longer name");
+    expect(card("body").textContent).toContain("Body");
+    expect(card("body").textContent).not.toContain("Longer name");
+    fireEvent.change(body, { target: { value: "{{room}}" } });
+    expect(card("body").textContent).toContain("{{room}}");
+    expect(state().document.blocks).toEqual(document.blocks);
+    expect(state().document.fields).toEqual({ [key]: "Longer name", [other]: "{{room}}" });
+    expect(state().odDocXml).toContain('<od-ref id="' + second + '"/>');
+    fireEvent.doubleClick(card("cover"));
+    expect(within(card("cover")).queryByRole("textbox")).toBeNull();
+  });
+
+  it("keeps field markers outside text inputs while editing the paragraph and the cell on both sides", () => {
+    const card = setup();
+    function edit(id: string, first: string, second: string) {
+      fireEvent.doubleClick(card(id));
+      const ui = within(card(id));
+      const inputs = ui.getAllByRole("textbox") as HTMLTextAreaElement[];
+      expect(inputs).toHaveLength(2);
+      expect(inputs.map(i => i.value).join("")).not.toContain("\ufffc");
+      fireEvent.change(inputs[0], { target: { value: first } });
+      fireEvent.change(inputs[1], { target: { value: second } });
+      fireEvent.click(ui.getByRole("button", { name: "完成编辑" }));
+    }
+    edit("body", "Before", "After");
+    expect(state().document.blocks[2]).toMatchObject({
+      runs: [{ text: "Before", bold: true }, marker, { text: "After" }],
+    });
+    edit("table", "L", "R");
+    expect(state().document.blocks[1]).toMatchObject({
+      headers: ["L\ufffcR"], headerRuns: [[{ text: "L" }, { text: "\ufffc", fieldRef: second }, { text: "R" }]],
+    });
+    act(() => state().undo());
+    expect(state().document.blocks[1]).toEqual(document.blocks[1]);
+  });
+
+  it("retires a stale editor when reloading another binding with the same document and block IDs", () => {
+    const card = setup();
+    fireEvent.doubleClick(card("body"));
+    const edit = within(card("body")).getByRole("textbox", { name: "正文 · 文字 1" });
+    fireEvent.change(edit, { target: { value: "Stale draft" } });
+    const replaced = "o_" + "d".repeat(32);
+    const policy = nativeTemplate.writingPolicy!;
+    const form = policy.form!;
+    const updated = { ...form, occurrences: form.occurrences.map(o => o.occurrenceId === third
+      ? { ...o, occurrenceId: replaced } : o) };
+    const blocks = [...document.blocks];
+    blocks[2] = { type: "paragraph", id: "body", runs: [{ text: "Fresh" }, { ...marker, fieldRef: replaced }] };
+    act(() => useAppStore.setState({
+      activeNativeTemplate: { ...nativeTemplate, writingPolicy: { ...policy, form: updated } },
+      document: { ...document, blocks },
+      odDiskRevision: "fresh",
+    }));
+    expect(within(card("body")).queryByRole("textbox")).toBeNull();
+    expect(card("body").textContent).toContain("Fresh");
+    expect(state().document.blocks).toEqual(blocks);
+  });
+
+  it("renders original and proposed values separately before review and clears the suggestion on rejection", () => {
+    const card = setup();
+    act(() => {
+      const proposal = [...document.blocks];
+      proposal[2] = { type: "paragraph", id: "body", runs: [{ text: "Updated" }, marker] };
+      expect(state().applyAgentProposal("Revise", proposal, document.title, { [other]: "Proposed" })).toBeNull();
+    });
+    expect(card("body").textContent).toContain("Body");
+    expect(card("body").textContent).toContain("Proposed");
+    expect(screen.getByRole("textbox", { name: "姓名（2）" }).hasAttribute("disabled")).toBe(true);
+    expect(state().document).toEqual(document);
+    act(() => state().rejectAllDiffs());
+    expect(card("body").textContent).toContain("Body");
+    expect(card("body").textContent).not.toContain("Proposed");
   });
 });

@@ -14,6 +14,7 @@ import { computeHeadingDisplay } from "../../lib/numbering";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
 import type { BlockDiffEntry, DocBlock } from "../../types/document";
 import { getModalStackDepth } from "../common/ModalDialog";
+import { WritingValues } from "./WritingFields";
 import { BlockCard } from "./BlockCard";
 import { DiffReviewBlock, PendingDiffBanner } from "./DiffReviewBlock";
 import {
@@ -500,6 +501,7 @@ export function PagedPreview({
         setActiveDiffKey(null);
       }}
     >
+      <WritingValues form={policy?.form} fields={doc.fields} proposed={pendingDiff?.proposedFields}>
       {pendingDiff && (
         <PendingDiffBanner
           changedEntriesCount={changedEntriesCount}
@@ -687,6 +689,7 @@ export function PagedPreview({
         </div>
       </div>
 
+      </WritingValues>
       {actions.headingContextMenu && contextMenuTargetHeading && (
         <HeadingContextMenu
           x={actions.headingContextMenu.x}

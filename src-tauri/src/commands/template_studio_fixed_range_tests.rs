@@ -68,7 +68,7 @@ fn sample_master() -> Vec<u8> {
         make_paragraph("closing", "以上内容经双方确认后生效。"),
         make_paragraph("sign", "签收单位（盖章）"),
     ];
-    package::encode(&shell, blocks, None).unwrap()
+    package::encode(&shell, blocks, None, None).unwrap()
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn fixing_a_cover_and_suffix_survives_review_reopen_and_detached_reflow() {
     let entry = reflow.native_template.as_ref().unwrap();
     let shell = od_format::resolve_native_shell_for_export(
         None,
-        &[&reflow.document],
+        &mut [&mut reflow.document.clone()],
         &reflow.template_snapshot,
         Some(&entry.id),
         Some(&entry.shell_hash),

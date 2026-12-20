@@ -206,6 +206,16 @@ impl TableParseState {
         Ok(())
     }
 
+    pub(super) fn push_ref(&mut self, id: String) -> Result<(), String> {
+        let cell = self.cell.as_mut().ok_or("填写项必须位于表格单元格内")?;
+        if cell.paragraphs > 0 && !cell.in_paragraph {
+            return Err("填写项不能位于多个段落之间".into());
+        }
+        cell.direct_inline |= !cell.in_paragraph;
+        cell.inline.push_ref(id);
+        Ok(())
+    }
+
     pub(super) fn handle_empty(
         &mut self,
         tag: &str,

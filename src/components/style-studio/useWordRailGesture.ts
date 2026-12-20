@@ -3,6 +3,7 @@ import { getModalStackDepth } from "../common/ModalDialog";
 import { pagePoint, sameScale, type PageTransform, type TargetKind } from "../../lib/studioPageMap/targets";
 import type { RailPoint, RailRange } from "../../lib/studioPageMap/selection";
 import type { Point, StudioDirectContent } from "../../types/studioPageMap";
+import type { FieldLocation } from "./directFieldLocation";
 import type { RailWindow, StudioWordPages } from "./studioWordPages";
 
 export function canvasTransform(el: HTMLElement, generation: number): PageTransform {
@@ -69,10 +70,11 @@ export function useWordRailGesture(
   raster: RefObject<HTMLDivElement | null>, viewer: StudioWordPages,
   sheet: RailWindow | undefined, zoom: number, mode: TargetKind,
   content?: StudioDirectContent, restoreId?: string,
-  restoreRange?: readonly [string,string],
+  restoreRange?: readonly [string,string], location?: FieldLocation,
 ) {
   const [feedback, setFeedback] = useState<RailFeedback>({});
   const prior = useRef<RailWindow | undefined>(undefined);
+  const located = useRef<FieldLocation | undefined>(undefined);
   const from = restoreRange?.[0];
   const to = restoreRange?.[1];
 
@@ -80,18 +82,20 @@ export function useWordRailGesture(
     const port = raster.current;
     setFeedback({});
     if (!sheet || !port) return;
-    const restore = prior.current === sheet ? undefined :
+    const requested = located.current !== location ? location?.range : undefined;
+    located.current = location;
+    const restore = location || prior.current === sheet ? undefined :
       from !== undefined && to !== undefined ? [from,to] as const : restoreId;
     prior.current = sheet;
-    return bind(port, viewer, sheet, zoom, mode, setFeedback, content, restore);
-  }, [raster, viewer, sheet, zoom, mode, content, restoreId, from, to]);
+    return bind(port, viewer, sheet, zoom, mode, setFeedback, content, restore, requested);
+  }, [raster, viewer, sheet, zoom, mode, content, restoreId, from, to, location]);
   return feedback;
 }
 
 function bind(
   port: HTMLDivElement, viewer: StudioWordPages, sheet: RailWindow, zoom: number,
   mode: TargetKind, publish: (value: RailFeedback) => void,
-  content?: StudioDirectContent, restore?: string | readonly [string,string],
+  content?: StudioDirectContent, restore?: string | readonly [string,string], requested?: RailRange,
 ) {
   let live = true;
   let drag: Drag | undefined;
@@ -344,7 +348,17 @@ function bind(
   window.addEventListener("keydown",key,true);
   window.addEventListener("blur",blur);
   window.addEventListener("resize",resize);
-  if (restore && content) {
+  if (requested && content && viewer.canUse(sheet,requested)) {
+    const views = measure();
+    const n = sheet.pages.findIndex(p => p.identity.pageNumber === requested.anchor.pageNumber);
+    const box = requested.anchor.fragment;
+    if (views && n >= 0 && box) {
+      baseline = views.map(anchored);
+      commit(requested);
+      const y = (box.y + box.height / 2) / sheet.pages[n].targets.height;
+      reveal(views[n].top + y * views[n].height - port.getBoundingClientRect().top);
+    }
+  } else if (restore && content) {
     // Rebuild both witnesses in the new print. Never fall back to a single
     // endpoint if the other or any intervening member has disappeared.
     const views = measure();

@@ -109,6 +109,9 @@ pub(super) fn decode(
         ),
     };
 
+    if !protected && blocks.iter().any(DocBlock::has_field_refs) {
+        return Err(LOCKED.into());
+    }
     if let Err(err) = resolve_layout_overrides(&template_snapshot, &doc_overrides)
         .and_then(|profile| profile.validate_layout_references(&blocks))
     {
@@ -343,6 +346,9 @@ fn publish(
         policy.validate_document(doc)?;
     }
     let protected = guarded.is_some() || matches!(template_dotx, OdTemplateDotxWrite::Protect(..));
+    if !protected && doc.blocks.iter().any(DocBlock::has_field_refs) {
+        return Err(LOCKED.into());
+    }
     resolve_layout_overrides(template_snapshot, doc_overrides)?
         .validate_layout_references(&doc.blocks)?;
     // Ordinary style validation must not block saving user prose.
@@ -423,7 +429,15 @@ fn publish(
 
     if protected {
         manifest.format = protection::FORMAT.into();
-        manifest.required_capabilities = Some(vec![protection::CAPABILITY.into()]);
+        let policy = match template_dotx {
+            OdTemplateDotxWrite::Protect(_, policy) => policy,
+            OdTemplateDotxWrite::InheritExisting => guarded
+                .and_then(|c| c.payload.native_template.as_ref())
+                .and_then(|t| t.writing_policy.as_ref())
+                .ok_or(LOCKED)?,
+            OdTemplateDotxWrite::Clear | OdTemplateDotxWrite::Embed(_) => return Err(LOCKED.into()),
+        };
+        manifest.required_capabilities = Some(protection::capabilities(policy));
     }
     let doc_xml = try_document_to_od_xml(&saved_doc.blocks, saved_doc.fields.as_ref())?;
     let mut manifest_json = serde_json::to_string_pretty(&manifest)
@@ -579,7 +593,20 @@ pub fn extract_od_plain_lines(path: &Path) -> Result<Vec<String>, String> {
         .ok_or_else(|| "无效的 .od 文件：缺少 doc.xml".to_string())?;
     let doc_xml = std::str::from_utf8(doc_xml_bytes)
         .map_err(|_| "无效的 .od 文件：doc.xml 不是合法 UTF-8".to_string())?;
-    let blocks = od_xml_to_document(doc_xml)?.blocks;
+    let mut blocks = od_xml_to_document(doc_xml)?.blocks;
+    if blocks.iter().any(DocBlock::has_field_refs) {
+        let checked = decode(super::assets::read_all(&mut archive)?, path, String::new())?;
+        let mut doc = checked.payload.document;
+        let form = checked
+            .payload
+            .native_template
+            .as_ref()
+            .and_then(|t| t.writing_policy.as_ref())
+            .and_then(|p| p.form.as_ref())
+            .ok_or(LOCKED)?;
+        form.project(&mut doc)?;
+        blocks = doc.blocks;
+    }
 
     let mut lines = Vec::new();
     for block in blocks {

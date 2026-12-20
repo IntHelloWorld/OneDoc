@@ -238,7 +238,7 @@ impl RenderServiceManager {
             return Some(false);
         }
         let style = style.clone();
-        let doc = doc.clone();
+        let mut doc = doc.clone();
         let heading = source.heading_numbering_mode.map(str::to_owned);
         let native_id = source.native_template_id.map(str::to_owned);
         let hash = source.native_shell_hash.map(str::to_owned);
@@ -246,7 +246,7 @@ impl RenderServiceManager {
         tokio::task::spawn_blocking(move || -> Result<bool, String> {
             let bytes = od_format::resolve_native_shell_for_export(
                 templates_dir.as_deref(),
-                &[&doc],
+                &mut [&mut doc],
                 &style,
                 native_id.as_deref(),
                 hash.as_deref(),

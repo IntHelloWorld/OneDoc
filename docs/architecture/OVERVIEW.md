@@ -170,6 +170,8 @@ The store validates a complete proposed document before publishing state or hist
 
 The direct Studio workspace owns one Word page surface. The authoring renderer and master save share validation, conversion of the pinned source, shell preparation and master round-trip checks. The editor opens a saved master independently of the original file. The legacy comparison workspace retains the explicit range workflow.
 
+[Inline fields](../adr/0016-inline-writing-fields.md) add typed references to protected writing copies. The master retains the proof. A detached document keeps only an immutable binding plan, typed runs and its own values. The compiler receives a validated copy with values resolved. The new capability uses the existing archive, recovery and IPC paths. The pure Rust `unicode-segmentation` crate verifies grapheme boundaries in master selections.
+
 On request the isolated Word worker captures selected physical pages and story ranges in the same print operation. Studio binds these to the source or compiled ledger and the verified PDF. Layout evidence and hit maps are transient. See [Studio Word pages](../specs/IPC_AND_SIDECAR_RPC.md#studio-word-pages).
 
 ## 4. Persistence Layout (Disk & `localStorage`)

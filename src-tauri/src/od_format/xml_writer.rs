@@ -20,7 +20,10 @@ fn serialize_runs_xml(runs: &[TextRun]) -> Result<String, String> {
         if run.text.is_empty() && !run.has_text_style() {
             continue;
         }
-        let mut s = escape_xml_text_with_br(&run.text);
+        let mut s = match &run.field_ref {
+            Some(id) => format!(r#"<od-ref id="{id}"/>"#),
+            None => escape_xml_text_with_br(&run.text),
+        };
         let attrs = span_attributes(run);
         if !attrs.is_empty() {
             s = format!("<span{attrs}>{s}</span>");
