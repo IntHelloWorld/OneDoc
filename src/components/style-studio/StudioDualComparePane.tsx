@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { PdfJsSurface, type PdfZoomMode, type PdfTargetAnchorMeta } from "../pdf/PdfJsSurface";
+import { StudioWordInspection } from "./StudioWordInspection";
 import { StudioConversionDiagBar } from "./StudioConversionDiagBar";
 import { buildSourceTargets, resolveSourceHit } from "./studioSourceGeometry";
 import { StudioSourceZoningOverlay } from "./StudioSourceZoningOverlay";
@@ -49,6 +50,10 @@ function ViewerFooter({ side, compare, zoom, setZoom }: {
         title={engine.badgeLabel} className="truncate">
         {engine.badgeLabel}
       </span>
+      {source && compare.session && (
+        <StudioWordInspection key={compare.session.sessionId} session={compare.session}
+          fieldRevision={compare.sourceFieldRevision} initialPage={page} />
+      )}
       {!source && !compare.unassigned && (
         <button type="button" aria-label="对齐到当前片段" title="对齐到当前片段"
           data-testid="studio-align-current-segment-btn" onClick={compare.alignToCurrentSegment}

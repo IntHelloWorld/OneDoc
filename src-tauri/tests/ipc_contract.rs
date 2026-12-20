@@ -27,6 +27,26 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[test]
+fn test_g1_studio_pagination() {
+    let fixture = onedoc_lib::models::StudioPagination {
+        session_id: "ss-doc".into(),
+        document_id: "studio-src:ss-doc".into(),
+        revision: 2,
+        field_revision: 1,
+        mode: onedoc_lib::models::StudioPageMode::Reference,
+        engine: "word".into(),
+        engine_version: None,
+        generation: "a4cff4cc-3c40-47fe-ae4f-36940b614653".into(),
+        input_sha256: "a".repeat(64),
+        environment_sha256: "b".repeat(64),
+        pdf_sha256: "38523c087796e5d5dd1cf9bad1fb026781a838dd9dd2cf8af58b9f6502a46778".into(),
+        pdf_base64: "JVBERi0=".into(),
+    };
+    let value = assert_golden_serialize_and_roundtrip("studio_pagination.json", &fixture);
+    assert!(value.get("engineVersion").is_none());
+}
+
+#[test]
 fn test_g1_all_core_ipc_dto_golden_json_contracts() {
     // 1. DocDocument (all 13 DocBlock variants, camelCase output, None omitted)
     let doc_val =

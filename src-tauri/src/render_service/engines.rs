@@ -499,7 +499,7 @@ fn collect_dir_font_names(dir: &Path, items: &mut Vec<String>) {
     }
 }
 
-fn compute_system_font_fingerprint() -> String {
+pub(super) fn compute_system_font_fingerprint() -> String {
     let mut entries: Vec<String> = Vec::new();
 
     #[cfg(target_os = "windows")]

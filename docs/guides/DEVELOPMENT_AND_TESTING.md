@@ -64,6 +64,8 @@ tool_timeout_sec = 300
 
 ### 1.5 Local Word comparisons
 
+Use `Word 单页` in the Studio reference footer to inspect the first, middle and final physical pages. Confirm that the page appears before any text mapping. Compare the print output against a full Word reference using the same rasterizer for both PDFs. Capture UI screenshots separately. Refresh a document with a native time field across a digit change. Verify a new pagination and output identity, then test a failed refresh, its stale indicator and retry.
+
 For mixed-format headings, exercise the inline editor, save and reopen the document, then change the title. Check the title in generated contents, the number and first styled character, the next baseline and the full-page comparison. Include a plain control and a heading whose handwritten number crosses a formatting boundary.
 
 For raised text, select repeated digits separately, remove a mark, undo, save and reopen. Compare the first raised glyph and the following normal glyph with their Word baselines. Include an unmarked control and check that a text edit retains unrelated marks.
@@ -176,7 +178,7 @@ The default Vitest environment is lightweight `node` backed by deterministic in-
 
 | Domain | Test File(s) | Guarded Invariants |
 | :--- | :--- | :--- |
-| **Cross-boundary IPC & layout contracts** | [ipcContract.golden.test.ts](../../tests/contracts/ipcContract.golden.test.ts) · [testLayout.test.ts](../../tests/contracts/testLayout.test.ts) | Validates all 10 `src-tauri/tests/fixtures/ipc/*.json` files against TS types with zero `null`s, asserts bidirectional `53 == 53` equality between Rust `generate_handler!` and TS `invoke()`, and enforces 4-zone test layout & Sidecar isolation |
+| **Cross-boundary IPC & layout contracts** | [ipcContract.golden.test.ts](../../tests/contracts/ipcContract.golden.test.ts) · [testLayout.test.ts](../../tests/contracts/testLayout.test.ts) | Validates all 11 `src-tauri/tests/fixtures/ipc/*.json` files against TS types with zero `null`s, asserts bidirectional `64 == 64` equality between Rust `generate_handler!` and TS `invoke()`, and enforces 4-zone test layout & Sidecar isolation |
 | **16 ODXML Golden fixtures** | [odxmlFixtures.golden.test.ts](../../tests/contracts/odxmlFixtures.golden.test.ts) | Validates `src-tauri/tests/fixtures/odxml/*.{in,out}.xml` in profile-less mode, asserting byte-for-byte parity with Rust |
 | **Exhaustiveness & heading numbering** | [assertNeverAndOd1b.test.ts](../../tests/contracts/assertNeverAndOd1b.test.ts) · [headingNumbering.golden.test.ts](../../tests/contracts/headingNumbering.golden.test.ts) · [migration.test.ts](../../src/lib/numbering/__tests__/migration.test.ts) | `assertNever` fail-fast coverage, multi-level numbering state machine, unnumbered subtree propagation, cross-references, and Style Studio numbering migration |
 | **Style fingerprints & overrides** | [styleOverrides.golden.test.ts](../../tests/contracts/styleOverrides.golden.test.ts) | FIPS 180-4 SHA-256 / Canonical JSON vector parity with Rust and RFC 6901 override validation |
@@ -207,7 +209,7 @@ Built on Node's native `node:test` + `node:assert/strict` (zero external test ru
 [Prefix contents tests](../../src-tauri/src/docx_compiler/tests/prefix_toc_tests.rs) check live targets, retained section geometry and field emission. [Studio review tests](../../src/components/style-studio/__tests__/studioTocReview.test.tsx) exercise explicit selection and reference guards. On Windows, reopen the audited package without the exemplar, change a heading and add a page break. Check every generated link against its bookmark and printed page in Word. Record the full-page pixel comparison separately, including changes caused by stale original entries.
 
 - **Black-box integration & cross-language Golden suites (`src-tauri/tests/`):**
-  - [ipc_contract.rs](../../src-tauri/tests/ipc_contract.rs) (G1: 10 `fixtures/ipc/*.json` zero-`null` wire contracts, with target-specific builders in [common/ipc_builders.rs](../../src-tauri/tests/common/ipc_builders.rs))
+  - [ipc_contract.rs](../../src-tauri/tests/ipc_contract.rs) (G1: 11 `fixtures/ipc/*.json` zero-`null` wire contracts, with target-specific builders in [common/ipc_builders.rs](../../src-tauri/tests/common/ipc_builders.rs))
   - [docx_compiler_golden.rs](../../src-tauri/tests/docx_compiler_golden.rs) (G2: 13 blocks + multi-section + tables + embedded images verifying `w:body` emission order)
   - [docx_inspector_golden.rs](../../src-tauri/tests/docx_inspector_golden.rs) (G3: deterministic role clustering and mapping import, with target-specific builders in [common/docx_inspector_builders.rs](../../src-tauri/tests/common/docx_inspector_builders.rs))
   - [docx_patcher_golden.rs](../../src-tauri/tests/docx_patcher_golden.rs) (G4: AST Track Changes redline export across lists, tables, and mixed blocks)

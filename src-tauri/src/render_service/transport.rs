@@ -265,10 +265,24 @@ pub(super) struct OdCompileSource {
     pub(super) toc_probe: Option<Arc<OnceLock<NativeTocOrigin>>>,
 }
 
+pub(super) struct StudioPageOutput {
+    pub(super) pdf: Vec<u8>,
+    pub(super) input_sha256: String,
+    pub(super) environment_sha256: String,
+}
+
 pub(super) enum RenderSourceInput {
-    ExternalDocx { path: String },
+    StudioPages {
+        bytes: Vec<u8>,
+        output: Arc<OnceLock<StudioPageOutput>>,
+    },
+    ExternalDocx {
+        path: String,
+    },
     OdCompiled(Box<OdCompileSource>),
-    PrebuiltDocxBytes { bytes: Vec<u8> },
+    PrebuiltDocxBytes {
+        bytes: Vec<u8>,
+    },
 }
 
 pub(super) struct ValidatedRenderSpec {
@@ -457,7 +471,8 @@ pub(super) async fn prepare_docx_bytes_offloaded(
             .await
             .map_err(|e| format!("编译 .od 预览 .docx 任务失败: {e}"))?
         }
-        RenderSourceInput::PrebuiltDocxBytes { bytes } => {
+        RenderSourceInput::PrebuiltDocxBytes { bytes }
+        | RenderSourceInput::StudioPages { bytes, .. } => {
             let owned_bytes = bytes.clone();
             tokio::task::spawn_blocking(move || {
                 let sha256 = sha256_hex(&owned_bytes);

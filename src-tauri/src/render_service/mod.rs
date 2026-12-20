@@ -9,6 +9,8 @@ mod manager;
 mod pipeline;
 mod protocol;
 mod state;
+mod studio_page_input;
+pub(crate) use studio_page_input::check_print_source;
 mod studio_session;
 mod studio_session_compile;
 mod toc_converge;

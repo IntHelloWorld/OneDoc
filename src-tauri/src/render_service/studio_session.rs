@@ -24,6 +24,9 @@ use crate::template_pkg::{
 const STUDIO_SESSIONS_DIR_NAME: &str = "studio-sessions";
 const STUDIO_RENDER_TIMEOUT_MS: u64 = 45_000;
 
+#[path = "studio_pages.rs"]
+mod pages;
+
 #[path = "studio_session_fields.rs"]
 mod fields;
 pub(crate) use fields::StudioFields;
@@ -34,6 +37,7 @@ struct StudioSessionEntry {
     base_profile: StyleProfile,
     base_role_map: DotxRoleMap,
     double_numbering: Option<DoubleNumberingReport>,
+    page_request: Option<(u64, Uuid)>,
     highest_revision: u64,
     completed_revision: u64,
     last_engine: Option<RenderEngineKind>,
@@ -316,6 +320,7 @@ impl TemplateStudioSessionManager {
                     base_profile: effective_profile.clone(),
                     base_role_map: role_map.clone(),
                     double_numbering: double_numbering.clone(),
+                    page_request: None,
                     highest_revision: 0,
                     completed_revision: 0,
                     last_engine: None,
@@ -533,6 +538,7 @@ impl TemplateStudioSessionManager {
         let valid_id = validate_session_id(session_id)?;
         let src_key = studio_source_doc_key(&valid_id);
         let draft_key = studio_draft_doc_key(&valid_id);
+        render_mgr.cancel_render(&pages::page_key(&valid_id), None);
         render_mgr.cancel_render(&src_key, None);
         render_mgr.cancel_render(&draft_key, None);
 

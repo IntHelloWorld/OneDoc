@@ -600,6 +600,7 @@ export function useStudioDualCompare({
     error,
     sourceError,
     sourceRenderer,
+    sourceFieldRevision: librarySession ? 0 : fixedZoneRevision,
     renderer,
     displayedVariant: displayed?.variant ?? null,
     openingSession,

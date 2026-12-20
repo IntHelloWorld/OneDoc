@@ -20,6 +20,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId};
 
+#[path = "word_page_options.rs"]
+mod word_page_options;
+
 const GRACEFUL_QUIT_WAIT_MS: u64 = 3_800;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,7 +260,11 @@ impl OfficeComHost {
         self.owned_pids.first().copied()
     }
 
-    fn open_readonly_document(&self, src_path: &Path) -> Result<DocCloseGuard, String> {
+    fn open_readonly_document(
+        &self,
+        src_path: &Path,
+        strict: bool,
+    ) -> Result<DocCloseGuard, String> {
         let app = self
             .app
             .as_ref()
@@ -269,7 +276,7 @@ impl OfficeComHost {
 
         let src_clean = strip_verbatim_prefix(src_path);
         let src_str = src_clean.to_string_lossy().to_string();
-        let mut open_args = [
+        let mut open_args = vec![
             ComVariant::from_str(&src_str),
             ComVariant::from_bool(false),
             ComVariant::from_bool(true),
@@ -280,11 +287,37 @@ impl OfficeComHost {
             ComVariant::from_str(REJECT_PASSWORD_SENTINEL),
             ComVariant::from_str(REJECT_PASSWORD_SENTINEL),
         ];
+        if strict {
+            open_args.extend([
+                ComVariant::missing(),
+                ComVariant::missing(),
+                ComVariant::from_bool(false),
+                ComVariant::from_bool(false),
+                ComVariant::missing(),
+                ComVariant::from_bool(true),
+            ]);
+        }
         let doc = docs
-            .call("Open", &mut open_args)?
+            .call(
+                if strict { "OpenNoRepairDialog" } else { "Open" },
+                &mut open_args,
+            )?
             .as_dispatch()
             .ok_or_else(|| "Documents.Open 未返回 Document 对象".to_string())?;
-        Ok(DocCloseGuard(doc))
+        let guard = DocCloseGuard(doc);
+        if strict
+            && (guard.0.get_prop("ReadOnly")?.as_bool() != Some(true)
+                || !guard
+                    .0
+                    .get_prop("FullName")?
+                    .as_string()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(&src_str))
+                || !matches!(guard.0.get_prop("SaveFormat")?.as_i32(), Some(12 | 16 | 24))
+                || docs.get_prop("Count")?.as_i32() != Some(1))
+        {
+            return Err("Word 未以只读方式打开唯一的临时文档".into());
+        }
+        Ok(guard)
     }
 
     pub(super) fn render_docx_to_pdf(
@@ -293,8 +326,12 @@ impl OfficeComHost {
         pdf_path: &Path,
         markup: RenderMarkupMode,
         fields: RenderFieldsMode,
+        print: bool,
     ) -> Result<(), String> {
-        let doc_guard = self.open_readonly_document(uuid_docx_path)?;
+        let doc_guard = self.open_readonly_document(uuid_docx_path, print)?;
+        if print {
+            doc_guard.0.call("Repaginate", &mut [])?;
+        }
         let pdf_clean = strip_verbatim_prefix(pdf_path);
         let pdf_str = pdf_clean.to_string_lossy().to_string();
 
@@ -327,14 +364,14 @@ impl OfficeComHost {
             ComVariant::from_str(&pdf_str),
             ComVariant::from_i32(17),
             ComVariant::from_bool(false),
-            ComVariant::from_i32(1),
+            ComVariant::from_i32(if print { 0 } else { 1 }),
             ComVariant::from_i32(0),
             ComVariant::from_i32(1),
             ComVariant::from_i32(1),
             ComVariant::from_i32(export_item),
             ComVariant::from_bool(false),
             ComVariant::from_bool(true),
-            ComVariant::from_i32(2),
+            ComVariant::from_i32(if print { 0 } else { 2 }),
             ComVariant::from_bool(true),
             ComVariant::from_bool(true),
             ComVariant::from_bool(false),
@@ -358,7 +395,7 @@ impl OfficeComHost {
         let dst_str = dst_clean.to_string_lossy().to_string();
 
         {
-            let doc_guard = self.open_readonly_document(clean_src_path)?;
+            let doc_guard = self.open_readonly_document(clean_src_path, false)?;
             // wdFormatDocumentDefault = 16 (verified on Word 16.0 & WPS 12.1 in E04-T01 Track E).
             let mut save_args = [ComVariant::from_str(&dst_str), ComVariant::from_i32(16)];
             if let Err(err2) = doc_guard.0.call("SaveAs2", &mut save_args) {

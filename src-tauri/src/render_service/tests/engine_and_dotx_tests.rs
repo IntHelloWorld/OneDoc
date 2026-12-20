@@ -246,6 +246,7 @@ async fn test_od_compiled_render_uses_bound_dotx_native_shell_and_misses_cache_o
                 self.captured.lock().unwrap().push((doc_s, hdr_s));
                 fs::write(req.pdf_path.as_deref().unwrap(), minimal_pdf_bytes("ok")).unwrap();
                 Ok(WorkerResponse {
+                    environment_sha256: None,
                     id: req.id,
                     ok: true,
                     pages: Some(1),

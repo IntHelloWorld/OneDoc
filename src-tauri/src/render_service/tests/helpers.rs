@@ -200,7 +200,7 @@ impl WorkerSession for ScriptedSession {
                             fs::write(&out_docx, minimal_docx_bytes("converted")).unwrap();
                             None
                         }
-                        WorkerOp::Render => {
+                        WorkerOp::Render | WorkerOp::StudioPages => {
                             let pdf_path = PathBuf::from(req.pdf_path.as_deref().unwrap());
                             fs::write(&pdf_path, minimal_pdf_bytes("ok")).unwrap();
                             Some(pages)
@@ -208,6 +208,7 @@ impl WorkerSession for ScriptedSession {
                         WorkerOp::Shutdown => None,
                     };
                     Ok(WorkerResponse {
+                        environment_sha256: Some("a".repeat(64)),
                         id: req.id,
                         ok: true,
                         pages: pages_out,
@@ -233,6 +234,7 @@ impl WorkerSession for ScriptedSession {
                     Err("unexpected wake from simulated hang".to_string())
                 }
                 Behavior::Fail(msg) => Ok(WorkerResponse {
+                    environment_sha256: None,
                     id: req.id,
                     ok: false,
                     pages: None,

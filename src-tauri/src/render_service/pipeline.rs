@@ -80,7 +80,9 @@ impl RenderServiceInner {
                     }
                 }
             }
-            RenderSourceInput::OdCompiled(_) | RenderSourceInput::PrebuiltDocxBytes { .. } => None,
+            RenderSourceInput::OdCompiled(_)
+            | RenderSourceInput::PrebuiltDocxBytes { .. }
+            | RenderSourceInput::StudioPages { .. } => None,
         };
 
         let templates_dir = self
@@ -178,7 +180,13 @@ impl RenderServiceInner {
 
         self.emit_step(job, RenderStage::CheckingCache, Some(engine_info.kind));
 
-        if let Some(hit) = cache.lookup(&key_hash) {
+        // Native time fields and printer changes make even identical input
+        // unsafe for a fresh Studio pagination. Never read or write that cache.
+        let hit = match &job.source {
+            RenderSourceInput::StudioPages { .. } => None,
+            _ => cache.lookup(&key_hash),
+        };
+        if let Some(hit) = hit {
             let elapsed = started.elapsed().as_millis() as u64;
             self.emit_stage(
                 &job.doc_key,
@@ -279,7 +287,11 @@ impl RenderServiceInner {
         let worker_req_id = self.worker_req_seq.fetch_add(1, Ordering::Relaxed);
         let req = WorkerRequest {
             id: worker_req_id,
-            op: WorkerOp::Render,
+            op: if matches!(job.source, RenderSourceInput::StudioPages { .. }) {
+                WorkerOp::StudioPages
+            } else {
+                WorkerOp::Render
+            },
             engine: Some(engine_info.kind),
             docx_path: Some(input_docx_path.to_string_lossy().to_string()),
             pdf_path: Some(staging_pdf.to_string_lossy().to_string()),
@@ -357,6 +369,50 @@ impl RenderServiceInner {
                         .unwrap_or_else(|e| e.into_inner())
                         .office_pids
                         .clear();
+                }
+                if let RenderSourceInput::StudioPages { output, .. } = &job.source {
+                    if resp.id != worker_req_id || resp.engine != engine_info.kind {
+                        return Err("渲染进程未返回指定引擎的页面".into());
+                    }
+                    let environment_sha256 = resp.environment_sha256.ok_or("缺少页面渲染环境")?;
+                    let pdf = tokio::task::spawn_blocking(move || {
+                        super::protocol::read_studio_pdf(&staging_pdf)
+                    })
+                    .await
+                    .map_err(|e| format!("读取页面任务失败: {e}"))??;
+                    output
+                        .set(super::transport::StudioPageOutput {
+                            pdf,
+                            input_sha256: prepared.sha256.clone(),
+                            environment_sha256,
+                        })
+                        .map_err(|_| "重复的页面渲染结果")?;
+                    self.reset_failures(resp.engine);
+                    let duration_ms = started.elapsed().as_millis() as u64;
+                    self.emit_stage(
+                        &job.doc_key,
+                        job.request_id,
+                        RenderStage::Completed,
+                        Some(resp.engine),
+                        Some(false),
+                        Some(duration_ms),
+                        None,
+                    );
+                    return Ok(RenderDocxPdfResult {
+                        ok: true,
+                        pdf_path: None,
+                        cached: false,
+                        engine: Some(resp.engine),
+                        engine_version: resp.engine_version,
+                        pages: None,
+                        duration_ms,
+                        cancelled: None,
+                        superseded: None,
+                        degraded_to_approx: None,
+                        needs_user_open_in_word: None,
+                        request_id: job.request_id,
+                        error: None,
+                    });
                 }
                 let (pdf_bytes, parsed_pages) = match read_and_validate_pdf(&staging_pdf) {
                     Ok(v) => v,

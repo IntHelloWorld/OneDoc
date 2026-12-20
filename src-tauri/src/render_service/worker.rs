@@ -147,6 +147,7 @@ fn write_json_line<T: serde::Serialize>(out: &mut impl Write, val: &T) {
 }
 
 struct WorkerRenderOutcome {
+    environment_sha256: Option<String>,
     pages: Option<u32>,
     engine_version: Option<String>,
     word_pid: Option<u32>,
@@ -154,6 +155,7 @@ struct WorkerRenderOutcome {
 
 #[cfg(target_os = "windows")]
 struct ComRenderParams<'a> {
+    pages: bool,
     engine: RenderEngineKind,
     req_id: u64,
     uuid_docx_path: &'a Path,
@@ -252,18 +254,30 @@ impl WorkerComSession {
         params: ComRenderParams<'_>,
         out: &mut impl Write,
     ) -> Result<WorkerRenderOutcome, String> {
+        let mut environment_sha256 = None;
         let (engine_version, word_pid) =
             self.with_warm_com_retry(params.engine, params.req_id, out, |host| {
+                if params.pages {
+                    environment_sha256 =
+                        Some(host.render_studio_pages(params.uuid_docx_path, params.pdf_path)?);
+                    return Ok(());
+                }
                 host.render_docx_to_pdf(
                     params.uuid_docx_path,
                     params.pdf_path,
                     params.markup,
                     params.fields,
+                    false,
                 )
             })?;
 
-        let (_, pages) = read_and_validate_pdf(params.pdf_path)?;
+        let pages = if params.pages {
+            None
+        } else {
+            read_and_validate_pdf(params.pdf_path)?.1
+        };
         Ok(WorkerRenderOutcome {
+            environment_sha256,
             pages,
             engine_version,
             word_pid,
@@ -283,6 +297,7 @@ impl WorkerComSession {
         })?;
         validate_docx_zip_output(dst_docx_path)?;
         Ok(WorkerRenderOutcome {
+            environment_sha256: None,
             pages: None,
             engine_version,
             word_pid,
@@ -321,6 +336,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
                 write_json_line(
                     &mut out,
                     &WorkerResponse {
+                        environment_sha256: None,
                         id: 0,
                         ok: false,
                         pages: None,
@@ -340,6 +356,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
             write_json_line(
                 &mut out,
                 &WorkerResponse {
+                    environment_sha256: None,
                     id: req.id,
                     ok: true,
                     pages: None,
@@ -361,7 +378,14 @@ pub fn run_render_worker_from_stdio() -> i32 {
 
         let result: Result<WorkerRenderOutcome, String> = match req.op {
             WorkerOp::Shutdown => unreachable!("shutdown handled above"),
-            WorkerOp::Render => (|| {
+            WorkerOp::Render | WorkerOp::StudioPages => (|| {
+                if req.op == WorkerOp::StudioPages
+                    && (engine != RenderEngineKind::Word
+                        || fields != RenderFieldsMode::None
+                        || markup != RenderMarkupMode::Final)
+                {
+                    return Err("页面排版仅接受 Word 最终稿".into());
+                }
                 let docx_str = req
                     .docx_path
                     .as_deref()
@@ -384,6 +408,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
                     com_session.shutdown();
                     let pages = render_with_libreoffice(src_docx, dst_pdf, timeout_ms)?;
                     return Ok(WorkerRenderOutcome {
+                        environment_sha256: None,
                         pages,
                         engine_version: None,
                         word_pid: None,
@@ -404,6 +429,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
 
                     com_session.render(
                         ComRenderParams {
+                            pages: req.op == WorkerOp::StudioPages,
                             engine,
                             req_id: req.id,
                             uuid_docx_path: &uuid_docx,
@@ -463,6 +489,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
                     com_session.shutdown();
                     convert_doc_with_libreoffice(&clean_src, dst_docx, timeout_ms)?;
                     WorkerRenderOutcome {
+                        environment_sha256: None,
                         pages: None,
                         engine_version: None,
                         word_pid: None,
@@ -489,6 +516,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
         let elapsed = started.elapsed().as_millis() as u64;
         let resp = match result {
             Ok(meta) => WorkerResponse {
+                environment_sha256: meta.environment_sha256,
                 id: req.id,
                 ok: true,
                 pages: meta.pages,
@@ -499,6 +527,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
                 error: None,
             },
             Err(err) => WorkerResponse {
+                environment_sha256: None,
                 id: req.id,
                 ok: false,
                 pages: None,

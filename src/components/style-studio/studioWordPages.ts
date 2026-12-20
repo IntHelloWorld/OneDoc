@@ -1,0 +1,286 @@
+import { getDocument, GlobalWorkerOptions, type PDFDocumentLoadingTask, type PDFDocumentProxy } from "pdfjs-dist";
+import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { renderStudioPages } from "../../lib/tauri";
+import type { RenderStudioPagesRequest, StudioPagination } from "../../types/studioCompare";
+
+const DPI_SCALE = 2; // 144 DPI
+const MAX_PIXELS = 6_000_000;
+const PAGE_LIMIT = 5;
+
+type Pagination = Readonly<Omit<StudioPagination, "pdfBase64">>;
+
+export type PageIdentity = Pagination & Readonly<{
+  pageNumber: number;
+  pageCount: number;
+  outputId: string;
+  box: Readonly<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    rotation: number;
+    userUnit: number;
+    origin: "topLeft";
+  }>;
+}>;
+
+export interface StudioWordPage {
+  readonly identity: PageIdentity;
+  readonly canvas: HTMLCanvasElement;
+}
+
+export interface StudioWordPageState {
+  status: "empty" | "loading" | "ready" | "failed";
+  stale: boolean;
+  page?: StudioWordPage;
+  error?: string;
+}
+
+interface PageMap {
+  readonly output: PageIdentity;
+  readonly mapId: string;
+}
+
+export interface PageInterval {
+  readonly start: number;
+  readonly end: number;
+  readonly members: readonly PageMap[];
+}
+
+function accepts(request: RenderStudioPagesRequest, pagination: Pagination) {
+  return request.engine === "word" && pagination.engine === "word"
+    && pagination.sessionId === request.sessionId
+    && pagination.documentId === request.documentId
+    && pagination.revision === request.revision
+    && pagination.fieldRevision === request.expectedFieldRevision
+    && pagination.mode === request.mode
+    && !!pagination.generation
+    && [pagination.pdfSha256, pagination.inputSha256, pagination.environmentSha256]
+      .every(value => /^[0-9a-f]{64}$/.test(value));
+}
+
+async function decodePdf(pdf: string, expected: string) {
+  const raw = atob(pdf);
+  if (raw.length > 32 * 1024 * 1024) throw new Error("预览 PDF 超过 32 MiB");
+  const data = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) data[i] = raw.charCodeAt(i);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  if (Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("") !== expected) {
+    throw new Error("Word 页面与渲染结果不一致");
+  }
+  return data;
+}
+
+/** A single Word export backs every page in this pool. PDF.js decodes the
+ * requested page first. Never scan text or layout to display a page. */
+class PagePool {
+  private readonly pages = new Map<number, StudioWordPage>();
+  private readonly pending = new Map<number, Promise<StudioWordPage>>();
+  private readonly maps = new Map<number, PageMap>();
+  private retired = false;
+
+  constructor(private pdf: PDFDocumentProxy, private pagination: Pagination) {}
+
+  retire() {
+    this.retired = true;
+    this.pages.clear();
+    this.maps.clear();
+  }
+
+  private async raster(pageNumber: number): Promise<StudioWordPage> {
+    const page = await this.pdf.getPage(pageNumber);
+    try {
+      if (this.retired || page.pageNumber !== pageNumber) throw new Error("页面已失效");
+      const viewport = page.getViewport({ scale: DPI_SCALE });
+      const width = Math.ceil(viewport.width);
+      const height = Math.ceil(viewport.height);
+      const [x, y, right, top] = page.view;
+      if (![x, y, right, top, page.userUnit, width, height].every(Number.isFinite)
+        || ![0, 90, 180, 270].includes(page.rotate) || page.userUnit <= 0
+        || right <= x || top <= y || width <= 0 || height <= 0
+        || width * height > MAX_PIXELS || Math.max(width, height) > 8192) {
+        throw new Error("页面尺寸无效或超出渲染限制");
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      await page.render({ canvas, viewport }).promise;
+      if (this.retired) throw new Error("页面已失效");
+      const box = Object.freeze({
+        x, y, width: right - x, height: top - y, rotation: page.rotate,
+        userUnit: page.userUnit, origin: "topLeft" as const,
+      });
+      const identity = Object.freeze({
+        ...this.pagination, pageNumber, pageCount: this.pdf.numPages,
+        outputId: crypto.randomUUID(), box,
+      });
+      const result = Object.freeze({ identity, canvas });
+      if (this.pages.size >= PAGE_LIMIT) {
+        const oldest = this.pages.keys().next().value!;
+        this.maps.delete(oldest);
+        this.pages.delete(oldest);
+      }
+      this.pages.set(pageNumber, result);
+      return result;
+    } finally {
+      page.cleanup();
+    }
+  }
+
+  async request(pageNumber: number, replace = false) {
+    if (replace) {
+      this.maps.delete(pageNumber);
+      this.pages.delete(pageNumber);
+    }
+    if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > this.pdf.numPages) {
+      throw new Error("页码超出 Word 排版范围");
+    }
+    const cached = this.pages.get(pageNumber);
+    if (cached) {
+      this.pages.delete(pageNumber);
+      this.pages.set(pageNumber, cached);
+      return cached;
+    }
+    const existing = this.pending.get(pageNumber);
+    if (existing) return existing;
+    if (this.pending.size >= PAGE_LIMIT) throw new Error("正在排版其他页面，请稍后重试");
+    const task = this.raster(pageNumber);
+    this.pending.set(pageNumber, task);
+    try {
+      return await task;
+    } finally {
+      this.pending.delete(pageNumber);
+    }
+  }
+
+  async prepareNeighbors(pageNumber: number) {
+    for (const neighbor of [pageNumber + 1, pageNumber - 1]) {
+      if (this.retired || !this.pages.has(pageNumber)) return;
+      if (neighbor > 0 && neighbor <= this.pdf.numPages && !this.pages.has(neighbor)) {
+        // A failed speculative page is never cached. A visible request retries
+        // it independently and reports its error in the viewer.
+        await Promise.allSettled([this.request(neighbor)]);
+      }
+    }
+  }
+
+  pairVerifiedMap(output: PageIdentity, mapId: string) {
+    if (this.pagination.mode !== "authoring" || !mapId.trim()
+      || this.pages.get(output.pageNumber)?.identity !== output) return false;
+    this.maps.set(output.pageNumber, Object.freeze({ output, mapId }));
+    return true;
+  }
+
+  interval(start: number, end: number): PageInterval | undefined {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)
+      || Math.abs(end - start) >= PAGE_LIMIT) return;
+    const members: PageMap[] = [];
+    const direction = Math.sign(end - start);
+    for (let n = start; ; n += direction) {
+      const map = this.maps.get(n);
+      if (!map || map.output !== this.pages.get(n)?.identity) return;
+      members.push(map);
+      if (n === end) break;
+    }
+    return Object.freeze({ start, end, members: Object.freeze(members) });
+  }
+}
+
+/** Session owner closes the native Studio session separately. A refresh
+ * immediately retires all old map bindings, even if its render later fails. */
+export class StudioWordPages {
+  private serial = 0;
+  private task?: PDFDocumentLoadingTask;
+  private pool?: PagePool;
+  private visible: StudioWordPageState = { status: "empty", stale: false };
+
+  constructor(private readonly onChange?: (state: StudioWordPageState) => void) {}
+
+  get state() { return this.visible; }
+
+  private publish(state: StudioWordPageState) {
+    this.visible = Object.freeze(state);
+    this.onChange?.(this.visible);
+  }
+
+  private release() {
+    this.pool?.retire();
+    this.pool = undefined;
+    const task = this.task;
+    this.task = undefined;
+    if (task) void task.destroy().catch(console.error);
+  }
+
+  close() {
+    ++this.serial;
+    this.release();
+    this.publish({ status: "empty", stale: false });
+  }
+
+  private fail(error: unknown) {
+    const { page } = this.visible;
+    this.publish({ page, stale: !!page, status: "failed", error: error instanceof Error ? error.message : String(error) });
+  }
+
+  async refresh(request: RenderStudioPagesRequest, pageNumber = 1) {
+    const id = ++this.serial;
+    this.release();
+    const old = this.visible.page;
+    const page = old?.identity.sessionId === request.sessionId
+      && old.identity.documentId === request.documentId && old.identity.mode === request.mode ? old : undefined;
+    this.publish({ page, stale: !!page, status: "loading" });
+    try {
+      const snapshot = structuredClone(request);
+      const { pdfBase64, ...pagination } = await renderStudioPages(snapshot);
+      if (id !== this.serial) return;
+      if (!accepts(snapshot, pagination)) {
+        throw new Error("排版结果不是当前版本的 Word 页面，其他引擎或近似预览无法用于定位");
+      }
+      const data = await decodePdf(pdfBase64, pagination.pdfSha256);
+      if (id !== this.serial) return;
+      GlobalWorkerOptions.workerSrc = workerUrl;
+      const task = getDocument({ data });
+      this.task = task;
+      const pdf = await task.promise;
+      if (id !== this.serial) return;
+      this.pool = new PagePool(pdf, pagination);
+      await this.show(Math.min(pageNumber, pdf.numPages));
+    } catch (error) {
+      if (id !== this.serial) return;
+      this.release();
+      this.fail(error);
+    }
+  }
+
+  async show(pageNumber: number, replace = false) {
+    const pool = this.pool;
+    if (!pool) throw new Error("请先更新 Word 排版");
+    const id = ++this.serial;
+    const { page } = this.visible;
+    this.publish({ page, stale: !!page, status: "loading" });
+    try {
+      const result = await pool.request(pageNumber, replace);
+      if (id !== this.serial) return;
+      this.publish({ page: result, stale: false, status: "ready" });
+      void pool.prepareNeighbors(pageNumber);
+    } catch (error) {
+      if (id === this.serial) this.fail(error);
+    }
+  }
+
+  // Only the geometry resolver may supply a verified map. A page alone
+  // cannot authorize a selection, even when it is a current Word output.
+  pairVerifiedMap(output: PageIdentity, mapId: string) {
+    return this.visible.status === "ready" && !!this.pool?.pairVerifiedMap(output, mapId);
+  }
+
+  capture(start: number, end: number) {
+    if (this.visible.status === "ready") return this.pool?.interval(start, end);
+  }
+
+  isCurrent(interval: PageInterval) {
+    const current = this.capture(interval.start, interval.end);
+    return !!current && interval.members.length === current.members.length
+      && current.members.every((map, index) => map === interval.members[index]);
+  }
+}

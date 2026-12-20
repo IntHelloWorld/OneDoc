@@ -87,6 +87,39 @@ export interface RenderStudioDraftPdfRequest {
   timeoutMs?: number;
 }
 
+export type StudioPageMode = "reference" | "authoring" | "complete" | "starting";
+
+export type RenderStudioPagesRequest = {
+  sessionId: string;
+  documentId: string;
+  revision: number;
+  expectedFieldRevision: number;
+  engine: "word";
+  timeoutMs?: number;
+} & (
+  | { mode: "reference"; draft?: never }
+  | {
+      mode: Exclude<StudioPageMode, "reference">;
+      draft: Pick<RenderStudioDraftPdfRequest,
+        "effectiveProfile" | "roleMap" | "headingNumberingMode" | "doc" | "zoneSelection">;
+    }
+);
+
+export interface StudioPagination {
+  sessionId: string;
+  documentId: string;
+  revision: number;
+  fieldRevision: number;
+  mode: StudioPageMode;
+  engine: "word";
+  engineVersion?: string;
+  generation: string;
+  inputSha256: string;
+  environmentSha256: string;
+  pdfSha256: string;
+  pdfBase64: string;
+}
+
 export interface RenderStudioDraftPdfResult {
   fieldRevision: number;
   sessionId: string;

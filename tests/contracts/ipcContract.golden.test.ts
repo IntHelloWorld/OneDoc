@@ -23,6 +23,7 @@ import type {
   DocxBodyStructureReport,
   RenderStudioDraftPdfResult,
   StudioDraftSessionInfo,
+  StudioPagination,
 } from "../../src/types/studioCompare";
 import type { WorkspaceSearchHit, WorkspaceWatchStatus } from "../../src/types/workspace";
 import type { PiSidecarStatus } from "../../src/types/agent";
@@ -113,7 +114,7 @@ function assertNoNullValues(value: unknown, pathLabel: string): void {
 }
 
 describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command set", () => {
-  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 63 == 63)", () => {
+  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 64 == 64)", () => {
     const libRs = readRepoTextFile("src-tauri", "src", "lib.rs");
     const tauriApiFiles = listRepoDir("src", "lib", "tauri").filter((f) =>
       f.endsWith(".ts")
@@ -125,7 +126,7 @@ describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command 
     const rustCommands = extractRustRegisteredCommands(libRs);
     const tsCommands = extractTsInvokedCommands(tsSources);
 
-    expect(rustCommands).toHaveLength(63);
+    expect(rustCommands).toHaveLength(64);
     expect(tsCommands).toEqual(rustCommands);
   });
 });
@@ -133,6 +134,17 @@ describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command 
 const IPC_FIXTURE_PARTS = ["src-tauri", "tests", "fixtures", "ipc"] as const;
 
 const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
+  "studio_pagination.json": (raw) => {
+    const rec = assertRecord(raw, "studio_pagination.json");
+    const keys = ["sessionId", "documentId", "revision", "fieldRevision", "mode", "engine",
+      "generation", "inputSha256", "environmentSha256", "pdfSha256", "pdfBase64"] as const satisfies readonly (keyof StudioPagination)[];
+    assertExactKeys(rec, keys, "studio_pagination.json");
+    for (const key of keys) {
+      expect(typeof rec[key]).toBe(key === "revision" || key === "fieldRevision" ? "number" : "string");
+    }
+    expect(rec).toMatchObject({ engine: "word", mode: "reference", revision: 2, fieldRevision: 1 });
+    expect(atob(String(rec.pdfBase64))).toBe("%PDF-");
+  },
   "doc_document.json": (raw) => {
     const rec = assertRecord(raw, "doc_document.json");
     assertExactKeys(
@@ -404,13 +416,13 @@ const G1_FIXTURE_VALIDATORS: Record<string, (raw: unknown) => void> = {
   },
 };
 
-describe("IPC contract: G1 Rust-serialized JSON fixtures (all 10 DTOs)", () => {
+describe("IPC contract: G1 Rust-serialized JSON fixtures (all 11 DTOs)", () => {
   const files = listRepoDir(...IPC_FIXTURE_PARTS).filter((f) =>
     f.endsWith(".json")
   );
 
-  it("registers an explicit validator for every G1 fixture file (exact 10 == 10, zero fallbacks)", () => {
-    expect(files).toHaveLength(10);
+  it("registers an explicit validator for every G1 fixture file (exact 11 == 11, zero fallbacks)", () => {
+    expect(files).toHaveLength(11);
     expect(files).toEqual(Object.keys(G1_FIXTURE_VALIDATORS).sort());
   });
 

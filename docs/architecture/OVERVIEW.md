@@ -35,7 +35,7 @@ flowchart TD
   end
 
   subgraph RUST_L43["Rust IPC & Orchestration (src-tauri/src/ L4-L3)"]
-    R_L4["lib.rs (151L) & commands/* (8 Domain Modules)"]
+    R_L4["lib.rs (152L) & commands/* (8 Domain Modules)"]
     R_L3["workspace/* · pdf_exporter/* · render_service/*"]
   end
 
@@ -87,7 +87,7 @@ Named [table layouts](../specs/STYLE_AND_OOXML.md#named-table-layouts) belong to
 
 ### 2.1 Rust 5-Layer Acyclic Core (`src-tauri/src/` — All 18 Top-Level Modules)
 
-[lib.rs](../../src-tauri/src/lib.rs) (151 lines) serves purely as the desktop launcher: it declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, `WorkspaceWatcherManager`, and `TemplateEditSessionManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
+[lib.rs](../../src-tauri/src/lib.rs) (152 lines) serves purely as the desktop launcher: it declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, `WorkspaceWatcherManager`, and `TemplateEditSessionManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
 
 | Layer | Top-Level Module (`pub mod`) | Entrypoint | Core Responsibilities & Dependency Boundaries |
 | :---: | :--- | :--- | :--- |
@@ -135,6 +135,8 @@ An isolated Node.js ESM service (built artifact `agent-sidecar/dist/server.js`, 
 ---
 
 ## 3. Three-Channel Preview & Editing Pipeline
+
+Studio can inspect individual Word pages using [a private pagination](../specs/IPC_AND_SIDECAR_RPC.md#studio-word-pages). Each refresh prints once through the existing isolated worker. PDF.js draws individual pages from the same output on demand. The preview does not populate the persistent render cache.
 
 For a retained native contents field, the source scanner supplies temporary cache diagnostics to Studio. The sanitized shell carries only the managed insertion point and validated layout. The compiler resolves live fixed and editable headings and the Word render worker measures their printed pages. See [native shell rules](../specs/STYLE_AND_OOXML.md).
 

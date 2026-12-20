@@ -71,6 +71,7 @@ pub fn run() {
             commands::template_studio_export::export_odtpl_template,
             commands::template_studio::open_studio_draft_session,
             commands::template_studio::render_studio_draft_pdf,
+            commands::template_studio::render_studio_pages,
             commands::template_studio::close_studio_draft_session,
             commands::template_studio_fields::inspect_fixed_zone_text_view,
             commands::template_studio_fields::apply_fixed_zone_field_rewrites,

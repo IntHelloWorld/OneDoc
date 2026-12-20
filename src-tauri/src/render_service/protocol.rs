@@ -17,6 +17,7 @@ pub(super) const REJECT_PASSWORD_SENTINEL: &str = "__onedoc_reject_pw__";
 #[serde(rename_all = "camelCase")]
 pub(super) enum WorkerOp {
     Render,
+    StudioPages,
     ConvertDocToDocx,
     Shutdown,
 }
@@ -67,6 +68,8 @@ pub(super) struct WorkerResponse {
     pub(super) engine: RenderEngineKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) engine_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) environment_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) word_pid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -188,6 +191,20 @@ pub(super) fn copy_bytes_stripping_ads(src: &Path, dst: &Path) -> Result<(), Str
     }
     fs::write(dst, &bytes)
         .map_err(|e| format!("写入干净临时副本失败 {}: {e}", dst.to_string_lossy()))
+}
+
+pub(super) const MAX_STUDIO_PDF_BYTES: u64 = 32 * 1024 * 1024;
+
+pub(super) fn read_studio_pdf(path: &Path) -> Result<Vec<u8>, String> {
+    let file = File::open(path).map_err(|e| format!("无法打开预览 PDF: {e}"))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_STUDIO_PDF_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("读取预览 PDF 失败: {e}"))?;
+    if bytes.len() as u64 > MAX_STUDIO_PDF_BYTES || !bytes.starts_with(PDF_HEADER_MAGIC) {
+        return Err("预览 PDF 无效或超过 32 MiB".into());
+    }
+    Ok(bytes)
 }
 
 pub(super) fn read_and_validate_pdf(path: &Path) -> Result<(Vec<u8>, Option<u32>), String> {

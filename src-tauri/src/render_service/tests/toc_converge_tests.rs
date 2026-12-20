@@ -232,6 +232,7 @@ impl WorkerSession for TocScriptedSession {
             let _ = on_pids;
             if matches!(req.op, WorkerOp::Shutdown) {
                 return Ok(WorkerResponse {
+                    environment_sha256: None,
                     id: req.id,
                     ok: true,
                     pages: None,
@@ -282,6 +283,7 @@ impl WorkerSession for TocScriptedSession {
             fs::write(out_pdf, pdf_bytes).expect("write scripted pdf");
 
             Ok(WorkerResponse {
+                environment_sha256: None,
                 id: req.id,
                 ok: true,
                 pages: Some(script.total_pages as u32),

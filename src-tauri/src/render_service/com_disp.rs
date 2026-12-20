@@ -165,6 +165,13 @@ impl ComVariant {
         v
     }
 
+    pub(super) fn as_bool(&self) -> Option<bool> {
+        unsafe {
+            let inner = &self.0.Anonymous.Anonymous;
+            (inner.vt == VT_BOOL).then(|| inner.Anonymous.boolVal == VARIANT_TRUE)
+        }
+    }
+
     pub(super) fn as_i32(&self) -> Option<i32> {
         unsafe {
             let inner = &self.0.Anonymous.Anonymous;

@@ -10,6 +10,8 @@ import type {
   RenderStudioDraftPdfRequest,
   RenderStudioDraftPdfResult,
   StudioDraftSessionInfo,
+  RenderStudioPagesRequest,
+  StudioPagination,
 } from "../../types/studioCompare";
 import type {
   ApplyFixedZoneFieldRewritesRequest,
@@ -80,6 +82,12 @@ export async function renderStudioDraftPdf(
   return invoke<RenderStudioDraftPdfResult>("render_studio_draft_pdf", {
     request: cleanRenderStudioDraftRequest(request),
   });
+}
+
+export async function renderStudioPages(
+  request: RenderStudioPagesRequest
+): Promise<StudioPagination> {
+  return invoke<StudioPagination>("render_studio_pages", { request });
 }
 
 export async function inspectDocxBodyStructure(

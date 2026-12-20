@@ -679,6 +679,18 @@ pub async fn render_studio_draft_pdf(
 }
 
 #[tauri::command]
+pub async fn render_studio_pages(
+    app: AppHandle,
+    render_mgr: State<'_, RenderServiceManager>,
+    studio_mgr: State<'_, TemplateStudioSessionManager>,
+    request: crate::models::RenderStudioPagesRequest,
+) -> Result<crate::models::StudioPagination, String> {
+    render_mgr.bind_app_cache_if_unset(&app)?;
+    render_mgr.bind_app_progress_emitter(&app);
+    studio_mgr.render_pages(&render_mgr, request).await
+}
+
+#[tauri::command]
 pub async fn close_studio_draft_session(
     render_mgr: State<'_, RenderServiceManager>,
     studio_mgr: State<'_, TemplateStudioSessionManager>,

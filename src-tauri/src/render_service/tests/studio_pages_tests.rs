@@ -1,0 +1,218 @@
+use super::super::protocol::WorkerOp;
+use super::super::state::RenderServiceConfig;
+use super::super::*;
+use super::helpers::*;
+use crate::common::crypto::sha256_hex;
+use crate::models::{
+    OpenStudioDraftSessionRequest, RenderStudioPagesRequest, StudioPageDraft, StudioPageMode,
+    StudioZoneSelection,
+};
+use crate::style_store::presets::preset_modern_report;
+use crate::test_support::TempTestDir;
+use std::fs;
+use std::sync::Arc;
+use std::time::Duration;
+
+struct Fixture {
+    tmp: TempTestDir,
+    render: RenderServiceManager,
+    studio: TemplateStudioSessionManager,
+    request: RenderStudioPagesRequest,
+    stats: Arc<FakeStats>,
+}
+
+async fn setup(behaviors: Vec<Behavior>, missing_word: bool) -> Fixture {
+    let tmp = TempTestDir::new("studio_pages");
+    let (spawner, stats) = ScriptedSpawner::new(behaviors);
+    let render = RenderServiceManager::with_deps(
+        Some((tmp.path().join("cache"), 1024 * 1024, 32)),
+        Arc::new(SharedScriptedSpawner(spawner)),
+        if missing_word {
+            Arc::new(FakeProber {
+                engines: Vec::new(),
+            })
+        } else {
+            word_prober()
+        },
+        None,
+        RenderServiceConfig::default(),
+    );
+    let studio = TemplateStudioSessionManager::default();
+    let path = tmp.path().join("reference.docx");
+    fs::write(&path, minimal_docx_bytes("letter")).unwrap();
+    let opened = studio
+        .open_session(
+            tmp.path(),
+            &render,
+            OpenStudioDraftSessionRequest {
+                session_id: None,
+                source_file_path: path.to_string_lossy().into_owned(),
+                role_map: None,
+                base_profile: preset_modern_report(),
+                zone_selection: None,
+            },
+        )
+        .await
+        .unwrap();
+    fs::remove_file(path).unwrap();
+    let request = RenderStudioPagesRequest {
+        session_id: opened.session_id,
+        document_id: opened.source_doc_key,
+        revision: 7,
+        expected_field_revision: 0,
+        mode: StudioPageMode::Reference,
+        draft: None,
+        engine: "word".into(),
+        timeout_ms: None,
+    };
+    Fixture {
+        tmp,
+        render,
+        studio,
+        request,
+        stats,
+    }
+}
+
+#[tokio::test]
+async fn immutable_session_repaints_same_revision_and_leaves_no_cache() {
+    let f = setup(vec![], false).await;
+    let first = f
+        .studio
+        .render_pages(&f.render, f.request.clone())
+        .await
+        .unwrap();
+    let second = f
+        .studio
+        .render_pages(&f.render, f.request.clone())
+        .await
+        .unwrap();
+    assert_ne!(first.generation, second.generation);
+    assert_eq!(first.input_sha256, second.input_sha256);
+    assert_eq!(first.pdf_sha256, sha256_hex(&minimal_pdf_bytes("ok")));
+    assert_eq!(first.environment_sha256, "a".repeat(64));
+    assert_eq!(first.mode, StudioPageMode::Reference);
+    assert_eq!(first.revision, 7);
+    let execs = f.stats.executed_requests.lock().unwrap();
+    assert_eq!(execs.len(), 2);
+    for req in execs.iter() {
+        assert_eq!(req.op, WorkerOp::StudioPages);
+        assert_eq!(req.fields, Some(RenderFieldsMode::None));
+        assert!(!std::path::Path::new(req.docx_path.as_ref().unwrap()).exists());
+        assert!(!std::path::Path::new(req.pdf_path.as_ref().unwrap()).exists());
+    }
+    assert!(fs::read_dir(f.tmp.path().join("cache"))
+        .unwrap()
+        .all(|e| e.unwrap().path().is_dir()));
+}
+
+#[tokio::test]
+async fn requires_matching_view_document_revision_and_explicit_draft() {
+    let f = setup(vec![], false).await;
+    let mut req = f.request;
+    req.document_id = "other".into();
+    assert!(f.studio.render_pages(&f.render, req.clone()).await.is_err());
+    req.mode = StudioPageMode::Authoring;
+    assert!(f.studio.render_pages(&f.render, req.clone()).await.is_err());
+    req.draft = Some(Box::new(StudioPageDraft {
+        doc: sample_doc("other", "draft"),
+        effective_profile: preset_modern_report(),
+        role_map: None,
+        heading_numbering_mode: None,
+        zone_selection: Some(StudioZoneSelection::StyleOnly),
+    }));
+    req.expected_field_revision = 1;
+    assert!(f.studio.render_pages(&f.render, req.clone()).await.is_err());
+    req.expected_field_revision = 0;
+    req.engine = "wps".into();
+    assert!(f.studio.render_pages(&f.render, req.clone()).await.is_err());
+    req.engine = "word".into();
+    for mode in [
+        StudioPageMode::Authoring,
+        StudioPageMode::Complete,
+        StudioPageMode::Starting,
+    ] {
+        req.mode = mode;
+        let page = f.studio.render_pages(&f.render, req.clone()).await.unwrap();
+        assert_eq!(page.mode, mode);
+        assert_eq!(page.document_id, "other");
+    }
+    req.revision -= 1;
+    assert!(f
+        .studio
+        .render_pages(&f.render, req)
+        .await
+        .unwrap_err()
+        .contains("STALE"));
+    assert_eq!(f.stats.executed_requests.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn timeout_recovers_and_absent_word_does_not_substitute_another_engine() {
+    let mut f = setup(
+        vec![Behavior::Hang {
+            delay_ms: 5_000,
+            office_pids: vec![123],
+        }],
+        false,
+    )
+    .await;
+    f.request.timeout_ms = Some(50);
+    assert!(f
+        .studio
+        .render_pages(&f.render, f.request.clone())
+        .await
+        .unwrap_err()
+        .contains("超时"));
+    assert_eq!(
+        f.stats.killed_office_pids.lock().unwrap().as_slice(),
+        &[vec![123]]
+    );
+    f.request.timeout_ms = None;
+    f.studio.render_pages(&f.render, f.request).await.unwrap();
+
+    let f = setup(vec![], true).await;
+    assert!(f
+        .studio
+        .render_pages(&f.render, f.request)
+        .await
+        .unwrap_err()
+        .contains("Word"));
+    assert!(f.stats.executed_requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn discard_completed_work_after_refresh_or_close() {
+    for close in [false, true] {
+        let f = setup(
+            vec![Behavior::Success {
+                delay_ms: 160,
+                pages: 1,
+                office_pids: vec![921],
+            }],
+            false,
+        )
+        .await;
+        let render = f.render.clone();
+        let studio = f.studio.clone();
+        let request = f.request.clone();
+        let job = tokio::spawn(async move { studio.render_pages(&render, request).await });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while f.stats.executed_requests.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .unwrap();
+        if close {
+            let dir = f.studio.session_dir_of(&f.request.session_id).unwrap();
+            f.studio
+                .close_session(&f.render, &f.request.session_id)
+                .unwrap();
+            assert!(!dir.exists());
+        } else {
+            f.studio.render_pages(&f.render, f.request).await.unwrap();
+        }
+        assert!(job.await.unwrap().unwrap_err().contains("STALE"));
+    }
+}
