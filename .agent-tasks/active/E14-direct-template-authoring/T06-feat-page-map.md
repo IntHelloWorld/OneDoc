@@ -18,15 +18,16 @@ Tier 1. Run `npm run verify` and exercise the affected path in `npm run tauri de
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Review T01 ground truth alongside Studio source geometry and document inspection identities.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E14
+- **Claimed At** — `2026-12-20T17:35:11+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `a3ae8b3` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `a3ae8b3`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Bind a click to a verified physical page output. Allow inspection of confirmed local positions without granting an edit offset for a non-linear paragraph. Withhold uncertain edges and generated content. Keep all samples and captures local.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T06.
+- `2026-12-20` — Landed `a3ae8b3 [feat] Resolve Word page targets from verified story ranges and PDF geometry`. Replayed 80 pages against their own Word PDF and independent labels. All 453 text centers, 351 cell centers, 1,404 cell insets at 4 pt, four pictures and 80 endpoint pairs passed. The guarded controls had zero wrong hits. Of 634 space controls, 162 were confirmed and 472 withheld. The full drag matrix remains in T08. Tier 1 verified fit and three fixed zooms, same-revision replacement, authoring reflow and session isolation. Independent review and both full Windows runs passed. See T22 for timing and memory gaps.
