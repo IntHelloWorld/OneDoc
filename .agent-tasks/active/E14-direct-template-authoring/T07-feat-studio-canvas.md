@@ -17,15 +17,16 @@ Tier 1. Run `npm run verify` and exercise the affected path in `npm run tauri de
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Map TemplateStudioOverlay entry points and the current draft, history and save controls to the new one-canvas flow.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E14
+- **Claimed At** — `2026-12-20T18:16:55+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `2f5ef5a` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `2f5ef5a`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Keep fresh and saved direct masters on one Word surface. Prepare the same pinned content for rendering and saving. Preserve the legacy editor through explicit opt-in and keep creation separate from library save.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T07.
+- `2026-12-20` — Landed `2f5ef5a [feat] Open and save unmarked Word templates on a single Studio canvas`. Independent review and both full Windows gates passed. Tier 1 verified a single Word page at wide and narrow widths, keyboard cancellation, history, preview and reference, immediate save without zoning, reopened master without the original, failed print and save retries, and two independent documents. The active document and another template stayed unchanged. Local evidence in `.agent-acceptance/2026-12-20-E14-T07/head/`.
