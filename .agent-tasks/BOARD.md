@@ -17,7 +17,7 @@
 | `E14-T10` | `统一校验写作者与 Agent 对固定内容的修改` | `[feat]` | `DONE` | `E14-T04` | `d2fd120 [feat] Enforce fixed template regions across editing, review and native writes` | [T10](./active/E14-direct-template-authoring/T10-feat-write-guards.md) |
 | `E14-T11` | `选中连续段落固定或解除，保护版式与锚定对象` | `[feat]` | `DONE` | `E14-T08`, `E14-T10` | `02d4a2e [feat] Fix and release verified outer ranges in template Studio` | [T11](./active/E14-direct-template-authoring/T11-feat-fixed-ranges.md) |
 | `E14-T12` | `选中文字或空位设为填写项，支持同值联动` | `[feat]` | `DONE` | `E14-T11`, `E14-T09` | `2dab09e [feat] Bind reusable inline values to verified template locations` | [T12](./active/E14-direct-template-authoring/T12-feat-fields.md) |
-| `E14-T13` | `从选中内容提取内置样式，预览影响后应用` | `[feat]` | `TODO` | `E14-T09` | - | [T13](./active/E14-direct-template-authoring/T13-feat-capture-styles.md) |
+| `E14-T13` | `从选中内容提取内置样式，预览影响后应用` | `[feat]` | `DONE` | `E14-T09` | `8e13c7b [feat] Capture verified Word formatting and reuse text styles and picture placement` | [T13](./active/E14-direct-template-authoring/T13-feat-capture-styles.md) |
 | `E14-T14` | `按需编辑页面、页眉页脚、编号与目录` | `[feat]` | `TODO` | `E14-T13` | - | [T14](./active/E14-direct-template-authoring/T14-feat-page-settings.md) |
 | `E14-T15` | `保留完整示例，隔离正式文档与写作 Agent` | `[feat]` | `TODO` | `E14-T11`, `E14-T12`, `E14-T13` | - | [T15](./active/E14-direct-template-authoring/T15-feat-examples.md) |
 | `E14-T16` | `切换完整示例和新建文档的 Word 真实预览` | `[feat]` | `TODO` | `E14-T14`, `E14-T15` | - | [T16](./active/E14-direct-template-authoring/T16-feat-word-proof.md) |

@@ -17,15 +17,16 @@ Tier 1. Run `npm run verify` and exercise the affected path in `npm run tauri de
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Compare the source format inspector and named layouts with Word effective properties for a mixed-format heading.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E14
+- **Claimed At** — `2026-12-20T20:29:35+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `8e13c7b` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `8e13c7b`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Require exact compiled input, logical owner and projected child for inspection. Preserve mixed properties unless a specific run resolves them. Generated prefixes afford whole-heading selection only. Picture placement and caption styling are independent. Treat inherited exact body leading as a minimum for inline drawings while preserving explicit host rules.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T13.
+- `2026-12-20` — Landed `8e13c7b [feat] Capture verified Word formatting and reuse text styles and picture placement`. Independent review, both Windows verification runs and Tier 1 passed. Reopened an independent synthetic master after capturing a mixed paragraph, four numbered heading levels, a standalone caption and a right-aligned inline picture. Verified explicit reassignment, cancellation and undo. In two detached Word exports only the target picture paragraph changed. Both media hashes remained stable, the target measured 168 by 57.6 pt, and numbering, local colors and caption text survived. See `.agent-acceptance/2026-12-20-E14-T13/verified/` for 19 lossless screenshots and 1,100 frames.
