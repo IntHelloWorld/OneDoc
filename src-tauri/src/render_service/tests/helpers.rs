@@ -208,6 +208,7 @@ impl WorkerSession for ScriptedSession {
                         WorkerOp::Shutdown => None,
                     };
                     Ok(WorkerResponse {
+                        layout: None,
                         environment_sha256: Some("a".repeat(64)),
                         id: req.id,
                         ok: true,
@@ -234,6 +235,7 @@ impl WorkerSession for ScriptedSession {
                     Err("unexpected wake from simulated hang".to_string())
                 }
                 Behavior::Fail(msg) => Ok(WorkerResponse {
+                    layout: None,
                     environment_sha256: None,
                     id: req.id,
                     ok: false,

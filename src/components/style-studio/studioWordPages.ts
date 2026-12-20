@@ -1,5 +1,10 @@
 import { getDocument, GlobalWorkerOptions, type PDFDocumentLoadingTask, type PDFDocumentProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { resolvePage } from "../../lib/studioPageMap";
+import { findFragments, hitPage, pagePoint, sameScale, type PageFragment, type PageTransform,
+  type TargetKind, type TargetMap } from "../../lib/studioPageMap/targets";
+import type { Point, StudioWordLayout } from "../../types/studioPageMap";
+import { readPrintedPage } from "./studioPdfObjects";
 import { renderStudioPages } from "../../lib/tauri";
 import type { RenderStudioPagesRequest, StudioPagination } from "../../types/studioCompare";
 
@@ -7,7 +12,7 @@ const DPI_SCALE = 2; // 144 DPI
 const MAX_PIXELS = 6_000_000;
 const PAGE_LIMIT = 5;
 
-type Pagination = Readonly<Omit<StudioPagination, "pdfBase64">>;
+type Pagination = Readonly<Omit<StudioPagination, "pdfBase64" | "layout">>;
 
 export type PageIdentity = Pagination & Readonly<{
   pageNumber: number;
@@ -27,6 +32,7 @@ export type PageIdentity = Pagination & Readonly<{
 export interface StudioWordPage {
   readonly identity: PageIdentity;
   readonly canvas: HTMLCanvasElement;
+  readonly targets?: TargetMap;
 }
 
 export interface StudioWordPageState {
@@ -39,6 +45,12 @@ export interface StudioWordPageState {
 interface PageMap {
   readonly output: PageIdentity;
   readonly mapId: string;
+}
+
+export interface PageHit {
+  readonly output: PageIdentity;
+  readonly fragment: PageFragment;
+  readonly transform: PageTransform;
 }
 
 export interface PageInterval {
@@ -79,7 +91,22 @@ class PagePool {
   private readonly maps = new Map<number, PageMap>();
   private retired = false;
 
-  constructor(private pdf: PDFDocumentProxy, private pagination: Pagination) {}
+  constructor(
+    private pdf: PDFDocumentProxy,
+    private pagination: Pagination,
+    private layout: StudioWordLayout | undefined,
+    requested: number[] | undefined,
+  ) {
+    const expected = new Set(requested);
+    if (!expected.size && !layout && !requested) return;
+    if (!layout || layout.pageCount !== pdf.numPages || !requested?.length
+        || requested.length !== expected.size || expected.size > PAGE_LIMIT
+        || expected.size !== layout.pages.length
+        || !layout.pages.every(p => Number.isSafeInteger(p.pageNumber)
+          && p.pageNumber >= 1 && p.pageNumber <= pdf.numPages && expected.delete(p.pageNumber))) {
+      throw new Error("Word 定位信息与本次页面范围不一致");
+    }
+  }
 
   retire() {
     this.retired = true;
@@ -114,13 +141,19 @@ class PagePool {
         ...this.pagination, pageNumber, pageCount: this.pdf.numPages,
         outputId: crypto.randomUUID(), box,
       });
-      const result = Object.freeze({ identity, canvas });
+      const geometry = this.layout?.pages.find(p => p.pageNumber === pageNumber);
+      const targets = geometry ? resolvePage(geometry, await readPrintedPage(page)) : undefined;
+      if (this.retired) throw new Error("页面已失效");
+      const result = Object.freeze({ identity, canvas, targets });
       if (this.pages.size >= PAGE_LIMIT) {
         const oldest = this.pages.keys().next().value!;
         this.maps.delete(oldest);
         this.pages.delete(oldest);
       }
       this.pages.set(pageNumber, result);
+      if (targets && targets.fragments.length && this.pagination.mode === "authoring") {
+        this.maps.set(pageNumber, Object.freeze({ output: identity, mapId: crypto.randomUUID() }));
+      }
       return result;
     } finally {
       page.cleanup();
@@ -164,11 +197,12 @@ class PagePool {
     }
   }
 
-  pairVerifiedMap(output: PageIdentity, mapId: string) {
-    if (this.pagination.mode !== "authoring" || !mapId.trim()
-      || this.pages.get(output.pageNumber)?.identity !== output) return false;
-    this.maps.set(output.pageNumber, Object.freeze({ output, mapId }));
-    return true;
+  fragments(hit: PageHit) {
+    if (this.pages.get(hit.output.pageNumber)?.identity !== hit.output) return [];
+    return [...this.pages.values()].sort((a,b) => a.identity.pageNumber - b.identity.pageNumber)
+      .flatMap(({ identity, targets }) => targets
+        ? findFragments(targets, hit.fragment).map(fragment => ({ output: identity, fragment }))
+        : []);
   }
 
   interval(start: number, end: number): PageInterval | undefined {
@@ -231,7 +265,7 @@ export class StudioWordPages {
     this.publish({ page, stale: !!page, status: "loading" });
     try {
       const snapshot = structuredClone(request);
-      const { pdfBase64, ...pagination } = await renderStudioPages(snapshot);
+      const { pdfBase64, layout, ...pagination } = await renderStudioPages(snapshot);
       if (id !== this.serial) return;
       if (!accepts(snapshot, pagination)) {
         throw new Error("排版结果不是当前版本的 Word 页面，其他引擎或近似预览无法用于定位");
@@ -243,7 +277,7 @@ export class StudioWordPages {
       this.task = task;
       const pdf = await task.promise;
       if (id !== this.serial) return;
-      this.pool = new PagePool(pdf, pagination);
+      this.pool = new PagePool(pdf, pagination, layout, snapshot.mapPages);
       await this.show(Math.min(pageNumber, pdf.numPages));
     } catch (error) {
       if (id !== this.serial) return;
@@ -268,10 +302,33 @@ export class StudioWordPages {
     }
   }
 
-  // Only the geometry resolver may supply a verified map. A page alone
-  // cannot authorize a selection, even when it is a current Word output.
-  pairVerifiedMap(output: PageIdentity, mapId: string) {
-    return this.visible.status === "ready" && !!this.pool?.pairVerifiedMap(output, mapId);
+  /** References can be inspected. Proofs cannot be picked at all. */
+  inspect(output: PageIdentity, transform: PageTransform, client: Point, kind: TargetKind): PageHit | undefined {
+    const { page, status } = this.visible;
+    if (status !== "ready" || page?.identity !== output || !page.targets
+        || (output.mode !== "reference" && output.mode !== "authoring")) return;
+    const at = pagePoint(page.targets,transform,client);
+    if (!at) return;
+    const result = hitPage(page.targets,kind,at,at.rounding);
+    if (result) return { output, fragment: result, transform: { ...transform } };
+  }
+
+  fragments(hit: PageHit) {
+    if (this.visible.status !== "ready") return [];
+    return this.pool?.fragments(hit) ?? [];
+  }
+
+  /** Re-check after a gesture and again after any async editor work. The
+   * store still validates permission and document revision on commit. */
+  currentTarget(hit: PageHit, transform: PageTransform) {
+    const { output, fragment } = hit;
+    if (output.mode !== "authoring" || !sameScale(hit.transform,transform)
+      || fragment.owner.zone !== "editable" || fragment.hint
+      || ((fragment.kind === "text" || fragment.kind === "mark") && !fragment.utf16)) return;
+    const bound = this.capture(output.pageNumber,output.pageNumber);
+    if (bound?.members[0].output !== output
+      || !this.fragments(hit).some(f => f.output === output && f.fragment === fragment)) return;
+    return fragment;
   }
 
   capture(start: number, end: number) {

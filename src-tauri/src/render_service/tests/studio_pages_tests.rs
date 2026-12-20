@@ -62,6 +62,7 @@ async fn setup(behaviors: Vec<Behavior>, missing_word: bool) -> Fixture {
         expected_field_revision: 0,
         mode: StudioPageMode::Reference,
         draft: None,
+        map_pages: None,
         engine: "word".into(),
         timeout_ms: None,
     };
@@ -215,4 +216,38 @@ async fn discard_completed_work_after_refresh_or_close() {
         }
         assert!(job.await.unwrap().unwrap_err().contains("STALE"));
     }
+}
+
+#[tokio::test]
+async fn page_requests_reject_duplicates_before_queuing_or_accepting_stale_worker_output() {
+    let f = setup(vec![], false).await;
+    let mut request = f.request;
+    for pages in [
+        vec![],
+        vec![0],
+        vec![1, 2, 1],
+        vec![1, 2, 3, 4, 5, 6],
+        vec![u32::MAX],
+    ] {
+        request.map_pages = Some(pages);
+        assert!(f
+            .studio
+            .render_pages(&f.render, request.clone())
+            .await
+            .unwrap_err()
+            .contains("页码"));
+    }
+    assert!(f.stats.executed_requests.lock().unwrap().is_empty());
+    request.map_pages = Some(vec![3, 1]);
+    // The legacy worker fixture returns a PDF only. The manager must never
+    // pair it with a map retained from a previous request.
+    assert!(f
+        .studio
+        .render_pages(&f.render, request)
+        .await
+        .unwrap_err()
+        .contains("映射"));
+    let execs = f.stats.executed_requests.lock().unwrap();
+    assert_eq!(execs[0].op, WorkerOp::StudioPages);
+    assert_eq!(execs[0].map_pages.as_ref().unwrap(), &[3, 1]);
 }

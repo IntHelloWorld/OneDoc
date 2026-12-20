@@ -37,12 +37,14 @@ pub struct RenderStudioPagesRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<Box<StudioPageDraft>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_pages: Option<Vec<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
 }
 
 /// One immutable pagination. Page boxes and displayed pixels are taken from
 /// this exact output by PDF.js when each physical page is requested.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StudioPagination {
     pub session_id: String,
@@ -58,4 +60,134 @@ pub struct StudioPagination {
     pub environment_sha256: String,
     pub pdf_sha256: String,
     pub pdf_base64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<StudioWordLayout>,
+}
+
+/// Physical pages and point coordinates from the same open Word document
+/// that produced the PDF. Offsets are half-open, story-local Word CPs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioWordLayout {
+    pub page_count: u32,
+    pub pages: Vec<StudioWordMapPage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioWordMapPage {
+    pub page_number: u32,
+    pub lines: Vec<StudioWordLine>,
+    pub cells: Vec<StudioWordCell>,
+    pub pictures: Vec<StudioWordPicture>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StudioWordBox {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StudioWordRange {
+    pub story: i32,
+    pub start: i32,
+    pub end: i32,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<StudioWordOwner>,
+    /// One CP per UTF-16 code unit when the range is not linear. A negative
+    /// entry is explicitly unresolved (e.g. the second cell terminator byte).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub positions: Option<Vec<i32>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioWordLine {
+    #[serde(flatten)]
+    pub bounds: StudioWordBox,
+    #[serde(flatten)]
+    pub range: StudioWordRange,
+    pub line_type: i32,
+    pub rectangle: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioWordCell {
+    #[serde(flatten)]
+    pub bounds: StudioWordBox,
+    #[serde(flatten)]
+    pub range: StudioWordRange,
+    pub table: usize,
+    pub cell: usize,
+    pub row: usize,
+    pub col: usize,
+    pub span: usize,
+    pub row_span: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioWordPicture {
+    #[serde(flatten)]
+    pub bounds: StudioWordBox,
+    pub story: i32,
+    pub start: i32,
+    pub end: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<StudioWordOwner>,
+    pub kind: StudioWordPictureKind,
+    pub centered: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StudioWordPictureKind {
+    Inline,
+    Floating,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioWordOwner {
+    pub block_id: String,
+    pub child_index: usize,
+    pub zone: StudioWordZone,
+    pub paragraph_start: i32,
+    pub paragraph_end: i32,
+    pub marks: Vec<StudioWordMark>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StudioWordZone {
+    Source,
+    Editable,
+    Prefix,
+    Suffix,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioWordMark {
+    pub kind: StudioWordMarkKind,
+    pub position: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StudioWordMarkKind {
+    Paragraph,
+    Empty,
+    Cell,
+    Line,
+    Page,
+    Section,
+    Before,
+    Tab,
+    Space,
 }

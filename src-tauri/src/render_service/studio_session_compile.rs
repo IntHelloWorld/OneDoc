@@ -9,8 +9,9 @@ use crate::common::zip_guard::{
     validate_archive_entry_count, validate_archive_entry_size, validate_zip_entry_path,
 };
 use crate::docx_compiler::{
-    bake_style_into_shell, compile_docx_with_sanitized_shell_and_options, BookmarkInjectionMode,
-    FieldOutputMode, NativeShellCompileOptions, SharedStyleConflictStrategy, TemplateBakeRequest,
+    bake_style_into_shell, compile_docx_with_sanitized_shell_and_ledger_with_options,
+    BookmarkInjectionMode, FieldOutputMode, NativeShellCompileOptions, SharedStyleConflictStrategy,
+    TemplateBakeRequest,
 };
 use crate::models::{
     DocDocument, DotxMetadata, DotxRoleMap, DoubleNumberingReport, StyleProfile, TemplateSlotMeta,
@@ -196,6 +197,7 @@ pub(crate) fn parse_validated_numbering_mode(raw: Option<&str>) -> Result<Option
 }
 
 pub(crate) struct CompiledStudioDraftOutput {
+    pub(crate) ledger: crate::docx_compiler::EmissionLedger,
     pub(crate) bytes: Vec<u8>,
     pub(crate) warnings: Vec<String>,
     pub(crate) slot_meta: TemplateSlotMeta,
@@ -257,16 +259,18 @@ pub(crate) fn compile_studio_draft_docx_bytes(
         bookmark_mode: BookmarkInjectionMode::Preview,
         field_cache_hints: None,
     };
-    let compiled = compile_docx_with_sanitized_shell_and_options(
+    let (compiled, ledger) = compile_docx_with_sanitized_shell_and_ledger_with_options(
         doc,
         effective_profile,
         &shell,
         None,
         None,
         &compile_opts,
+        None,
     )?;
 
     Ok(CompiledStudioDraftOutput {
+        ledger,
         bytes: compiled,
         warnings: outcome.warnings,
         slot_meta: shell.slot_meta,

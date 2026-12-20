@@ -327,7 +327,8 @@ impl OfficeComHost {
         markup: RenderMarkupMode,
         fields: RenderFieldsMode,
         print: bool,
-    ) -> Result<(), String> {
+        map_pages: Option<&[u32]>,
+    ) -> Result<Option<crate::models::StudioWordLayout>, String> {
         let doc_guard = self.open_readonly_document(uuid_docx_path, print)?;
         if print {
             doc_guard.0.call("Repaginate", &mut [])?;
@@ -378,7 +379,11 @@ impl OfficeComHost {
         ];
         let _ = doc_guard.0.call("ExportAsFixedFormat", &mut export_args)?;
         pump_sta_messages();
-        Ok(())
+        // Both coordinates and PDF must describe this exact pagination. Resolve
+        // before the close guard is dropped, with no new document or edit.
+        map_pages
+            .map(|pages| super::word_layout::measure(&doc_guard.0, uuid_docx_path, pages))
+            .transpose()
     }
 
     pub(super) fn convert_doc_to_docx(

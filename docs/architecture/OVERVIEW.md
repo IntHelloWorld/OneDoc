@@ -166,6 +166,10 @@ flowchart LR
 
 The store validates a complete proposed document before publishing state or history. Source reconciliation and Agent review retain the identity of each protected block even when its text occurs elsewhere. On disk, `od_format` verifies the capability set and fixed edge bindings in the writing snapshot before exposing document state or compiling output. See [ADR-0015](../adr/0015-direct-template-authoring.md) and the [writing contract](../specs/OD_FORMAT_AND_ODXML.md). These checks govern OneDoc operations. They cannot prevent a separate program with file access from replacing the archive.
 
+### Word page inspection
+
+On request the isolated Word worker captures selected physical pages and story ranges in the same print operation. Studio binds these to the source or compiled ledger and the verified PDF. Layout evidence and hit maps are transient. See [Studio Word pages](../specs/IPC_AND_SIDECAR_RPC.md#studio-word-pages).
+
 ## 4. Persistence Layout (Disk & `localStorage`)
 
 ### 4.1 Disk Persistence Paths

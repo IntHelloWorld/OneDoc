@@ -40,7 +40,8 @@ impl OfficeComHost {
         &self,
         path: &Path,
         pdf: &Path,
-    ) -> Result<String, String> {
+        map_pages: Option<&[u32]>,
+    ) -> Result<(String, Option<crate::models::StudioWordLayout>), String> {
         let app = self.app.as_ref().ok_or("Word 进程已关闭")?;
         if app.get_prop("AutomationSecurity")?.as_i32() != Some(3) {
             return Err("无法确认 Word 宏已禁用".into());
@@ -65,12 +66,13 @@ impl OfficeComHost {
                 }
             }
             let before = environment(app)?;
-            self.render_docx_to_pdf(
+            let layout = self.render_docx_to_pdf(
                 path,
                 pdf,
                 RenderMarkupMode::Final,
                 RenderFieldsMode::None,
                 true,
+                map_pages,
             )?;
             for &(name, required) in PRINT_OPTIONS {
                 if options.get_prop(name)?.as_bool() != Some(required) {
@@ -80,7 +82,7 @@ impl OfficeComHost {
             if before != environment(app)? {
                 return Err("Word 打印环境已改变，请重试".into());
             }
-            Ok(before)
+            Ok((before, layout))
         })();
         let mut restore_errors = Vec::new();
         for (name, original) in changed.into_iter().rev() {

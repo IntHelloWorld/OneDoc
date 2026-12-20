@@ -42,6 +42,8 @@ pub(super) struct WorkerRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) fields: Option<RenderFieldsMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) map_pages: Option<Vec<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) timeout_ms: Option<u64>,
 }
 
@@ -68,6 +70,8 @@ pub(super) struct WorkerResponse {
     pub(super) engine: RenderEngineKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) engine_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) layout: Option<crate::models::StudioWordLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) environment_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

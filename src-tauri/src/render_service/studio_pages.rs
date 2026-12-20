@@ -52,6 +52,9 @@ impl TemplateStudioSessionManager {
             _ => return Err("页面视图与文档来源不匹配".into()),
         }
 
+        if let Some(pages) = &request.map_pages {
+            crate::render_service::word_layout::validate_requested_pages(pages)?;
+        }
         let generation = Uuid::new_v4();
         let (fields, base, roles, numbering) = {
             let mut guard = self.inner.lock().map_err(|_| "Studio 会话锁已损坏")?;
@@ -82,15 +85,16 @@ impl TemplateStudioSessionManager {
         };
 
         let snapshot = fields.clone();
-        let bytes = tokio::task::spawn_blocking(move || {
+        let map_requested = request.map_pages.is_some();
+        let (bytes, projection) = tokio::task::spawn_blocking(move || {
             snapshot.check_disk()?;
-            let bytes = match request.draft {
-                None => (*snapshot.bytes).clone(),
+            let (bytes, projection) = match request.draft {
+                None => ((*snapshot.bytes).clone(), None),
                 Some(draft) => {
                     crate::style_store::validate_style_profile(&draft.effective_profile)?;
                     let mode =
                         parse_validated_numbering_mode(draft.heading_numbering_mode.as_deref())?;
-                    compile_studio_draft_docx_bytes(
+                    let compiled = compile_studio_draft_docx_bytes(
                         snapshot.current(draft.zone_selection.as_ref())?,
                         &snapshot.session_id,
                         &base,
@@ -100,12 +104,21 @@ impl TemplateStudioSessionManager {
                         draft.role_map.as_ref(),
                         mode.as_deref(),
                         &draft.doc,
-                    )?
-                    .bytes
+                    )?;
+                    let projection = map_requested
+                        .then(|| {
+                            crate::render_service::word_layout::Projection::new(
+                                &compiled.bytes,
+                                &draft.doc,
+                                compiled.ledger,
+                            )
+                        })
+                        .transpose()?;
+                    (compiled.bytes, projection)
                 }
             };
             crate::render_service::check_print_source(&bytes)?;
-            Ok::<_, String>(bytes)
+            Ok::<_, String>((bytes, projection))
         })
         .await
         .map_err(|e| format!("生成页面输入失败: {e}"))??;
@@ -118,6 +131,7 @@ impl TemplateStudioSessionManager {
                 Some(request.revision),
                 RenderSourceInput::StudioPages {
                     bytes,
+                    map_pages: request.map_pages.clone(),
                     output: output.clone(),
                 },
                 Some(RenderEngineKind::Word),
@@ -138,6 +152,11 @@ impl TemplateStudioSessionManager {
         let snapshot = fields.clone();
         let pagination = tokio::task::spawn_blocking(move || {
             let rendered = output.get().ok_or("未收到 Word 页面")?;
+            let layout = crate::render_service::word_layout::bind_layout(
+                request.map_pages.as_deref(),
+                rendered.layout.clone(),
+                projection.as_ref(),
+            )?;
             let pdf_sha256 = sha256_hex(&rendered.pdf);
             let pdf_base64 = STANDARD.encode(&rendered.pdf);
             snapshot.check_disk()?;
@@ -154,6 +173,7 @@ impl TemplateStudioSessionManager {
                 environment_sha256: rendered.environment_sha256.clone(),
                 pdf_sha256,
                 pdf_base64,
+                layout,
             })
         })
         .await

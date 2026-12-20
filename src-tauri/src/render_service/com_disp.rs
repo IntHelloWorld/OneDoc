@@ -13,7 +13,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Ole::DISPID_PROPERTYPUT;
 use windows::Win32::System::Variant::{
     VariantClear, VariantInit, VARENUM, VARIANT, VT_BOOL, VT_BSTR, VT_BYREF, VT_DISPATCH, VT_ERROR,
-    VT_I4, VT_VARIANT,
+    VT_I2, VT_I4, VT_R4, VT_R8, VT_VARIANT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE,
@@ -179,6 +179,22 @@ impl ComVariant {
         }
     }
 
+    pub(super) fn as_points(&self) -> Option<f64> {
+        // Word returns Single for shape dimensions, Long for line coordinates
+        // and a numeric Variant for Range.Information.
+        unsafe {
+            let inner = &self.0.Anonymous.Anonymous;
+            let number = match inner.vt {
+                VT_I2 => f64::from(inner.Anonymous.iVal),
+                VT_I4 => f64::from(inner.Anonymous.lVal),
+                VT_R4 => f64::from(inner.Anonymous.fltVal),
+                VT_R8 => inner.Anonymous.dblVal,
+                _ => return None,
+            };
+            number.is_finite().then_some(number)
+        }
+    }
+
     pub(super) fn as_string(&self) -> Option<String> {
         unsafe {
             let inner = &self.0.Anonymous.Anonymous;
@@ -291,6 +307,15 @@ impl DispObj {
 
     pub(super) fn get_prop(&self, name: &str) -> Result<ComVariant, String> {
         self.invoke_raw(name, DISPATCH_PROPERTYGET, &mut [], false)
+    }
+
+    pub(super) fn indexed_prop(&self, name: &str, index: i32) -> Result<ComVariant, String> {
+        self.invoke_raw(
+            name,
+            DISPATCH_PROPERTYGET,
+            &mut [ComVariant::from_i32(index)],
+            false,
+        )
     }
 
     pub(super) fn put_prop(&self, name: &str, val: ComVariant) -> Result<(), String> {

@@ -267,6 +267,7 @@ pub(super) struct OdCompileSource {
 }
 
 pub(super) struct StudioPageOutput {
+    pub(super) layout: Option<crate::models::StudioWordLayout>,
     pub(super) pdf: Vec<u8>,
     pub(super) input_sha256: String,
     pub(super) environment_sha256: String,
@@ -274,6 +275,7 @@ pub(super) struct StudioPageOutput {
 
 pub(super) enum RenderSourceInput {
     StudioPages {
+        map_pages: Option<Vec<u32>>,
         bytes: Vec<u8>,
         output: Arc<OnceLock<StudioPageOutput>>,
     },

@@ -2,7 +2,7 @@
 
 **Current scope.** Studio can save a supported unmarked Word document as a [reusable master](./STYLE_AND_OOXML.md#direct-authoring-masters). Ordinary text, blank paragraphs, supported tables and pictures become editable starting content in each [new document](./OD_FORMAT_AND_ODXML.md#15-writing-from-an-authoring-master). Removing the original file or editing one instance leaves the other instances independent. The exported master contains this material, so review it before sharing. Unsupported structures block direct saving. Existing templates keep their explicit body and field choices.
 
-The [Word page viewer](./IPC_AND_SIDECAR_RPC.md#studio-word-pages) provides read-only inspection. The sections below describe the broader design and acceptance goals, including selection on Word pages, protected ranges, examples and separate proofs. [ADR-0015](../adr/0015-direct-template-authoring.md) defines their ownership and compatibility rules.
+The [Word page viewer](./IPC_AND_SIDECAR_RPC.md#studio-word-pages) offers read-only inspection of text, paragraph, table, cell, picture and isolated space positions on demand. The inspector highlights the verified target on the current page. An uncertain hit remains unselected. The sections below describe the broader design and acceptance goals, including selection on Word pages, protected ranges, examples and separate proofs. [ADR-0015](../adr/0015-direct-template-authoring.md) defines their ownership and compatibility rules.
 
 ## 1. Start on the document
 

@@ -41,9 +41,11 @@ fn test_g1_studio_pagination() {
         environment_sha256: "b".repeat(64),
         pdf_sha256: "38523c087796e5d5dd1cf9bad1fb026781a838dd9dd2cf8af58b9f6502a46778".into(),
         pdf_base64: "JVBERi0=".into(),
+        layout: None,
     };
     let value = assert_golden_serialize_and_roundtrip("studio_pagination.json", &fixture);
     assert!(value.get("engineVersion").is_none());
+    assert!(value.get("layout").is_none());
 }
 
 #[test]

@@ -8,6 +8,11 @@ import { StudioWordInspection } from "../StudioWordInspection";
 const renderPages = vi.hoisted(() => vi.fn<(request: RenderStudioPagesRequest) => Promise<StudioPagination>>());
 const raster = vi.hoisted(() => vi.fn());
 const destroy = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../studioPdfObjects", () => ({
+  readPrintedPage: async () => ({
+    width: 800, height: 600, glyphs: [{ x: 50, y: 70, width: 10, height: 12, text: "x" }], objects: [],
+  }),
+}));
 vi.mock("../../../lib/tauri", () => ({ renderStudioPages: renderPages }));
 vi.mock("pdfjs-dist", () => ({
   GlobalWorkerOptions: {},
@@ -38,6 +43,18 @@ async function pagination(req: RenderStudioPagesRequest, digits = "10:01"): Prom
     sessionId: req.sessionId, documentId: req.documentId, mode: req.mode, revision: req.revision,
     engine: "word", generation: crypto.randomUUID(), fieldRevision: req.expectedFieldRevision,
     inputSha256: "a".repeat(64), environmentSha256: "b".repeat(64), pdfBase64: btoa(content),
+    ...(req.mapPages && { layout: {
+      pageCount: 81,
+      pages: req.mapPages.map(pageNumber => ({
+        pageNumber, cells: [], pictures: [], lines: [{
+          x: 48, y: 68, width: 100, height: 24, text: "x", start: pageNumber, end: pageNumber+1,
+          story: 1, rectangle: 1, lineType: 0, owner: {
+            blockId: "shared", childIndex: 0, paragraphStart: 1, paragraphEnd: 5, marks: [],
+            zone: "editable" as const,
+          },
+        }],
+      })),
+    } }),
     pdfSha256: Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join(""),
   };
 }
@@ -70,15 +87,17 @@ describe("on-demand Studio Word pages", () => {
 
   it("requires every verified member and invalidates forward and reverse intervals on one page replacement", async () => {
     const viewer = new StudioWordPages();
-    await viewer.refresh(request);
+    await viewer.refresh({ ...request, mapPages: [1,3] });
     const first = viewer.state.page!.identity;
-    expect(viewer.pairVerifiedMap(first, "geometry-1")).toBe(true);
+    expect(viewer.capture(1,1)?.members[0].output).toBe(first);
     await viewer.show(3);
-    expect(viewer.pairVerifiedMap(viewer.state.page!.identity, "geometry-3")).toBe(true);
+    expect(viewer.capture(3,3)).toBeDefined();
     expect(viewer.capture(1, 3)).toBeUndefined();
+    await viewer.refresh({ ...request, mapPages: [1,2,3] });
+    await viewer.show(3);
     await viewer.show(2);
     const second = viewer.state.page!.identity;
-    expect(viewer.pairVerifiedMap(second, "geometry-2")).toBe(true);
+    expect(viewer.capture(2,2)?.members[0].output).toBe(second);
     const forward = viewer.capture(1, 3)!;
     const reverse = viewer.capture(3, 1)!;
     expect(viewer.isCurrent(forward)).toBe(true);
@@ -87,8 +106,7 @@ describe("on-demand Studio Word pages", () => {
     const replacement = viewer.state.page!.identity;
     expect(replacement.generation).toBe(second.generation);
     expect(replacement.outputId).not.toBe(second.outputId);
-    expect(viewer.pairVerifiedMap(second, "geometry-2")).toBe(false);
-    expect(viewer.pairVerifiedMap(replacement, "new")).toBe(true);
+    expect(viewer.capture(2,2)?.members[0].output).toBe(replacement);
     expect(viewer.isCurrent(forward)).toBe(false);
     expect(viewer.isCurrent(reverse)).toBe(false);
     expect(viewer.capture(1, 3)).toBeDefined();
@@ -97,9 +115,8 @@ describe("on-demand Studio Word pages", () => {
 
   it("replaces the generation at the same revision for changed TIME digits and preserves only a stale image on failure", async () => {
     const viewer = new StudioWordPages();
-    await viewer.refresh(request);
+    await viewer.refresh({ ...request, mapPages: [1] });
     const first = viewer.state.page!.identity;
-    viewer.pairVerifiedMap(first, "old");
     const interval = viewer.capture(1, 1)!;
     renderPages.mockRejectedValueOnce(new Error("timeout"));
     const retry = viewer.refresh(request);
@@ -116,7 +133,7 @@ describe("on-demand Studio Word pages", () => {
     expect(next.generation).not.toBe(first.generation);
     expect(next.revision).toBe(first.revision);
     expect(next.box).toEqual(first.box);
-    expect(viewer.pairVerifiedMap(first, "old")).toBe(false);
+    expect(viewer.capture(1,1)).toBeUndefined();
     expect(viewer.isCurrent(interval)).toBe(false);
     viewer.close();
   });
@@ -132,12 +149,47 @@ describe("on-demand Studio Word pages", () => {
     await older;
     const page = viewer.state.page!.identity;
     expect(page.mode).toBe("complete");
-    expect(viewer.pairVerifiedMap(page, "g")).toBe(false);
+    expect(viewer.capture(page.pageNumber,page.pageNumber)).toBeUndefined();
     const last = viewer.refresh({ ...request, sessionId: "other" });
     expect(viewer.state.page).toBeUndefined();
     viewer.close();
     await last;
     expect(viewer.state.status).toBe("empty");
+  });
+
+  it("checks the output and scale in both directions, including a same-revision replacement", async () => {
+    const viewer = new StudioWordPages();
+    await viewer.refresh({ ...request, mapPages: [1,2] });
+    const page = viewer.state.page!.identity;
+    const transform = { left: 25, top: -40, width: 800, height: 600, deviceScale: 2, generation: 3 };
+    const hit = viewer.inspect(page, transform, { x: 80, y: 36 }, "text")!;
+    expect(hit.fragment.utf16).toEqual({ start: 0, end: 1 });
+    expect(viewer.currentTarget(hit, { ...transform, top: -65 })).toBe(hit.fragment);
+    for (const change of [{ generation: 4 }, { width: 600 }, { deviceScale: 1 }]) {
+      expect(viewer.currentTarget(hit, { ...transform,...change })).toBeUndefined();
+    }
+    const line = viewer.inspect(page,transform,{ x: 80, y: 36 },"paragraph")!;
+    await viewer.show(2);
+    expect(viewer.fragments(line).map(x => x.output.pageNumber)).toEqual([1,2]);
+    await viewer.show(1,true);
+    expect(viewer.fragments(line)).toEqual([]);
+    expect(viewer.currentTarget(hit,transform)).toBeUndefined();
+    expect(viewer.inspect(page,transform,{ x: 80, y: 36 },"text")).toBeUndefined();
+    await viewer.refresh({ ...request, mode: "reference", documentId: "source", draft: undefined, mapPages: [1] });
+    const source = viewer.inspect(viewer.state.page!.identity,transform,{ x: 80, y: 36 },"text")!;
+    expect(source.fragment.kind).toBe("text");
+    expect(viewer.currentTarget(source,transform)).toBeUndefined();
+    viewer.close();
+  });
+
+  it("rejects missing, duplicate and unrelated native evidence before publishing pixels", async () => {
+    const viewer = new StudioWordPages();
+    for (const mapPages of [[1], [1,1], [2]]) {
+      renderPages.mockResolvedValueOnce(await pagination({ ...request, mapPages: [2,3] }));
+      await viewer.refresh({ ...request, mapPages });
+      expect(viewer.state.status).toBe("failed");
+      expect(viewer.capture(1,1)).toBeUndefined();
+    }
   });
 
   it.each([
@@ -151,6 +203,24 @@ describe("on-demand Studio Word pages", () => {
     expect(viewer.state.status).toBe("failed");
     expect(viewer.state.page).toBeUndefined();
     expect(raster).not.toHaveBeenCalled();
+  });
+
+  it("discards an old mapping request and canvas when switching reference sessions", async () => {
+    const session = { sessionId: "s", sourceDocKey: "studio-src:s" } as StudioDraftSessionInfo;
+    const ui = render(<StudioWordInspection session={session} fieldRevision={0} initialPage={3} />);
+    fireEvent.click(screen.getByTestId("studio-word-inspect"));
+    await screen.findByLabelText("Word 参考范文第 3 页");
+    renderPages.mockRejectedValueOnce(new Error("Mapping failed"));
+    fireEvent.click(screen.getByTestId("studio-word-locate"));
+    await screen.findByText(/Mapping failed/);
+    const next = { ...session, sessionId: "new", sourceDocKey: "studio-src:new" };
+    ui.rerender(<StudioWordInspection session={next} fieldRevision={0} initialPage={1} />);
+    expect(screen.queryByLabelText("Word 参考范文第 3 页")).toBeNull();
+    await screen.findByLabelText("Word 参考范文第 1 页");
+    const request = renderPages.mock.calls.at(-1)![0];
+    expect(request.sessionId).toBe("new");
+    expect(request.mapPages).toBeUndefined();
+    fireEvent.click(screen.getByTestId("studio-word-close"));
   });
 
   it("shows a read-only reference and retains the old canvas during retry", async () => {

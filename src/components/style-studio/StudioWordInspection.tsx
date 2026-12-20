@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, RefreshCw, X } from "lucide-react";
 import type { StudioDraftSessionInfo } from "../../types/studioCompare";
+import { WordTargetInspector } from "./WordTargetInspector";
 import { ModalDialog } from "../common/ModalDialog";
 import { StudioWordPages, type StudioWordPageState } from "./studioWordPages";
 
@@ -19,7 +20,7 @@ export function StudioWordInspection(props: InspectionProps) {
       Word 单页
     </button>
     {open && createPortal(
-      <Inspection {...props} close={() => setOpen(false)} />, document.body
+      <Inspection key={JSON.stringify([props.session.sessionId, props.session.sourceDocKey])} {...props} close={() => setOpen(false)} />, document.body
     )}
   </>;
 }
@@ -29,7 +30,7 @@ const button = "inline-flex items-center gap-1 rounded px-2 py-1.5 text-slate-70
 function Inspection({ session, fieldRevision, initialPage, close }: InspectionProps & { close(): void }) {
   const [view, setView] = useState<StudioWordPageState>({ status: "empty", stale: false });
   const [viewer] = useState(() => new StudioWordPages(setView));
-  const raster = useRef<HTMLDivElement>(null);
+  const mapping = useRef(false);
   const target = useRef(Math.max(1, initialPage));
   const identity = view.page?.identity;
   const page = identity?.pageNumber ?? 0;
@@ -37,12 +38,15 @@ function Inspection({ session, fieldRevision, initialPage, close }: InspectionPr
   const loading = view.status === "loading";
 
   function refresh() {
+    if (view.status === "failed") mapping.current = false;
     void viewer.refresh({
+      ...(mapping.current && { mapPages: [target.current], timeoutMs: 120_000 }),
       mode: "reference", sessionId: session.sessionId, documentId: session.sourceDocKey,
       revision: fieldRevision, expectedFieldRevision: fieldRevision, engine: "word",
     }, target.current);
   }
   function show(n: number) {
+    mapping.current = false;
     target.current = n;
     void viewer.show(n);
   }
@@ -57,14 +61,7 @@ function Inspection({ session, fieldRevision, initialPage, close }: InspectionPr
   }, [viewer, session.sessionId, session.sourceDocKey, fieldRevision]);
 
   useLayoutEffect(() => {
-    if (!raster.current || !view.page) return;
-    const { canvas, identity } = view.page;
-    canvas.className = "mx-auto block h-auto max-w-full bg-white shadow-md";
-    canvas.style.width = canvas.width / 1.5 + "px";
-    canvas.setAttribute("aria-label", "Word 参考范文第 " + identity.pageNumber + " 页");
-    raster.current.replaceChildren(canvas);
-    raster.current.scrollTop = 0;
-    target.current = identity.pageNumber;
+    if (view.page) target.current = view.page.identity.pageNumber;
   }, [view.page]);
 
   return (
@@ -92,7 +89,7 @@ function Inspection({ session, fieldRevision, initialPage, close }: InspectionPr
         </button>
         <button type="button" className={button} disabled={loading} data-testid="studio-word-refresh" onClick={refresh}>
           <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-          {view.error ? "重试" : "重新排版"}
+          {view.error ? (mapping.current ? "重新查看页面" : "重试") : "重新排版"}
         </button>
         <button type="button" className={button} aria-label="关闭单页查看" data-testid="studio-word-close" onClick={close}>
           <X size={17} />
@@ -104,8 +101,10 @@ function Inspection({ session, fieldRevision, initialPage, close }: InspectionPr
           {view.error ?? "正在生成 Word 页面…"}
         </p>
       )}
-      <div data-testid="studio-word-raster" ref={raster} aria-busy={loading}
-        className="min-h-0 flex-1 overflow-auto bg-slate-200 p-5" />
+      <WordTargetInspector viewer={viewer} state={view} locate={() => {
+        mapping.current = true;
+        refresh();
+      }} />
     </ModalDialog>
   );
 }

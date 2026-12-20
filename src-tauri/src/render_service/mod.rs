@@ -15,6 +15,7 @@ mod studio_session;
 mod studio_session_compile;
 mod toc_converge;
 mod transport;
+mod word_layout;
 mod worker;
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ fn test_magic_routing_prefers_leading_bytes_over_embedded_zip_footer_and_preserv
 {
     // 1. WorkerOp::ConvertDocToDocx serializes as "convertDocToDocx" with zero-null optional fields.
     let req = WorkerRequest {
+        map_pages: None,
         id: 42,
         op: WorkerOp::ConvertDocToDocx,
         engine: Some(RenderEngineKind::Wps),

@@ -223,6 +223,8 @@ The direct-authoring regression suites exercise ordinary source conversion, arch
 
 For protected writing, exercise the same visible text on both sides of a fixed boundary. Confirm a mixed edit, paste, batch replacement and stale review fail atomically, including selection and history. Check the two legal insertion points, allowed field values, save, reopen, recovery and export. Replace a reviewed test file externally and confirm the replacement survives an attempted save. A reader predating this capability must reject the protected file and accept the ordinary control. Keep both fixtures in a disposable acceptance workspace.
 
+When changing Word page targeting, compare the same generation of Word story ranges and PDF drawing operations. Exercise both directions at fit, 75% and 100% zoom. Use independent colored glyph and cell-fill controls on both layouts, including edge points. Record correct, wrong and unresolved separately. A click on a reference must never authorize an edit. Repeat after switching views, repagination and page replacement.
+
 ## 4. Desktop Functional & Visual Acceptance (`npm run tauri dev`)
 
 Automated unit/contract tests (`npm run verify`) do not replace live WebView2 + Windows COM rendering checks. Desktop acceptance follows a **three-tier cadence** and preserves local visual evidence under `.agent-acceptance/`.

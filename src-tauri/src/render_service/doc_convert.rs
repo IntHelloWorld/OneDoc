@@ -229,6 +229,7 @@ impl RenderServiceInner {
 
         let worker_req_id = self.worker_req_seq.fetch_add(1, Ordering::Relaxed);
         let req = WorkerRequest {
+            map_pages: None,
             id: worker_req_id,
             op: WorkerOp::ConvertDocToDocx,
             engine: Some(engine_info.kind),

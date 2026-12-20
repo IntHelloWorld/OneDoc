@@ -286,6 +286,10 @@ impl RenderServiceInner {
 
         let worker_req_id = self.worker_req_seq.fetch_add(1, Ordering::Relaxed);
         let req = WorkerRequest {
+            map_pages: match &job.source {
+                RenderSourceInput::StudioPages { map_pages, .. } => map_pages.clone(),
+                _ => None,
+            },
             id: worker_req_id,
             op: if matches!(job.source, RenderSourceInput::StudioPages { .. }) {
                 WorkerOp::StudioPages
@@ -382,6 +386,7 @@ impl RenderServiceInner {
                     .map_err(|e| format!("读取页面任务失败: {e}"))??;
                     output
                         .set(super::transport::StudioPageOutput {
+                            layout: resp.layout,
                             pdf,
                             input_sha256: prepared.sha256.clone(),
                             environment_sha256,

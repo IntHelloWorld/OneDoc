@@ -85,6 +85,7 @@ impl WorkerSession for InspectingSession {
                 input_bytes: bytes,
             });
             Ok(WorkerResponse {
+                layout: None,
                 environment_sha256: None,
                 id: req.id,
                 ok: true,

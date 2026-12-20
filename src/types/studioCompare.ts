@@ -1,3 +1,4 @@
+import type { StudioWordLayout } from "./studioPageMap";
 import type { DocBlock, DocDocument } from "./document";
 import type {
   BodyChildRange,
@@ -91,6 +92,7 @@ export interface RenderStudioDraftPdfRequest {
 export type StudioPageMode = "reference" | "authoring" | "complete" | "starting";
 
 export type RenderStudioPagesRequest = {
+  mapPages?: number[];
   sessionId: string;
   documentId: string;
   revision: number;
@@ -107,6 +109,7 @@ export type RenderStudioPagesRequest = {
 );
 
 export interface StudioPagination {
+  layout?: StudioWordLayout;
   sessionId: string;
   documentId: string;
   revision: number;
