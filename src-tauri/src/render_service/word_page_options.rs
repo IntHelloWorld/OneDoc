@@ -72,6 +72,11 @@ impl OfficeComHost {
                 RenderFieldsMode::None,
                 true,
             )?;
+            for &(name, required) in PRINT_OPTIONS {
+                if options.get_prop(name)?.as_bool() != Some(required) {
+                    return Err(format!("Word 排版期间设置 {name} 已改变，请重试"));
+                }
+            }
             if before != environment(app)? {
                 return Err("Word 打印环境已改变，请重试".into());
             }
