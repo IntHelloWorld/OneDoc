@@ -503,6 +503,23 @@ async fn pinned_unassigned_letter_requires_explicit_direct_mode_and_reopens_with
     );
 }
 
+fn draft_pages(
+    manager: &TemplateStudioSessionManager,
+    req: &StudioTemplateSaveRequest,
+) -> (Vec<u8>, DocDocument) {
+    let draft = crate::models::StudioDirectDraft {
+        effective_profile: req.effective_profile.clone(),
+        heading_numbering_mode: req.heading_numbering_mode.clone(),
+    };
+    let (bytes, doc, _) = manager
+        .with_fields(req.session_id.as_ref().unwrap(), 0, |fields| {
+            crate::render_service::studio_authoring::compile(fields, draft)
+        })
+        .unwrap();
+    crate::render_service::check_print_source(&bytes).unwrap();
+    (bytes, doc)
+}
+
 #[tokio::test]
 async fn native_contents_heading_table_and_picture_survive_the_complete_word_save_path() {
     let tmp = TempTestDir::new("authoring-objects");
@@ -544,9 +561,46 @@ async fn native_contents_heading_table_and_picture_survive_the_complete_word_sav
     req.session_id = Some(info.session_id.clone());
     req.expected_field_revision = Some(0);
     req.direct_authoring = Some(true);
+    fs::rename(source, dir.join("gone.docx")).unwrap();
+    let (preview, draft) = draft_pages(&manager, &req);
+    assert_eq!(draft.id, info.draft_doc_key);
+    assert!(
+        !String::from_utf8_lossy(&parts(&preview)["word/settings.xml"]).contains("updateFields")
+    );
+    let mut active = parts(&preview);
+    active.insert(
+        "word/settings.xml".into(),
+        br#"<w:settings><w:updateFields w:val="true"/></w:settings>"#.to_vec(),
+    );
+    assert!(crate::render_service::check_print_source(&pack(active)).is_err());
+    assert_eq!(draft.blocks, draft_pages(&manager, &req).1.blocks);
     let entry = save_studio_request(dir, &manager, req).unwrap().entry;
     manager.close_session(&render, &info.session_id).unwrap();
-    fs::rename(source, dir.join("gone.docx")).unwrap();
+    let saved = template_pkg::load_dotx_bytes(dir, &entry.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(package::open(&saved).unwrap().blocks, draft.blocks);
+    let mut reopened = open_library(dir, &manager, &entry);
+    let (again, current) = draft_pages(&manager, &reopened);
+    assert_eq!(current.blocks, draft.blocks);
+    assert_eq!(
+        parts(&preview)["word/document.xml"],
+        parts(&again)["word/document.xml"]
+    );
+    assert_eq!(
+        template_pkg::load_dotx_bytes(dir, &entry.id)
+            .unwrap()
+            .unwrap(),
+        saved
+    );
+    reopened.effective_profile.page.margin_bottom_mm += 1.0;
+    let (_, edited) = draft_pages(&manager, &reopened);
+    let entry = save_studio_request(dir, &manager, reopened).unwrap().entry;
+    assert_eq!(edited.blocks, draft.blocks);
+    let updated = template_pkg::load_dotx_bytes(dir, &entry.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(package::open(&updated).unwrap().blocks, edited.blocks);
     let path = dir.join("objects.od");
     let doc = create(dir, &path, &entry).unwrap();
     assert_eq!(doc.assets.len(), 1);
@@ -583,6 +637,7 @@ async fn native_contents_heading_table_and_picture_survive_the_complete_word_sav
     .unwrap();
     let entries = parts(&output);
     assert!(entries.values().any(|v| v.as_slice() == MINIMAL_2X2_PNG));
+    assert!(String::from_utf8_lossy(&entries["word/settings.xml"]).contains("updateFields"));
     let xml = String::from_utf8_lossy(&entries["word/document.xml"]);
     assert!(xml.contains("Chapter") && xml.contains("TOC") && xml.contains("  name  "));
 }
@@ -630,7 +685,7 @@ fn only_live_stories_and_their_resources_survive_in_the_master_or_writing_snapsh
     }
     let shell = prepare(archive.clone()).unwrap();
     let profile = preset_modern_report();
-    let (writing, _, _) = super::super::helpers::bake_sanitized_shell_to_dotx(
+    let (writing, _, _) = crate::render_service::studio_bake::bake_sanitized_shell_to_dotx(
         shell,
         &profile.id,
         &profile,

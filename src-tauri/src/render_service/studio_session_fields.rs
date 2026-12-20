@@ -38,19 +38,42 @@ pub(crate) struct StudioFields {
     pub(crate) revision: u64,
     pub(crate) bytes: Arc<Vec<u8>>,
     pub(crate) library: Option<Arc<LibrarySource>>,
+    // Pinned once per unassigned source, independently of a caller-supplied session ID.
+    fresh_authoring_seed: Option<Uuid>,
     transaction: Arc<Mutex<()>>,
     projection: Option<Arc<FieldProjection>>,
 }
 
 impl StudioFields {
-    pub(super) fn new(session_id: &str, bytes: Vec<u8>, library: Option<LibrarySource>) -> Self {
+    pub(super) fn new(
+        session_id: &str,
+        bytes: Vec<u8>,
+        library: Option<LibrarySource>,
+        zone: Option<&StudioZoneSelection>,
+    ) -> Self {
         Self {
             session_id: session_id.to_owned(),
             revision: 0,
             bytes: Arc::new(bytes),
+            fresh_authoring_seed: (library.is_none() && zone.is_none()).then(Uuid::new_v4),
             library: library.map(Arc::new),
             transaction: Arc::new(Mutex::new(())),
             projection: None,
+        }
+    }
+
+    /// Both direct save and print require an unassigned Word source or a
+    /// verified editable master, with no pending legacy field projection.
+    pub(crate) fn direct_draft_id(&self) -> Result<String, String> {
+        if self.revision != 0 {
+            return Err("直接制模不能混用旧版填写项修改".into());
+        }
+        match (&self.library, self.fresh_authoring_seed) {
+            (None, Some(seed)) => Ok(format!("tpl-{}", seed.simple())),
+            (Some(source), None) if source.info.ordinary_blocks.is_some() => {
+                Ok(source.info.template_id.clone())
+            }
+            _ => Err("直接制模需要未划区的 Word 原文或可编辑模板".into()),
         }
     }
 
@@ -198,7 +221,7 @@ impl TemplateStudioSessionManager {
             session_id.clone(),
             StudioSessionEntry {
                 session_dir: None,
-                fields: StudioFields::new(&session_id, bytes, Some(source)),
+                fields: StudioFields::new(&session_id, bytes, Some(source), None),
                 base_profile: entry.profile,
                 base_role_map: entry.role_map,
                 double_numbering: entry.double_numbering,

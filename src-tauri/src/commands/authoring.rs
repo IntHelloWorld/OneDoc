@@ -1,36 +1,17 @@
-//! Studio owns the pinned source and the draft. Only this layer may combine
-//! inspection, compilation, template packaging and document creation.
-use super::template_studio::helpers::bake_sanitized_shell_to_dotx;
+//! Publishing and document creation for editable masters.
 use crate::common::fs_io::{atomic_write, write_exclusive_new_file};
-use crate::docx_compiler::SharedStyleConflictStrategy;
 use crate::models::{
-    DocBlock, DocDocument, DotxTemplateEntry, OdSaveResult, StudioTemplateSaveRequest,
+    DocDocument, DotxTemplateEntry, OdSaveResult, StudioTemplateSaveRequest,
     StudioTemplateSaveResult, StyleProfile,
 };
 use crate::od_format::{self, OdTemplateDotxWrite, OdWriteOptions};
+use crate::render_service::studio_authoring::{prepare, validate_projection, PreparedMaster};
 use crate::render_service::StudioFields;
 use crate::style_store;
-use crate::template_pkg::{self, authoring, SlotExtractionRequest, TEMPLATE_CAS_CONFLICT_MSG};
+use crate::template_pkg::{self, authoring, TEMPLATE_CAS_CONFLICT_MSG};
 use std::collections::BTreeMap;
 use std::path::Path;
 use uuid::Uuid;
-
-fn validate_projection(blocks: &[DocBlock]) -> Result<Vec<DocBlock>, String> {
-    let xml = od_format::try_document_to_od_xml(blocks, None)?;
-    let mut parsed = od_format::od_xml_to_document(&xml)?;
-    if parsed.blocks.len() != blocks.len()
-        || !parsed.warnings.is_empty()
-        || od_format::try_document_to_od_xml(&parsed.blocks, None)? != xml
-    {
-        return Err("普通内容不能无损写入文档，请检查图片、表格和段落格式".into());
-    }
-    // A blank line or a plain heading can have more than one equivalent
-    // run representation. Bind fixed objects to the exact disk representation.
-    for (block, original) in parsed.blocks.iter_mut().zip(blocks) {
-        *block.id_mut() = original.id().into();
-    }
-    Ok(parsed.blocks)
-}
 
 fn validate_source(fields: &StudioFields, req: &StudioTemplateSaveRequest) -> Result<(), String> {
     if req.name.trim().is_empty()
@@ -50,7 +31,6 @@ fn validate_source(fields: &StudioFields, req: &StudioTemplateSaveRequest) -> Re
         || req.base_profile.is_some()
         || req.role_map.is_some()
         || req.shared_style_conflict_strategy.is_some()
-        || fields.revision != 0
     {
         return Err(
             "直接制模需要模板名称和未划区的独立草稿，不能混用旧版母版设置或升级文档".into(),
@@ -84,9 +64,6 @@ pub(super) fn save(
 ) -> Result<StudioTemplateSaveResult, String> {
     validate_source(fields, &req)?;
     let mode = req.heading_numbering_mode.as_deref();
-    if mode.is_some_and(|mode| !matches!(mode, "suppress" | "native" | "none")) {
-        return Err("标题编号策略无效".into());
-    }
     let id = req
         .template_id
         .unwrap_or_else(|| format!("tpl-{}", Uuid::new_v4().simple()));
@@ -95,57 +72,12 @@ pub(super) fn save(
     profile.name = req.name.trim().into();
     profile.category = req.category;
     profile.description = req.description.unwrap_or_default();
-    style_store::validate_style_profile(&profile)?;
-    let (shell, blocks, protection): (_, Vec<DocBlock>, _) = match &fields.library {
-        Some(_) => {
-            let master = authoring::open(&fields.bytes)?;
-            (master.shell, master.blocks, master.protection)
-        }
-        None => {
-            crate::render_service::check_print_source(&fields.bytes)?;
-            let mut shell = template_pkg::sanitize_source_word_bytes_with_mode(
-                &fields.bytes,
-                SlotExtractionRequest::StyleOnly,
-            )?;
-            authoring::prepare_source_stories(&fields.bytes, &mut shell)?;
-            shell.existing_meta = None;
-            shell.existing_item_id = None;
-            let blocks =
-                crate::docx_inspector::convert_ordinary_content(&fields.bytes, &mut profile)?;
-            (shell, blocks, None)
-        }
-    };
-    style_store::validate_style_profile(&profile)?;
-    profile.validate_layout_references(&blocks)?;
-    validate_projection(&blocks)?;
-    let (writing, _, outcome) = bake_sanitized_shell_to_dotx(
-        shell,
-        &id,
-        &profile,
-        Some(&profile),
-        None,
-        mode,
-        None,
-        true,
-        None,
-        true,
-        true,
-        Some(authoring::WRITING),
-        SharedStyleConflictStrategy::Reject,
-    )?;
-    // A plain heading omits redundant run segmentation on the wire.
-    // Compare the canonical content and every stable identity after reopen.
-    let canonical = serde_json::to_vec(&blocks).map_err(|e| e.to_string())?;
-    let bytes = authoring::encode(&writing, blocks, protection)?;
-    let prospective = authoring::open(&bytes)?;
-    let entry = prospective.entry;
-    if entry.id != id
-        || serde_json::to_vec(&prospective.blocks).map_err(|e| e.to_string())? != canonical
-        || style_store::compute_style_hash(&profile)
-            != style_store::compute_style_hash(&entry.profile)
-    {
-        return Err("可编辑模板重开校验失败".into());
-    }
+    let PreparedMaster {
+        bytes,
+        master,
+        outcome,
+    } = prepare(fields, profile, mode)?;
+    let entry = master.entry;
 
     let publish = || {
         template_pkg::with_template_write_lock(&id, || {

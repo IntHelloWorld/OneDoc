@@ -117,6 +117,7 @@ import type { DocxBodyStructureReport, StudioDraftSessionInfo } from "../../../t
 import type { DotxTemplateEntry, FixedZoneTextView } from "../../../types/style";
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
+import { chooseLegacyStudio } from "./helpers/legacyStudio";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
 
@@ -262,6 +263,7 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
       });
     });
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     await waitFor(() => expect(screen.getByTestId("studio-track-collapsed-bar")).toBeTruthy());
     expect(screen.getByTestId("studio-track-collapsed-bar").className).toContain("w-10");
     expect(screen.queryByTestId("studio-vertical-track-rail")).toBeNull();
@@ -284,6 +286,7 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
     cleanup();
     setViewportWidth(1600);
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     await waitFor(() => expect(screen.getByTestId("studio-vertical-track-rail")).toBeTruthy());
     expect(screen.getByTestId("studio-vertical-track-rail").getAttribute("data-rail-mode")).toBe("inline");
     expect(screen.getByTestId("studio-vertical-track-rail").className).toContain("w-[240px]");
@@ -323,6 +326,7 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
       mode: "create_from_word", intent: "from_exemplar", sourceDocxPath: "C:\\ws\\source.docx",
     });
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     fireEvent.click(await screen.findByTestId("studio-tree-child-2"));
     expect(testState.scrollToBlockCalls.at(-1)).toEqual({ resetKey: "src:e10", blockId: "odp3" });
     testState.scrollToBlockCalls.length = 0;
@@ -364,6 +368,7 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
       });
     });
     const { container } = render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
 
     await waitFor(() => expect(screen.getByTestId("studio-track-clip-g-ch1")).toBeTruthy());
     expect(screen.getByTestId("studio-document-tree")).toBeTruthy();
@@ -523,6 +528,7 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
       mode: "create_from_word", intent: "from_exemplar", sourceDocxPath: "C:\\ws\\source.docx",
     });
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     fireEvent.change(await screen.findByLabelText("正文插槽起点边界"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "5" } });
     fireEvent.click(screen.getByTestId("studio-tab-global"));
@@ -541,6 +547,7 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
       mode: "create_from_word", intent: "from_exemplar", sourceDocxPath: "C:\\ws\\source.docx",
     });
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     fireEvent.click(await screen.findByTestId("studio-tree-child-2"));
     const run = await screen.findByTestId("studio-source-format-run") as HTMLSelectElement;
     fireEvent.change(run, { target: { value: "0" } });
@@ -679,6 +686,7 @@ describe("Studio document tree, three-tab inspector and contextual specimen", ()
     });
     const original = structuredClone(useAppStore.getState().effectiveStyle);
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     await screen.findByTestId("studio-range-picker");
     const inspector = screen.getByTestId("template-studio-inspector");
     const tabs = within(inspector).getAllByRole("tab");

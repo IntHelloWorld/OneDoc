@@ -67,8 +67,7 @@ export function directDraftProfile(draft: StyleProfile, base: StyleProfile): Sty
   if (hf.evenHeaderText === inherited.evenHeaderText) delete headerFooter.evenHeaderText;
   if (hf.firstPageHeaderText === inherited.firstPageHeaderText) delete headerFooter.firstPageHeaderText;
   if (hf.firstPageFooterText === inherited.firstPageFooterText) delete headerFooter.firstPageFooterText;
-  const description = draft.description === base.description ? "" : draft.description;
-  return { ...draft, description, headerFooter };
+  return { ...draft, headerFooter };
 }
 
 /** An unfinished legacy selection must never be interpreted as a choice to keep all content. */

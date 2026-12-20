@@ -63,6 +63,7 @@ import type {
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { StyleRoleMappingForm } from "../../common/StyleRoleMappingForm";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
+import { chooseLegacyStudio } from "./helpers/legacyStudio";
 import { formatStudioEngineBadge } from "../TemplateStudioPreviewPane";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
@@ -159,7 +160,7 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
     const saved = makeCustomEntry("tpl-saved-1", "企业规范模板", { native: true });
     vi.spyOn(tauriApi, "isTauriRuntime").mockReturnValue(false);
 
-    // 1. from_exemplar without file -> clean A exemplar picker | B preview
+    // 1. A new session starts in the direct picker. Explicit zoning remains opt-in.
     act(() => {
       useAppStore.setState({ dotxTemplates: [saved] });
       useAppStore.getState().openTemplateStudio({
@@ -168,6 +169,9 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
       });
     });
     const { container } = render(<TemplateStudioOverlay />);
+    expect(screen.getByTestId("studio-direct-pick").textContent).toContain("选择 Word 文档");
+    expect(screen.queryByTestId("studio-exemplar-empty-a")).toBeNull();
+    chooseLegacyStudio();
     expect(screen.getByTestId("studio-object-identity-pill").textContent).toBe(
       "模板库 / 新建"
     );
@@ -182,7 +186,7 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
     assertCleanStudioCopy(container);
     cleanup();
 
-    // 2. from_exemplar with file -> StudioDualComparePane A | B
+    // 2. With a file, the two-pane comparison is only mounted on request.
     act(() => {
       useAppStore.getState().openTemplateStudio({
         mode: "create_from_word",
@@ -191,6 +195,9 @@ describe("E10-T01 Task-Mode Studio Shell, Switcher & Clean Canvas", () => {
       });
     });
     render(<TemplateStudioOverlay />);
+    expect(screen.getByTestId<HTMLInputElement>("studio-direct-name").value).toBe("exemplar");
+    expect(screen.queryByTestId("studio-dual-compare-pane")).toBeNull();
+    chooseLegacyStudio();
     expect(screen.getByTestId("studio-attach-exemplar-btn").textContent).toContain(
       "更换参考范文"
     );

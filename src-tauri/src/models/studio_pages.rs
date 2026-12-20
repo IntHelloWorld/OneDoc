@@ -25,6 +25,26 @@ pub struct StudioPageDraft {
     pub zone_selection: Option<StudioZoneSelection>,
 }
 
+/// A profile edit over the pinned ordinary master. Content and identities
+/// always come from the native session.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioDirectDraft {
+    pub effective_profile: StyleProfile,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub heading_numbering_mode: Option<String>,
+}
+
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RenderStudioPagesRequest {
@@ -34,8 +54,18 @@ pub struct RenderStudioPagesRequest {
     pub expected_field_revision: u64,
     pub mode: StudioPageMode,
     pub engine: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub draft: Option<Box<StudioPageDraft>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub direct_draft: Option<Box<StudioDirectDraft>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_pages: Option<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

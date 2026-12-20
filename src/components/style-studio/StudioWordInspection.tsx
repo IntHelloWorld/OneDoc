@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, RefreshCw, X } from "lucide-react";
+import { RefreshCw, X } from "lucide-react";
 import type { StudioDraftSessionInfo } from "../../types/studioCompare";
-import { WordTargetInspector } from "./WordTargetInspector";
+import { WordPageControls, WordTargetInspector } from "./WordTargetInspector";
 import { ModalDialog } from "../common/ModalDialog";
 import { StudioWordPages, type StudioWordPageState } from "./studioWordPages";
 
@@ -32,9 +32,6 @@ function Inspection({ session, fieldRevision, initialPage, close }: InspectionPr
   const [viewer] = useState(() => new StudioWordPages(setView));
   const mapping = useRef(false);
   const target = useRef(Math.max(1, initialPage));
-  const identity = view.page?.identity;
-  const page = identity?.pageNumber ?? 0;
-  const count = identity?.pageCount ?? 0;
   const loading = view.status === "loading";
 
   function refresh() {
@@ -69,24 +66,7 @@ function Inspection({ session, fieldRevision, initialPage, close }: InspectionPr
       panelClassName="flex h-[90vh] flex-col text-sm">
       <header className="flex flex-wrap items-center gap-1 border-b border-slate-200 px-4 py-2">
         <h3 className="mr-auto font-medium text-slate-900">Word 参考范文 · 只读</h3>
-        <button type="button" className={button} aria-label="上一页"
-          disabled={view.status !== "ready" || page <= 1} onClick={() => show(page - 1)}>
-          <ChevronLeft size={16} />
-        </button>
-        <form onSubmit={event => {
-          event.preventDefault();
-          const input = event.currentTarget.elements.namedItem("page") as HTMLInputElement;
-          if (input.checkValidity()) show(input.valueAsNumber);
-        }}>
-          <input key={identity?.outputId} className="w-16 rounded border border-slate-200 px-1 py-1 text-center tabular-nums"
-            data-testid="studio-word-current" aria-label="跳至页码" name="page" type="number" min={1} max={count}
-            defaultValue={page || undefined} disabled={view.status !== "ready"} required />
-          <span className="ml-2 tabular-nums">/ {count || "—"}</span>
-        </form>
-        <button type="button" className={button} aria-label="下一页"
-          disabled={view.status !== "ready" || page >= count} onClick={() => show(page + 1)}>
-          <ChevronRight size={16} />
-        </button>
+        <WordPageControls state={view} show={show} />
         <button type="button" className={button} disabled={loading} data-testid="studio-word-refresh" onClick={refresh}>
           <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
           {view.error ? (mapping.current ? "重新查看页面" : "重试") : "重新排版"}

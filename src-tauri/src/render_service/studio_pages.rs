@@ -1,6 +1,8 @@
 use super::*;
 use crate::common::crypto::sha256_hex;
-use crate::models::{RenderStudioPagesRequest, StudioPageMode, StudioPagination};
+use crate::models::{
+    RenderStudioPagesRequest, StudioDirectDraft, StudioPageDraft, StudioPageMode, StudioPagination,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::sync::OnceLock;
 
@@ -9,6 +11,12 @@ const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 pub(super) fn page_key(session_id: &str) -> String {
     format!("studio-pages:{session_id}")
+}
+
+enum PageSource {
+    Reference,
+    Direct(Box<StudioDirectDraft>),
+    Explicit(Box<StudioPageDraft>),
 }
 
 impl TemplateStudioSessionManager {
@@ -42,15 +50,29 @@ impl TemplateStudioSessionManager {
         if request.engine != "word" {
             return Err("按页排版需要 Microsoft Word，其他引擎仅供近似对照".into());
         }
-        match (request.mode, request.draft.as_ref()) {
-            (StudioPageMode::Reference, None)
-                if request.document_id == studio_source_doc_key(&session_id) => {}
+        let source = match (request.mode, request.draft, request.direct_draft) {
+            (StudioPageMode::Reference, None, None)
+                if request.document_id == studio_source_doc_key(&session_id) =>
+            {
+                PageSource::Reference
+            }
+            (StudioPageMode::Authoring, None, Some(draft))
+                if request.document_id == studio_draft_doc_key(&session_id) =>
+            {
+                PageSource::Direct(draft)
+            }
             (
                 StudioPageMode::Authoring | StudioPageMode::Complete | StudioPageMode::Starting,
                 Some(draft),
-            ) if draft.doc.id == request.document_id => {}
+                None,
+            ) if draft.doc.id == request.document_id
+                && !request.document_id.starts_with("studio-src:")
+                && !request.document_id.starts_with("studio-draft:") =>
+            {
+                PageSource::Explicit(draft)
+            }
             _ => return Err("页面视图与文档来源不匹配".into()),
-        }
+        };
 
         if let Some(pages) = &request.map_pages {
             crate::render_service::word_layout::validate_requested_pages(pages)?;
@@ -62,12 +84,27 @@ impl TemplateStudioSessionManager {
             entry
                 .fields
                 .check_revision(request.expected_field_revision)?;
-            if let Some(draft) = &request.draft {
-                entry
-                    .fields
-                    .check_output_zone(draft.zone_selection.as_ref())?;
-            } else if entry.fields.library.is_some() {
-                return Err("库模板会话没有 Word 原文".into());
+            match &source {
+                PageSource::Direct(_) => {
+                    entry.fields.direct_draft_id()?;
+                }
+                PageSource::Explicit(draft) => {
+                    if entry
+                        .fields
+                        .library
+                        .as_ref()
+                        .is_some_and(|source| source.info.ordinary_blocks.is_some())
+                    {
+                        return Err("可编辑模板页面必须使用已打开的模板内容".into());
+                    }
+                    entry
+                        .fields
+                        .check_output_zone(draft.zone_selection.as_ref())?;
+                }
+                PageSource::Reference if entry.fields.library.is_some() => {
+                    return Err("库模板会话没有 Word 原文".into());
+                }
+                PageSource::Reference => {}
             }
             if entry
                 .page_request
@@ -88,9 +125,14 @@ impl TemplateStudioSessionManager {
         let map_requested = request.map_pages.is_some();
         let (bytes, projection) = tokio::task::spawn_blocking(move || {
             snapshot.check_disk()?;
-            let (bytes, projection) = match request.draft {
-                None => ((*snapshot.bytes).clone(), None),
-                Some(draft) => {
+            let (bytes, logical) = match source {
+                PageSource::Reference => ((*snapshot.bytes).clone(), None),
+                PageSource::Direct(draft) => {
+                    let (bytes, doc, ledger) =
+                        crate::render_service::studio_authoring::compile(&snapshot, *draft)?;
+                    (bytes, Some((doc, ledger)))
+                }
+                PageSource::Explicit(draft) => {
                     crate::style_store::validate_style_profile(&draft.effective_profile)?;
                     let mode =
                         parse_validated_numbering_mode(draft.heading_numbering_mode.as_deref())?;
@@ -105,18 +147,15 @@ impl TemplateStudioSessionManager {
                         mode.as_deref(),
                         &draft.doc,
                     )?;
-                    let projection = map_requested
-                        .then(|| {
-                            crate::render_service::word_layout::Projection::new(
-                                &compiled.bytes,
-                                &draft.doc,
-                                compiled.ledger,
-                            )
-                        })
-                        .transpose()?;
-                    (compiled.bytes, projection)
+                    (compiled.bytes, Some((draft.doc, compiled.ledger)))
                 }
             };
+            let projection = logical
+                .filter(|_| map_requested)
+                .map(|(doc, ledger)| {
+                    crate::render_service::word_layout::Projection::new(&bytes, &doc, ledger)
+                })
+                .transpose()?;
             crate::render_service::check_print_source(&bytes)?;
             Ok::<_, String>((bytes, projection))
         })

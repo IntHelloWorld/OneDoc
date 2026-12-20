@@ -365,6 +365,7 @@ export function buildWordDraft(base: StyleProfile, sourceDocxPath?: string): Sty
     ...profile,
     id: "custom-" + crypto.randomUUID(),
     name: sourceDocxPath?.split(/[\\/]/).pop()?.replace(/\.(docx?|dotx)$/i, "") || "新建模板",
+    description: "",
     category: "custom",
   };
 }

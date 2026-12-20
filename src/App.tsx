@@ -18,6 +18,7 @@ import { useAppStore } from "./store/useAppStore";
 
 export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const studioOpen = useAppStore((s) => s.styleStudioOpen);
   const agentPanelOpen = useAppStore((s) => s.agentPanelOpen);
   const setAgentPanelOpen = useAppStore((s) => s.setAgentPanelOpen);
   const [promptSignal, setPromptSignal] = useState<{
@@ -57,53 +58,55 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--surface-canvas)] text-[#0F172A] antialiased">
-      <TitleBar
-        agentPanelOpen={agentPanelOpen}
-        onToggleAgentPanel={() => setAgentPanelOpen((prev) => !prev)}
-      />
-
-      <div
-        ref={workbenchRef}
-        className="flex-1 min-h-0 flex overflow-hidden"
-      >
-        <FileTreeSidebar
-          width={leftWidth}
-          collapsed={sidebarCollapsed}
-          onCollapsedChange={setSidebarCollapsed}
+      <div className="contents" inert={studioOpen}>
+        <TitleBar
+          agentPanelOpen={agentPanelOpen}
+          onToggleAgentPanel={() => setAgentPanelOpen((prev) => !prev)}
         />
-        {!sidebarCollapsed && (
-          <PaneResizeHandle
-            side="left"
-            ariaLabel="调整左侧边栏宽度"
-            title="拖拽调整左侧边栏宽度（双击恢复默认）"
-            value={leftWidth}
-            min={leftBounds.min}
-            max={leftBounds.max}
-            onChange={setLeftWidth}
-            onCommit={commitPaneWidths}
-            onReset={resetLeftWidth}
+
+        <div
+          ref={workbenchRef}
+          className="flex-1 min-h-0 flex overflow-hidden"
+        >
+          <FileTreeSidebar
+            width={leftWidth}
+            collapsed={sidebarCollapsed}
+            onCollapsedChange={setSidebarCollapsed}
           />
-        )}
-        <DocumentCanvas onFocusPromptForBlock={handleFocusPromptForBlock} />
-        {agentPanelOpen && (
-          <>
+          {!sidebarCollapsed && (
             <PaneResizeHandle
-              side="right"
-              ariaLabel="调整右侧 AI 面板宽度"
-              title="拖拽调整右侧 AI 面板宽度（双击恢复默认）"
-              value={rightWidth}
-              min={rightBounds.min}
-              max={rightBounds.max}
-              onChange={setRightWidth}
+              side="left"
+              ariaLabel="调整左侧边栏宽度"
+              title="拖拽调整左侧边栏宽度（双击恢复默认）"
+              value={leftWidth}
+              min={leftBounds.min}
+              max={leftBounds.max}
+              onChange={setLeftWidth}
               onCommit={commitPaneWidths}
-              onReset={resetRightWidth}
+              onReset={resetLeftWidth}
             />
-            <AgentPanel
-              width={rightWidth}
-              externalPromptSignal={promptSignal}
-            />
-          </>
-        )}
+          )}
+          <DocumentCanvas onFocusPromptForBlock={handleFocusPromptForBlock} />
+          {agentPanelOpen && (
+            <>
+              <PaneResizeHandle
+                side="right"
+                ariaLabel="调整右侧 AI 面板宽度"
+                title="拖拽调整右侧 AI 面板宽度（双击恢复默认）"
+                value={rightWidth}
+                min={rightBounds.min}
+                max={rightBounds.max}
+                onChange={setRightWidth}
+                onCommit={commitPaneWidths}
+                onReset={resetRightWidth}
+              />
+              <AgentPanel
+                width={rightWidth}
+                externalPromptSignal={promptSignal}
+              />
+            </>
+          )}
+        </div>
       </div>
 
       <TemplateStudioOverlay />

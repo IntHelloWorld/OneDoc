@@ -3,10 +3,7 @@ import { StudioRangeConfirmation, useStudioRangeGuard } from "./StudioRangeConfi
 import { useStudioHistory, useStudioWindowClose } from "./useStudioHistory";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import {
-  isCompactDualViewport,
-  type StudioActiveSegment,
-} from "../../lib/pdf/dualCompareSync";
+import { isCompactDualViewport, type StudioActiveSegment } from "../../lib/pdf/dualCompareSync";
 import { useAppStore } from "../../store/useAppStore";
 import type { FixedZoneReloadFieldItem } from "../../types/style";
 import { getModalStackDepth, ModalDialog } from "../common/ModalDialog";
@@ -18,7 +15,6 @@ import { StudioEmptyExemplarPane } from "./StudioEmptyExemplarPane";
 import { StudioInspectorPanel } from "./StudioInspectorPanel";
 import { StudioNetBudgetBanner } from "./StudioNetBudgetBanner";
 import { StudioOverlayModals } from "./StudioOverlayModals";
-
 import { StudioVerticalTrackRail } from "./StudioVerticalTrackRail";
 import { directDraftProfile, resolveAuthoringSave } from "./studioDraftDerived";
 import type { StudioHeaderFooterSectionSummary } from "./studioTrackModel";
@@ -41,39 +37,47 @@ import { useStudioNetBudget } from "./useStudioNetBudget";
 import { useStudioTruthPreview } from "./useStudioTruthPreview";
 import { useStudioZoning } from "./useStudioZoning";
 import { useStyleStudioDraft } from "./useStyleStudioDraft";
+import { DirectStudioWorkspace } from "./DirectStudioWorkspace";
 
-/**
- * Full-screen mount-gated Template Studio workspace (`z-40`, outside `ModalDialog` stack).
- * Keeps zero store subscriptions when closed so background workspace performance is unaffected.
- */
+/** Keep draft subscriptions and native sessions mounted only while Studio is open. */
 export function TemplateStudioOverlay() {
   const open = useAppStore((s) => s.styleStudioOpen);
-  if (!open) return null;
-  return <TemplateStudioOverlayBody />;
+  return open ? <TemplateStudioOverlayBody /> : null;
 }
 
 function TemplateStudioOverlayBody() {
-  const workspacePath = useAppStore((s) => s.workspacePath);
+  const opener = useRef(document.activeElement);
+  useEffect(() => () => {
+    if (!useAppStore.getState().styleStudioOpen && opener.current instanceof HTMLElement) opener.current.focus();
+  }, []);
   const studio = useStyleStudioDraft();
+  const [legacy, setLegacy] = useState(false);
+  const fresh = studio.entryIntent === "from_exemplar" && studio.isNewDraft;
+  useEffect(() => { if (!fresh) setLegacy(false); }, [fresh]);
+  // Pin the reviewed entry until an explicit switch, reload or successful save.
+  const master = useMemo(() => studio.entryIntent === "edit_saved_template" &&
+    studio.matchedDraftNativeTemplate?.sourceKind === "direct_master"
+    ? studio.matchedDraftNativeTemplate : undefined, [studio.draftResetSeq]);
+  if ((fresh && !legacy) || master) {
+    return <DirectStudioWorkspace key={studio.draftResetSeq} studio={studio} master={master}
+      onLegacy={() => setLegacy(true)} />;
+  }
+  return <LegacyStudioWorkspace studio={studio} />;
+}
 
-  const [windowWidth, setWindowWidth] = useState<number>(() =>
-    typeof window !== "undefined" ? window.innerWidth : 1440
-  );
+function LegacyStudioWorkspace({ studio }: { studio: ReturnType<typeof useStyleStudioDraft> }) {
+  const workspacePath = useAppStore((s) => s.workspacePath);
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
   const [resetOpen, setResetOpen] = useState(false);
   const resetTrigger = useRef<HTMLElement | null>(null);
   const inspectorTrigger = useRef<HTMLButtonElement>(null);
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
-  const [compareSourcePath, setCompareSourcePath] = useState<string | null>(
-    () => studio.sourceDocxPath ?? null
-  );
+  const [compareSourcePath, setCompareSourcePath] = useState<string | null>(studio.sourceDocxPath ?? null);
   const [emptyExemplarSide, setEmptyExemplarSide] = useState<"a" | "b">("a");
   const [pendingStyleOnlyImport, setPendingStyleOnlyImport] = useState(false);
   const [numberingGroupExpanded, setNumberingGroupExpanded] = useState(false);
-  const [savedFocusedSegment, setSavedFocusedSegment] =
-    useState<StudioActiveSegment | null>(null);
-  const [focusedHeaderSection, setFocusedHeaderSection] = useState<
-    StudioHeaderFooterSectionSummary | null
-  >(null);
+  const [savedFocusedSegment, setSavedFocusedSegment] = useState<StudioActiveSegment | null>(null);
+  const [focusedHeaderSection, setFocusedHeaderSection] = useState<StudioHeaderFooterSectionSummary | null>(null);
   const [reloadModalDismissed, setReloadModalDismissed] = useState(false);
 
   const builtinExemplar = useBuiltinExemplarCompare({
@@ -87,9 +91,7 @@ function TemplateStudioOverlayBody() {
     setSavedFocusedSegment(null);
     setFocusedHeaderSection(null);
     builtinExemplar.resetBuiltinExemplarDismissed();
-    if (!studio.sourceDocxPath?.trim()) {
-      setPendingStyleOnlyImport(false);
-    }
+    if (!studio.sourceDocxPath?.trim()) setPendingStyleOnlyImport(false);
   }, [
     studio.sourceDocxPath,
     studio.draft.id,
@@ -102,9 +104,7 @@ function TemplateStudioOverlayBody() {
   }, [studio.draft.id, studio.setLocatedReloadTarget]);
 
   useEffect(() => {
-    if (studio.pendingTemplateReloadDiff) {
-      setReloadModalDismissed(false);
-    }
+    if (studio.pendingTemplateReloadDiff) setReloadModalDismissed(false);
   }, [studio.pendingTemplateReloadDiff]);
 
   useEffect(() => {

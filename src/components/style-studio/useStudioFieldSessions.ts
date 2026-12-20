@@ -16,7 +16,7 @@ interface OpenLibrary {
 
 // The installed shell and an attached Word reference have different lifetimes.
 // A path or tab change must never replace the writable library snapshot.
-function useLibrarySession(identity: string, entry?: DotxTemplateEntry) {
+export function useLibrarySession(identity: string, entry?: DotxTemplateEntry) {
   const [opened, setOpened] = useState<OpenLibrary>();
   const templateId = entry?.id;
   const enabled = Boolean(templateId && isTauriRuntime());

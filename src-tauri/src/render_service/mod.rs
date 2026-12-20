@@ -9,6 +9,8 @@ mod manager;
 mod pipeline;
 mod protocol;
 mod state;
+pub(crate) mod studio_authoring;
+pub(crate) mod studio_bake;
 mod studio_page_input;
 pub(crate) use studio_page_input::check_print_source;
 mod studio_session;

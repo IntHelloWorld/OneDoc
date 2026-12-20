@@ -2,8 +2,8 @@ use std::path::Path;
 
 use super::style::{app_templates_dir, with_document_numbering};
 use super::template_studio::helpers::{
-    bake_existing_shell_bytes, bake_sanitized_shell_to_dotx, empty_builtin_audit_report,
-    read_source_file_for_audit, resolve_od_lookup_id,
+    bake_existing_shell_bytes, empty_builtin_audit_report, read_source_file_for_audit,
+    resolve_od_lookup_id,
 };
 use super::template_studio::resolve_word_source_path_if_legacy;
 use crate::common::fs_io::atomic_write;
@@ -12,6 +12,7 @@ use crate::models::{
     OdPackagePayload, StyleProfile, TemplateLeakAuditReport, TemplateLeakAuditRequest,
 };
 use crate::od_format;
+use crate::render_service::studio_bake::bake_sanitized_shell_to_dotx;
 use crate::render_service::{RenderServiceManager, TemplateStudioSessionManager};
 use crate::style_store;
 use crate::style_store::presets::{builtin_style_profile, preset_gov_gbt9704};

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import {
   UI_BTN_DANGER_CLS,
@@ -8,7 +8,7 @@ import { ModalDialog } from "../common/ModalDialog";
 
 /** Keep the non-destructive action first for keyboard users, then return to the
  * invoking control if it is still present after the dialog closes. */
-export function useStudioConfirmationFocus(open: boolean) {
+export function useStudioConfirmationFocus(open: boolean, alternative?: RefObject<HTMLButtonElement | null>) {
   const cancel = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (!open) return;
@@ -16,8 +16,9 @@ export function useStudioConfirmationFocus(open: boolean) {
     cancel.current?.focus();
     return () => {
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+      else alternative?.current?.focus();
     };
-  }, [open]);
+  }, [open, alternative]);
   return cancel;
 }
 

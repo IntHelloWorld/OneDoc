@@ -133,6 +133,7 @@ import { useAppStore } from "../../../store/useAppStore";
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { UnsavedChangesModal } from "../../UnsavedChangesModal";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
+import { chooseLegacyStudio } from "./helpers/legacyStudio";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
 
@@ -216,6 +217,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     });
 
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
 
     expect(screen.getByTestId("studio-track-collapsed-bar")).toBeTruthy();
     fireEvent.click(screen.getByTestId("studio-rail-expand-btn"));
@@ -383,6 +385,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
       sourceDocxPath: "C:\\ws\\source.docx",
     });
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     await waitFor(() => expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalled());
 
     await assignBody();
@@ -426,6 +429,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
         <UnsavedChangesModal />
       </>
     );
+    chooseLegacyStudio();
     await waitFor(() => expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalled());
 
     await assignBody();
@@ -475,6 +479,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
         <UnsavedChangesModal />
       </>
     );
+    chooseLegacyStudio();
     await waitFor(() => expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalled());
 
     // 1. Trigger primary flow -> dirty guard modal opens, AI panel stays closed
@@ -699,6 +704,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
     useAppStore.setState({ dotxTemplates: [], activeFilePath: null });
     useAppStore.getState().openTemplateStudio({ mode: "create_from_word", sourceDocxPath: "C:\\ws\\source.docx" });
     render(<><TemplateStudioOverlay /><UnsavedChangesModal /></>);
+    chooseLegacyStudio();
     await waitFor(() => expect(tauriMocks.inspectDocxBodyStructure).toHaveBeenCalled());
     fireEvent.click(screen.getByTestId("studio-rail-expand-btn"));
     await screen.findByTestId("studio-vertical-track-rail");
@@ -742,6 +748,7 @@ describe("Studio manual zoning, TOC, anchor jumps and save-to-new-.od flow", () 
       sourceDocxPath: "C:\\ws\\big-toc.docx",
     });
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     const summary = await screen.findByTestId("studio-disabled-boundaries-summary");
     expect(summary.textContent).toContain("等共 120 处");
     expect(summary.textContent).not.toContain("#119(");

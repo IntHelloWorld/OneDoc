@@ -211,6 +211,7 @@ import { StudioFixedZoneFieldsPanel } from "../StudioFixedZoneFieldsPanel";
 import { useStudioFieldSessions } from "../useStudioFieldSessions";
 import { useStudioFixedZoneFields } from "../useStudioFixedZoneFields";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
+import { chooseLegacyStudio } from "./helpers/legacyStudio";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
 
@@ -600,6 +601,7 @@ describe("E11-T04: Read-Only Pane A PDF Targeting, Manual Fields, H&F Scopes & G
     });
 
     const { container } = render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     await waitFor(() =>
       expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledTimes(1)
     );

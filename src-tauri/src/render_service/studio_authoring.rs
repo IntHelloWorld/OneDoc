@@ -1,0 +1,131 @@
+//! One in-memory conversion and bake for editable master pages and direct save.
+//! No source paths, library writes, or caller-provided document trees.
+use super::studio_bake::bake_sanitized_shell_to_dotx;
+use super::StudioFields;
+use crate::common::crypto::sha256_hex;
+use crate::docx_compiler::{
+    compile_read_only_native_docx, EmissionLedger, SharedStyleConflictStrategy, TemplateBakeOutcome,
+};
+use crate::models::{DocBlock, DocDocument, StudioDirectDraft, StyleProfile};
+use crate::od_format;
+use crate::style_store;
+use crate::template_pkg::{self, authoring, SlotExtractionRequest};
+
+pub(crate) struct PreparedMaster {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) master: authoring::OpenMaster,
+    pub(crate) outcome: TemplateBakeOutcome,
+}
+
+pub(crate) fn validate_projection(blocks: &[DocBlock]) -> Result<Vec<DocBlock>, String> {
+    let xml = od_format::try_document_to_od_xml(blocks, None)?;
+    let mut parsed = od_format::od_xml_to_document(&xml)?;
+    if parsed.blocks.len() != blocks.len()
+        || !parsed.warnings.is_empty()
+        || od_format::try_document_to_od_xml(&parsed.blocks, None)? != xml
+    {
+        return Err("普通内容不能无损写入文档，请检查图片、表格和段落格式".into());
+    }
+    // A blank line or a plain heading can have more than one equivalent
+    // run representation. Bind fixed objects to the exact disk representation.
+    for (block, original) in parsed.blocks.iter_mut().zip(blocks) {
+        *block.id_mut() = original.id().into();
+    }
+    Ok(parsed.blocks)
+}
+
+pub(crate) fn prepare(
+    fields: &StudioFields,
+    mut profile: StyleProfile,
+    mode: Option<&str>,
+) -> Result<PreparedMaster, String> {
+    let draft_id = fields.direct_draft_id()?;
+    if mode.is_some_and(|mode| !matches!(mode, "suppress" | "native" | "none")) {
+        return Err("标题编号策略无效".into());
+    }
+    style_store::validate_style_profile(&profile)?;
+    let (shell, blocks, protection): (_, Vec<DocBlock>, _) = match &fields.library {
+        Some(_) => {
+            let master = authoring::open(&fields.bytes)?;
+            (master.shell, master.blocks, master.protection)
+        }
+        None => {
+            super::check_print_source(&fields.bytes)?;
+            let mut shell = template_pkg::sanitize_source_word_bytes_with_mode(
+                &fields.bytes,
+                SlotExtractionRequest::StyleOnly,
+            )?;
+            authoring::prepare_source_stories(&fields.bytes, &mut shell)?;
+            shell.existing_meta = None;
+            shell.existing_item_id = None;
+            let mut blocks =
+                crate::docx_inspector::convert_ordinary_content(&fields.bytes, &mut profile)?;
+            // Source order is immutable within the session. The importer normally
+            // mints new IDs, so bind each ordinal to this pinned source instead.
+            for (index, block) in blocks.iter_mut().enumerate() {
+                let key = sha256_hex(format!("{draft_id}:{index}").as_bytes());
+                *block.id_mut() = format!("b-{}", &key[..32]);
+            }
+            (shell, blocks, None)
+        }
+    };
+    style_store::validate_style_profile(&profile)?;
+    profile.validate_layout_references(&blocks)?;
+    validate_projection(&blocks)?;
+    let (writing, _, outcome) = bake_sanitized_shell_to_dotx(
+        shell,
+        &profile.id,
+        &profile,
+        Some(&profile),
+        None,
+        mode,
+        None,
+        true,
+        None,
+        true,
+        true,
+        Some(authoring::WRITING),
+        SharedStyleConflictStrategy::Reject,
+    )?;
+    // A plain heading omits redundant run segmentation on the wire.
+    // Compare the canonical content and every stable identity after reopen.
+    let canonical = serde_json::to_vec(&blocks).map_err(|e| e.to_string())?;
+    let bytes = authoring::encode(&writing, blocks, protection)?;
+    let prospective = authoring::open(&bytes)?;
+    let entry = &prospective.entry;
+    if entry.id != profile.id
+        || serde_json::to_vec(&prospective.blocks).map_err(|e| e.to_string())? != canonical
+        || style_store::compute_style_hash(&profile)
+            != style_store::compute_style_hash(&entry.profile)
+    {
+        return Err("可编辑模板重开校验失败".into());
+    }
+
+    Ok(PreparedMaster {
+        bytes,
+        master: prospective,
+        outcome,
+    })
+}
+
+/// Print the exact writing shell and ordinary content accepted by save, keeping
+/// master identities for geometry. Only document creation mints writing IDs.
+pub(crate) fn compile(
+    fields: &StudioFields,
+    mut draft: StudioDirectDraft,
+) -> Result<(Vec<u8>, DocDocument, EmissionLedger), String> {
+    draft.effective_profile.id = fields.direct_draft_id()?;
+    let mode = draft.heading_numbering_mode.as_deref();
+    let master = prepare(fields, draft.effective_profile, mode)?.master;
+    let doc = DocDocument {
+        id: super::studio_session::studio_draft_doc_key(&fields.session_id),
+        title: master.entry.name,
+        style_profile_id: master.entry.id,
+        blocks: master.blocks,
+        fields: None,
+        updated_at: String::new(),
+    };
+    let (bytes, ledger) =
+        compile_read_only_native_docx(&doc, &master.entry.profile, &master.shell, mode)?;
+    Ok((bytes, doc, ledger))
+}

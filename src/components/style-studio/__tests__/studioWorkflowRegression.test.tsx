@@ -5,6 +5,7 @@ import { useAppStore } from "../../../store/useAppStore";
 import type { OpenStudioDraftSessionRequest, OpenStudioLibrarySessionRequest } from "../../../types/studioCompare";
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
+import { chooseLegacyStudio } from "./helpers/legacyStudio";
 import { inspectSourceFixture, studioChildren } from "./helpers/studioChildren";
 import {
   makeAuditReport, makeOdSaveResult, makeSavedEntry, makeSessionInfo,
@@ -49,6 +50,13 @@ vi.mock("../../../lib/tauri", async importOriginal => ({
 
 vi.mock("../../pdf/PdfJsSurface", () => ({
   PdfJsSurface: ({ pdfPath }: { pdfPath: string }) => <div data-testid="rendered-pdf">{pdfPath}</div>,
+}));
+
+vi.mock("../DirectStudioCanvas", () => ({
+  DirectStudioCanvas: ({ session, view, profile }: Parameters<typeof import("../DirectStudioCanvas").DirectStudioCanvas>[0]) =>
+    session ? <div data-testid="direct-sheet" data-view={view} data-session={session.sessionId}>
+      {"ordinaryBlocks" in session ? JSON.stringify(session.ordinaryBlocks) : profile.headerFooter.footerText}
+    </div> : null,
 }));
 
 const initial = useAppStore.getState();
@@ -146,7 +154,7 @@ function start() {
   render(<TemplateStudioOverlay />);
 }
 
-async function confirmSave(action: "仅保存模板" | "保存模板并新建文档") {
+async function confirmSave(action: "仅保存模板" | "保存模板并新建文档" | "确认保存") {
   fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
   const dialog = await screen.findByRole("dialog", { name: "确认保存范围与目标" });
   expectManualActions();
@@ -156,6 +164,7 @@ async function confirmSave(action: "仅保存模板" | "保存模板并新建文
 describe("manual studio workflow across the overlay and application store", () => {
   it("keeps inspection read-only, replays style and range independently, then reuses the clean saved master", async () => {
     start();
+    chooseLegacyStudio();
     const row = await screen.findByTestId("studio-tree-child-2");
     expect(row.textContent).toContain(rows[2]);
     fireEvent.click(row);
@@ -309,18 +318,17 @@ describe("manual studio workflow across the overlay and application store", () =
     native.pickSaveOdtplPath.mockResolvedValue("C:/out/letter.odtpl");
     native.exportOdtplTemplate.mockResolvedValue("C:/out/letter.odtpl");
     start();
-    await screen.findByTestId("studio-range-picker");
-    fireEvent.click(screen.getByTestId("studio-tab-global"));
-    fireEvent.click(screen.getByTestId("studio-accordion-page-btn"));
-    expect(screen.getByLabelText<HTMLInputElement>("启用页脚").checked).toBe(false);
-    expect(screen.getByLabelText<HTMLInputElement>("显示页眉").checked).toBe(false);
+    expect((await screen.findByTestId("direct-sheet")).textContent).toBe("");
+    expect(screen.queryByTestId("studio-range-picker")).toBeNull();
     expect(screen.queryByDisplayValue("内部技术资料 · 请注意保密")).toBeNull();
     fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
     const dialog = await screen.findByRole("dialog", { name: "确认保存范围与目标" });
     expect(dialog.textContent).toContain("全部文字、表格和图片");
     expect(dialog.textContent).not.toContain("同时升级当前文档");
-    fireEvent.click(within(dialog).getByRole("button", { name: "仅保存模板" }));
-    await waitFor(() => expect(native.renderStudioDraftPdf).toHaveBeenCalledOnce());
+    expect(within(dialog).queryByRole("button", { name: "保存模板并新建文档" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认保存" }));
+    await screen.findByTestId("studio-direct-create");
+    expect(native.writeOdFile).not.toHaveBeenCalled();
     const request = native.saveStudioTemplate.mock.calls[0][0];
     expect(request).toMatchObject({
       directAuthoring: true, sessionId: sourceSession().sessionId, expectedFieldRevision: 0,
@@ -333,19 +341,21 @@ describe("manual studio workflow across the overlay and application store", () =
     for (const key of ["zoneSelection", "sourceFilePath", "roleMap", "skeleton", "snippets", "doc"]) {
       expect(request).not.toHaveProperty(key);
     }
-    expect(native.renderStudioDraftPdf.mock.calls[0][0].doc.blocks).toEqual(ordinaryBlocks);
+    expect(JSON.parse((await screen.findByTestId("direct-sheet")).textContent!)).toEqual(ordinaryBlocks);
+    expect(native.renderStudioDraftPdf).not.toHaveBeenCalled();
     expect(native.inspectFixedZoneTextView).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("studio-return-btn"));
     await waitFor(() => expect(useAppStore.getState().styleStudioOpen).toBe(false));
     act(() => useAppStore.getState().openTemplateStudio({
       mode: "edit_library", intent: "edit_saved_template", templateId: entry.id,
     }));
-    await waitFor(() => expect(native.renderStudioDraftPdf).toHaveBeenCalledTimes(2));
+    expect(JSON.parse((await screen.findByTestId("direct-sheet")).textContent!)).toEqual(ordinaryBlocks);
+    expect(screen.queryByTestId("studio-direct-reference")).toBeNull();
     expect(native.openStudioDraftSession).toHaveBeenLastCalledWith({
       templateId: master.id, expectedRevision: "master-1", expectedShellHash: "shared",
     });
-    expect(native.inspectDocxBodyStructure).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
+    expect(native.inspectDocxBodyStructure).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("studio-direct-properties"));
     fireEvent.click(screen.getByTestId("studio-more-export-odtpl"));
     const confirm = await screen.findByRole("dialog", { name: "导出完整模板" });
     expect(confirm.textContent).toContain("全部文字、表格和图片");
@@ -354,7 +364,9 @@ describe("manual studio workflow across the overlay and application store", () =
     await waitFor(() => expect(native.exportOdtplTemplate).toHaveBeenCalledWith(expect.objectContaining({
       templateId: entry.id, expectedRevision: "master-1", outputPath: "C:/out/letter.odtpl",
     })));
-    await confirmSave("保存模板并新建文档");
+    await confirmSave("确认保存");
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("studio-direct-create").disabled).toBe(false));
+    fireEvent.click(screen.getByTestId("studio-direct-create"));
     await waitFor(() => expect(useAppStore.getState().activeNativeTemplate).toEqual(writing));
     expect(native.saveStudioTemplate.mock.calls[1][0]).toMatchObject({
       templateId: entry.id, expectedRevision: "master-1", sessionId: "master-session", directAuthoring: true,
@@ -376,13 +388,14 @@ describe("manual studio workflow across the overlay and application store", () =
   it("keeps the source draft intact on rejected conversion and permits a deliberate range instead", async () => {
     native.saveStudioTemplate.mockRejectedValueOnce(Error("段落 3 的图片引用无效"));
     start();
-    await screen.findByTestId("studio-range-picker");
-    await confirmSave("保存模板并新建文档");
+    await screen.findByTestId("direct-sheet");
+    await confirmSave("确认保存");
     const dialog = screen.getByTestId("studio-mode-b-confirm-modal");
     await within(dialog).findByText(/图片引用无效/);
     expect(native.writeOdFile).not.toHaveBeenCalled();
     expect(useAppStore.getState().dotxTemplates).toEqual([]);
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    chooseLegacyStudio();
     fireEvent.change(await screen.findByLabelText("正文插槽起点边界"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "5" } });
     await confirmSave("仅保存模板");
@@ -393,6 +406,7 @@ describe("manual studio workflow across the overlay and application store", () =
 
   it("drops a late run inspection after switching rows and explicitly saves styles alone", async () => {
     start();
+    chooseLegacyStudio();
     fireEvent.click(await screen.findByTestId("studio-tree-child-2"));
     const run = await screen.findByTestId("studio-source-format-run");
     let finish!: () => void;
@@ -457,5 +471,169 @@ describe("manual studio workflow across the overlay and application store", () =
     expect(native.inspectDocxBodyStructure).not.toHaveBeenCalled();
     expect(native.saveStudioTemplate).not.toHaveBeenCalled();
     expect(native.writeOdFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("direct Studio workspace", () => {
+  function masterEntry() {
+    const master = { ...entry, sourceKind: "direct_master", templateRevision: "master-1" };
+    native.openStudioDraftSession.mockImplementation(async req => "templateId" in req ? {
+      sessionId: "master-session", draftDocKey: "library", fieldRevision: 0,
+      templateId: req.templateId, templateRevision: req.expectedRevision,
+      shellHash: req.expectedShellHash, ordinaryBlocks: [],
+    } : sourceSession());
+    useAppStore.setState({ dotxTemplates: [master] });
+    return master;
+  }
+
+  it("retains one draft across view changes, tracks focused metadata edits and restores focus", async () => {
+    const opener = document.body.appendChild(document.createElement("button"));
+    opener.focus();
+    const original = useAppStore.getState();
+    start();
+    const sheet = await screen.findByTestId("direct-sheet");
+    const name = screen.getByTestId<HTMLInputElement>("studio-direct-name");
+    const properties = screen.getByTestId("studio-direct-properties");
+    const back = screen.getByTestId("studio-return-btn");
+    expect(document.activeElement).toBe(back);
+    expect(screen.queryByTestId("studio-direct-description")).toBeNull();
+    expect(screen.queryByTestId("studio-range-picker")).toBeNull();
+    expect(screen.queryByTestId("studio-vertical-track-rail")).toBeNull();
+    expect(name.value).toBe("Orchid survey");
+    fireEvent.change(name, { target: { value: "Year" } });
+    fireEvent.change(name, { target: { value: "Year two" } });
+    fireEvent.blur(name);
+    fireEvent.click(screen.getByTestId("studio-direct-preview"));
+    expect(sheet.dataset.view).toBe("preview");
+    fireEvent.click(screen.getByTestId("studio-direct-reference"));
+    expect(sheet.dataset.view).toBe("reference");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(sheet.dataset.view).toBe("authoring");
+    expect(name.value).toBe("Year two");
+    expect(native.openStudioDraftSession).toHaveBeenCalledOnce();
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(name.value).toBe("Orchid survey");
+    expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+    await history("重做");
+    expect(name.value).toBe("Year two");
+    fireEvent.click(properties);
+    const description = screen.getByTestId<HTMLTextAreaElement>("studio-direct-description");
+    expect(description.value).toBe("");
+    fireEvent.change(description, { target: { value: original.templateSnapshot.description } });
+    expect(description.value).toBe(original.templateSnapshot.description);
+    fireEvent.change(description, { target: { value: "Survey notes" } });
+    const reset = screen.getByTestId("studio-direct-reset");
+    fireEvent.click(reset);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "取消" }));
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(reset);
+    expect(description.value).toBe("Survey notes");
+    fireEvent.click(reset);
+    fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
+    expect(name.value).toBe("Orchid survey");
+    expect(description.value).toBe("");
+    expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+    await history("撤销");
+    expect(description.value).toBe("Survey notes");
+    expect(name.value).toBe("Year two");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(properties);
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    expect(screen.getByTestId("studio-mode-b-confirm-modal")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(back);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(back);
+    expect(name.value).toBe("Year two");
+    fireEvent.click(back);
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改并返回工作区" }));
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+    expect(useAppStore.getState().document).toBe(original.document);
+    expect(native.saveStudioTemplate).not.toHaveBeenCalled();
+  });
+
+  it("cancels a guarded legacy opt-in and rejects a stale pending library switch", async () => {
+    const master = masterEntry();
+    start();
+    await screen.findByTestId("direct-sheet");
+    const name = screen.getByTestId<HTMLInputElement>("studio-direct-name");
+    fireEvent.change(name, { target: { value: "Unpublished" } });
+    chooseLegacyStudio();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(name.value).toBe("Unpublished");
+    expect(screen.queryByTestId("studio-range-picker")).toBeNull();
+    fireEvent.click(screen.getByTestId("studio-direct-library"));
+    const target = screen.getByTestId(`studio-library-edit-${master.id}`);
+    target.focus();
+    fireEvent.click(target);
+    const accept = screen.getByTestId<HTMLButtonElement>("studio-library-dirty-confirm");
+    expect(accept.disabled).toBe(false);
+    act(() => useAppStore.setState({ dotxTemplates: [{ ...master, templateRevision: "master-2" }] }));
+    expect(accept.disabled).toBe(true);
+    fireEvent.click(accept);
+    expect(name.value).toBe("Unpublished");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("studio-library-dirty-guard")).toBeNull();
+    expect(document.activeElement).toBe(target);
+    fireEvent.click(target);
+    act(() => useAppStore.setState({ dotxTemplates: [] }));
+    expect(screen.getByTestId<HTMLButtonElement>("studio-library-dirty-confirm").disabled).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(screen.getByLabelText("关闭模板库管理"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.activeElement).toBe(screen.getByTestId("studio-direct-library"));
+    expect(name.value).toBe("Unpublished");
+    expect(native.openStudioDraftSession).toHaveBeenCalledOnce();
+  });
+
+  it("discards range history on switching to a master and quarantines a changed library revision", async () => {
+    const master = masterEntry();
+    start();
+    chooseLegacyStudio();
+    fireEvent.change(await screen.findByLabelText("正文插槽起点边界"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("正文插槽终点边界"), { target: { value: "5" } });
+    expect(screen.getByTestId("studio-dirty-badge")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("studio-more-actions-btn"));
+    fireEvent.click(screen.getByTestId("studio-more-library-manager"));
+    fireEvent.click(screen.getByTestId(`studio-library-edit-${master.id}`));
+    fireEvent.click(screen.getByTestId("studio-library-dirty-confirm"));
+    await screen.findByTestId("direct-sheet");
+    expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+    expect(screen.getByLabelText<HTMLButtonElement>("撤销").disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("studio-direct-create").disabled).toBe(false);
+    act(() => useAppStore.setState({ dotxTemplates: [{ ...master, templateRevision: "master-2" }] }));
+    expect(screen.queryByTestId("studio-direct-create")).toBeNull();
+    expect(screen.getByTestId<HTMLButtonElement>("studio-primary-save-btn").disabled).toBe(true);
+    expect(screen.getByText(/模板已更改或移除/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("studio-return-btn"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(useAppStore.getState().styleStudioOpen).toBe(false);
+  });
+
+  it("retries failed open and save without advancing the reviewed source or creating a document", async () => {
+    const master = masterEntry();
+    native.openStudioDraftSession.mockRejectedValueOnce(Error("源文件不可用"));
+    native.saveStudioTemplate.mockRejectedValueOnce(Error("保存失败，请重试"));
+    native.saveStudioTemplate.mockResolvedValueOnce({
+      entry: master, appliedToLibrary: true, upgradedCurrentDocument: false, splitRoles: [],
+      warnings: [], headerFooterLocked: false,
+    });
+    start();
+    await screen.findByText(/源文件不可用/);
+    expect(screen.getByTestId<HTMLButtonElement>("studio-primary-save-btn").disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("studio-direct-retry"));
+    await screen.findByTestId("direct-sheet");
+    fireEvent.change(screen.getByTestId("studio-direct-name"), { target: { value: "My local draft" } });
+    await confirmSave("确认保存");
+    await screen.findByText(/保存失败，请重试/);
+    expect(screen.getByTestId<HTMLInputElement>("studio-direct-name").value).toBe("My local draft");
+    fireEvent.click(screen.getByRole("button", { name: "确认保存" }));
+    await screen.findByTestId("studio-direct-create");
+    expect(native.saveStudioTemplate.mock.calls[0]).toEqual(native.saveStudioTemplate.mock.calls[1]);
+    expect(native.writeOdFile).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
   });
 });

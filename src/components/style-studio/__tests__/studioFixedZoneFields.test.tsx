@@ -155,6 +155,7 @@ import type {
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { FixedZoneTextSelector } from "../FixedZoneTextSelector";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
+import { chooseLegacyStudio } from "./helpers/legacyStudio";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
 
@@ -414,6 +415,7 @@ describe("Studio Fixed-Zone Fields UI & Workflows (E09-T04)", () => {
     });
 
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     await waitFor(() =>
       expect(tauriMocks.openStudioDraftSession).toHaveBeenCalledTimes(1)
     );

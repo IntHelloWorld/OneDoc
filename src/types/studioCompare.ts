@@ -100,9 +100,18 @@ export type RenderStudioPagesRequest = {
   engine: "word";
   timeoutMs?: number;
 } & (
-  | { mode: "reference"; draft?: never }
+  | { mode: "reference"; draft?: never; directDraft?: never }
+  | {
+      mode: "authoring";
+      draft?: never;
+      directDraft: {
+        effectiveProfile: StyleProfile;
+        headingNumberingMode?: string;
+      };
+    }
   | {
       mode: Exclude<StudioPageMode, "reference">;
+      directDraft?: never;
       draft: Pick<RenderStudioDraftPdfRequest,
         "effectiveProfile" | "roleMap" | "headingNumberingMode" | "doc" | "zoneSelection">;
     }

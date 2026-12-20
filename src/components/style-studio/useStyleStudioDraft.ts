@@ -43,6 +43,7 @@ import {
   buildAddedUnnumberedTitles,
   buildSelectNumberingScheme,
   buildToggleNumberingEnabled,
+  isReviewedTemplate,
   type LevelPatternKey,
   type NumberingLevelMeta,
   type StudioTab,
@@ -270,6 +271,7 @@ export function useStyleStudioDraft() {
       dotxTemplates,
       activeNativeTemplate,
     });
+    externalDirtyRef.current = false;
     setBaseTemplate(sync.clonedBase);
     setOpenedDraftSnapshot(sync.clonedDraft);
     setIsNewDraft(opts.isNew);
@@ -671,21 +673,18 @@ export function useStyleStudioDraft() {
     const s = useAppStore.getState();
     const latest = s.dotxTemplates.find((d) => d.id === draft.id);
     if (!latest) return;
-    const prof = cloneStyleProfile(latest.profile);
-    const skel = latest.skeleton?.blocks ?? [];
-    const snip = latest.snippets ?? [];
-    requestSwitch(() => syncModalDraftSelection(prof, prof, {
-      isNew: false,
-      switchedId:
-        studioMode === "tune_active_doc" && latest.id === s.templateSnapshot.id
-          ? null
-          : latest.id,
-      skeletonBlocks: skel,
-      snippets: snip,
-      roleMap: latest.roleMap,
-      sourceDocxPath: "",
-      intent: studioMode === "tune_active_doc" ? "tune_active_doc" : "edit_saved_template",
-    }));
+    requestSwitch(() => {
+      if (!isReviewedTemplate(useAppStore.getState().dotxTemplates, latest)) {
+        showToast("error", "模板已更改或移除，请重新选择模板。");
+        return;
+      }
+      syncModalDraftSelection(latest.profile, latest.profile, {
+        isNew: false, switchedId: studioMode === "tune_active_doc" && latest.id === s.templateSnapshot.id
+          ? null : latest.id,
+        skeletonBlocks: latest.skeleton?.blocks, snippets: latest.snippets, roleMap: latest.roleMap,
+        sourceDocxPath: "", intent: studioMode === "tune_active_doc" ? "tune_active_doc" : "edit_saved_template",
+      });
+    });
   };
 
   const handleLeakAuditProceed = async (opts?: { stripMetadata?: boolean }) => {
@@ -785,6 +784,12 @@ export function useStyleStudioDraft() {
     updateSpec, updateNumbering, handleToggleNumberingEnabled, handleSelectNumberingScheme,
     handleToggleLevelParticipate, handleAddUnnumberedTitles, handleRemoveUnnumberedTitle, handleResetUnnumberedTitles,
     handleSelectProfile, handleCreateBlankCustom, handleResetToTemplateDefault,
+    startWordDraft: (path: string) => {
+      setStudioMode("create_from_word");
+      syncModalDraftSelection(baseTemplate, buildWordDraft(baseTemplate, path), {
+        isNew: true, switchedId: null, sourceDocxPath: path, intent: "from_exemplar",
+      });
+    },
     handleLeakAuditProceed, requestSwitch, requestReturnToWorkspace, handleDiscardAndExit, handleEditFixedZonesInWord,
     ...actions,
     refreshDotxLibrary: handleRefreshLibraryEntry,

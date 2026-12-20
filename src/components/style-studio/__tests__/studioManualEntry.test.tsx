@@ -8,8 +8,7 @@ import * as runtime from "../../../lib/tauri/runtime";
 
 const testState = vi.hoisted(() => ({ isTauri: true }));
 
-vi.mock("../../pdf/PdfJsSurface", async () => {
-  return {
+vi.mock("../../pdf/PdfJsSurface", async () => ({
     PdfJsSurface: forwardRef(function MockPdfJsSurface(
       props: { pdfPath: string | null; resetKey?: string },
       ref: ForwardedRef<{
@@ -32,8 +31,7 @@ vi.mock("../../pdf/PdfJsSurface", async () => {
       }));
       return <div ref={containerRef} data-testid={`mock-pdf-${props.resetKey ?? "default"}`} data-pdf-path={props.pdfPath ?? ""} />;
     }),
-  };
-});
+}));
 
 const tauriMocks = vi.hoisted(() => ({
   inspectDocxBodyStructure: vi.fn(),
@@ -104,6 +102,7 @@ import type {
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { StudioModeBConfirmModal } from "../StudioModeBConfirmModal";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
+import { chooseLegacyStudio } from "./helpers/legacyStudio";
 import { useStyleStudioDraft } from "../useStyleStudioDraft";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
@@ -277,9 +276,8 @@ describe("Manual Studio entry and double-numbering safety", () => {
     expect(saved).toEqual(original);
     unmount();
 
-    useAppStore.getState().openTemplateStudio({
-      mode: "create_from_word", intent: "from_exemplar", templateId: saved.id, sourceDocxPath: "C:\\ws\\new.docx",
-    });
+    useAppStore.getState().openTemplateStudio({ mode: "create_from_word", templateId: saved.id,
+      intent: "from_exemplar", sourceDocxPath: "C:\\ws\\new.docx" });
     const fresh = renderHook(() => useStyleStudioDraft()).result;
     expect(fresh.current.draft.typography).toEqual(saved.profile.typography);
     expect(fresh.current.draftRoleMap).toBeUndefined();
@@ -520,6 +518,7 @@ describe("Manual Studio entry and double-numbering safety", () => {
       mode: "create_from_word", intent: "from_exemplar", sourceDocxPath: makeSessionInfo().sourceFilePath,
     });
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     fireEvent.click(await screen.findByTestId("studio-tree-child-0"));
     fireEvent.click(await screen.findByTestId("studio-show-source-format"));
     expect(document.activeElement?.contains(screen.getByTestId("studio-source-format"))).toBe(true);
@@ -636,6 +635,7 @@ describe("Manual Studio entry and double-numbering safety", () => {
       mode: "create_from_word", intent: "from_exemplar", sourceDocxPath: "C:\\ws\\2025年度项目立项申报书.docx",
     });
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     const start = await screen.findByLabelText("正文插槽起点边界");
     expect((screen.getByTestId("studio-primary-save-btn") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.change(start, { target: { value: "0" } });

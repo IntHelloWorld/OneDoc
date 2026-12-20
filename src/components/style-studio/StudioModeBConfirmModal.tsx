@@ -25,6 +25,7 @@ import {
   UI_INPUT_CLS,
 } from "../common/FormControls";
 import { ModalDialog } from "../common/ModalDialog";
+import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
 
 export interface StudioModeBConfirmModalProps {
   open: boolean;
@@ -127,15 +128,16 @@ function StudioModeBConfirmModalBody({
     forceCopy ? `${initialName}（副本）` : isBuiltinSource && !isNewDraft ? `${initialName} (自定义)` : initialName
   );
   const [submitting, setSubmitting] = useState(false);
+  const cancelRef = useStudioConfirmationFocus(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [reviewed, setReviewed] = useState(false);
   const [retryAction, setRetryAction] = useState(savePostAction);
   const requiresReview = Boolean(replacementReview && (!saveAsNew || upgradeCurrentDocument));
-  const blocked = submitting || (requiresReview && !reviewed);
+  const blocked = submitting || (requiresReview && !reviewed) || (directAuthoring && !studioSessionId);
   const lockApplyToLibrary = directAuthoring || hasStructuralChanges || mustCreateNew || saveAsNew;
 
-  const isSharedStyleConflict = Boolean(
+  const isSharedStyleConflict = !directAuthoring && Boolean(
     errorMsg?.includes("[SHARED_STYLE_CONFLICT]")
   );
   const isCasConflict = Boolean(errorMsg?.includes("[TEMPLATE_CAS_CONFLICT]"));
@@ -282,6 +284,9 @@ function StudioModeBConfirmModalBody({
             </div>
           )}
 
+          {directAuthoring && !studioSessionId && <p role="alert" className="text-rose-700">
+            模板草稿已失效，请取消并重新加载。
+          </p>}
           {directAuthoring && (
             <p className="rounded-lg bg-blue-50 px-3 py-2 text-blue-900 leading-5">
               模板将保留全部文字、表格和图片。每份新文档都可独立编辑这些内容。请先核对其中的个人信息。
@@ -318,6 +323,7 @@ function StudioModeBConfirmModalBody({
             </label>
             <input
               type="text"
+              aria-label={saveAsNew ? "新模板名称" : "模板名称"}
               disabled={submitting}
               value={targetName}
               onChange={(e) => setTargetName(e.target.value)}
@@ -418,6 +424,7 @@ function StudioModeBConfirmModalBody({
 
         <div className="px-5 py-3 border-t border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] flex items-center justify-end gap-2 shrink-0">
           <button
+            ref={cancelRef}
             type="button"
             disabled={submitting}
             onClick={onClose}

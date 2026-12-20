@@ -5,9 +5,8 @@ use uuid::Uuid;
 pub(super) mod helpers;
 
 use self::helpers::{
-    bake_existing_shell_bytes, bake_sanitized_shell_to_dotx, build_fresh_dotx_from_profile,
-    parse_conflict_strategy, parse_heading_numbering_mode, read_source_file_for_audit,
-    resolve_next_skeleton, resolve_next_snippets, resolve_od_lookup_id,
+    bake_existing_shell_bytes, build_fresh_dotx_from_profile, parse_conflict_strategy,
+    parse_heading_numbering_mode, read_source_file_for_audit, resolve_od_lookup_id,
     upgrade_od_file_with_embedded_template,
 };
 use super::style::app_templates_dir;
@@ -17,6 +16,9 @@ use crate::models::{
     SourceFormatRequest, StudioTemplateSaveRequest, StudioTemplateSaveResult,
 };
 use crate::od_format;
+use crate::render_service::studio_bake::{
+    bake_sanitized_shell_to_dotx, resolve_next_skeleton, resolve_next_snippets,
+};
 use crate::render_service::{RenderServiceManager, TemplateStudioSessionManager};
 use crate::style_store;
 use crate::template_pkg;

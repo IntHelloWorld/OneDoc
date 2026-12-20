@@ -190,6 +190,7 @@ import type {
 } from "../../../types/studioCompare";
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
+import { chooseLegacyStudio } from "./helpers/legacyStudio";
 import {
   SINGLE_BODY_DISCONTINUITY_MSG,
   STATIC_TOC_WARNING_MSG,
@@ -469,6 +470,7 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
       sourceDocxPath: "C:\\ws\\exemplar.docx",
     });
     const { container } = render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
 
     await screen.findByTestId("studio-track-clip-g-cover");
     expect(screen.queryByTestId("studio-cutter-mode-toggle")).toBeNull();
@@ -571,6 +573,7 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
       sourceDocxPath: "C:\\ws\\exemplar.docx",
     });
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
 
     await waitFor(() =>
       expect(screen.getByTestId("studio-source-zoning-overlay")).toBeTruthy()
@@ -685,6 +688,7 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
       intent: "from_exemplar",
     });
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
 
     // 1. Empty Exemplar pane checkbox for StyleOnly before importing
     const importChk = screen.getByTestId("studio-import-style-only-checkbox");
@@ -759,6 +763,7 @@ describe("Manual single-body zoning, sections, TOC and style-only drafts", () =>
       sourceDocxPath: "C:\\ws\\exemplar.docx",
     });
     render(<TemplateStudioOverlay />);
+    chooseLegacyStudio();
     await waitFor(() =>
       expect(screen.getByTestId("studio-source-zoning-overlay")).toBeTruthy()
     );

@@ -4,8 +4,8 @@ use super::super::*;
 use super::helpers::*;
 use crate::common::crypto::sha256_hex;
 use crate::models::{
-    OpenStudioDraftSessionRequest, RenderStudioPagesRequest, StudioPageDraft, StudioPageMode,
-    StudioZoneSelection,
+    OpenStudioDraftSessionRequest, OpenStudioLibrarySessionRequest, RenderStudioPagesRequest,
+    StudioDirectDraft, StudioPageDraft, StudioPageMode, StudioZoneSelection,
 };
 use crate::style_store::presets::preset_modern_report;
 use crate::test_support::TempTestDir;
@@ -62,6 +62,7 @@ async fn setup(behaviors: Vec<Behavior>, missing_word: bool) -> Fixture {
         expected_field_revision: 0,
         mode: StudioPageMode::Reference,
         draft: None,
+        direct_draft: None,
         map_pages: None,
         engine: "word".into(),
         timeout_ms: None,
@@ -250,4 +251,189 @@ async fn page_requests_reject_duplicates_before_queuing_or_accepting_stale_worke
     let execs = f.stats.executed_requests.lock().unwrap();
     assert_eq!(execs[0].op, WorkerOp::StudioPages);
     assert_eq!(execs[0].map_pages.as_ref().unwrap(), &[3, 1]);
+}
+
+fn direct(mut request: RenderStudioPagesRequest) -> RenderStudioPagesRequest {
+    request.document_id = studio_session::studio_draft_doc_key(&request.session_id);
+    request.mode = StudioPageMode::Authoring;
+    request.direct_draft = Some(Box::new(StudioDirectDraft {
+        effective_profile: preset_modern_report(),
+        heading_numbering_mode: Some("suppress".into()),
+    }));
+    request
+}
+
+#[tokio::test]
+async fn direct_pages_print_only_pinned_content_and_reject_mixed_inputs() {
+    let f = setup(vec![], false).await;
+    let reference = f
+        .studio
+        .render_pages(&f.render, f.request.clone())
+        .await
+        .unwrap();
+    let req = direct(f.request);
+    let json = serde_json::to_value(&req).unwrap();
+    assert!(json.get("draft").is_none());
+    assert!(json["directDraft"].get("doc").is_none());
+    for key in ["doc", "roleMap", "zoneSelection", "ordinaryBlocks"] {
+        let mut bad = json.clone();
+        bad["directDraft"][key] = serde_json::json!({});
+        assert!(serde_json::from_value::<RenderStudioPagesRequest>(bad).is_err());
+    }
+    for key in ["draft", "directDraft", "zoneSelection"] {
+        let mut bad = json.clone();
+        bad[key] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<RenderStudioPagesRequest>(bad).is_err());
+    }
+    let page = f.studio.render_pages(&f.render, req.clone()).await.unwrap();
+    assert_eq!(page.mode, StudioPageMode::Authoring);
+    assert_eq!(page.document_id, req.document_id);
+    assert_ne!(page.input_sha256, reference.input_sha256);
+
+    let mut bad = Vec::new();
+    for mode in [
+        StudioPageMode::Reference,
+        StudioPageMode::Complete,
+        StudioPageMode::Starting,
+    ] {
+        bad.push(RenderStudioPagesRequest {
+            mode,
+            ..req.clone()
+        });
+    }
+    bad.push(RenderStudioPagesRequest {
+        document_id: reference.document_id,
+        ..req.clone()
+    });
+    bad.push(RenderStudioPagesRequest {
+        expected_field_revision: 1,
+        ..req.clone()
+    });
+    bad.push(RenderStudioPagesRequest {
+        revision: req.revision - 1,
+        ..req.clone()
+    });
+    let mut mixed = req.clone();
+    mixed.draft = Some(Box::new(StudioPageDraft {
+        doc: sample_doc(&req.document_id, "forged"),
+        effective_profile: preset_modern_report(),
+        role_map: None,
+        heading_numbering_mode: None,
+        zone_selection: Some(StudioZoneSelection::StyleOnly),
+    }));
+    bad.push(mixed.clone());
+    mixed.direct_draft = None;
+    bad.push(mixed);
+    let mut invalid = req.clone();
+    invalid
+        .direct_draft
+        .as_mut()
+        .unwrap()
+        .heading_numbering_mode = Some("unknown".into());
+    bad.push(invalid);
+    let mut invalid = req.clone();
+    invalid
+        .direct_draft
+        .as_mut()
+        .unwrap()
+        .effective_profile
+        .page
+        .width_mm = 0.0;
+    bad.push(invalid);
+    for candidate in bad {
+        assert!(f.studio.render_pages(&f.render, candidate).await.is_err());
+    }
+    f.studio
+        .with_fields(&req.session_id, 0, |fields| {
+            f.studio.publish_fields(fields, None, None, false)
+        })
+        .unwrap();
+    let replay = RenderStudioPagesRequest {
+        expected_field_revision: 1,
+        ..req
+    };
+    assert!(f.studio.render_pages(&f.render, replay).await.is_err());
+    assert_eq!(f.stats.executed_requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn direct_library_pages_reject_legacy_sessions_and_external_replacement() {
+    let f = setup(
+        vec![Behavior::Success {
+            delay_ms: 200,
+            pages: 1,
+            office_pids: vec![42],
+        }],
+        false,
+    )
+    .await;
+    let dir = f.tmp.path();
+    let mut profile = preset_modern_report();
+    profile.id = "tpl-page-test".into();
+    let seed = crate::docx_compiler::build_builtin_shell_seed(&profile).unwrap();
+    let legacy =
+        crate::template_pkg::build_builtin_dotx_from_parts(seed, "external_dotx", None).unwrap();
+    let legacy_entry = crate::template_pkg::read_dotx_entry_from_bytes(&legacy).unwrap();
+    let path = dir.join(format!("{}.dotx", profile.id));
+    let open = |entry: &crate::models::DotxTemplateEntry| {
+        let info = f
+            .studio
+            .open_library_session(
+                dir.into(),
+                OpenStudioLibrarySessionRequest {
+                    template_id: entry.id.clone(),
+                    expected_revision: entry.template_revision.clone().unwrap(),
+                    expected_shell_hash: entry.shell_hash.clone(),
+                },
+            )
+            .unwrap();
+        let mut req = direct(RenderStudioPagesRequest {
+            session_id: info.session_id,
+            ..f.request.clone()
+        });
+        req.direct_draft.as_mut().unwrap().effective_profile = entry.profile.clone();
+        req
+    };
+    fs::write(&path, &legacy).unwrap();
+    assert!(f
+        .studio
+        .render_pages(&f.render, open(&legacy_entry))
+        .await
+        .is_err());
+    let prepared = f
+        .studio
+        .with_fields(&f.request.session_id, 0, |fields| {
+            studio_authoring::prepare(fields, profile, None)
+        })
+        .unwrap();
+    fs::write(&path, &prepared.bytes).unwrap();
+    let request = open(&prepared.master.entry);
+    let studio = f.studio.clone();
+    let render = f.render.clone();
+    let retry = request.clone();
+    let job = tokio::spawn(async move { studio.render_pages(&render, request).await });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while f.stats.executed_requests.lock().unwrap().is_empty() && !job.is_finished() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap();
+    if job.is_finished() {
+        panic!("Expected a pending print, got {:?}", job.await);
+    }
+    fs::write(&path, &legacy).unwrap();
+    assert!(job
+        .await
+        .unwrap()
+        .unwrap_err()
+        .contains("TEMPLATE_CAS_CONFLICT"));
+    assert!(f
+        .studio
+        .render_pages(&f.render, retry)
+        .await
+        .unwrap_err()
+        .contains("TEMPLATE_CAS_CONFLICT"));
+    assert_eq!(f.stats.executed_requests.lock().unwrap().len(), 1);
+    assert_eq!(fs::read(&path).unwrap(), legacy);
 }

@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RenderStudioPagesRequest, StudioDraftSessionInfo, StudioPagination } from "../../../types/studioCompare";
 import { StudioWordPages } from "../studioWordPages";
+import { DirectStudioCanvas } from "../DirectStudioCanvas";
+import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
 import { StudioWordInspection } from "../StudioWordInspection";
 
 const renderPages = vi.hoisted(() => vi.fn<(request: RenderStudioPagesRequest) => Promise<StudioPagination>>());
@@ -175,7 +177,7 @@ describe("on-demand Studio Word pages", () => {
     expect(viewer.fragments(line)).toEqual([]);
     expect(viewer.currentTarget(hit,transform)).toBeUndefined();
     expect(viewer.inspect(page,transform,{ x: 80, y: 36 },"text")).toBeUndefined();
-    await viewer.refresh({ ...request, mode: "reference", documentId: "source", draft: undefined, mapPages: [1] });
+    await viewer.refresh({ ...request, mode: "reference", documentId: "source", draft: undefined, directDraft: undefined, mapPages: [1] });
     const source = viewer.inspect(viewer.state.page!.identity,transform,{ x: 80, y: 36 },"text")!;
     expect(source.fragment.kind).toBe("text");
     expect(viewer.currentTarget(source,transform)).toBeUndefined();
@@ -237,5 +239,84 @@ describe("on-demand Studio Word pages", () => {
     await waitFor(() => expect(screen.getByLabelText("Word 参考范文第 3 页")).not.toBe(canvas));
     fireEvent.click(screen.getByTestId("studio-word-close"));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("direct Studio print surface", () => {
+  const session = {
+    sessionId: "new", draftDocKey: "draft-a", sourceDocKey: "ref-a", fieldRevision: 0,
+  } as StudioDraftSessionInfo;
+  const profile = BUILTIN_STYLE_PRESETS[0];
+
+  it("prints the pinned master, shares a clean preview and switches to the original without zoning", async () => {
+    const ui = render(<DirectStudioCanvas session={session} profile={profile} view="authoring" />);
+    const paper = await screen.findByLabelText("Word 模板第 1 页");
+    const req = renderPages.mock.calls[0][0];
+    expect(req).toMatchObject({ mode: "authoring", documentId: "draft-a", directDraft: { effectiveProfile: profile } });
+    expect(req.draft).toBeUndefined();
+    ui.rerender(<DirectStudioCanvas session={session} profile={{ ...profile, name: "changed" }} view="preview" />);
+    expect(screen.getByLabelText("Word 模板第 1 页")).toBe(paper);
+    expect(screen.queryByTestId("studio-word-locate")).toBeNull();
+    expect(renderPages).toHaveBeenCalledTimes(1);
+
+    ui.rerender(<DirectStudioCanvas session={session} profile={profile} view="reference" />);
+    await screen.findByLabelText("Word 参考范文第 1 页");
+    expect(screen.queryByLabelText("Word 模板第 1 页")).toBeNull();
+    expect(renderPages.mock.calls[1][0].directDraft).toBeUndefined();
+    ui.rerender(<DirectStudioCanvas session={session} profile={profile} view="authoring" />);
+    await screen.findByLabelText("Word 模板第 1 页");
+    expect(renderPages.mock.calls.map(([q]) => q.revision)).toEqual([1,2,3]);
+  });
+
+  it("retries a failed render with the same content and retires the target map for preview", async () => {
+    renderPages.mockRejectedValueOnce(new Error("Word connection failed"));
+    const ui = render(<DirectStudioCanvas session={session} profile={profile} view="authoring" />);
+    await screen.findByText(/Word connection failed/);
+    fireEvent.click(screen.getByText("重试"));
+    await screen.findByLabelText("Word 模板第 1 页");
+    fireEvent.click(screen.getByTestId("studio-word-locate"));
+    await screen.findByTestId("studio-word-location");
+    expect(renderPages.mock.calls.at(-1)![0].mapPages).toEqual([1]);
+    ui.rerender(<DirectStudioCanvas session={session} profile={profile} view="preview" />);
+    await waitFor(() => expect(renderPages).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(screen.getByTestId("studio-word-raster").getAttribute("aria-busy")).toBe("false"));
+    ui.rerender(<DirectStudioCanvas session={session} profile={profile} view="authoring" />);
+    expect(screen.queryByTestId("studio-word-location")).toBeNull();
+    expect(renderPages.mock.calls.at(-1)![0].mapPages).toBeUndefined();
+  });
+
+  it("reports only a current authoring sheet as ready for save review", async () => {
+    const change = vi.fn();
+    const props = { session, profile, onReadyChange: change };
+    const ui = render(<DirectStudioCanvas {...props} view="authoring" />);
+    await screen.findByLabelText("Word 模板第 1 页");
+    expect(change).toHaveBeenLastCalledWith(true);
+    ui.rerender(<DirectStudioCanvas {...props} view="reference" />);
+    await screen.findByLabelText("Word 参考范文第 1 页");
+    expect(change).toHaveBeenLastCalledWith(false);
+    renderPages.mockRejectedValueOnce(new Error("Print failed"));
+    ui.rerender(<DirectStudioCanvas {...props} view="authoring" />);
+    await screen.findByText(/Print failed/);
+    expect(change).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByText("重试"));
+    await screen.findByLabelText("Word 模板第 1 页");
+    expect(change).toHaveBeenLastCalledWith(true);
+    ui.unmount();
+    expect(change).toHaveBeenLastCalledWith(false);
+  });
+
+  it("ignores the former document's late error after a template switch", async () => {
+    let reject!: (reason: Error) => void;
+    renderPages.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
+    const ui = render(<DirectStudioCanvas session={session} profile={profile} view="reference" />);
+    await waitFor(() => expect(renderPages).toHaveBeenCalledTimes(1));
+    const next = { ...session, sessionId: "next", draftDocKey: "draft-b" };
+    ui.rerender(<DirectStudioCanvas session={next} profile={profile} view="authoring" />);
+    const canvas = await screen.findByLabelText("Word 模板第 1 页");
+    reject(new Error("late failure"));
+    await Promise.resolve();
+    expect(screen.getByLabelText("Word 模板第 1 页")).toBe(canvas);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(renderPages.mock.calls.at(-1)![0].documentId).toBe("draft-b");
   });
 });

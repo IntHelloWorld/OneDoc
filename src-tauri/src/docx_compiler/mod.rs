@@ -52,7 +52,6 @@ pub use native_shell::{
 pub(crate) use native_shell::{
     compile_docx_with_native_shell_and_ledger,
     compile_docx_with_native_shell_and_ledger_with_options,
-    compile_docx_with_sanitized_shell_and_ledger_with_options,
 };
 pub(crate) use ooxml_patch::scan_shell_max_ids;
 use std::collections::HashMap;
@@ -64,6 +63,63 @@ pub use template_bake::{
 };
 pub(crate) use toc_origin::NativeTocOrigin;
 use zip::CompressionMethod;
+
+enum NativeTocPolicy<'a> {
+    Normal(Option<&'a std::sync::OnceLock<NativeTocOrigin>>),
+    ReadOnly,
+}
+
+impl<'a> NativeTocPolicy<'a> {
+    fn probe(self) -> Option<&'a std::sync::OnceLock<NativeTocOrigin>> {
+        match self {
+            Self::Normal(probe) => probe,
+            Self::ReadOnly => None,
+        }
+    }
+}
+
+pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
+    doc: &DocDocument,
+    effective_style: &StyleProfile,
+    shell: &crate::template_pkg::SanitizedDotxShell,
+    base_dir: Option<&Path>,
+    extra_assets: Option<&HashMap<String, Vec<u8>>>,
+    options: &NativeShellCompileOptions<'_>,
+    toc_probe: Option<&std::sync::OnceLock<NativeTocOrigin>>,
+) -> Result<(Vec<u8>, EmissionLedger), String> {
+    native_shell::compile_with_toc_policy(
+        doc,
+        effective_style,
+        shell,
+        base_dir,
+        extra_assets,
+        options,
+        NativeTocPolicy::Normal(toc_probe),
+    )
+}
+
+/// Do not introduce an automatic TOC refresh on a disposable print copy.
+/// Retain existing settings so the caller can still reject active input.
+pub(crate) fn compile_read_only_native_docx(
+    doc: &DocDocument,
+    profile: &StyleProfile,
+    shell: &crate::template_pkg::SanitizedDotxShell,
+    heading_numbering_override: Option<&str>,
+) -> Result<(Vec<u8>, EmissionLedger), String> {
+    native_shell::compile_with_toc_policy(
+        doc,
+        profile,
+        shell,
+        None,
+        None,
+        &NativeShellCompileOptions {
+            heading_numbering_override,
+            bookmark_mode: BookmarkInjectionMode::Preview,
+            ..Default::default()
+        },
+        NativeTocPolicy::ReadOnly,
+    )
+}
 
 /// Options controlling built-in shell `.docx` compilation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

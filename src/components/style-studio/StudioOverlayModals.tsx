@@ -15,6 +15,7 @@ export interface StudioOverlayModalsProps {
   directAuthoring: boolean;
   studio: ReturnType<typeof useStyleStudioDraft>;
   studioSessionId?: string;
+  reviewedRevision?: string;
   fieldRevision: number;
   fieldEdits: boolean;
   pendingDraft: boolean;
@@ -34,7 +35,7 @@ export interface StudioOverlayModalsProps {
 
 export function StudioOverlayModals({
   studio, profile, directAuthoring,
-  studioSessionId, fieldRevision, fieldEdits, pendingDraft, previewStale, replacementReview,
+  studioSessionId, reviewedRevision, fieldRevision, fieldEdits, pendingDraft, previewStale, replacementReview,
   zoneSelection,
   extractionSourcePath,
   previewOdPath,
@@ -126,7 +127,7 @@ export function StudioOverlayModals({
         previewStale={previewStale}
         replacementReview={replacementReview}
         templateId={!studio.isNewDraft && !studio.isBuiltinDraft ? studio.draft.id : undefined}
-        expectedRevision={studio.matchedDraftNativeTemplate?.templateRevision}
+        expectedRevision={reviewedRevision ?? studio.matchedDraftNativeTemplate?.templateRevision}
         initialName={studio.draft.name}
         description={profile.description}
         category={studio.draft.category}

@@ -168,6 +168,8 @@ The store validates a complete proposed document before publishing state or hist
 
 ### Word page inspection
 
+The direct Studio workspace owns one Word page surface. The authoring renderer and master save share validation, conversion of the pinned source, shell preparation and master round-trip checks. The editor opens a saved master independently of the original file. The legacy comparison workspace retains the explicit range workflow.
+
 On request the isolated Word worker captures selected physical pages and story ranges in the same print operation. Studio binds these to the source or compiled ledger and the verified PDF. Layout evidence and hit maps are transient. See [Studio Word pages](../specs/IPC_AND_SIDECAR_RPC.md#studio-word-pages).
 
 ## 4. Persistence Layout (Disk & `localStorage`)

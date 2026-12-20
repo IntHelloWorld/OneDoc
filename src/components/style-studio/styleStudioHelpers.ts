@@ -14,6 +14,7 @@ import {
 import type { TemplateStudioTab } from "../../store/types";
 import type { DocBlock } from "../../types/document";
 import type {
+  DotxTemplateEntry,
   HeadingNumbering,
   HeadingNumberingSchemeId,
   StyleProfile,
@@ -25,6 +26,12 @@ import type {
 } from "../../types/style";
 
 export type StudioTab = TemplateStudioTab;
+
+export function isReviewedTemplate(entries: readonly DotxTemplateEntry[], reviewed: DotxTemplateEntry) {
+  return entries.some(entry => entry.id === reviewed.id &&
+    entry.sourceKind === reviewed.sourceKind && entry.shellHash === reviewed.shellHash &&
+    entry.templateRevision === reviewed.templateRevision);
+}
 
 export const STRUCTURAL_LOCK_TOOLTIP =
   "存在结构性修改（初始大纲、模板名称或跨模板切换），请使用「保存模板变更...」进行拆分确认";

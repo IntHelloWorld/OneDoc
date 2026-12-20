@@ -20,7 +20,8 @@ import type {
 import type { StudioEntryIntent } from "../../store/types";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { ModalDialog } from "../common/ModalDialog";
-import { isNativeShellTemplateEntry } from "./styleStudioHelpers";
+import { isNativeShellTemplateEntry, isReviewedTemplate } from "./styleStudioHelpers";
+import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
 
 export interface TemplateLibraryManagerModalProps {
   open: boolean;
@@ -75,6 +76,7 @@ function LibraryManagerBody({
   onReloadUpgradeDiff,
 }: TemplateLibraryManagerModalProps) {
   const [query, setQuery] = useState("");
+  const closeRef = useStudioConfirmationFocus(open);
   const [pendingWrite, setPendingWrite] = useState<{
     kind: "rename" | "delete";
     entry: DotxTemplateEntry;
@@ -82,6 +84,7 @@ function LibraryManagerBody({
   const [renameDraft, setRenameDraft] = useState("");
   const [pendingEditTarget, setPendingEditTarget] =
     useState<PendingEditTarget | null>(null);
+  const cancelRef = useStudioConfirmationFocus(Boolean(pendingEditTarget), closeRef);
 
   const normalizedQuery = query.trim().toLowerCase();
   const matchesQuery = (name: string, category?: string) => {
@@ -165,11 +168,13 @@ function LibraryManagerBody({
       ? pendingEditTarget.entry.name || pendingEditTarget.entry.profile.name
       : pendingEditTarget.profile.name
     : "";
+  const targetChanged = pendingEditTarget?.kind === "custom" &&
+    !isReviewedTemplate(customTemplates, pendingEditTarget.entry);
 
   return (
     <ModalDialog
       open={open}
-      onClose={onClose}
+      onClose={pendingEditTarget ? () => setPendingEditTarget(null) : onClose}
       layer="stacked"
       size="lg"
       ariaLabel="管理模板库"
@@ -199,6 +204,7 @@ function LibraryManagerBody({
             </button>
             <button
               type="button"
+              ref={closeRef}
               onClick={onClose}
               aria-label="关闭模板库管理"
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
@@ -229,13 +235,13 @@ function LibraryManagerBody({
             >
               <div className="flex items-center gap-2 text-[12px] text-amber-900">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>
-                  当前草稿有未保存修改，切换到「{pendingTargetName}」将放弃未保存更改
-                </span>
+                {targetChanged ? <span role="alert">「{pendingTargetName}」已更改或移除，请重新选择模板。</span>
+                  : <span>当前草稿有未保存修改，切换到「{pendingTargetName}」将放弃未保存更改</span>}
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
+                  ref={cancelRef}
                   onClick={() => setPendingEditTarget(null)}
                   className="h-7 px-2.5 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
@@ -243,6 +249,7 @@ function LibraryManagerBody({
                 </button>
                 <button
                   type="button"
+                  disabled={busyAction || targetChanged}
                   onClick={() => {
                     const target = pendingEditTarget;
                     setPendingEditTarget(null);
@@ -374,7 +381,7 @@ function LibraryManagerBody({
                         <button
                           type="button"
                           disabled={busyAction}
-                          onClick={() => requestEditCustom(entry)}
+                          onClick={event => { event.currentTarget.focus(); requestEditCustom(entry); }}
                           data-testid={`studio-library-edit-${entry.id}`}
                           className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                         >
@@ -494,7 +501,7 @@ function LibraryManagerBody({
                         <button
                           type="button"
                           disabled={busyAction}
-                          onClick={() => requestEditBuiltin(profile)}
+                          onClick={event => { event.currentTarget.focus(); requestEditBuiltin(profile); }}
                           data-testid={`studio-library-edit-${profile.id}`}
                           className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                         >

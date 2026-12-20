@@ -1,0 +1,226 @@
+import { useLayoutEffect, useMemo, useState } from "react";
+import {
+  AlertCircle, ArrowLeft, Check, ChevronRight, Download, Eye, FilePlus2,
+  FileText, Files, FolderOpen, Library, PanelRight, Redo2, RefreshCw,
+  RotateCcw, Save, Undo2, X,
+} from "lucide-react";
+import type { DotxTemplateEntry } from "../../types/style";
+import { UI_BTN_COBALT_CLS, UI_BTN_SECONDARY_CLS, UI_INPUT_CLS } from "../common/FormControls";
+import { ModalDialog } from "../common/ModalDialog";
+import { DirectStudioCanvas } from "./DirectStudioCanvas";
+import { StudioOverlayModals } from "./StudioOverlayModals";
+import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
+import { directDraftProfile } from "./studioDraftDerived";
+import { isReviewedTemplate } from "./styleStudioHelpers";
+import { useDirectStudioControls, type Studio } from "./useDirectStudioControls";
+import { useDirectStudioSession } from "./useDirectStudioSession";
+
+interface Props {
+  studio: Studio;
+  master?: DotxTemplateEntry;
+  onLegacy(): void;
+}
+
+const tool = "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg p-2 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950 aria-pressed:bg-blue-50 aria-pressed:text-blue-700 disabled:cursor-default disabled:opacity-35";
+const row = "flex w-full items-center gap-2.5 rounded-lg p-2.5 text-left text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer";
+
+export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
+  const path = master ? undefined : studio.sourceDocxPath?.trim();
+  const [ready, setReady] = useState(false);
+  const empty = !master && !path;
+  const changed = master && !isReviewedTemplate(studio.dotxTemplates, master);
+  const profile = useMemo(() => master ? studio.draft : directDraftProfile(studio.draft, studio.baseTemplate),
+    [studio.draft, studio.baseTemplate, master]);
+  const { session, error, retry } = useDirectStudioSession({
+    sourceFilePath: path, libraryEntry: changed ? undefined : master, baseProfile: studio.baseTemplate,
+    resetKey: String(studio.draftResetSeq),
+  });
+  const source = session && "sourceDocKey" in session ? session : null;
+  const register = studio.setExemplarSession;
+  useLayoutEffect(() => {
+    register(source);
+    return () => register(null);
+  }, [source, register]);
+
+  const invalid = session && session.fieldRevision !== 0 ? "模板填写项已更改，请重新打开模板。" : undefined;
+  const controls = useDirectStudioControls(studio, master, Boolean(session && !invalid));
+  const {
+    busy, view, setView, history, properties, setProperties, closeProperties,
+    resetting, setResetting, save, saveBlocked, pick, create,
+  } = controls;
+  const dirty = studio.isDirtyDraft;
+  const closeReset = useStudioConfirmationFocus(resetting);
+  const message = controls.error || invalid || studio.validationError;
+  const status = studio.savingTemplate ? "正在保存" : changed ? "版本已更改" : dirty ? "未保存"
+    : master ? "已保存" : "新草稿";
+  const label = path?.split(/[\\/]/).pop();
+
+  function legacy() {
+    studio.requestSwitch(() => {
+      studio.setDraft(history.opened);
+      studio.clearNumberingDecision();
+      studio.setTab("segment");
+      onLegacy();
+    });
+  }
+
+  return (
+    <>
+      <section data-testid="studio-direct-workspace" aria-label="制作模板"
+        onClickCapture={event => {
+          if (event.target instanceof Element) event.target.closest("button")?.focus();
+        }}
+        className="fixed inset-0 z-40 flex min-w-0 flex-col overflow-hidden bg-slate-100 text-slate-900">
+        <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-200 bg-white px-3 py-2.5 lg:px-5">
+          <button type="button" disabled={busy} ref={controls.first} aria-label="返回工作区"
+            title="返回工作区" data-testid="studio-return-btn" className={tool}
+            onClick={studio.requestReturnToWorkspace}><ArrowLeft size={17} /></button>
+          <div className="mr-auto flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="hidden size-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700 md:flex">
+              <FileText size={18} aria-hidden />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <h1 className="shrink-0 text-sm font-semibold tracking-tight">制作模板</h1>
+                {!empty && <div role="status" data-testid={dirty ? "studio-dirty-badge" : "studio-direct-status"}
+                  className="flex items-center gap-1 whitespace-nowrap text-[11px] text-slate-500">
+                  {dirty ? <span className="size-1.5 rounded-full bg-amber-500" />
+                    : master ? <Check size={12} className="text-emerald-600" /> : null}
+                  {status}
+                </div>}
+              </div>
+              {!empty && <input aria-label="模板名称" data-testid="studio-direct-name" value={studio.draft.name}
+                title={studio.draft.name} disabled={busy} placeholder="输入模板名称"
+                onChange={e => history.change("name", e.target.value)} onBlur={history.finish}
+                className="-ml-1 block h-5 w-full max-w-72 truncate rounded border border-transparent px-1 text-xs text-slate-600 outline-none hover:bg-slate-50 focus:border-blue-400 focus:bg-white focus:text-slate-900" />}
+            </div>
+          </div>
+          {!empty && <div className="flex items-center gap-0.5">
+            <button type="button" className={tool} onClick={history.undo} disabled={!history.canUndo || busy}
+              title="撤销 (Ctrl+Z)" aria-label="撤销"><Undo2 size={16} /></button>
+            <button type="button" className={tool} onClick={history.redo} disabled={!history.canRedo || busy}
+              title="重做 (Ctrl+Y)" aria-label="重做"><Redo2 size={16} /></button>
+            <span className="mx-1.5 h-5 w-px bg-slate-200" />
+            {path && <button type="button" className={tool} aria-pressed={view === "reference"}
+              aria-label="对照原稿" title="对照原稿" disabled={!session || busy} data-testid="studio-direct-reference"
+              onClick={() => setView(view === "reference" ? "authoring" : "reference")}>
+              <Files size={15} />原稿
+            </button>}
+            <button type="button" className={tool} aria-pressed={view === "preview"} disabled={!session || busy}
+              data-testid="studio-direct-preview" onClick={() => setView(view === "preview" ? "authoring" : "preview")}>
+              <Eye size={16} />{view === "preview" ? "退出预览" : "预览"}
+            </button>
+          </div>}
+          <div className="flex items-center gap-1">
+            <button type="button" className={tool} disabled={busy} title="模板库" aria-label="模板库"
+              data-testid="studio-direct-library" onClick={() => studio.setLibraryManagerOpen(true)}>
+              <Library size={16} /><span className="hidden lg:inline">模板库</span>
+            </button>
+            {!empty && <button type="button" ref={controls.trigger} className={tool} aria-pressed={properties}
+              disabled={busy} aria-label="模板属性" title="模板属性" data-testid="studio-direct-properties"
+              onClick={() => setProperties(!properties)}>
+              <PanelRight size={16} /><span className="hidden xl:inline">属性</span>
+            </button>}
+          </div>
+          {master && !dirty && !changed && <button type="button" data-testid="studio-direct-create" onClick={() => void create()}
+            disabled={busy || !session || Boolean(invalid)} className={UI_BTN_SECONDARY_CLS}>
+            <FilePlus2 size={15} />新建文档
+          </button>}
+          {!empty && <button type="button" className={UI_BTN_COBALT_CLS} disabled={saveBlocked}
+            title="保存模板 (Ctrl+S)" onClick={save} data-testid="studio-primary-save-btn">
+            <Save size={15} />保存模板
+          </button>}
+        </header>
+
+        {message && <p role="alert" className="bg-amber-50 px-5 py-2 text-xs text-amber-900">{message}</p>}
+        <div className="relative flex min-h-0 flex-1">
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {empty ? (
+              <div className="m-auto flex max-w-sm flex-col items-center p-8 text-center">
+                <div className="mb-6 flex size-20 items-center justify-center rounded-2xl border border-slate-200 bg-white shadow-sm">
+                  <FileText size={36} strokeWidth={1.4} className="text-blue-600" />
+                </div>
+                <h2 className="text-xl font-semibold tracking-tight">从 Word 文档制作模板</h2>
+                <p className="mb-6 mt-2 text-sm leading-6 text-slate-500">保留原文、表格和图片。用模板新建的文档可以独立编辑，原稿保持不变。</p>
+                <button type="button" className={UI_BTN_COBALT_CLS} data-testid="studio-direct-pick"
+                  disabled={busy} onClick={() => void pick()}><FolderOpen size={16} />选择 Word 文档</button>
+                <button type="button" className="mt-5 text-xs text-slate-500 hover:text-slate-900"
+                  data-testid="studio-legacy-mode" disabled={busy} onClick={legacy}>传统划区制模</button>
+              </div>
+            ) : changed || error ? (
+              <div role="alert" className="m-auto flex max-w-lg flex-col items-center gap-4 p-8 text-center text-sm">
+                <AlertCircle size={24} className="text-amber-600" />
+                <p className="break-all leading-6">{changed ? "模板已更改或移除，请重新加载或在模板库中选择其他模板。" : error}</p>
+                <button type="button" data-testid="studio-direct-retry" className={UI_BTN_SECONDARY_CLS}
+                  onClick={changed ? () => void studio.refreshDotxLibrary() : retry}
+                  disabled={busy}><RefreshCw size={14} />{changed ? "重新加载模板" : "重试"}</button>
+              </div>
+            ) : (
+              <>
+                <DirectStudioCanvas session={session} profile={profile} view={view} onReadyChange={setReady}
+                  headingNumberingMode={studio.effectiveHeadingNumberingMode} />
+                {view === "authoring" && <div className="border-t border-slate-200 bg-white py-1.5 text-center text-xs text-slate-500">
+                  点击「定位本页内容」查看文字和段落
+                </div>}
+              </>
+            )}
+          </main>
+          {properties && <aside aria-label="模板属性"
+            className="absolute inset-y-0 right-0 z-10 w-72 max-w-full overflow-y-auto border-l border-slate-200 bg-white p-4 shadow-lg lg:static lg:shadow-none">
+            <div className="mb-5 flex items-center justify-between">
+              <h2 className="text-sm font-semibold">模板属性</h2>
+              <button type="button" className={tool} aria-label="收起模板属性" onClick={closeProperties}><X size={15} /></button>
+            </div>
+            {label && <div className="mb-5 text-xs text-slate-500">
+              <p className="mb-1.5 font-medium text-slate-800">原稿</p>
+              <p className="break-all">{label}</p>
+            </div>}
+            <label className="block text-xs font-medium text-slate-800">
+              模板说明
+              <textarea rows={4} disabled={busy} value={profile.description} data-testid="studio-direct-description"
+                placeholder="简要说明模板的用途" className={UI_INPUT_CLS + " mt-2 resize-y font-normal"}
+                onChange={e => history.change("description", e.target.value)} onBlur={history.finish} />
+            </label>
+            <div className="mt-5 space-y-1 border-t border-slate-100 pt-3">
+              <button type="button" disabled={busy || !dirty} className={row}
+                data-testid="studio-direct-reset" onClick={() => setResetting(true)}>
+                <RotateCcw size={15} />重置修改
+              </button>
+              {master && !changed && <button type="button" className={row} disabled={busy} data-testid="studio-more-export-odtpl"
+                onClick={() => void studio.handleExportLibraryEntryOdtpl(master)}><Download size={15} />导出已保存的模板</button>}
+              <button type="button" disabled={busy} onClick={() => void pick()} data-testid="studio-direct-pick" className={row}>
+                <FolderOpen size={15} />从其他 Word 文档制作模板
+              </button>
+              {path && <button type="button" className={row} onClick={legacy} disabled={busy} data-testid="studio-legacy-mode">
+                <ChevronRight size={15} />传统划区制模
+              </button>}
+            </div>
+          </aside>}
+        </div>
+      </section>
+
+      <ModalDialog open={resetting} onClose={() => setResetting(false)} layer="confirm" size="sm"
+        ariaLabelledBy="studio-direct-reset-title" panelClassName="p-6">
+        <h2 id="studio-direct-reset-title" className="text-sm font-semibold">重置模板修改？</h2>
+        <p className="mb-5 mt-2 text-sm leading-6 text-slate-600">模板名称和说明将恢复到打开时的内容。重置后仍可撤销。</p>
+        <div className="flex justify-end gap-2">
+          <button type="button" ref={closeReset} className={UI_BTN_SECONDARY_CLS} onClick={() => setResetting(false)}>取消</button>
+          <button type="button" className={UI_BTN_COBALT_CLS} onClick={() => {
+            history.reset();
+            setResetting(false);
+            controls.trigger.current?.focus();
+          }}>确认重置</button>
+        </div>
+      </ModalDialog>
+      <StudioOverlayModals
+        studio={studio} profile={profile} directAuthoring studioSessionId={session?.sessionId}
+        reviewedRevision={master?.templateRevision}
+        fieldRevision={session?.fieldRevision ?? 0} fieldEdits={false} pendingDraft={dirty}
+        previewStale={!ready || view === "reference"} extractionSourcePath={path ?? null} previewOdPath={null}
+        sourceFileName={label} pendingReloadDiff={null} reloadModalOpen={false}
+        locatedFieldKey={null} onLocateReloadItem={studio.setLocatedReloadTarget}
+        onConfirmReload={studio.handleConfirmStudioReloadDiff} onCancelReload={studio.handleCancelStudioReloadDiff}
+      />
+    </>
+  );
+}

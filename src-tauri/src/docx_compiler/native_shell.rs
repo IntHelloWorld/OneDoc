@@ -297,7 +297,7 @@ pub(crate) fn compile_docx_with_native_shell_and_ledger_with_options(
     options: &NativeShellCompileOptions<'_>,
 ) -> Result<(Vec<u8>, EmissionLedger), String> {
     let shell = sanitize_dotx_bytes(dotx_bytes)?;
-    compile_docx_with_sanitized_shell_and_ledger_with_options(
+    super::compile_docx_with_sanitized_shell_and_ledger_with_options(
         doc,
         effective_style,
         &shell,
@@ -317,7 +317,7 @@ pub fn compile_docx_with_sanitized_shell_and_options(
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
     options: &NativeShellCompileOptions<'_>,
 ) -> Result<Vec<u8>, String> {
-    let (bytes, _) = compile_docx_with_sanitized_shell_and_ledger_with_options(
+    let (bytes, _) = super::compile_docx_with_sanitized_shell_and_ledger_with_options(
         doc,
         effective_style,
         shell,
@@ -329,14 +329,14 @@ pub fn compile_docx_with_sanitized_shell_and_options(
     Ok(bytes)
 }
 
-pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
+pub(super) fn compile_with_toc_policy(
     doc: &DocDocument,
     effective_style: &StyleProfile,
     shell: &SanitizedDotxShell,
     base_dir: Option<&Path>,
     extra_assets: Option<&HashMap<String, Vec<u8>>>,
     options: &NativeShellCompileOptions<'_>,
-    toc_probe: Option<&std::sync::OnceLock<super::NativeTocOrigin>>,
+    toc: super::NativeTocPolicy,
 ) -> Result<(Vec<u8>, EmissionLedger), String> {
     let compression = options.compression;
     let mut transformed =
@@ -492,7 +492,7 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
             .as_deref()
             .is_some_and(|s| s.contains("evenAndOddHeaders"));
     let converged = options.field_cache_hints.is_some_and(|h| h.converged);
-    let settings_policy = if !has_toc {
+    let settings_policy = if !has_toc || matches!(toc, super::NativeTocPolicy::ReadOnly) {
         UpdateFieldsPolicy::Preserve
     } else if converged {
         UpdateFieldsPolicy::Strip
@@ -638,7 +638,7 @@ pub(crate) fn compile_docx_with_sanitized_shell_and_ledger_with_options(
         options.bookmark_mode,
         id_scan.safe_next_bookmark_id(),
         image_bindings.len() as u64,
-        toc_probe,
+        toc.probe(),
     )?;
     entries.insert("word/document.xml".to_string(), (doc_xml, compression));
 

@@ -11,7 +11,7 @@ import {
 import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
 import type { StudioEntryIntent } from "../../store/types";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
-import { isNativeShellTemplateEntry } from "./styleStudioHelpers";
+import { isNativeShellTemplateEntry, isReviewedTemplate } from "./styleStudioHelpers";
 
 export interface SwitcherProfileOptions {
   intent?: StudioEntryIntent;
@@ -57,6 +57,8 @@ export function TemplateSwitcherPopover({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitchAction | null>(null);
+  const changed = pendingSwitch?.kind === "custom" &&
+    !isReviewedTemplate(customTemplates, pendingSwitch.entry);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -225,7 +227,8 @@ export function TemplateSwitcherPopover({
               >
                 <div className="flex items-start gap-2 text-[12px] text-amber-900">
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>当前草稿有未保存修改，切换将放弃未保存更改</span>
+                  {changed ? <span role="alert">目标模板已更改或移除，请重新选择模板。</span>
+                    : <span>当前草稿有未保存修改，切换将放弃未保存更改</span>}
                 </div>
                 <div className="flex items-center justify-end gap-1.5">
                   <button
@@ -238,6 +241,7 @@ export function TemplateSwitcherPopover({
                   </button>
                   <button
                     type="button"
+                    disabled={changed}
                     onClick={() => executeSwitch(pendingSwitch)}
                     data-testid="studio-switcher-dirty-confirm"
                     className="h-7 px-2.5 rounded-md bg-amber-600 text-[11px] font-medium text-white hover:bg-amber-700 cursor-pointer"

@@ -321,7 +321,12 @@ impl TemplateStudioSessionManager {
                 session_id.clone(),
                 StudioSessionEntry {
                     session_dir: Some(session_dir),
-                    fields: StudioFields::new(&session_id, normalized_bytes, None),
+                    fields: StudioFields::new(
+                        &session_id,
+                        normalized_bytes,
+                        None,
+                        request.zone_selection.as_ref(),
+                    ),
                     base_profile: effective_profile.clone(),
                     base_role_map: role_map.clone(),
                     double_numbering: double_numbering.clone(),
