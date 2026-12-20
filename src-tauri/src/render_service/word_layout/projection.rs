@@ -7,6 +7,7 @@ use crate::models::{
     DocBlock, DocDocument, StudioWordLayout, StudioWordOwner, StudioWordPictureKind,
     StudioWordUnit, StudioWordZone, TableSlot,
 };
+use crate::numbering::{compute_heading_display, ComputedHeadingDisplay};
 use crate::ooxml::package::DocxPackage;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -19,6 +20,7 @@ enum Object {
 
 struct Member {
     ordinal: usize,
+    generated_prefix: Option<usize>,
     source: Option<StudioWordUnit>,
     object: Object,
     table_spacer: bool,
@@ -98,14 +100,36 @@ fn exact(p: &Paragraph, text: &str) -> bool {
         && p.units.iter().copied().eq(text.encode_utf16())
 }
 
-fn paragraph(p: &Paragraph, block: &DocBlock, single: bool) -> Option<Object> {
+fn paragraph(
+    p: &Paragraph,
+    block: &DocBlock,
+    single: bool,
+    display: Option<&ComputedHeadingDisplay>,
+) -> Option<Object> {
     if p.opaque || p.unit().is_none() {
         return None;
     }
     let verified = match block {
-        DocBlock::Title { text, .. }
-        | DocBlock::Subtitle { text, .. }
-        | DocBlock::Heading { text, .. } => exact(p, text),
+        DocBlock::Title { text, .. } | DocBlock::Subtitle { text, .. } => exact(p, text),
+        DocBlock::Heading {
+            text, num_prefix, ..
+        } => {
+            // A managed prefix is emitted text, not part of the logical value.
+            // Preserve whole-object selection only when the suffix is exact.
+            if display.is_some_and(|d| d.text != *text) {
+                // Replacing a handwritten number can give byte-identical
+                // output. That coincidence does not prove editable offsets.
+                false
+            } else {
+                exact(p, text)
+                    || display.is_some_and(|d| {
+                        num_prefix.is_none()
+                            && !text.is_empty()
+                            && !d.prefix.is_empty()
+                            && exact(p, &format!("{}{text}", d.prefix))
+                    })
+            }
+        }
         DocBlock::Paragraph { runs, artwork, .. } => {
             artwork.is_none()
                 && runs.iter().all(|r| r.math.is_none())
@@ -200,6 +224,37 @@ impl Projection {
         doc: &DocDocument,
         ledger: EmissionLedger,
     ) -> Result<Self, String> {
+        Self::build(bytes, doc, ledger, &BTreeMap::new())
+    }
+
+    pub(in crate::render_service) fn new_direct(
+        bytes: &[u8],
+        doc: &DocDocument,
+        ledger: EmissionLedger,
+        profile: &crate::models::StyleProfile,
+    ) -> Result<Self, String> {
+        Self::build(
+            bytes,
+            doc,
+            ledger,
+            &compute_heading_display(&doc.blocks, &profile.numbering),
+        )
+    }
+
+    pub(in crate::render_service) fn verifies_child(&self, ordinal: usize, child: usize) -> bool {
+        self.children.get(&child).is_some_and(|m| {
+            m.ordinal == ordinal
+                && m.source.is_some()
+                && matches!(m.object, Object::Paragraph(_) | Object::Picture(_))
+        })
+    }
+
+    fn build(
+        bytes: &[u8],
+        doc: &DocDocument,
+        ledger: EmissionLedger,
+        headings: &BTreeMap<String, ComputedHeadingDisplay>,
+    ) -> Result<Self, String> {
         let xml = DocxPackage::from_snapshot(bytes)?
             .read_xml("word/document.xml")?
             .ok_or("缺少编译后的正文 XML")?;
@@ -234,7 +289,13 @@ impl Projection {
             let mut candidates = paragraphs
                 .range(span.elem_range.clone())
                 .filter_map(|(_, p)| {
-                    paragraph(p, block, span.elem_range.len() == 1).map(|v| (p.child, p.unit(), v))
+                    paragraph(
+                        p,
+                        block,
+                        span.elem_range.len() == 1,
+                        headings.get(block.id()),
+                    )
+                    .map(|v| (p.child, p.unit(), v))
                 })
                 .collect::<Vec<_>>();
             for (_, t) in tables.range(span.elem_range.clone()) {
@@ -244,6 +305,17 @@ impl Projection {
             }
             if candidates.len() == 1 {
                 let (index, mut source, object) = candidates.remove(0);
+                let generated_prefix =
+                    if let (DocBlock::Heading { text, .. }, Object::Paragraph(units)) =
+                        (block, &object)
+                    {
+                        units
+                            .len()
+                            .checked_sub(1 + text.encode_utf16().count())
+                            .filter(|&v| v > 0)
+                    } else {
+                        None
+                    };
                 // An attached caption may emit additional paragraphs. Keep
                 // object inspection, but never claim an incomplete range.
                 if matches!(
@@ -266,6 +338,7 @@ impl Projection {
                 children.insert(
                     index,
                     Member {
+                        generated_prefix,
                         table_spacer,
                         ordinal,
                         source,
@@ -299,7 +372,8 @@ impl Projection {
             // A picture placeholder line can only be shown as a whole
             // anchored unit. Without its witness it cannot become text.
             if matches!(claim, Claim::Line(..))
-                && matches!(member.object, Object::Picture(_))
+                && (matches!(member.object, Object::Picture(_))
+                    || member.generated_prefix.is_some())
                 && (source.is_none() || source != member.source)
             {
                 *owner = None;
@@ -311,6 +385,7 @@ impl Projection {
             if source == member.source {
                 o.unit = source.map(|unit| StudioWordUnit {
                     ordinal: member.ordinal,
+                    generated_prefix: member.generated_prefix,
                     ..unit
                 });
             }

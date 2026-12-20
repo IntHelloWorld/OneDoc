@@ -1,9 +1,11 @@
 use super::*;
 use crate::common::crypto::sha256_hex;
 use crate::models::{
-    DocDocument, RenderStudioPagesRequest, StudioDirectContent, StudioDirectDraft, StudioPageDraft,
-    StudioPageMode, StudioPagination,
+    DocBlock, RenderStudioPagesRequest, SourceFormatReport, SourceFormatRequest,
+    SourceFormatTarget, StudioDirectContent, StudioDirectDraft, StudioPageDraft, StudioPageMode,
+    StudioPagination,
 };
+use crate::render_service::{studio_authoring, word_layout::Projection};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::sync::OnceLock;
 
@@ -20,7 +22,115 @@ enum PageSource {
     Explicit(Box<StudioPageDraft>),
 }
 
+fn draft_hash(draft: &StudioDirectDraft) -> Result<String, String> {
+    let bytes = serde_json::to_vec(draft).map_err(|e| e.to_string())?;
+    Ok(sha256_hex(&bytes))
+}
+
 impl TemplateStudioSessionManager {
+    /// Recompile the current direct print without starting Word. A child index
+    /// is only meaningful inside that exact document and ledger. Also pin the
+    /// draft because changing unused styles can leave identical Word bytes.
+    pub(crate) fn inspect_direct_format(
+        &self,
+        request: &SourceFormatRequest,
+        read: impl FnOnce(&[u8], &SourceFormatRequest) -> Result<SourceFormatReport, String>,
+    ) -> Result<SourceFormatReport, String> {
+        let SourceFormatTarget::Direct {
+            index,
+            id,
+            child_idx,
+            base_hash,
+            input_sha256,
+            draft,
+        } = &request.target
+        else {
+            return Err("请选择模板中的一个段落或图片".into());
+        };
+        let session_id = validate_session_id(&request.session_id)?;
+        if session_id != request.session_id || request.paragraph_index.is_some() {
+            return Err(STALE.into());
+        }
+        let hash = draft_hash(draft)?;
+        let (fields, generation) = {
+            let guard = self.inner.lock().map_err(|_| "Studio 会话锁已损坏")?;
+            let entry = guard.sessions.get(&session_id).ok_or(STALE)?;
+            let (printed, expected) = entry.direct_print.as_ref().ok_or(STALE)?;
+            if printed != input_sha256 || expected != &hash {
+                return Err(STALE.into());
+            }
+            (entry.fields.clone(), entry.page_request.ok_or(STALE)?.1)
+        };
+        fields.check_disk()?;
+        let master = studio_authoring::compile(&fields, *draft.clone())?;
+        let block = master.doc.blocks.get(*index).ok_or(STALE)?;
+        if block.id() != id
+            || &master.base_hash != base_hash
+            || &sha256_hex(&master.bytes) != input_sha256
+            || !Projection::new_direct(
+                &master.bytes,
+                &master.doc,
+                master.ledger,
+                &master.effective_profile,
+            )?
+            .verifies_child(*index, *child_idx)
+        {
+            return Err(STALE.into());
+        }
+        let picture = match block {
+            DocBlock::Paragraph { artwork: None, .. } | DocBlock::Heading { level: 1..=4, .. } => {
+                false
+            }
+            DocBlock::Image {
+                caption: None,
+                src,
+                layout,
+                ..
+            } if request.run_index.is_none()
+                && layout
+                    .as_ref()
+                    .is_none_or(|p| p.legacy_vml.is_none() && p.text.is_none()) =>
+            {
+                // A previously imported picture may never have passed the
+                // direct editor's decode limits. Check before offering Apply.
+                studio_authoring::raster::validate(src)?;
+                true
+            }
+            DocBlock::Heading { .. }
+            | DocBlock::Paragraph { .. }
+            | DocBlock::Title { .. }
+            | DocBlock::Subtitle { .. }
+            | DocBlock::List { .. }
+            | DocBlock::Quote { .. }
+            | DocBlock::CodeBlock { .. }
+            | DocBlock::Image { .. }
+            | DocBlock::Table { .. }
+            | DocBlock::PageBreak { .. }
+            | DocBlock::SectionBreak { .. }
+            | DocBlock::Divider { .. }
+            | DocBlock::Toc { .. } => return Err("请选择可独立检查的段落、标题或图片".into()),
+        };
+        let normalized = SourceFormatRequest {
+            session_id,
+            target: SourceFormatTarget::Body {
+                child_idx: *child_idx,
+            },
+            paragraph_index: None,
+            run_index: request.run_index,
+        };
+        let mut report = read(&master.bytes, &normalized)?;
+        if report.child_idx != Some(*child_idx)
+            || (!picture && report.paragraphs.len() != 1)
+            || report.paragraphs.iter().any(|p| !p.cell_path.is_empty())
+        {
+            return Err("无法定位到单独的模板段落".into());
+        }
+        report.effective_profile = Some(master.effective_profile);
+        fields.check_disk()?;
+        self.check_page_ticket(&fields, generation)?;
+        Ok(report)
+    }
+
     fn check_page_ticket(&self, fields: &StudioFields, generation: Uuid) -> Result<(), String> {
         let guard = self.inner.lock().map_err(|_| "Studio 会话锁已损坏")?;
         let current = guard.sessions.get(&fields.session_id).is_some_and(|entry| {
@@ -114,6 +224,7 @@ impl TemplateStudioSessionManager {
                 return Err(STALE.into());
             }
             entry.page_request = Some((request.revision, generation));
+            entry.direct_print = None;
             (
                 entry.fields.clone(),
                 entry.base_profile.clone(),
@@ -124,56 +235,67 @@ impl TemplateStudioSessionManager {
 
         let snapshot = fields.clone();
         let map_requested = request.map_pages.is_some();
-        let (bytes, projection, direct_content) = tokio::task::spawn_blocking(move || {
-            snapshot.check_disk()?;
-            let project = |bytes: &[u8], doc: &DocDocument, ledger| {
-                map_requested
-                    .then(|| {
-                        crate::render_service::word_layout::Projection::new(bytes, doc, ledger)
-                    })
-                    .transpose()
-            };
-            let (bytes, projection, direct_content) = match source {
-                PageSource::Reference => ((*snapshot.bytes).clone(), None, None),
-                PageSource::Direct(draft) => {
-                    let master =
-                        crate::render_service::studio_authoring::compile(&snapshot, *draft)?;
-                    let projection = project(&master.bytes, &master.doc, master.ledger)?;
-                    (
-                        master.bytes,
-                        projection,
-                        Some(StudioDirectContent {
-                            base_hash: master.base_hash,
-                            blocks: master.doc.blocks,
-                            protection: master.protection,
-                            form: master.form,
-                        }),
-                    )
-                }
-                PageSource::Explicit(draft) => {
-                    crate::style_store::validate_style_profile(&draft.effective_profile)?;
-                    let mode =
-                        parse_validated_numbering_mode(draft.heading_numbering_mode.as_deref())?;
-                    let compiled = compile_studio_draft_docx_bytes(
-                        snapshot.current(draft.zone_selection.as_ref())?,
-                        &snapshot.session_id,
-                        &base,
-                        &roles,
-                        numbering.as_ref(),
-                        &draft.effective_profile,
-                        draft.role_map.as_ref(),
-                        mode.as_deref(),
-                        &draft.doc,
-                    )?;
-                    let projection = project(&compiled.bytes, &draft.doc, compiled.ledger)?;
-                    (compiled.bytes, projection, None)
-                }
-            };
-            crate::render_service::check_print_source(&bytes)?;
-            Ok::<_, String>((bytes, projection, direct_content))
-        })
-        .await
-        .map_err(|e| format!("生成页面输入失败: {e}"))??;
+        let (bytes, projection, direct_content, direct_hash) =
+            tokio::task::spawn_blocking(move || {
+                snapshot.check_disk()?;
+                let direct_hash = if let PageSource::Direct(draft) = &source {
+                    Some(draft_hash(draft)?)
+                } else {
+                    None
+                };
+                let (bytes, projection, direct_content) = match source {
+                    PageSource::Reference => ((*snapshot.bytes).clone(), None, None),
+                    PageSource::Direct(draft) => {
+                        let master =
+                            crate::render_service::studio_authoring::compile(&snapshot, *draft)?;
+                        let projection = map_requested
+                            .then(|| {
+                                Projection::new_direct(
+                                    &master.bytes,
+                                    &master.doc,
+                                    master.ledger,
+                                    &master.effective_profile,
+                                )
+                            })
+                            .transpose()?;
+                        (
+                            master.bytes,
+                            projection,
+                            Some(StudioDirectContent {
+                                base_hash: master.base_hash,
+                                blocks: master.doc.blocks,
+                                protection: master.protection,
+                                form: master.form,
+                            }),
+                        )
+                    }
+                    PageSource::Explicit(draft) => {
+                        crate::style_store::validate_style_profile(&draft.effective_profile)?;
+                        let mode = parse_validated_numbering_mode(
+                            draft.heading_numbering_mode.as_deref(),
+                        )?;
+                        let compiled = compile_studio_draft_docx_bytes(
+                            snapshot.current(draft.zone_selection.as_ref())?,
+                            &snapshot.session_id,
+                            &base,
+                            &roles,
+                            numbering.as_ref(),
+                            &draft.effective_profile,
+                            draft.role_map.as_ref(),
+                            mode.as_deref(),
+                            &draft.doc,
+                        )?;
+                        let projection = map_requested
+                            .then(|| Projection::new(&compiled.bytes, &draft.doc, compiled.ledger))
+                            .transpose()?;
+                        (compiled.bytes, projection, None)
+                    }
+                };
+                crate::render_service::check_print_source(&bytes)?;
+                Ok::<_, String>((bytes, projection, direct_content, direct_hash))
+            })
+            .await
+            .map_err(|e| format!("生成页面输入失败: {e}"))??;
         self.check_page_ticket(&fields, generation)?;
 
         let output = Arc::new(OnceLock::new());
@@ -231,7 +353,14 @@ impl TemplateStudioSessionManager {
         })
         .await
         .map_err(|e| format!("提取页面输出失败: {e}"))??;
-        self.check_page_ticket(&fields, generation)?;
+        let mut guard = self.inner.lock().map_err(|_| "Studio 会话锁已损坏")?;
+        let entry = guard.sessions.get_mut(&fields.session_id).ok_or(STALE)?;
+        if !fields.matches(&entry.fields)
+            || entry.page_request.is_none_or(|(_, id)| generation != id)
+        {
+            return Err(STALE.into());
+        }
+        entry.direct_print = direct_hash.map(|hash| (pagination.input_sha256.clone(), hash));
         Ok(pagination)
     }
 }

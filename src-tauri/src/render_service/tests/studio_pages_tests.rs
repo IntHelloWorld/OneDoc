@@ -443,6 +443,100 @@ async fn direct_edits_use_the_pinned_word_baseline_and_never_queue_a_stale_plan(
 }
 
 #[tokio::test]
+async fn inspect_direct_print_checks_revision_draft_logical_owner_and_child_without_word() {
+    use crate::models::SourceFormatRequest;
+    use serde_json::{json, Value};
+    let f = setup(vec![], false).await;
+    let mut req = direct(f.request.clone());
+    let page = f.studio.render_pages(&f.render, req.clone()).await.unwrap();
+    let original = page.direct_content.unwrap();
+    let target = json!({"sessionId":req.session_id,"target":{
+        "kind":"direct","index":0,"id":original.blocks[0].id(),"childIdx":0,
+        "baseHash":original.base_hash,"inputSha256":page.input_sha256,"draft":req.direct_draft
+    }});
+    let inspect = |value: Value| {
+        let request =
+            serde_json::from_value::<SourceFormatRequest>(value).map_err(|e| e.to_string())?;
+        f.studio
+            .inspect_direct_format(&request, |bytes, normalized| {
+                Ok(crate::template_pkg::inspect_source_location(bytes, normalized)?.report)
+            })
+    };
+    let report = inspect(target.clone()).unwrap();
+    assert_eq!(report.child_idx, Some(0));
+    assert_eq!(report.paragraphs[0].excerpt, "letter");
+    assert!(report.effective_profile.is_some());
+    for (key, value) in [
+        ("index", json!(1)),
+        ("childIdx", json!(1)),
+        ("id", json!("foreign")),
+        ("baseHash", json!("a".repeat(64))),
+        ("inputSha256", json!("a".repeat(64))),
+        ("indexed", json!(true)),
+    ] {
+        let mut bad = target.clone();
+        bad["target"][key] = value;
+        assert!(inspect(bad).is_err(), "{key}");
+    }
+    for (key, value) in [
+        ("sessionId", json!("other")),
+        ("paragraphIndex", json!(0)),
+        ("runIndex", json!(99)),
+        ("runIndex", Value::Null),
+    ] {
+        let mut bad = target.clone();
+        bad[key] = value;
+        assert!(inspect(bad).is_err(), "{key}");
+    }
+    let mut forged = target.clone();
+    forged["target"]["draft"]["effectiveProfile"]["name"] = json!("different-profile");
+    assert!(inspect(forged).is_err());
+    assert_eq!(f.stats.executed_requests.lock().unwrap().len(), 1);
+
+    // Two identical paragraphs still have independent logical and XML addresses.
+    let second = "b-00000000000000000000000000000001";
+    let picture = "b-00000000000000000000000000000002";
+    let png="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let draft = req.direct_draft.as_mut().unwrap();
+    draft.changes = Some(
+        serde_json::from_value(json!({"baseHash":original.base_hash,"operations":[
+            {"type":"insert","index":0,"id":original.blocks[0].id(),"side":"after",
+             "block":{"type":"paragraph","id":second,"runs":[{"text":"letter"}]}},
+            {"type":"insert","index":1,"id":second,"side":"after",
+             "block":{"type":"image","id":picture,"src":png}},
+            {"type":"placePicture","index":2,"id":picture,"placement":{"align":"center",
+                "layout":{"widthEmu":360000,"heightEmu":360000}}}
+        ]}))
+        .unwrap(),
+    );
+    let edited = f.studio.render_pages(&f.render, req.clone()).await.unwrap();
+    assert!(inspect(target.clone()).is_err());
+    let mut current = target;
+    current["target"]["inputSha256"] = json!(edited.input_sha256);
+    current["target"]["draft"] = json!(req.direct_draft);
+    current["target"]["childIdx"] = json!(1);
+    assert!(inspect(current.clone()).is_err());
+    current["target"]["id"] = json!(second);
+    current["target"]["index"] = json!(1);
+    assert_eq!(
+        inspect(current.clone()).unwrap().paragraphs[0].excerpt,
+        "letter"
+    );
+    current["target"]["id"] = json!(picture);
+    current["target"]["index"] = json!(2);
+    current["target"]["childIdx"] = json!(2);
+    let image = inspect(current.clone()).unwrap();
+    assert_eq!(image.child_idx, Some(2));
+    assert!(image.effective_profile.is_some());
+    let mut bad = current.clone();
+    bad["runIndex"] = json!(0);
+    assert!(inspect(bad).is_err());
+    f.studio.render_pages(&f.render, f.request).await.unwrap();
+    assert!(inspect(current).is_err());
+    assert_eq!(f.stats.executed_requests.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
 async fn direct_library_pages_reject_legacy_sessions_and_external_replacement() {
     let f = setup(
         vec![Behavior::Success {
@@ -522,4 +616,53 @@ async fn direct_library_pages_reject_legacy_sessions_and_external_replacement() 
         .contains("TEMPLATE_CAS_CONFLICT"));
     assert_eq!(f.stats.executed_requests.lock().unwrap().len(), 1);
     assert_eq!(fs::read(&path).unwrap(), legacy);
+}
+
+#[tokio::test]
+async fn imported_picture_must_pass_the_replay_decoder_before_placement_review() {
+    use crate::template_pkg::{authoring, build_builtin_dotx_from_parts};
+    use serde_json::json;
+    let f = setup(vec![], false).await;
+    let mut profile = preset_modern_report();
+    profile.id = "tpl-unsupported-placement".into();
+    let seed = crate::docx_compiler::build_builtin_shell_seed(&profile).unwrap();
+    let shell = build_builtin_dotx_from_parts(seed, authoring::WRITING, None).unwrap();
+    // A recognized PNG with an invalid IEND checksum. The ordinary master
+    // packager only needs the signature and the print service here is fake.
+    let picture = serde_json::from_value(json!({
+        "type":"image", "id":"chart",
+        "src":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYIA=",
+        "layout":{"widthEmu":360000,"heightEmu":360000}
+    })).unwrap();
+    let bytes = authoring::encode(&shell, vec![picture], None, None).unwrap();
+    let entry = authoring::open(&bytes).unwrap().entry;
+    fs::write(f.tmp.path().join(format!("{}.dotx", profile.id)), bytes).unwrap();
+    let info = f
+        .studio
+        .open_library_session(
+            f.tmp.path().into(),
+            OpenStudioLibrarySessionRequest {
+                template_id: entry.id,
+                expected_revision: entry.template_revision.unwrap(),
+                expected_shell_hash: entry.shell_hash,
+            },
+        )
+        .unwrap();
+    let mut req = direct(RenderStudioPagesRequest {
+        session_id: info.session_id,
+        ..f.request
+    });
+    req.direct_draft.as_mut().unwrap().effective_profile = entry.profile;
+    let page = f.studio.render_pages(&f.render, req.clone()).await.unwrap();
+    let content = page.direct_content.unwrap();
+    let request = serde_json::from_value(json!({"sessionId":req.session_id,"target":{
+        "kind":"direct","index":0,"id":"chart","childIdx":0,
+        "baseHash":content.base_hash,"inputSha256":page.input_sha256,"draft":req.direct_draft
+    }}))
+    .unwrap();
+    let err = f
+        .studio
+        .inspect_direct_format(&request, |_, _| panic!("unreviewable placement"))
+        .unwrap_err();
+    assert!(err.contains("PNG"), "{err}");
 }

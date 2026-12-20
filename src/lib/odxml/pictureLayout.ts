@@ -93,7 +93,7 @@ function assertAnchor(anchor: unknown): asserts anchor is PictureAnchor {
   }
 }
 
-function assertLayout(layout: unknown): asserts layout is PictureLayout {
+export function assertPictureLayoutProperties(layout: unknown): asserts layout is PictureLayout {
   checkRecord(layout, layoutFields);
   if (!integer(layout.widthEmu, 1, MAX_EMU) || !integer(layout.heightEmu, 1, MAX_EMU)) {
     throw new PictureLayoutError("图片宽高须为 1–20116800 EMU 的整数");
@@ -129,7 +129,7 @@ export function assertPictureLayout(image: ImageBlock): void {
   if (image.widthMm === null) throw new PictureLayoutError("图片宽度不能为 null");
   if (image.layout === undefined) return;
   if (image.widthMm !== undefined) throw new PictureLayoutError("图片不能同时指定宽度和精确版式");
-  assertLayout(image.layout);
+  assertPictureLayoutProperties(image.layout);
 }
 
 function decodeValue(field: keyof typeof names, raw: string): string | number | boolean {
@@ -160,7 +160,7 @@ export function parsePictureLayout(attrs: Map<string, string>): PictureLayout | 
   if (Object.keys(anchor).length) layout.anchor = anchor;
   if (!Object.keys(layout).length) return;
   if (attrs.has("data-width-mm")) throw new PictureLayoutError("图片不能同时指定 data-width-mm 和精确版式");
-  assertLayout(layout);
+  assertPictureLayoutProperties(layout);
   return layout;
 }
 

@@ -1,4 +1,4 @@
-import type { SourceFormatReport, SourceFormatRequest } from "../../../../types/sourceFormat";
+import type { DirectFormatRequest, SourceFormatReport, SourceFormatRequest } from "../../../../types/sourceFormat";
 import type { DocxBodyChild } from "../../../../types/studioCompare";
 
 /** Synthetic paragraph-only source. Add tables, sections and missing anchors explicitly. */
@@ -35,13 +35,14 @@ export function mountStudioPages(container: HTMLDivElement) {
   }
 }
 
-export async function inspectSourceFixture(request: SourceFormatRequest): Promise<SourceFormatReport> {
+export async function inspectSourceFixture(request: SourceFormatRequest | DirectFormatRequest): Promise<SourceFormatReport> {
   const { target, runIndex } = request;
-  const address = target.kind === "body"
+  const address = target.kind !== "headerFooter"
     ? { childIdx: target.childIdx, sectionIndex: 1, part: "word/document.xml", sharedSections: [] }
     : { sectionIndex: target.sectionIndex, part: "word/" + target.zone + "1.xml", sharedSections: [1, 2] };
   return {
     ...address,
+    ...(target.kind === "direct" && { effectiveProfile: target.draft.effectiveProfile }),
     locked: target.kind === "headerFooter",
     paragraphs: [{ index: 0, excerpt: "Abc", cellPath: [] }],
     paragraphIndex: 0,

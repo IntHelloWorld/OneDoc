@@ -17,6 +17,7 @@ import type { DocBlock, DocDocument, TextRun } from "../../types/document";
 import type { HeadingNumbering, StyleProfile } from "../../types/style";
 import { headingLayoutCss, paragraphLayoutCss } from "../../lib/style/cssMapper";
 import { resolveHeadingLayout, withHeadingLayout } from "../../lib/style/headingLayouts";
+import { placePicture } from "../../lib/style/picturePlacement";
 import { resolveParagraphLayout } from "../../lib/style/paragraphLayouts";
 import type { ArtworkEdit } from "./ParagraphArtworkEditor";
 
@@ -229,6 +230,7 @@ export function isHeadingExcludedFromNumbering(
 }
 
 export type InlineEditPayload =
+  | { picturePlacementEdit: { original: ImageBlock; style: StyleProfile; alt: string; caption: string } }
   | { pageBreakEdit: { original: Extract<DocBlock, { type: "page_break" }>; layoutRef: string } }
   | { tableEdit: {
       original: Extract<DocBlock, { type: "table" }>;
@@ -290,11 +292,26 @@ export function applyInlineEditToDocument(
   doc: DocDocument,
   blockId: string,
   payload: InlineEditPayload,
-  numbering: HeadingNumbering
+  numbering: HeadingNumbering,
+  odAssets?: Readonly<Record<string, string>>
 ): DocDocument {
   let nextTitle = doc.title;
   const nextBlocks = doc.blocks.map((item) => {
     if (item.id !== blockId) return item;
+    if ("picturePlacementEdit" in payload) {
+      const { original, style, alt, caption } = payload.picturePlacementEdit;
+      if (item !== original || !style.picturePlacement) throw new Error("Picture placement target changed");
+      const next = placePicture(original, style.picturePlacement, style, odAssets);
+      if (alt !== (original.alt ?? "")) {
+        if (alt.trim()) next.alt = alt;
+        else delete next.alt;
+      }
+      if (caption !== (original.caption ?? "")) {
+        if (caption.trim()) next.caption = caption;
+        else delete next.caption;
+      }
+      return next;
+    }
     if ("pageBreakEdit" in payload) {
       if (item !== payload.pageBreakEdit.original) throw new Error("Page break edit no longer matches its block");
       const next = { ...item };

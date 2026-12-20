@@ -31,7 +31,11 @@ pub(super) fn is_known_optional_style_pointer(tokens: &[String]) -> bool {
     match tokens.len() {
         1 => matches!(
             tokens[0].as_str(),
-            "schemaVersion" | "headingLayouts" | "tableLayouts" | "paragraphLayouts"
+            "schemaVersion"
+                | "headingLayouts"
+                | "tableLayouts"
+                | "paragraphLayouts"
+                | "picturePlacement"
         ),
         2 => {
             (tokens[0] == "page"
@@ -88,7 +92,7 @@ pub(super) fn is_known_optional_style_pointer(tokens: &[String]) -> bool {
     }
 }
 
-// Layouts are replaced as whole lists. Resolve all three lists together before
+// Replace layout collections and picture placement atomically before
 // checking references, independent of ordinary style warnings on .od save.
 pub(crate) fn resolve_layout_overrides<'a>(
     base: &'a StyleProfile,
@@ -108,6 +112,11 @@ pub(crate) fn resolve_layout_overrides<'a>(
             serde_json::from_value(value.clone()).map_err(|e| format!("段落版式覆写无效：{e}"))?;
         // [] clears the override target. Profiles represent absence by omission.
         profile.to_mut().paragraph_layouts = (!layouts.is_empty()).then_some(layouts);
+    }
+    if let Some(value) = overrides.get("/picturePlacement") {
+        profile.to_mut().picture_placement = Some(
+            serde_json::from_value(value.clone()).map_err(|e| format!("图片版式覆写无效：{e}"))?,
+        );
     }
     if matches!(profile, Cow::Owned(_)) {
         // Never let a replacement hide malformed base definitions. A missing
@@ -143,8 +152,12 @@ pub fn apply_style_overrides(
 
         if matches!(
             pointer.as_str(),
-            "/headingLayouts" | "/tableLayouts" | "/paragraphLayouts"
+            "/headingLayouts" | "/tableLayouts" | "/paragraphLayouts" | "/picturePlacement"
         ) {
+            continue;
+        }
+        if tokens[0] == "picturePlacement" {
+            warnings.push(format!("图片版式只支持整体覆写: {pointer}"));
             continue;
         }
         let (parents, leaf) = tokens.split_at(tokens.len() - 1);

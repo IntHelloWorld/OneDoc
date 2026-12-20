@@ -8,6 +8,8 @@ import type { StudioDirectContent, StudioDirectOperation, StudioFieldOccurrence 
 import { getModalStackDepth, ModalDialog } from "../common/ModalDialog";
 import { FixedRangeActions } from "./FixedRangeActions";
 import { DirectFieldActions } from "./DirectFieldActions";
+import { DirectStyleActions } from "./DirectStyleActions";
+import type { DirectStyleContext } from "./directStyleCapture";
 import { onTarget } from "./directFieldPlan";
 import { DirectTableField, DirectTextField, type ReadBlock } from "./DirectEditorFields";
 import { resolveDirectTarget, STALE_TARGET, type EditTarget } from "./directEditTarget";
@@ -15,6 +17,7 @@ import type { RailFeedback } from "./useWordRailGesture";
 
 export interface DirectEditorContext {
   content: StudioDirectContent;
+  style?: DirectStyleContext;
   commit(operation: StudioDirectOperation, range?: readonly [string, string]): void;
   locate?(occurrence: StudioFieldOccurrence): void;
   disabled: boolean;
@@ -134,6 +137,7 @@ export function DirectContentEditor({ editor, feedback, editTrigger, emptyCurren
         data-testid="studio-edit-open" className={actionButton} onClick={e => open("update",e.currentTarget)}>
         <Pencil size={14} />{target.text ? "编辑"+target.label : "替换图片"}
       </button>}
+      {editor.style && <DirectStyleActions editor={editor} target={target} feedback={feedback} />}
       <DirectFieldActions editor={editor} target={target} canEdit={feedback.canEdit}
         pageCurrent={emptyCurrent} listTrigger={bound ? editTrigger : undefined} />
       {(first || after || before) && <button type="button" data-testid="studio-edit-insert"

@@ -63,7 +63,7 @@ describe("explicit run typography in ODXML", () => {
     const parsed = parse('<h2><span font-east-asia="宋体">标题</span></h2>' +
       '<ul><li><span spacing-twips="0"> </span>X<span snap-to-grid="false">Y</span></li></ul>' +
       '<table><thead><tr><th><span hint="default">Z</span></th></tr></thead>' +
-      '<tbody><tr><td><span color="#000000" font-ascii="Arial">  </span></td></tr></tbody></table>');
+      '<tbody><tr><td><span color="#1E293B" font-ascii="Arial">  </span></td></tr></tbody></table>');
     const { blocks } = normalizeBlocksAgainstProfile(parsed.blocks, profile);
     expect(blocks).toMatchObject([
       { type: "heading", text: "标题", runs: [{ text: "标题", typography: { eastAsia: "宋体" } }] },
@@ -75,6 +75,18 @@ describe("explicit run typography in ODXML", () => {
     expect(xml).not.toContain("color=");
     expect(odXmlToBlocks(xml).blocks).toStrictEqual(blocks);
     for (const block of blocks) expect(() => astToMarkdown(documentOf([block]))).toThrow(/Markdown/);
+  });
+
+  it("retains black and near-black exceptions when a detached document uses a captured color", () => {
+    const body = { ...profile.typography.body, color: "#14666D" };
+    const template = { ...profile, typography: { ...profile.typography, body } };
+    const parsed = parse('<p>First<span color="#000000">X</span><span color="#222222">Y</span></p>');
+    const { blocks } = normalizeBlocksAgainstProfile(parsed.blocks, template);
+    expect(blocks).toStrictEqual(parsed.blocks);
+    const xml = blocksToOdXml(blocks, { profile: template });
+    expect(xml).toContain('color="#000000"');
+    expect(xml).toContain('color="#222222"');
+    expect(odXmlToBlocks(xml).blocks).toStrictEqual(blocks);
   });
 
   it("compares by field regardless of insertion order and never merges across differing overrides", () => {

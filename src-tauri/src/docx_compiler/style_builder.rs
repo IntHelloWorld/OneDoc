@@ -183,6 +183,12 @@ impl<'a> RoleFormatting<'a> {
         self.with_paragraph_layout(layout.and_then(|l| l.paragraph_layout_ref.as_deref()))
     }
 
+    pub(super) fn for_inline_picture(mut self) -> Self {
+        let (height, rule) = line_spacing_attributes(self.spec);
+        self.layout.picture_minimum = (rule == "exact").then_some(height);
+        self
+    }
+
     pub(super) fn with_paragraph_layout(mut self, id: Option<&str>) -> Result<Self, String> {
         self.layout.paragraph = id.map(|id| self.profile.paragraph_layout(id)).transpose()?;
         Ok(self)

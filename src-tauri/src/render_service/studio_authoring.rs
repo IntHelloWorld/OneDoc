@@ -132,7 +132,14 @@ pub(crate) fn prepare(
     let baseline = (&fields.session_id, draft_id, &blocks, &protection, &form);
     let base_hash = sha256_hex(&serde_json::to_vec(&baseline).map_err(|e| e.to_string())?);
     if let Some(changes) = changes {
-        edits::apply(&mut blocks, &base_hash, changes, &mut protection, &mut form)?;
+        edits::apply(
+            &mut blocks,
+            &base_hash,
+            changes,
+            &mut protection,
+            &mut form,
+            &mut profile,
+        )?;
     }
     style_store::validate_style_profile(&profile)?;
     profile.validate_layout_references(&blocks)?;
@@ -182,6 +189,7 @@ pub(crate) fn prepare(
 }
 
 pub(crate) struct CompiledMaster {
+    pub effective_profile: StyleProfile,
     pub bytes: Vec<u8>,
     pub doc: DocDocument,
     pub ledger: EmissionLedger,
@@ -212,6 +220,7 @@ pub(crate) fn compile(
     let (bytes, ledger) =
         compile_read_only_native_docx(&doc, &master.entry.profile, &master.shell, mode)?;
     Ok(CompiledMaster {
+        effective_profile: master.entry.profile,
         bytes,
         doc,
         ledger,

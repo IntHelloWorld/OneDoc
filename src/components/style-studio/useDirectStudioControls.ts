@@ -4,6 +4,7 @@ import { pickStudioCompareSourceFile } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
 import { getModalStackDepth } from "../common/ModalDialog";
+import { applyStyleChange, type DirectStyleChange } from "./directStyleCapture";
 import type { useStyleStudioDraft } from "./useStyleStudioDraft";
 import { useStudioWindowClose } from "./useStudioHistory";
 
@@ -83,6 +84,12 @@ function useDirectHistory(studio: Studio) {
     record({ profile: draft, changes, restoreId }, undefined, prior);
   }
 
+  function applyStyle(id: string, change: DirectStyleChange, inspected: StyleProfile) {
+    const prior = { ...current, restoreId: id, restoreRange: undefined };
+    const profile = applyStyleChange(draft, change, inspected);
+    record({ ...prior, profile }, undefined, prior);
+  }
+
   function change(field: Metadata, value: string) {
     if (draft[field] !== value) record({ ...content, profile: { ...draft, [field]: value } }, field);
   }
@@ -100,7 +107,7 @@ function useDirectHistory(studio: Studio) {
   }
 
   return {
-    change, finish, opened, commit, changes: content.changes, restoreId: content.restoreId, restoreRange: content.restoreRange,
+    change, finish, opened, commit, applyStyle, changes: content.changes, restoreId: content.restoreId, restoreRange: content.restoreRange,
     canUndo: Boolean(history.past.length), canRedo: Boolean(history.future.length),
     undo: () => restore(true), redo: () => restore(false),
     reset: () => record({ profile: opened }),

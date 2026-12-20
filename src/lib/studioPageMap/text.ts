@@ -94,7 +94,7 @@ export class GlyphResolver {
       const item = fragment("text", range, glyph);
       item.start = unit.start;
       item.end = unit.end;
-      if (!range.positions) {
+      if (!range.positions && range.owner.unit?.generatedPrefix === undefined) {
         item.utf16 = {
           start: unit.start - range.owner.paragraphStart,
           end: unit.end - range.owner.paragraphStart,

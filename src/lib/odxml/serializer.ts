@@ -318,7 +318,7 @@ function serializeBlock(
 
     case "image": {
       const effectiveAlign =
-        profile && isDefaultImageAlign(block)
+        profile && isDefaultImageAlign(block, profile)
           ? undefined
           : nonEmptyAttr(block.align);
       const figAttrs = attrsToString([
@@ -404,7 +404,7 @@ function serializeBlock(
  * - Defaults `includeIds = false` (clean semantic XML without `id` attributes).
  * - When `options?.profile?.numbering.enabled` is `true`, omits `<num>` tags.
  * - When `options?.profile` is provided, strips default `align`, `figure@data-align="center"`,
- *   and default/near-black `TextRun.color`. Bound paragraphs and grids retain their direct settings.
+ *   and role-matching `TextRun.color`. Bound paragraphs and grids retain their direct settings.
  */
 export function serializeBlocksWithLineMap(
   blocks: DocBlock[],

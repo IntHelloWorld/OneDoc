@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { deepEqual } from "../../lib/style/pointer";
+import { PictureLayoutError } from "../../lib/odxml/pictureLayout";
 import { isSafeImageSrc } from "../../lib/imagePolicy";
 import { STALE_WRITING_ERROR, writingRevision } from "../../lib/writingPolicy";
 import { artworkIssue } from "../../lib/artwork/document";
@@ -143,6 +144,15 @@ export function usePreviewBlockActions() {
         showToast("error", STALE_WRITING_ERROR);
         return;
       }
+      if ("picturePlacementEdit" in payload) {
+        const { original, style } = payload.picturePlacementEdit;
+        if (state.activeFileKind !== "od" || state.document.id !== docId || state.pendingDiff ||
+            editingTarget?.blockId !== blockId || state.effectiveStyle !== style ||
+            state.document.blocks.find(block => block.id === blockId) !== original) {
+          showToast("error", "图片或模板版式已变更，请重新打开编辑。");
+          return;
+        }
+      }
       if ("pageBreakEdit" in payload) {
         const { original, layoutRef } = payload.pageBreakEdit;
         if (state.activeFileKind !== "od" || state.document.id !== docId || state.pendingDiff ||
@@ -152,12 +162,20 @@ export function usePreviewBlockActions() {
           return;
         }
       }
-      const nextDoc = applyInlineEditToDocument(
-        state.document,
-        blockId,
-        payload,
-        state.effectiveStyle.numbering
-      );
+      let nextDoc: typeof state.document;
+      try {
+        nextDoc = applyInlineEditToDocument(
+          state.document,
+          blockId,
+          payload,
+          state.effectiveStyle.numbering,
+          state.odAssets
+        );
+      } catch (error) {
+        if (!(error instanceof PictureLayoutError)) throw error;
+        showToast("error", error.message);
+        return;
+      }
       if ("runRows" in payload && payload.artworkEdit) {
         const issue = artworkIssue(state.activeFileKind, nextDoc.blocks);
         if (issue) {

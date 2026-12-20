@@ -81,6 +81,8 @@ A fixed cover and an appendix can surround a single writing area. A mandatory st
 
 Select a representative paragraph or object. Show its effective Word formatting, the proposed built-in destination and any differences or unsupported properties. The author explicitly chooses the role and confirms the scope. Use the existing role vocabulary for titles, heading levels, body, quotations, captions and table text. Preserve local exceptions, and distinguish changing one occurrence from updating the reusable style. A picture example supplies layout and caption treatment independently of its image bytes.
 
+In the direct editor, use the margin to select a whole numbered heading. Review the compiled paragraph and, where necessary, select a single run to resolve a mixed value. Updating a template style changes the selected built-in role. Applying a style once changes only the selected paragraph or heading to body or heading level 1–4. The latter action may renumber later headings. A caption can take its reusable typography from an ordinary paragraph. Capture the placement from a standalone picture with explicit dimensions, then opt in on another picture from Studio or the writing editor. See [role capture](./STYLE_AND_OOXML.md#capturing-a-built-in-role) for restrictions.
+
 Keep page size, margins, section starts, headers, footers, page numbers and heading numbering available in context. Preserve inherited settings until edited. Build a live table of contents from the headings in the selected view, report stale or changed entries for review, and verify links and printed page numbers after reflow. A generated label is distinct from editable text.
 
 ### Two table jobs

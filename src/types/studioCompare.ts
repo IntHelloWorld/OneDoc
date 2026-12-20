@@ -91,6 +91,12 @@ export interface RenderStudioDraftPdfRequest {
 
 export type StudioPageMode = "reference" | "authoring" | "complete" | "starting";
 
+export interface StudioDirectDraft {
+  changes?: StudioDirectChanges;
+  effectiveProfile: StyleProfile;
+  headingNumberingMode?: string;
+}
+
 export type RenderStudioPagesRequest = {
   mapPages?: number[];
   sessionId: string;
@@ -104,11 +110,7 @@ export type RenderStudioPagesRequest = {
   | {
       mode: "authoring";
       draft?: never;
-      directDraft: {
-        changes?: StudioDirectChanges;
-        effectiveProfile: StyleProfile;
-        headingNumberingMode?: string;
-      };
+      directDraft: StudioDirectDraft;
     }
   | {
       mode: Exclude<StudioPageMode, "reference">;

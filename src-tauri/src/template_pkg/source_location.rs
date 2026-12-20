@@ -101,6 +101,7 @@ pub fn inspect_source_location(
 ) -> Result<SourceFormatContext, String> {
     let doc = read_source_document(bytes)?;
     let story = match &request.target {
+        SourceFormatTarget::Direct { .. } => return Err("应先核对当前模板页面的排版输入".into()),
         SourceFormatTarget::Body { child_idx } => body_story(&doc, *child_idx)?,
         SourceFormatTarget::HeaderFooter {
             section_index,
@@ -119,6 +120,7 @@ pub fn inspect_source_location(
     let locked = !story.lock_reasons.is_empty();
     warnings.extend(story.lock_reasons);
     let report = SourceFormatReport {
+        effective_profile: None,
         part: story.part.to_string(),
         section_index: story.section_index,
         child_idx: story.child_idx,

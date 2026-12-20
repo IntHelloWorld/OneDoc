@@ -1,4 +1,4 @@
-import type { SourceFormatReport, SourceFormatRequest } from "../../types/sourceFormat";
+import type { DirectFormatRequest, SourceFormatReport, SourceFormatRequest } from "../../types/sourceFormat";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AttachExemplarAlignRequest,
@@ -99,7 +99,7 @@ export async function inspectDocxBodyStructure(
 }
 
 export async function inspectStudioSourceFormat(
-  request: SourceFormatRequest
+  request: SourceFormatRequest | DirectFormatRequest
 ): Promise<SourceFormatReport> {
   const { sessionId, target, paragraphIndex, runIndex } = request;
   return invoke<SourceFormatReport>("inspect_studio_source_format", {

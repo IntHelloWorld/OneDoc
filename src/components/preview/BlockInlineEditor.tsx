@@ -1,5 +1,7 @@
 import type { FileKind } from "../../types/workspace";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PictureLayoutError } from "../../lib/odxml/pictureLayout";
+import { placePicture } from "../../lib/style/picturePlacement";
 import { editTextRuns } from "../../lib/odxml/inlineRuns";
 import { parseInlineRuns } from "../../lib/markdown";
 import { applyRunMark, InlineRunTools } from "./InlineRunTools";
@@ -26,6 +28,7 @@ import {
 
 export interface BlockInlineEditorProps {
   block: DocBlock;
+  odAssets: Readonly<Record<string, string>>;
   fileKind: FileKind | "welcome";
   style: StyleProfile;
   headingDisplayMap: HeadingDisplayMap;
@@ -40,6 +43,7 @@ export interface BlockInlineEditorProps {
  */
 export function BlockInlineEditor({
   block,
+  odAssets,
   fileKind,
   style,
   headingDisplayMap,
@@ -60,6 +64,22 @@ export function BlockInlineEditor({
   });
   const [draft, setDraft] = useState(initialDraft);
   const editDraft = typeof draft === "string" ? draft : draft.map(run => run.text).join("");
+  const [pictureOrigin] = useState(() =>
+    isOdDocument && block.type === "image" ? { original: block, style } : undefined
+  );
+  const placementIssue = useMemo(() => {
+    if (!pictureOrigin?.style.picturePlacement) return;
+    if (!isOdDocument || block.type !== "image" || pictureOrigin.original !== block || pictureOrigin.style !== style) {
+      return "图片或模板版式已变更，请取消后重新打开编辑。";
+    }
+    try {
+      placePicture(block, pictureOrigin.style.picturePlacement, style, odAssets);
+    } catch (error) {
+      if (!(error instanceof PictureLayoutError)) throw error;
+      return error.message;
+    }
+  }, [block, isOdDocument, odAssets, pictureOrigin, style]);
+  const [applyPlacement, setApplyPlacement] = useState(false);
   const [imageDraft, setImageDraft] = useState<ImageEditDraft>(() =>
     getInitialImageEditDraft(block)
   );
@@ -151,6 +171,11 @@ export function BlockInlineEditor({
 
   const handleCommit = () => {
     if (blocked) return;
+    if (applyPlacement && pictureOrigin) {
+      const { alt, caption } = imageDraft;
+      onCommit(block.id, { picturePlacementEdit: { ...pictureOrigin, alt, caption } });
+      return;
+    }
     if (originalBreak) {
       onCommit(block.id, { pageBreakEdit: { original: originalBreak, layoutRef } });
       return;
@@ -187,6 +212,7 @@ export function BlockInlineEditor({
   }
 
   if (block.type === "image") {
+    const placement = pictureOrigin?.style.picturePlacement;
     const alignments: ImageEditDraft["align"][] = ["left", "center", "right"];
     if (block.layout) alignments.unshift("inherit");
     return (
@@ -194,6 +220,29 @@ export function BlockInlineEditor({
         onClick={(e) => e.stopPropagation()}
         className="no-print my-2 p-3 rounded-lg bg-white ai-luminous-rim space-y-2.5"
       >
+        {placement && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md bg-blue-50 px-3 py-2 text-xs text-slate-700">
+            <span className="min-w-0 flex-1">
+              <strong>模板图片版式</strong>
+              {" · "}{placement.layout.anchor ? "浮动" : "嵌入"}
+              {" · "}{(placement.layout.widthEmu / 36000).toFixed(2)} × {(placement.layout.heightEmu / 36000).toFixed(2)} mm
+              {" · "}{placement.align === "left" ? "居左" : placement.align === "right" ? "居右" :
+                placement.align === "center" ? "居中" : "默认对齐"}
+              {placement.layout.crop && " · 裁剪"}
+              {placement.layout.grayscale && " · 灰度"}
+              {placement.layout.bilevel && " · 黑白"}
+              {placement.layout.fill && " · 填充 " + placement.layout.fill}
+              <span className="mt-1 block text-[11px] text-slate-600">
+                {placementIssue ?? (applyPlacement ? "完成编辑后仅替换本图版式，保留原图和题注。" : "仅应用到当前图片。")}
+              </span>
+            </span>
+            <button type="button" data-testid="apply-template-picture-placement" aria-pressed={applyPlacement}
+              disabled={Boolean(placementIssue)} onClick={() => setApplyPlacement(active => !active)}
+              className="rounded-md border border-blue-200 bg-white px-2 py-1 text-blue-700 disabled:text-slate-400">
+              {applyPlacement ? "保留原版式" : "使用模板图片版式"}
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div className="space-y-1">
             <label className="text-[11px] font-medium text-[#475569]">
@@ -223,7 +272,7 @@ export function BlockInlineEditor({
               className="w-full px-2.5 py-1.5 text-xs bg-[#FAFBFC] border border-[rgba(15,23,42,0.10)] rounded-lg outline-none focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/12 transition-colors duration-150"
             />
           </div>
-          {block.layout ? (
+          {!applyPlacement && (block.layout ? (
             <div className="space-y-1 text-[11px] text-[#475569]">
               <div className="font-medium">
                 {block.layout.anchor ? "浮动图片" : "嵌入式图片"} · {(block.layout.widthEmu / 36000).toFixed(2)}
@@ -248,8 +297,8 @@ export function BlockInlineEditor({
                 className="w-full px-2.5 py-1.5 text-xs bg-[#FAFBFC] border border-[rgba(15,23,42,0.10)] rounded-lg outline-none focus:bg-white focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/12 tabular-nums transition-colors duration-150"
               />
             </div>
-          )}
-          <div className="space-y-1">
+          ))}
+          {!applyPlacement && <div className="space-y-1">
             <label className="text-[11px] font-medium text-[#475569]">
               对齐方式
             </label>
@@ -269,7 +318,7 @@ export function BlockInlineEditor({
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
         </div>
         <div className="flex items-center justify-end gap-1.5">
           <button
@@ -282,6 +331,7 @@ export function BlockInlineEditor({
           <button
             type="button"
             onClick={handleCommit}
+            disabled={applyPlacement && Boolean(placementIssue)}
             className="onedoc-cobalt-cta px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer"
           >
             完成编辑

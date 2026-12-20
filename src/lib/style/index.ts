@@ -1,9 +1,7 @@
 export { canonicalJsonStringify, sha256HexUtf8 } from "../crypto/canonicalHash";
 export {
   computePerceivedLuminance,
-  isBlackOrNearBlackColor,
   isLightSwatchBg,
-  isLightTextColor,
   isSafeColorValue,
   isTransparentColor,
   normalizeHexColorLower,

@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 pub struct SourceFormatRequest {
     pub session_id: String,
     pub target: SourceFormatTarget,
+    #[serde(default, deserialize_with = "super::run_typography::present")]
     pub paragraph_index: Option<usize>,
+    #[serde(default, deserialize_with = "super::run_typography::present")]
     pub run_index: Option<usize>,
 }
 
@@ -17,6 +19,14 @@ pub struct SourceFormatRequest {
     deny_unknown_fields
 )]
 pub enum SourceFormatTarget {
+    Direct {
+        index: usize,
+        id: String,
+        child_idx: usize,
+        base_hash: String,
+        input_sha256: String,
+        draft: Box<super::StudioDirectDraft>,
+    },
     Body {
         child_idx: usize,
     },
@@ -30,6 +40,8 @@ pub enum SourceFormatTarget {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceFormatReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effective_profile: Option<super::StyleProfile>,
     pub part: String,
     pub section_index: usize,
     #[serde(skip_serializing_if = "Option::is_none")]

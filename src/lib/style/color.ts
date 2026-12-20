@@ -63,24 +63,6 @@ export function computePerceivedLuminance(rgb: readonly [number, number, number]
   return (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
 }
 
-export function isBlackOrNearBlackColor(raw: string): boolean {
-  const rgb = parseHexRgb(raw);
-  if (!rgb) return false;
-  const [r, g, b] = rgb;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  return max <= 0x33 && max - min <= 16;
-}
-
-/**
- * Text/role brightness threshold (`> 0.65`) used by ODXML delta-only color normalization.
- */
-export function isLightTextColor(raw: string | undefined): boolean {
-  const rgb = parseHexRgb(raw ?? "");
-  if (!rgb) return false;
-  return computePerceivedLuminance(rgb) > 0.65;
-}
-
 /**
  * Swatch background brightness threshold (`>= 0.72`) used to render visible borders on light swatches.
  */

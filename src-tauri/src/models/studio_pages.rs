@@ -195,6 +195,10 @@ pub struct StudioWordUnit {
     pub ordinal: usize,
     pub kind: StudioWordUnitKind,
     pub picture_count: usize,
+    /// Heading numbers emitted by the compiler occupy Word positions but
+    /// are never part of the editable string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_prefix: Option<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub trailing_spacer: bool,
 }

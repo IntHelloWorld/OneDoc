@@ -80,9 +80,31 @@ fn drawing_and_symbol_placeholders_must_match_the_complete_paragraph() {
     let ps = &mut src.segments[0];
     let text = "/\rtext\u{f0fe}\r\t\r".encode_utf16().collect::<Vec<_>>();
     assert!(align(ps, &text));
-    assert!(ps[0].centered && ps[0].inline == 1 && !ps[0].opaque);
+    assert_eq!(ps[0].inline_position(80., 400., 100.), Some((230., true)));
+    assert!(ps[0].inline == 1 && !ps[0].opaque);
     assert!(ps[1].floating.len() == 1 && !ps[1].opaque);
     assert!(ps[2].opaque);
+}
+
+#[test]
+fn right_aligned_inline_position_uses_only_a_single_explicit_justification() {
+    for (properties, position) in [
+        (r#"<w:jc w:val="right"/>"#, Some((379.35, false))),
+        (r#"<w:jc w:val="left"/>"#, None),
+        (r#"<w:jc w:val="right"/><w:jc w:val="center"/>"#, None),
+        (
+            r#"<w:pPrChange><w:pPr><w:jc w:val="right"/></w:pPr></w:pPrChange>"#,
+            None,
+        ),
+        ("", None),
+    ] {
+        let source = document(&format!(
+            "<w:p><w:pPr>{properties}</w:pPr><w:r><w:drawing><wp:inline/></w:drawing></w:r></w:p>"
+        ));
+        let p = &source.segments[0][0];
+        assert_eq!(p.inline_position(79.35, 400., 100.), position);
+        assert_eq!(p.inline_position(79.35, 400., 450.), None);
+    }
 }
 
 #[test]
@@ -383,6 +405,77 @@ fn refuse_mirrored_or_spaced_cells_including_default_and_inherited_table_styles(
     assert!(grid::within_tolerance(&mut drift, 40.11, 40.));
     assert!(!grid::within_tolerance(&mut drift[1..], 39.89, 40.));
     assert!(grid::within_tolerance(&mut drift[..1], 40.01, 40.));
+}
+
+#[test]
+fn direct_heading_authorizes_only_exact_emitted_prefix_with_verified_whole_unit() {
+    let mut doc: crate::models::DocDocument = serde_json::from_value(serde_json::json!({
+        "id":"doc","title":"Map","styleProfileId":"modern-report","updatedAt":"2026-12-18",
+        "blocks":[{"type":"heading","id":"title","level":1,"text":"Alpha 𝄞"}]
+    }))
+    .unwrap();
+    let mut style = crate::style_store::presets::preset_modern_report();
+    style.numbering.enabled = true;
+    let prefix = crate::numbering::compute_heading_display(&doc.blocks, &style.numbering)["title"]
+        .prefix
+        .clone();
+    assert!(!prefix.is_empty());
+    let (bytes, ledger) =
+        crate::docx_compiler::compile_docx_with_ledger(&doc, &style, None, None).unwrap();
+    let i = ledger.spans[0].elem_range.start;
+    let legacy = Projection::new(&bytes, &doc, ledger.clone()).unwrap();
+    assert!(!legacy.verifies_child(0, i));
+    let proof = Projection::new_direct(&bytes, &doc, ledger.clone(), &style).unwrap();
+    assert!(proof.verifies_child(0, i));
+    let xml = crate::ooxml::package::DocxPackage::from_snapshot(&bytes)
+        .unwrap()
+        .read_xml("word/document.xml")
+        .unwrap()
+        .unwrap();
+    let source = Source::parse(&xml).unwrap();
+    let p = source
+        .segments
+        .iter()
+        .flatten()
+        .find(|p| p.child == i)
+        .unwrap();
+    let text = format!("{prefix}Alpha 𝄞\r");
+    let end = 7 + text.encode_utf16().count() as i32;
+    let mut layout = sample_layout();
+    let range = &mut layout.pages[0].lines[0].range;
+    range.text = text;
+    range.end = end;
+    range.owner = Some(p.owner(7, end, None));
+    let mut missing = layout.clone();
+    missing.pages[0].lines[0].range.owner = Some(source_owner(i, 7, end));
+    proof.bind(&mut missing);
+    assert!(missing.pages[0].lines[0].range.owner.is_none());
+    let mut wrong = layout.clone();
+    wrong.pages[0].lines[0].range.text =
+        wrong.pages[0].lines[0].range.text.replace("Alpha", "Omega");
+    proof.bind(&mut wrong);
+    assert!(wrong.pages[0].lines[0].range.owner.is_none());
+    proof.bind(&mut layout);
+    let owner = layout.pages[0].lines[0].range.owner.as_ref().unwrap();
+    assert_eq!(owner.block_id, "title");
+    assert_eq!(
+        owner.unit.as_ref().unwrap().generated_prefix,
+        Some(prefix.encode_utf16().count())
+    );
+    if let crate::models::DocBlock::Heading { text, .. } = &mut doc.blocks[0] {
+        *text = format!("{prefix}Alpha 𝄞");
+    }
+    assert!(
+        !Projection::new_direct(&bytes, &doc, ledger.clone(), &style)
+            .unwrap()
+            .verifies_child(0, i)
+    );
+    if let crate::models::DocBlock::Heading { text, .. } = &mut doc.blocks[0] {
+        *text = "Omega 𝄞".into();
+    }
+    assert!(!Projection::new_direct(&bytes, &doc, ledger, &style)
+        .unwrap()
+        .verifies_child(0, i));
 }
 
 #[test]

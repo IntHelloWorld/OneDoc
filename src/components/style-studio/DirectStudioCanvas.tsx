@@ -2,7 +2,9 @@ import { AlertCircle, LoaderCircle, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { StudioDirectChanges, StudioDirectContent, StudioDirectOperation, StudioFieldOccurrence } from "../../types/studioPageMap";
 import type { StyleProfile } from "../../types/style";
-import type { RenderStudioPagesRequest } from "../../types/studioCompare";
+import { inspectStudioSourceFormat } from "../../lib/tauri";
+import type { DirectStyleChange } from "./directStyleCapture";
+import type { RenderStudioPagesRequest, StudioDirectDraft } from "../../types/studioCompare";
 import { PAGE_LIMIT, selectionPages, StudioWordPages, type StudioWordPageState } from "./studioWordPages";
 import { locateField, type FieldLocation } from "./directFieldLocation";
 import type { RangeRestore } from "./useDirectStudioControls";
@@ -20,6 +22,7 @@ interface CanvasProps {
   restoreRange?: RangeRestore;
   disabled?: boolean;
   onOpenChange?(open: boolean): void;
+  onApplyStyle?(id: string, change: DirectStyleChange, inspected: StyleProfile): void;
   onCommit?(content: StudioDirectContent, operation: StudioDirectOperation, range?: RangeRestore): void;
 }
 
@@ -37,7 +40,7 @@ export function DirectStudioCanvas(props: CanvasProps) {
 }
 
 function SessionCanvas({
-  session, view, profile, headingNumberingMode, onReadyChange, onCommit, onOpenChange, changes, restoreId, restoreRange, disabled,
+  session, view, profile, headingNumberingMode, onReadyChange, onCommit, onApplyStyle, onOpenChange, changes, restoreId, restoreRange, disabled,
 }: CanvasProps & { session: DirectSession }) {
   const [state, setState] = useState<StudioWordPageState>({ status: "empty", stale: false });
   const [location, setLocation] = useState<FieldLocation>();
@@ -46,6 +49,9 @@ function SessionCanvas({
   const mapping = useRef(false);
   const restoreRevision = useRef<number | undefined>(undefined);
   const lastChanges = useRef(changes);
+  const lastLayout = useRef<string>(undefined);
+  const printed = useRef<StudioDirectDraft>(undefined);
+  const inspection = useRef<{ state: StudioWordPageState; id: string; profile?: StyleProfile }>(undefined);
   const active = useRef<StudioWordPageState | undefined>(undefined);
   const target = useRef(1);
   const [visible, setVisible] = useState(1);
@@ -59,6 +65,11 @@ function SessionCanvas({
   // should not send a Word job for every keystroke.
   const { name: _name, description: _description, category: _category, ...layout } = profile;
   const layoutKey = reference ? source : JSON.stringify([layout,headingNumberingMode]);
+
+  const directDraft: StudioDirectDraft = {
+    effectiveProfile: profile, ...(headingNumberingMode && { headingNumberingMode }),
+    ...(changes && { changes }),
+  };
 
   async function render(map: boolean, start = target.current, count = state.page?.identity.pageCount, restore = false) {
     setLocation(undefined);
@@ -82,12 +93,12 @@ function SessionCanvas({
     } else {
       request = {
         ...base, mode: "authoring", documentId: session.draftDocKey,
-        directDraft: {
-          effectiveProfile: profile, ...(headingNumberingMode && { headingNumberingMode }),
-          ...(changes && { changes }),
-        },
+        directDraft,
       };
     }
+    // Metadata can change without pagination. Inspect using the exact
+    // request Word printed, then apply to the current metadata in history.
+    printed.current = reference ? undefined : directDraft;
     await viewer.refresh(request, start, map);
     if (revision.current === base.revision && viewer.state.status === "ready") return viewer.state.page;
   }
@@ -102,8 +113,10 @@ function SessionCanvas({
     let retired = false;
     queueMicrotask(async () => {
       if (retired) return;
-      const edited = lastChanges.current !== changes;
+      const edited = lastChanges.current !== changes ||
+        (lastLayout.current !== undefined && lastLayout.current !== layoutKey && !!restoreId);
       lastChanges.current = changes;
+      lastLayout.current = layoutKey;
       if (!edited || view !== "authoring") {
         await render(false);
         return;
@@ -147,11 +160,47 @@ function SessionCanvas({
   }, [current, onReadyChange]);
 
   const content = state.directContent;
-  const editable = current && !preview && !disabled && lastChanges.current === changes;
+  const editable = current && !preview && !disabled && lastChanges.current === changes && lastLayout.current === layoutKey;
   useLayoutEffect(() => {
     active.current = editable ? state : undefined;
     return () => { active.current = undefined; };
   }, [editable, state, changes, layoutKey]);
+
+  function styleTarget(index: number, id: string) {
+    const sheet = state.railWindow;
+    const owner = sheet?.rail.units.find(u => u.complete && u.owner.blockId === id)?.owner;
+    if (!onApplyStyle || !sheet || !content || !state.page || active.current !== state || viewer.state !== state
+        || !viewer.isLive(sheet) || content.blocks[index]?.id !== id || owner?.zone !== "editable"
+        || owner.unit?.ordinal !== index) throw Error("当前页面已更新，请重新选择。");
+    return { childIdx: owner.childIndex, inputSha256: state.page.identity.inputSha256, baseHash: content.baseHash };
+  }
+
+  async function inspect(index: number, id: string, childIdx: number, runIndex?: number) {
+    const target = styleTarget(index, id);
+    if (!printed.current || target.childIdx !== childIdx) throw Error("当前选择已改变，请重新定位。");
+    const pending: NonNullable<typeof inspection.current> = { id, state };
+    inspection.current = pending;
+    const report = await inspectStudioSourceFormat({
+      sessionId: session.sessionId,
+      target: { ...target, index, id, kind: "direct", draft: printed.current },
+      ...(runIndex !== undefined && { runIndex }),
+    });
+    styleTarget(index, id);
+    if (inspection.current !== pending || report.childIdx !== childIdx || report.runIndex !== runIndex ||
+        !report.effectiveProfile) throw Error("格式检查结果已失效，请重新选择。");
+    pending.profile = report.effectiveProfile;
+    return report;
+  }
+
+  function apply(index: number, id: string, change: DirectStyleChange) {
+    styleTarget(index, id);
+    const reviewed = inspection.current;
+    if (!onApplyStyle || !reviewed?.profile || reviewed.state !== state || reviewed.id !== id) {
+      throw Error("请先检查当前段落或图片的格式。");
+    }
+    onApplyStyle(id, change, reviewed.profile);
+    active.current = undefined;
+  }
 
   function locate(at: StudioFieldOccurrence) {
     if (active.current !== state || viewer.state !== state || !state.railWindow || !viewer.isLive(state.railWindow)) {
@@ -200,6 +249,7 @@ function SessionCanvas({
           editor={current && !preview && onCommit && content && (state.railWindow || !content.blocks.length)
             ? {
               content, commit, locate, onOpenChange, disabled: !editable,
+              style: onApplyStyle ? { profile, headingMode: headingNumberingMode, inspect, apply } : undefined,
               ...(state.page?.identity.revision === restoreRevision.current && { restoreId, restoreRange: restoreRange?.ids }),
             } : undefined}
           locate={() => render(true)}

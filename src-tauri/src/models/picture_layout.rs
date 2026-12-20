@@ -2,6 +2,9 @@ use super::{run_typography::present, table_layout::present_record, validate_layo
 use serde::de::{value::MapAccessDeserializer, Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
+mod placement;
+pub use placement::PicturePlacementStyle;
+
 const MAX_EMU: u32 = 20_116_800;
 
 // Use one spelling for ODXML, JSON and Word. Only a string may select

@@ -19,13 +19,219 @@ fn decode(changes: Value) -> Result<StudioDirectChanges, String> {
 fn replay(baseline: Value, operations: Value) -> Result<Value, String> {
     let mut blocks = serde_json::from_value(baseline).unwrap();
     let changes = decode(json!({"baseHash":HASH,"operations":operations}))?;
-    apply(&mut blocks, HASH, changes, &mut None, &mut None)?;
+    apply(
+        &mut blocks,
+        HASH,
+        changes,
+        &mut None,
+        &mut None,
+        &mut preset_modern_report(),
+    )?;
     Ok(serde_json::to_value(blocks).unwrap())
 }
 
 fn edit(before: &Value, after: &Value) -> Result<Value, String> {
     let ops = json!([{"type":"update","index":0,"id":before["id"],"block":after}]);
     replay(json!([before]), ops).map(|v| v[0].clone())
+}
+
+#[test]
+fn assign_role_replays_one_occurrence_preserving_runs_layout_and_fixed_membership() {
+    let mut profile = preset_modern_report();
+    let runs = json!([{"text":"A","bold":false,"color":"#223344"},{"text":"B","italic":true}]);
+    let peer = json!({"type":"paragraph","id":"q","runs":runs});
+    let mut blocks = serde_json::from_value(json!([
+        {"type":"paragraph","id":"p","runs":runs,"indent":false},peer
+    ]))
+    .unwrap();
+    let mut protection = None;
+    let role = |name: &str| json!({"type":"assignRole","index":0,"id":"p","role":name});
+    let ops = json!([
+        {"type":"setFixed","edge":"prefix","index":0,"id":"p","ids":["p"]},
+        role("h1"),role("h2"),role("h1")
+    ]);
+    apply(
+        &mut blocks,
+        HASH,
+        decode(json!({"baseHash":HASH,"operations":ops})).unwrap(),
+        &mut protection,
+        &mut None,
+        &mut profile,
+    )
+    .unwrap();
+    profile.validate_layout_references(&blocks).unwrap();
+    crate::style_store::validate_style_profile(&profile).unwrap();
+    assert_eq!(protection.unwrap().prefix_ids, ["p"]);
+    assert_eq!(profile.layouts().len(), 2);
+    assert_eq!(profile.paragraph_layouts.as_ref().unwrap().len(), 1);
+    let h = &profile.layouts()[0];
+    let layout = profile
+        .paragraph_layout(h.paragraph_layout_ref.as_ref().unwrap())
+        .unwrap();
+    assert_eq!(layout.first_line_twips, Some(0));
+    assert_eq!(layout.first_line_chars, Some(0));
+    let expected =
+        json!({"id":"p","type":"heading","text":"AB","level":1,"runs":runs,"layoutRef":h.id});
+    assert_eq!(
+        serde_json::to_value(&blocks).unwrap(),
+        json!([expected, peer])
+    );
+    let original_ref = layout.id.clone();
+    role::assign(
+        &mut blocks[0],
+        crate::models::StudioBlockRole::Body,
+        &mut profile,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&blocks[0]).unwrap(),
+        json!({"type":"paragraph","id":"p","runs":runs,"layoutRef":original_ref})
+    );
+}
+
+#[test]
+fn retarget_heading_preserves_number_choice_and_offsets_without_mutating_shared_styles() {
+    use crate::models::StudioBlockRole;
+    let mut profile = preset_modern_report();
+    profile.heading_layouts = Some(
+        serde_json::from_value(json!([{
+            "id":"origin","name":"Existing","level":1,"beforeTwips":120,"leftTwips":0
+        }]))
+        .unwrap(),
+    );
+    let initial = profile.layouts()[0].clone();
+    let mut block = serde_json::from_value(json!({
+        "type":"heading","id":"p","text":"Alpha","numbered":false,"level":1,"layoutRef":"origin"
+    }))
+    .unwrap();
+    role::assign(&mut block, StudioBlockRole::H4, &mut profile).unwrap();
+    assert_eq!(profile.layouts()[0], initial);
+    let target = &profile.layouts()[1];
+    assert_eq!(target.level, 4);
+    assert_eq!(target.before_twips, Some(120));
+    assert_eq!(target.left_twips, Some(0));
+    assert_eq!(
+        serde_json::to_value(&block).unwrap(),
+        json!({
+            "type":"heading","id":"p","text":"Alpha","numbered":false,"level":4,"layoutRef":target.id
+        })
+    );
+    assert!(role::assign(&mut block, StudioBlockRole::Body, &mut profile).is_err());
+    profile.numbering.enabled = true;
+    profile.numbering.h1_pattern = "{n1}.".into();
+    let mut literal =
+        serde_json::from_value(json!({"type":"paragraph","id":"p","runs":[{"text":"1. Alpha"}]}))
+            .unwrap();
+    assert!(role::assign(&mut literal, StudioBlockRole::H1, &mut profile).is_err());
+}
+
+#[test]
+fn assign_role_rejects_ambiguous_or_stale_changes_including_bound_text() {
+    let assign = json!({"type":"assignRole","index":0,"id":"p","role":"h1"});
+    let body = json!({"type":"paragraph","id":"p","runs":[{"text":"AB"}]});
+    for invalid in [
+        json!({"type":"paragraph","id":"p","runs":[{"text":"\u{feff}"}]}),
+        json!({"type":"paragraph","id":"p","runs":[{"text":"A"},{"text":""}]}),
+        json!({"type":"paragraph","id":"p","runs":[{"text":"A","math":"omml"}]}),
+        json!({"type":"paragraph","id":"p","runs":[{"text":"\t"}]}),
+        json!({"type":"paragraph","id":"p","runs":[{"text":"a\nb"}]}),
+        json!({"type":"paragraph","id":"p","runs":[{"text":"A"}],"align":"center"}),
+        json!({"type":"heading","id":"p","text":"A","level":1}),
+        json!({"type":"heading","id":"p","text":"B","level":2,"numPrefix":"1."}),
+        json!({"type":"title","id":"p","text":"Title"}),
+        json!({"type":"image","id":"p","src":PNG}),
+    ] {
+        assert!(
+            replay(json!([invalid]), json!([assign])).is_err(),
+            "{invalid}"
+        );
+    }
+    for (key, value) in [
+        ("index", json!(1)),
+        ("id", json!("stale")),
+        ("role", json!("h5")),
+        ("role", json!("body")),
+        ("layoutRef", json!("other")),
+    ] {
+        let mut bad = assign.clone();
+        bad[key] = value;
+        assert!(replay(json!([body]), json!([bad])).is_err());
+    }
+    let key = "f_00000000000000000000000000000001";
+    let bind = json!({"type":"bind","index":0,"id":"p","occurrence":{
+        "blockId":"p","start":0,"end":1,"key":key,"occurrenceId":"o_00000000000000000000000000000001"
+    },"definition":{"key":key,"label":"A"},"expected":"A"});
+    assert!(replay(json!([body]), json!([bind])).is_ok());
+    assert!(replay(json!([body]), json!([bind, assign]))
+        .unwrap_err()
+        .contains("填写项"));
+    let numbered = json!({"type":"heading","id":"p","text":"Alpha","level":2,"numbered":true});
+    let result = replay(json!([numbered]), json!([assign])).unwrap();
+    assert_eq!(result[0]["numbered"], true);
+    assert!(replay(
+        result,
+        json!([{"type":"assignRole","index":0,"id":"p","role":"body"}])
+    )
+    .is_err());
+}
+
+#[test]
+fn place_picture_changes_only_target_layout_and_never_accepts_a_content_payload() {
+    let prior =
+        json!({"type":"image","id":"p","src":PNG,"alt":"old","caption":"label","widthMm":32.0});
+    let neighbor = json!({"type":"image","id":"other","src":PNG});
+    let layout = json!({"widthEmu":360000,"heightEmu":720000});
+    let op = json!({"type":"placePicture","index":0,"id":"p","placement":{"layout":layout,"align":"center"}});
+    let baseline = json!([prior, neighbor]);
+    let replayed = replay(baseline.clone(), json!([op])).unwrap();
+    assert_eq!(
+        replayed,
+        json!([
+            {"type":"image","id":"p","src":PNG,"alt":"old","caption":"label","layout":layout,"align":"center"},neighbor
+        ])
+    );
+    assert!(replay(replayed, json!([op])).is_err());
+    for src in ["assets/item.png", "data:image/png;base64,iVBORw0KGgo="] {
+        let bad = json!([{"type":"image","id":"p","src":src}]);
+        assert!(replay(bad, json!([op])).is_err());
+    }
+    for (key, value) in [
+        ("src", json!(JPEG)),
+        ("align", json!("bad")),
+        ("layout", Value::Null),
+    ] {
+        let mut forged = op.clone();
+        forged["placement"][key] = value;
+        assert!(replay(baseline.clone(), json!([forged])).is_err());
+    }
+    let mut bad = op.clone();
+    bad["placement"]["layout"]["text"] = json!("replacement");
+    assert!(replay(baseline.clone(), json!([bad])).is_err());
+    bad = op;
+    bad["index"] = json!(1);
+    assert!(replay(baseline, json!([bad])).is_err());
+}
+
+#[test]
+fn fixed_picture_placement_must_leave_both_edges_releasable() {
+    let block = json!({"type":"image","id":"p","src":PNG});
+    let paragraph = json!({"type":"paragraph","id":"q","runs":[{"text":"body"}]});
+    for (edge, index, blocks) in [
+        ("prefix", 0, json!([block, paragraph])),
+        ("suffix", 1, json!([paragraph, block])),
+    ] {
+        let fixed = json!({"type":"setFixed","edge":edge,"index":index,"id":"p","ids":["p"]});
+        let release = json!({"type":"setFixed","edge":edge,"index":index,"id":"p","ids":[]});
+        let mut op = json!({"type":"placePicture","index":index,"id":"p","placement":{"layout":{
+            "widthEmu":360000,"heightEmu":720000,"anchor":{"horizontal":"margin","vertical":"page",
+                "xEmu":100,"yEmu":200,"wrap":"none","zIndex":0}
+        }}});
+        assert!(replay(blocks.clone(), json!([fixed, op]))
+            .unwrap_err()
+            .contains("OD_PROTECTED"));
+        op["placement"]["layout"]["anchor"]["horizontal"] = json!("page");
+        assert!(replay(blocks, json!([fixed, op, release])).is_ok());
+    }
 }
 
 #[test]

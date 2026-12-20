@@ -379,3 +379,38 @@ fn picture_layout_generates_fresh_vml_with_exact_crops_and_no_external_source() 
     old.anchor.as_mut().unwrap().wrap = crate::models::PictureWrap::None;
     assert!(old.validate().is_err());
 }
+
+#[test]
+fn captured_body_leading_does_not_crop_inline_pictures_or_change_explicit_rules() {
+    let mut style = preset_modern_report();
+    style.typography.body.line_spacing_rule = "exact".into();
+    style.typography.body.line_spacing_value = 21.0;
+    style.paragraph_layouts = Some(vec![serde_json::from_value(json!({
+        "id":"custom","name":"Explicit", "line":{"rule":"exact","value":1640}
+    }))
+    .unwrap()]);
+    let mut layout: PictureLayout = serde_json::from_value(json!({
+        "widthEmu":2133600, "heightEmu":731520
+    }))
+    .unwrap();
+    let ordinary = picture("ordinary", Some(layout.clone()));
+    layout.paragraph_layout_ref = Some("custom".into());
+    let doc = make_doc(
+        &style,
+        vec![
+            para_block("body", "Reading"),
+            ordinary,
+            picture("custom", Some(layout)),
+            picture("anchor", Some(anchor())),
+        ],
+    );
+    let xml = read_docx_part(
+        &compile_docx_bytes(&doc, &style).unwrap(),
+        "word/document.xml",
+    );
+    let paragraphs: Vec<_> = xml.split("<w:p>").skip(1).collect();
+    assert!(paragraphs[0].contains(r#"w:line="420" w:lineRule="exact""#));
+    assert!(paragraphs[1].contains(r#"w:line="420" w:lineRule="atLeast""#));
+    assert!(paragraphs[2].contains(r#"w:line="1640" w:lineRule="exact""#));
+    assert!(paragraphs[3].contains(r#"w:line="420" w:lineRule="exact""#));
+}

@@ -66,7 +66,7 @@ function structure(
         !cp.every((n, i) => n === range.start + i))) continue;
       if (range.text[offset] !== " " || !range.text[offset-1]?.trim()
         || !range.text[offset+1]?.trim() || !clearGap(box,page)) continue;
-      if (!cp) {
+      if (!cp && range.owner.unit?.generatedPrefix === undefined) {
         const start = position-range.owner.paragraphStart;
         item.utf16 = { start, end: start+1 };
       }

@@ -162,7 +162,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
             ) : (
               <DirectStudioCanvas session={session} profile={profile} view={view} onReadyChange={setReady}
                 changes={history.changes} restoreId={history.restoreId} restoreRange={history.restoreRange}
-                onCommit={history.commit} disabled={busy || changed}
+                onCommit={history.commit} onApplyStyle={history.applyStyle} disabled={busy || changed}
                 onOpenChange={controls.setEditing}
                 headingNumberingMode={studio.effectiveHeadingNumberingMode} />
             )}
@@ -204,7 +204,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
       <ModalDialog open={resetting} onClose={() => setResetting(false)} layer="confirm" size="sm"
         ariaLabelledBy="studio-direct-reset-title" panelClassName="p-6">
         <h2 id="studio-direct-reset-title" className="text-sm font-semibold">重置模板修改？</h2>
-        <p className="mb-5 mt-2 text-sm leading-6 text-slate-600">模板内容、固定范围、名称和说明将恢复到打开时的状态。重置后仍可撤销。</p>
+        <p className="mb-5 mt-2 text-sm leading-6 text-slate-600">模板内容、固定范围、填写项、样式、名称和说明将恢复到打开时的状态。重置后仍可撤销。</p>
         <div className="flex justify-end gap-2">
           <button type="button" ref={closeReset} className={UI_BTN_SECONDARY_CLS} onClick={() => setResetting(false)}>取消</button>
           <button type="button" className={UI_BTN_COBALT_CLS} onClick={() => {

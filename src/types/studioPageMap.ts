@@ -1,3 +1,4 @@
+import type { PicturePlacementStyle } from "./style";
 import type { DocBlock } from "./document";
 
 /** CPs are half-open offsets in a Word story. They are never JavaScript
@@ -24,6 +25,8 @@ export interface StudioWordUnit {
   pictureCount: number;
   /** A single compiler-generated spacing CP before the next verified member. */
   trailingSpacer?: true;
+  /** Generated UTF-16 prefix. This paragraph has whole-unit authority only. */
+  generatedPrefix?: number;
 }
 
 export interface StudioWordOwner {
@@ -133,6 +136,8 @@ export interface StudioFieldForm {
 
 export type FixedEdge = "prefix" | "suffix";
 export type StudioDirectOperation =
+  | { type: "assignRole"; index: number; id: string; role: "body" | "h1" | "h2" | "h3" | "h4" }
+  | { type: "placePicture"; index: number; id: string; placement: PicturePlacementStyle }
   | { type: "setFixed"; edge: FixedEdge; index: number; id: string; ids: string[] }
   | { type: "update"; index: number; id: string; block: DocBlock }
   | { type: "bind"; index: number; id: string; occurrence: StudioFieldOccurrence; expected: string; definition?: StudioFieldDefinition }

@@ -5,6 +5,7 @@ import type { FileKind } from "../../types/workspace";
 import { runTypographyError } from "../odxml/runTypography";
 import { headingLayoutIssue, isLayoutId, isLayoutName, MAX_LAYOUT_TWIPS } from "./headingLayouts";
 import { isPlainObject } from "./pointer";
+import { picturePlacementIssue } from "./picturePlacement";
 import { tableLayoutIssue } from "./tableLayouts";
 
 export const MAX_PARAGRAPH_LAYOUTS = 64;
@@ -127,7 +128,7 @@ export function paragraphLayoutIssue(
 /** Validate bases even for heading layouts that the current document does not use. */
 export function documentLayoutIssue(
   blocks: readonly DocBlock[],
-  profile: Pick<StyleProfile, "headingLayouts" | "paragraphLayouts" | "tableLayouts">,
+  profile: Pick<StyleProfile, "headingLayouts" | "paragraphLayouts" | "tableLayouts" | "picturePlacement">,
   remedy = "请重新选择或恢复继承"
 ): string | null {
   for (const heading of profile.headingLayouts ?? []) {
@@ -136,7 +137,8 @@ export function documentLayoutIssue(
       return `标题版式「${heading.name}」引用的段落版式 “${ref}” 不存在，${remedy}`;
     }
   }
-  return headingLayoutIssue(blocks, profile.headingLayouts, remedy)
+  return picturePlacementIssue(profile)
+    ?? headingLayoutIssue(blocks, profile.headingLayouts, remedy)
     ?? paragraphLayoutIssue(blocks, profile.paragraphLayouts, remedy)
     ?? tableLayoutIssue(blocks, profile.tableLayouts, remedy);
 }

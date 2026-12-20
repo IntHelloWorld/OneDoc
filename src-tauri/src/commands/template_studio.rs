@@ -678,6 +678,12 @@ fn source_format_in_session(
     manager: &TemplateStudioSessionManager,
     request: &SourceFormatRequest,
 ) -> Result<SourceFormatReport, String> {
+    if matches!(
+        request.target,
+        crate::models::SourceFormatTarget::Direct { .. }
+    ) {
+        return manager.inspect_direct_format(request, source_format_from_bytes);
+    }
     let bytes = manager.get_source_bytes(&request.session_id)?;
     source_format_from_bytes(&bytes, request)
 }

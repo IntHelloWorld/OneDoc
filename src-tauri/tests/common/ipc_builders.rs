@@ -70,6 +70,7 @@ pub fn golden_style_profile() -> StyleProfile {
         heading_layouts: None,
         table_layouts: None,
         paragraph_layouts: None,
+        picture_placement: None,
         id: "gov-gbt9704".to_string(),
         name: "党政机关公文 (GB/T 9704)".to_string(),
         description: "国标公文排版规范".to_string(),

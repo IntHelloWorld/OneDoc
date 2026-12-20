@@ -382,6 +382,9 @@ impl StyleProfile {
 
     pub(crate) fn validate_layouts(&self) -> Result<(), String> {
         self.validate_layout_collections()?;
+        if let Some(placement) = &self.picture_placement {
+            placement.validate(self)?;
+        }
         for heading in self.layouts() {
             if let Some(id) = &heading.paragraph_layout_ref {
                 self.paragraph_layout(id)

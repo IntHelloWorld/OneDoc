@@ -3,7 +3,7 @@
 use super::{DocBlock, Protection, STALE};
 use crate::models::{PictureHorizontal, PictureVertical, StudioFixedEdge};
 
-fn whole_unit(block: &DocBlock) -> bool {
+pub(super) fn whole_unit(block: &DocBlock) -> bool {
     match block {
         DocBlock::Title { .. }
         | DocBlock::Subtitle { .. }

@@ -143,7 +143,7 @@ pub struct TableStyleSpec {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(remote = "Self", rename_all = "camelCase")]
 pub struct StyleProfile {
     #[serde(
         default,
@@ -163,6 +163,12 @@ pub struct StyleProfile {
         deserialize_with = "super::paragraph_layout::deserialize_paragraph_layouts"
     )]
     pub paragraph_layouts: Option<Vec<super::ParagraphLayout>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::run_typography::present"
+    )]
+    pub picture_placement: Option<super::PicturePlacementStyle>,
     pub id: String,
     pub name: String,
     pub description: String,
@@ -175,6 +181,24 @@ pub struct StyleProfile {
     pub typography: TypographySet,
     pub numbering: HeadingNumbering,
     pub table: TableStyleSpec,
+}
+
+impl Serialize for StyleProfile {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for StyleProfile {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let profile = Self::deserialize(d)?;
+        if let Some(placement) = &profile.picture_placement {
+            placement
+                .validate(&profile)
+                .map_err(serde::de::Error::custom)?;
+        }
+        Ok(profile)
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

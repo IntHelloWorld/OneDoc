@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { blocksToOdXml, odXmlToBlocks } from "../../../lib/odxml";
@@ -8,6 +8,7 @@ import { useAppStore } from "../../../store/useAppStore";
 import type { DocBlock, PictureLayout } from "../../../types/document";
 import type { ParagraphLayout } from "../../../types/layouts";
 import { LocalImageView } from "../LocalImageView";
+import { usePreviewBlockActions } from "../usePreviewBlockActions";
 import { PagedPreview } from "../PagedPreview";
 
 vi.mock("../../../lib/tauri/runtime", async (importOriginal) => ({
@@ -163,6 +164,109 @@ describe("precise picture preview and editing", () => {
     fireEvent.click(screen.getByText("居中"));
     fireEvent.click(screen.getByText("完成编辑"));
     expect(useAppStore.getState().odDocXml).toContain('data-align="center"');
+  });
+
+  it("stages the template placement only on request and keeps the current image, caption and anchor prose", () => {
+    setupDocument();
+    const { text: _text, ...geometry } = layout;
+    const placement = { align: "right" as const, layout: { ...geometry, widthEmu: 900000 } };
+    const profile = { ...style, picturePlacement: placement };
+    useAppStore.setState({ effectiveStyle: profile, templateSnapshot: profile, undoStack: [], redoStack: [] });
+    const state = useAppStore.getState;
+    const revision = state().editRevision;
+    const { container } = render(<PagedPreview />);
+    const card = container.querySelector<HTMLElement>('[data-block-id="img1"]')!;
+    const stage = () => {
+      fireEvent.doubleClick(card);
+      const button = screen.getByTestId("apply-template-picture-placement");
+      fireEvent.click(button);
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+      expect(state().document.blocks[0]).toStrictEqual(block);
+    };
+    stage();
+    fireEvent.click(screen.getByText("取消"));
+    expect(state().editRevision).toBe(revision);
+    stage();
+    fireEvent.click(screen.getByText("完成编辑"));
+    const expected = { ...block, align: "right", layout: { ...layout, widthEmu: 900000 } };
+    expect(state().document.blocks[0]).toStrictEqual(expected);
+    expect(state().odAssets).toEqual(odAssets);
+    expect(odXmlToBlocks(state().odDocXml).blocks[0]).toStrictEqual(expected);
+    expect(state().editRevision).toBe(revision + 1);
+    act(() => state().undo());
+    expect(state().document.blocks[0]).toStrictEqual(block);
+    stage();
+    act(() => useAppStore.setState({ effectiveStyle: style, templateSnapshot: style }));
+    expect(screen.getByText("完成编辑").hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByText("完成编辑"));
+    expect(state().document.blocks[0]).toStrictEqual(block);
+  });
+
+  it.each([
+    ["remote", "https://example.org/test.png", odAssets],
+    ["missing", block.src, {}],
+    ["disguised GIF", block.src, { [block.src]: "data:image/png;base64,R0lGODlh" }],
+  ] as const)("blocks %s sources without fetching or editing history", (_name, src, assets) => {
+    setupDocument();
+    const image = { type: "image" as const, id: block.id, src, widthMm: 60 };
+    const profile = { ...style, picturePlacement: { layout: { widthEmu: 10000, heightEmu: 15000 } } };
+    useAppStore.setState({
+      effectiveStyle: profile, templateSnapshot: profile,
+      document: { ...initial.document, blocks: [image] }, odDocXml: blocksToOdXml([image]), odAssets: assets,
+    });
+    const state = useAppStore.getState;
+    const before = state();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      const { container } = render(<PagedPreview />);
+      fireEvent.doubleClick(container.querySelector<HTMLElement>('[data-block-id="img1"]')!);
+      const button = screen.getByTestId("apply-template-picture-placement");
+      expect(button.hasAttribute("disabled")).toBe(true);
+      expect(screen.getByText(/PNG 或 JPEG/)).toBeTruthy();
+      fireEvent.click(button);
+      expect(button.getAttribute("aria-pressed")).toBe("false");
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(state().document).toBe(before.document);
+      expect(state().undoStack).toBe(before.undoStack);
+      expect(state().editRevision).toBe(before.editRevision);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("rechecks the live asset at commit even if the editor staged a valid placement", () => {
+    setupDocument();
+    const { text: _text, ...geometry } = layout;
+    const profile = { ...style, picturePlacement: { layout: { ...geometry, widthEmu: 900000 } } };
+    useAppStore.setState({ effectiveStyle: profile, templateSnapshot: profile });
+    const { result } = renderHook(usePreviewBlockActions);
+    act(() => result.current.handleBeginEdit(block.id));
+    const state = useAppStore.getState;
+    const before = state();
+    act(() => {
+      useAppStore.setState({ odAssets: { [block.src]: "data:image/jpeg;base64,R0lGODlh" } });
+      result.current.handleCommitEdit(block.id, {
+        picturePlacementEdit: { original: block, style: profile, alt: "Edited", caption: "Edited" },
+      });
+    });
+    expect(state().toast?.text).toContain("PNG 或 JPEG");
+    expect(state().document).toBe(before.document);
+    expect(state().odDocXml).toBe(before.odDocXml);
+    expect(state().undoStack).toBe(before.undoStack);
+    expect(state().redoStack).toBe(before.redoStack);
+    expect(state().editRevision).toBe(before.editRevision);
+    expect(result.current.editingId).toBe(block.id);
+  });
+
+  it("disables incompatible template placement before it can discard anchor text", () => {
+    setupDocument();
+    const profile = { ...style, picturePlacement: { layout: { widthEmu: 10000, heightEmu: 15000 } } };
+    useAppStore.setState({ effectiveStyle: profile, templateSnapshot: profile });
+    const { container } = render(<PagedPreview />);
+    fireEvent.doubleClick(container.querySelector<HTMLElement>('[data-block-id="img1"]')!);
+    expect(screen.getByTestId("apply-template-picture-placement").hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText(/无法保留浮动图片的同段文字/)).toBeTruthy();
+    expect(useAppStore.getState().document.blocks[0]).toStrictEqual(block);
   });
 
   it("accepts only valid proposals, records changed dimensions and rejects invalid replacements atomically", () => {

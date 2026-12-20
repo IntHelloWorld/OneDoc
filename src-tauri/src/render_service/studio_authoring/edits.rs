@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use super::raster;
 mod fields;
 mod fixed;
+mod role;
 mod text;
 
 #[cfg(test)]
@@ -25,6 +26,7 @@ pub(super) fn apply(
     changes: StudioDirectChanges,
     protection: &mut Option<Protection>,
     form: &mut Option<StudioFieldForm>,
+    profile: &mut crate::models::StyleProfile,
 ) -> Result<(), String> {
     if changes.base_hash != base_hash {
         return Err(STALE.into());
@@ -32,9 +34,43 @@ pub(super) fn apply(
     // Keep retired IDs reserved too. A removed target must never come back
     // as an unrelated insertion later in the same replay.
     let mut issued: HashSet<String> = blocks.iter().map(|b| b.id().to_owned()).collect();
+    // A destination from an older master may predate image intake validation.
+    // Decode at most once per host. Updates validate replacement bytes and
+    // removal permanently retires the ID.
+    let mut checked_pictures = HashSet::new();
     fields::reserve(form, &mut issued);
     for op in changes.operations {
         match op {
+            StudioDirectOperation::AssignRole { index, id, role } => {
+                let current = target(blocks, index, &id)?;
+                if form
+                    .as_ref()
+                    .is_some_and(|f| f.occurrences.iter().any(|o| o.block_id == id))
+                {
+                    return Err("此段含有填写项，请先解除绑定再更换用途".into());
+                }
+                role::assign(current, role, profile)?;
+            }
+            StudioDirectOperation::PlacePicture {
+                index,
+                id,
+                placement,
+            } => {
+                let current = target(blocks, index, &id)?;
+                if let DocBlock::Image { src, .. } = current {
+                    if checked_pictures.insert(id.clone()) {
+                        raster::validate(src)?;
+                    }
+                }
+                placement.place(current, profile)?;
+                if protection
+                    .as_ref()
+                    .is_some_and(|p| p.prefix_ids.contains(&id) || p.suffix_ids.contains(&id))
+                    && !fixed::whole_unit(current)
+                {
+                    return Err("[OD_PROTECTED] 此图片版式会使固定范围无法完整选择或解除".into());
+                }
+            }
             StudioDirectOperation::SetFixed {
                 edge,
                 index,

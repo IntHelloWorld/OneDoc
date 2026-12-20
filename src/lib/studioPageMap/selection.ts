@@ -62,6 +62,7 @@ function assemble(parts: Part[]): RailUnit | undefined {
       || other.paragraphEnd !== owner.paragraphEnd || other.unit?.ordinal !== unit?.ordinal
       || other.unit?.kind !== unit?.kind || other.unit?.pictureCount !== unit?.pictureCount
       || other.unit?.trailingSpacer !== unit?.trailingSpacer
+      || other.unit?.generatedPrefix !== unit?.generatedPrefix
       || box.story !== 1 || box.end <= box.start) complete = false;
     if (box.kind === "picture") {
       if (pictures.has(box.start)) complete = false;

@@ -13,6 +13,7 @@ type XmlWriter = Writer<Cursor<Vec<u8>>>;
 #[derive(Clone, Copy, Default)]
 pub(super) struct Layout<'a> {
     pub(super) paragraph: Option<&'a ParagraphLayout>,
+    pub(super) picture_minimum: Option<i64>,
     pub(super) heading: Option<&'a HeadingLayout>,
 }
 
@@ -156,6 +157,9 @@ impl<'a> Layout<'a> {
             .paragraph
             .and_then(|l| l.line.as_ref())
             .map(|line| (i64::from(line.value), line.rule.as_str()))
+            // A captured exact body line is a minimum for inline drawings.
+            // Keep explicit host spacing even in a sparse Word style reference.
+            .or_else(|| self.picture_minimum.map(|height| (height, "atLeast")))
             .or_else(|| spec.map(line_spacing_attributes));
         let height;
         if let Some((value, rule)) = line {

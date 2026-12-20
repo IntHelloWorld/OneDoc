@@ -45,6 +45,11 @@ impl PicturePlacement {
             }
             role.run(&mut run, &typed)?;
         } else {
+            let role = if layout.anchor.is_none() && layout.legacy_vml.is_none() {
+                role.for_inline_picture()
+            } else {
+                role
+            };
             role.paragraph(
                 &mut properties,
                 Some(false),

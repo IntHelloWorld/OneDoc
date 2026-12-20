@@ -41,6 +41,18 @@ describe("logical Word targets", () => {
     expect(hitPage(combining,"text",{x:15,y:46},.5)).toBeUndefined();
   });
 
+  it("keeps generated heading numbers measurable without conferring editable text offsets", () => {
+    const numbered = line("1. Read");
+    numbered.owner!.marks.push({ kind: "space", position: 2 });
+    numbered.owner!.unit = { kind: "paragraph", ordinal: 0, generatedPrefix: 3, pictureCount: 0 };
+    const view = map(printed(numbered.text), [numbered]);
+    expect(hitPage(view, "paragraph", { x: 15, y: 42 }, .5)?.owner.unit?.generatedPrefix).toBe(3);
+    const spans = view.fragments.filter(f => f.kind === "text" || f.kind === "mark");
+    expect(spans.some(f => f.mark === "space")).toBe(true);
+    expect(spans.some(f => f.kind === "text" && f.start === 3)).toBe(true);
+    expect(spans.every(f => f.utf16 === undefined)).toBe(true);
+  });
+
   it("returns all wraps of one paragraph without selecting siblings in the same logical block", () => {
     const first = line("a");
     const wrap = line("b",1,60);

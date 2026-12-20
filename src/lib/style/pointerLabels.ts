@@ -27,6 +27,7 @@ const FIELD_LABELS: Record<string, string> = {
   headingLayouts: "标题版式",
   tableLayouts: "表格版式",
   paragraphLayouts: "段落版式",
+  picturePlacement: "图片版式",
   size: "纸张规格",
   widthMm: "纸张宽度 (mm)",
   heightMm: "纸张高度 (mm)",

@@ -176,7 +176,7 @@ A top-level `<table data-layout-ref="summary">` carries `grid.layoutRef`. The re
 A reusable native shell may hold a single empty `od:toc` content control before the body slot. The corresponding managed layout supplies `prefixMaxLevel`. This control belongs to the template, remains outside `doc.xml` and consumes no editable block ID. User-authored `<od-toc/>` blocks retain their own depth. Both derive rows from the current document at compile time.
 
 1. **Profile-less byte-equality boundary:**
-   - TypeScript `blocksToOdXml(blocks, { profile })` and `normalizeBlocksAgainstProfile` accept an active `StyleProfile` (e.g., stripping `<num>` and redundant `numbered="true"` outside unnumbered titles when `numbering.enabled` is true, stripping default body `align`, default image `center` align, and redundant default-color `<span color>`).
+   - TypeScript `blocksToOdXml(blocks, { profile })` and `normalizeBlocksAgainstProfile` accept an active `StyleProfile` (e.g., stripping `<num>` and redundant `numbered="true"` outside unnumbered titles when `numbering.enabled` is true, stripping default body `align`, default image `center` align, and redundant default-color `<span color>`). A black or near-black run remains explicit if its color differs from the effective role color.
    - Rust `blocks_to_od_xml` / `od_xml_to_blocks` are **profile-agnostic** (emitting `<num>` whenever AST `num_prefix` is present).
    - Consequently, **cross-language shared Golden fixtures are strictly scoped to profile-less mode** (TS omits `profile` / `numbering`), asserting byte-for-byte equality between Rust and TypeScript writers. Profile-aware delta normalization is covered by dedicated TypeScript unit tests.
 2. **Rust writer as canonical disk format:**
@@ -199,6 +199,8 @@ A reusable native shell may hold a single empty `od:toc` content control before 
 The [standalone reader](../../src/lib/artwork/reader.ts) accepts placeable WMF up to 256 KiB. The only recognized escape is a tightly framed legacy comment with function 15 and marker `0xffffffff`. Allow at most 64 such records totaling 2,048 bytes including framing. Discard comments before creating the command list. The [validated model](../../src-tauri/src/models/artwork/mod.rs) represents supported geometry, graphics state, monochrome patterns and clipped GB2312 Han labels with spaces and advances. Word export generates a new metafile. This format does not extend ordinary image sources or native template validation.
 
 ### Explicit picture placement
+
+A saved [reusable placement](./STYLE_AND_OOXML.md#editable-picture-placement) travels with the template snapshot. It has no effect on an image until the user applies it. Persist the resulting figure with its own source, caption, alternative text and placement. With a placement in the profile, preserve an explicitly centered layout during profile-aware normalization. The profile-less disk grammar is unchanged.
 
 Choose a `layout` on a top-level `figure` to set the exact rendered picture size. Use a single `img` and an optional plain `figcaption`. Do not combine this form with `widthMm`, repeat attributes or place these settings on a child. Omit unset values. Write integer attributes in decimal and switches as `true` or `false`. A missing layout preserves ordinary intrinsic or width-based sizing.
 

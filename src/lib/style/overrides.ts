@@ -71,7 +71,7 @@ const OPTIONAL_NUMBERING_FIELDS = new Set<string>([
   "exportMode",
 ]);
 
-const OPTIONAL_TOP_LEVEL_FIELDS = new Set<string>(["schemaVersion", "headingLayouts", "tableLayouts", "paragraphLayouts"]);
+const OPTIONAL_TOP_LEVEL_FIELDS = new Set<string>(["schemaVersion", "headingLayouts", "tableLayouts", "paragraphLayouts", "picturePlacement"]);
 
 function isOmittableLayoutList(key: string): key is "tableLayouts" | "paragraphLayouts" {
   return key === "tableLayouts" || key === "paragraphLayouts";
@@ -477,7 +477,7 @@ export function applyStyleOverrides(
   for (const [pointer, value] of entries) {
     const tokens = parseJsonPointer(pointer);
     if (!tokens || tokens.length === 0 ||
-        ((tokens[0] === "headingLayouts" || isOmittableLayoutList(tokens[0])) && tokens.length !== 1)) {
+        ((tokens[0] === "headingLayouts" || tokens[0] === "picturePlacement" || isOmittableLayoutList(tokens[0])) && tokens.length !== 1)) {
       orphanPointers.push(pointer);
       continue;
     }
@@ -498,6 +498,7 @@ export function applyStyleOverrides(
     // Prevent overwriting an object branch with a primitive if the template expects a structured section,
     // or vice versa, unless overriding an array/leaf value.
     if (
+      pointer !== "/picturePlacement" &&
       existing.exists &&
       isPlainObject(existing.value) &&
       !isPlainObject(value)
@@ -536,6 +537,10 @@ export function diffStyleToOverrides(
   function walk(baseVal: unknown, nextVal: unknown, pathTokens: string[]): void {
     if (deepEqual(baseVal, nextVal)) return;
 
+    if (pathTokens.length === 1 && pathTokens[0] === "picturePlacement") {
+      overrides["/picturePlacement"] = deepClone(nextVal);
+      return;
+    }
     if (isPlainObject(baseVal) && isPlainObject(nextVal)) {
       const keys = new Set([
         ...Object.keys(baseVal),

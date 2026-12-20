@@ -23,7 +23,7 @@ pub(super) struct Paragraph {
     ordinal: Option<usize>,
     drawings: usize,
     pub units: Vec<u16>,
-    pub centered: bool,
+    alignment: Option<InlineAlignment>,
     pub table_spacer: bool,
     pub inline: usize,
     pub floating: Vec<Anchor>,
@@ -31,6 +31,13 @@ pub(super) struct Paragraph {
     pub section: bool,
     pub opaque: bool,
     pub offset: usize,
+}
+
+#[derive(Debug)]
+enum InlineAlignment {
+    Center,
+    Right,
+    Other,
 }
 
 #[derive(Default)]
@@ -98,6 +105,7 @@ impl Paragraph {
             ordinal,
             kind,
             picture_count,
+            generated_prefix: None,
             trailing_spacer: false,
         })
     }
@@ -202,6 +210,7 @@ impl Table {
             ordinal: self.ordinal,
             kind: UnitKind::Table,
             picture_count: self.drawings,
+            generated_prefix: None,
             trailing_spacer: false,
         }
     }
@@ -305,7 +314,6 @@ impl Source {
 fn paragraph_element(p: &mut Paragraph, tag: &str, parent: &str, event: &BytesStart<'_>) {
     match (parent, tag) {
         ("pPr", "sectPr") => p.section = true,
-        ("pPr", "jc") => p.centered = attr_val(event, "val").as_deref() == Some("center"),
         ("pPr", "pageBreakBefore") => {
             p.before = !matches!(
                 attr_val(event, "val").as_deref(),
@@ -451,6 +459,17 @@ fn parse(
                                 ..Paragraph::default()
                             })
                         }
+                        ("pPr", "jc") if stack.len() == 2 && stack[0] == "p" => {
+                            if let Some(p) = current.as_mut() {
+                                p.alignment = Some(
+                                    match (&p.alignment, attr_val(&event, "val").as_deref()) {
+                                        (None, Some("center")) => InlineAlignment::Center,
+                                        (None, Some("right")) => InlineAlignment::Right,
+                                        _ => InlineAlignment::Other,
+                                    },
+                                );
+                            }
+                        }
                         _ => {
                             if let Some(p) = current.as_mut() {
                                 paragraph_element(p, &tag, parent, &event);
@@ -554,6 +573,24 @@ pub(super) struct Anchor {
 }
 
 impl Paragraph {
+    /// Word can return the line's left origin for the insertion point of
+    /// a single inline shape. Use the measured line extent only for explicit,
+    /// unambiguous alignment. The PDF must still corroborate this position.
+    pub fn inline_position(&self, left: f64, line_width: f64, width: f64) -> Option<(f64, bool)> {
+        match self.alignment.as_ref()? {
+            InlineAlignment::Center => Some((left + (line_width - width) / 2., true)),
+            InlineAlignment::Right
+                if self.drawings == 1
+                    && self.floating.is_empty()
+                    && width > 0.
+                    && width <= line_width =>
+            {
+                Some((left + line_width - width, false))
+            }
+            InlineAlignment::Right | InlineAlignment::Other => None,
+        }
+    }
+
     pub fn anchored_pictures(
         &self,
         line: &crate::models::StudioWordLine,

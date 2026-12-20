@@ -1,5 +1,5 @@
 import type { StudioDirectChanges } from "./studioPageMap";
-import type { DocBlock } from "./document";
+import type { DocBlock, PictureLayout } from "./document";
 import type { HeadingLayout, ParagraphLayout, TableLayout } from "./layouts";
 
 export interface PageSetup {
@@ -123,6 +123,12 @@ export interface TableStyleSpec {
   cellPaddingPt: number;
 }
 
+/** A reusable object layout, without source text or image data. */
+export interface PicturePlacementStyle {
+  align?: "left" | "center" | "right";
+  layout: Omit<PictureLayout, "text" | "legacyVml">;
+}
+
 export interface StyleProfile {
   schemaVersion?: number;
   id: string;
@@ -136,6 +142,7 @@ export interface StyleProfile {
   numbering: HeadingNumbering;
   headingLayouts?: HeadingLayout[];
   paragraphLayouts?: ParagraphLayout[];
+  picturePlacement?: PicturePlacementStyle;
   table: TableStyleSpec;
   tableLayouts?: TableLayout[];
 }

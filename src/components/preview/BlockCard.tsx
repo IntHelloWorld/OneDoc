@@ -261,6 +261,7 @@ function BlockCardImpl({
           key={block.id}
           block={block}
           fileKind={fileKind}
+          odAssets={odAssets}
           style={style}
           headingDisplayMap={headingDisplayMap}
           onToggleHeadingNumbered={onToggleHeadingNumbered}

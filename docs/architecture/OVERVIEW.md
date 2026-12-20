@@ -168,7 +168,7 @@ The store validates a complete proposed document before publishing state or hist
 
 ### Word page inspection
 
-The direct Studio workspace owns one Word page surface. The authoring renderer and master save share validation, conversion of the pinned source, shell preparation and master round-trip checks. The editor opens a saved master independently of the original file. The legacy comparison workspace retains the explicit range workflow.
+The direct Studio workspace owns one Word page surface. The authoring renderer and master save share validation, conversion of the pinned source, shell preparation and master round-trip checks. The editor opens a saved master independently of the original file. The [format inspector](../specs/IPC_AND_SIDECAR_RPC.md#editing-a-direct-master) reuses that compiler to verify an edited selection. Reusable text and picture settings travel through the existing profile snapshot. The legacy comparison workspace retains the explicit range workflow.
 
 [Inline fields](../adr/0016-inline-writing-fields.md) add typed references to protected writing copies. The master retains the proof. A detached document keeps only an immutable binding plan, typed runs and its own values. The compiler receives a validated copy with values resolved. The new capability uses the existing archive, recovery and IPC paths. The pure Rust `unicode-segmentation` crate verifies grapheme boundaries in master selections.
 

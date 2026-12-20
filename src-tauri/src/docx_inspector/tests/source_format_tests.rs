@@ -4,6 +4,7 @@ use crate::models::{SourceFormatProperty, SourceFormatReport};
 
 fn blank() -> SourceFormatReport {
     SourceFormatReport {
+        effective_profile: None,
         part: "word/document.xml".into(),
         child_idx: Some(9),
         paragraph_index: 0,

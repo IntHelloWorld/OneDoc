@@ -239,11 +239,9 @@ pub(super) fn pictures(
         {
             continue;
         }
-        let centered = src.centered;
-        let x = if centered {
-            line.bounds.x + (line.bounds.width - width) / 2.
-        } else {
-            at.info(5)?
+        let (x, centered) = match src.inline_position(line.bounds.x, line.bounds.width, width) {
+            Some(position) => position,
+            None => (at.info(5)?, false),
         };
         let y = at.info(6)?;
         if x.abs() > 100_000. || y.abs() > 100_000. {

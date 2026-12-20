@@ -32,6 +32,16 @@ pub struct StudioDirectChanges {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum StudioDirectOperation {
+    AssignRole {
+        index: usize,
+        id: String,
+        role: StudioBlockRole,
+    },
+    PlacePicture {
+        index: usize,
+        id: String,
+        placement: Box<super::PicturePlacementStyle>,
+    },
     Update {
         index: usize,
         id: String,
@@ -79,6 +89,16 @@ pub enum StudioDirectOperation {
         id: String,
         ids: Vec<String>,
     },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StudioBlockRole {
+    Body,
+    H1,
+    H2,
+    H3,
+    H4,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

@@ -470,3 +470,85 @@ fn test_doc_grid_margin_and_footer_optional_validation_and_hash() {
     bad_pn_size.header_footer.page_number_size_pt = Some(-1.0);
     assert!(validate_style_profile(&bad_pn_size).is_err());
 }
+
+#[test]
+fn picture_placement_is_strict_atomic_and_has_no_source_content() {
+    use serde_json::{json, Value};
+    let base = preset_gov_gbt9704();
+    let mut wire = serde_json::to_value(&base).unwrap();
+    assert!(wire.get("picturePlacement").is_none());
+    let layout = json!({"widthEmu":720000,"heightEmu":900000,"crop":{"top":32}});
+    for invalid in [
+        Value::Null,
+        json!([]),
+        json!(["left", layout]),
+        json!({"align":null,"layout":layout}),
+        json!({"align":"justify","layout":layout}),
+        json!({"src":"assets/private.png","layout":layout}),
+        json!({"caption":"private","layout":layout}),
+        json!({"layout":{"widthEmu":0,"heightEmu":4}}),
+        json!({"layout":{"widthEmu":1,"heightEmu":4,"crop":{"left":65535,"right":1}}}),
+        json!({"layout":{"widthEmu":1,"heightEmu":4,"text":"private"}}),
+        json!({"layout":{"widthEmu":1,"heightEmu":4,"legacyVml":false}}),
+        json!({"layout":{"widthEmu":1,"heightEmu":4,"paragraphLayoutRef":"missing"}}),
+    ] {
+        wire["picturePlacement"] = invalid;
+        assert!(serde_json::from_value::<StyleProfile>(wire.clone()).is_err());
+        let overrides =
+            BTreeMap::from([("/picturePlacement".into(), wire["picturePlacement"].clone())]);
+        assert!(apply_style_overrides(&base, &overrides).is_err());
+    }
+    let mut valid = json!({"align":"right","layout":layout});
+    valid["layout"]["paragraphLayoutRef"] = json!("host");
+    let hosts = json!([{"id":"host","name":"Host","beforeTwips":80}]);
+    let overrides = BTreeMap::from([
+        ("/picturePlacement".into(), valid.clone()),
+        ("/paragraphLayouts".into(), hosts),
+    ]);
+    let (profile, warnings) = apply_style_overrides(&base, &overrides).unwrap();
+    assert!(warnings.is_empty());
+    let saved = serde_json::to_value(&profile).unwrap();
+    assert_eq!(saved["picturePlacement"], valid);
+    let reopened: StyleProfile = serde_json::from_value(saved).unwrap();
+    assert_eq!(profile.picture_placement, reopened.picture_placement);
+    let clear_host = BTreeMap::from([("/paragraphLayouts".into(), json!([]))]);
+    assert!(apply_style_overrides(&profile, &clear_host).is_err());
+    let nested = BTreeMap::from([("/picturePlacement/layout/widthEmu".into(), json!(5))]);
+    let (unchanged, warnings) = apply_style_overrides(&profile, &nested).unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(profile.picture_placement, unchanged.picture_placement);
+}
+
+#[test]
+fn picture_placement_keeps_destination_bytes_and_prose_and_refuses_loss() {
+    use crate::models::{DocBlock, PicturePlacementStyle};
+    use serde_json::json;
+    let profile = preset_gov_gbt9704();
+    let anchor = json!({"xEmu":12,"yEmu":45,"horizontal":"column","vertical":"paragraph",
+        "wrap":"topAndBottom","zIndex":3});
+    let placement: PicturePlacementStyle = serde_json::from_value(json!({"align":"left","layout":{
+        "widthEmu":45000,"heightEmu":67000,"anchor":anchor,"snapToGrid":false
+    }}))
+    .unwrap();
+    let source = json!({"type":"image","id":"target","src":"assets/other.png",
+        "widthMm":32,"alt":"Other","caption":" Caption "});
+    let mut image: DocBlock = serde_json::from_value(source.clone()).unwrap();
+    placement.place(&mut image, &profile).unwrap();
+    let mut expected = source;
+    expected.as_object_mut().unwrap().remove("widthMm");
+    expected["align"] = json!("left");
+    expected["layout"] = serde_json::to_value(&placement.layout).unwrap();
+    assert_eq!(serde_json::to_value(&image).unwrap(), expected);
+    assert!(placement.place(&mut image, &profile).is_err());
+
+    expected["layout"]["text"] = json!("Destination prose");
+    let mut target = expected.clone();
+    target["layout"]["widthEmu"] = json!(2);
+    let mut anchored: DocBlock = serde_json::from_value(target).unwrap();
+    placement.place(&mut anchored, &profile).unwrap();
+    assert_eq!(serde_json::to_value(&anchored).unwrap(), expected);
+    let mut inline = placement;
+    inline.layout.anchor = None;
+    assert!(inline.place(&mut anchored, &profile).is_err());
+    assert_eq!(serde_json::to_value(&anchored).unwrap(), expected);
+}

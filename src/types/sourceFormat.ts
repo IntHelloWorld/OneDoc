@@ -1,3 +1,6 @@
+import type { StudioDirectDraft } from "./studioCompare";
+import type { StyleProfile } from "./style";
+
 /** Addresses refer to the normalized, immutable Word session. */
 export type SourceFormatTarget =
   | { kind: "body"; childIdx: number }
@@ -12,6 +15,23 @@ export interface SourceFormatRequest {
   sessionId: string;
   target: SourceFormatTarget;
   paragraphIndex?: number;
+  runIndex?: number;
+}
+
+/** A current rendered child needs both the native block and the exact
+ * compiled input. The immutable source cannot identify edited positions. */
+export interface DirectFormatRequest {
+  sessionId: string;
+  target: {
+    kind: "direct";
+    index: number;
+    id: string;
+    childIdx: number;
+    baseHash: string;
+    inputSha256: string;
+    draft: StudioDirectDraft;
+  };
+  paragraphIndex?: never;
   runIndex?: number;
 }
 
@@ -55,6 +75,7 @@ export interface SourceFormatProperty {
 }
 
 export interface SourceFormatReport {
+  effectiveProfile?: StyleProfile;
   part: string;
   sectionIndex: number;
   childIdx?: number;

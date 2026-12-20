@@ -15,8 +15,6 @@ import {
   isUnnumberedHeadingTitle,
 } from "../numbering/index";
 import {
-  isBlackOrNearBlackColor,
-  isLightTextColor,
   isSafeColorValue,
   normalizeHexColorLower,
 } from "../style/color";
@@ -44,9 +42,6 @@ export function isRedundantRunColor(
     roleDefaultColor &&
     runColor.trim().toLowerCase() === roleDefaultColor.trim().toLowerCase()
   ) {
-    return true;
-  }
-  if (!isLightTextColor(roleDefaultColor) && isBlackOrNearBlackColor(runColor)) {
     return true;
   }
   return false;
@@ -78,7 +73,9 @@ export function isDefaultParagraphAlign(
   return Boolean(def && align.trim().toLowerCase() === def);
 }
 
-export function isDefaultImageAlign(block: Extract<DocBlock, { type: "image" }>): boolean {
+export function isDefaultImageAlign(block: Extract<DocBlock, { type: "image" }>, profile: StyleProfile): boolean {
+  // Explicit center is part of a reviewed placement, even without a named host.
+  if (block.layout && profile.picturePlacement) return false;
   return !block.layout?.text && !block.layout?.paragraphLayoutRef && block.align?.trim().toLowerCase() === "center";
 }
 
@@ -97,7 +94,7 @@ export interface NormalizeAgainstProfileResult {
  * - Preserves explicit defaults throughout paragraphs and grids containing a bound field.
  * - Strips redundant body alignment on unassigned paragraphs. Named layouts preserve the direct alignment.
  * - Strips `image.align` when `"center"`, except on named paragraphs or anchors sharing a text paragraph.
- * - Strips `TextRun.color` when matching the role's default color or black/near-black.
+ * - Strips `TextRun.color` when matching the role's default color. Black can be a deliberate exception.
  * - Migrates legacy `heading.numPrefix` (`<num>`):
  *   - When `!profile.numbering.enabled`: merges `numPrefix` into `text` for zero visual change.
  *   - When `profile.numbering.enabled`: compares against `computeHeadingNumbers`, counts mismatches
@@ -288,7 +285,7 @@ export function normalizeBlocksAgainstProfile(
 
         case "image": {
           assertPictureLayout(block);
-          if (!isDefaultImageAlign(block)) {
+          if (!isDefaultImageAlign(block, profile)) {
             return block;
           }
           const { align: _omit, ...rest } = block;
