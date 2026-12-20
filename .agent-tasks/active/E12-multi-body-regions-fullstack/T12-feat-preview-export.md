@@ -1,0 +1,32 @@
+# E12-T12 · [feat] Use the verified projection for preview, Word export, PDF and printing
+
+[E12](./EPIC.md) · [Cases](./EPIC.md#shared-acceptance-cases) · Depends on `E12-T08`, `E12-T11` · `task/E12-T12-preview-export`
+
+## Outcome and scope
+
+Route preview, DOCX, PDF and print through the validated writing instance and current output mapping. Inspect `commands/document.rs`, `render_service`, `pdf_exporter/engines.rs` and `lintAndExportSlice.ts`. Bind asynchronous results to document, writing snapshot, content revision and render generation. Discard late results after edits or a file switch.
+
+Show a clearly identified approximation only if it preserves all authorized content. Refuse incomplete output. Handle a deferred browser print distinctly from a saved file. Update [IPC and rendering](../../../docs/specs/IPC_AND_SIDECAR_RPC.md) and [frontend state](../../../docs/architecture/FRONTEND_AND_STATE.md).
+
+## Acceptance
+
+- Use the detached pair with pictures, a growing table, linked values and duplicate headings. Verify ordinary Word export, current truth pages, PDF and print order. Check measured contents links, page numbers, fixed instructions and retained anchors after repagination.
+- Exercise missing native engine, invalid snapshot, missing asset, stale render and a file switch during deferred print. No partial file, wrong-window print, omitted lock or reported success for a missing export. Verify recovery after a failed render.
+- Compare unchanged single-body output and confirm a layout-only section still grants no additional edit target.
+
+Tier 1. Run `npm run verify` and exercise this path in `npm run tauri dev` using WebView2 CDP. Keep lossless PNGs, transition frames and logs local. Confirm zero unexpected console, page or IPC errors.
+
+## 接力现场（Handoff，暂停时覆盖写）
+
+- **Claimant / Session** — -
+- **Claimed At** — -
+- **Branch / Base SHA / Worktree** — -
+- **Modified / Uncommitted** — -
+- **Last Green Command** — -
+- **Blocker** — -
+- **Next First Action** — Follow a validated seeded document through native compilation, preview cache identity and the alternate PDF and browser print paths.
+- **Decisions** — -
+
+## 进度日志（追加写）
+
+- `2026-12-20` — Planned the scope and acceptance criteria for E12-T12.
