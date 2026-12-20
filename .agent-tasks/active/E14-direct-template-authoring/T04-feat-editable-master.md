@@ -19,15 +19,16 @@ Run `npm run verify`. Tier 0 applies to internal changes only. For any visible s
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Trace draft initialization, template_pkg validation and the source-free new-document service to locate the current manual-range precondition.
-- **Decisions** — -
+- **Claimant / Session** — Codex / implementation preflight
+- **Claimed At** — `2026-12-20T16:02:57+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `2a3e093` / no feature branch created
+- **Modified / Uncommitted** — None. No feature code started.
+- **Last Green Command** — `npm run check:docs` on `2a3e093`. The approved architecture passed `npm run verify` on `cd0f2f5`.
+- **Blocker** — The task skill requires `swarm` and `swarm_pane` for implementation. Neither is available in this session. Resume with those tools or explicit approval for native Codex agents with isolated Git worktrees and independent review.
+- **Next First Action** — After coordination is available, start the specified branch. Test explicit direct authoring of a short letter alongside the legacy missing-range rejection in `template_pkg/body_regions.rs`. Verify that the existing inspector cannot drop any editable child before saving.
+- **Decisions** — Use ADR-0015. Keep authoring bytes out of document creation, including the native embed and inheritance paths.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T04.
+- `2026-12-20` — Prerequisites met. Implementation awaits the required orchestration tools or approval of the equivalent workflow.

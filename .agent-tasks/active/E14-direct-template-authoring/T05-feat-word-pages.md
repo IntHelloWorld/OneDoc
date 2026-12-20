@@ -19,15 +19,16 @@ Tier 1. Run `npm run verify` and exercise the affected path in `npm run tauri de
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Trace render_service worker ownership, preview requests and PdfJsSurface page transforms.
-- **Decisions** — -
+- **Claimant / Session** — Codex / implementation preflight
+- **Claimed At** — `2026-12-20T16:02:57+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `2a3e093` / no feature branch created
+- **Modified / Uncommitted** — None. No feature code started.
+- **Last Green Command** — `npm run check:docs` on `2a3e093`. The approved architecture passed `npm run verify` on `cd0f2f5`.
+- **Blocker** — The task skill requires `swarm` and `swarm_pane` for implementation. Neither is available in this session. Resume with those tools or explicit approval for native Codex agents with isolated Git worktrees and independent review.
+- **Next First Action** — After coordination is available, start the specified branch. Trace `render_service/studio_session.rs` through the worker and cache. Test inspection-only first paint and invalidation of a replaced page within an otherwise unchanged draft.
+- **Decisions** — Use ADR-0015. A shared pagination generation and individual page identity are both required. Coordinate registration and wire changes with T04.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T05.
+- `2026-12-20` — Prerequisites met. Implementation awaits the required orchestration tools or approval of the equivalent workflow.
