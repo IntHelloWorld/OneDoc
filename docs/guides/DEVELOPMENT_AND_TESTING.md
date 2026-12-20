@@ -9,11 +9,11 @@
 Per [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md), OneDoc's Rust backend enforces **zero C/C++/CMake crate dependencies**, so no OpenSSL, SQLite C, or Python toolchain setup is required.
 
 ### 1.1 Prerequisites
-- **Node.js `>= 22.15`** (24 LTS recommended, with `npm`; required by `module.registerHooks` and native TypeScript stripping in `tests/integration/helpers/workspaceSyncHarness.mjs` and `tests/integration/workspace-sync-*.test.mjs`)
+- **Node.js `>= 22.19.0`** with npm (24 LTS recommended). The [locked Sidecar dependencies](../../agent-sidecar/package-lock.json) set the minimum. Node integration tests also use `module.registerHooks` and native TypeScript stripping.
 - **Rust toolchain** (`rustup` / `rustc` / `cargo` with `rustfmt` and `clippy` components installed)
 - **Windows MSVC toolchain:** Visual Studio Build Tools (Desktop development with C++ workload for Rust executable linking and Windows SDK)
 - **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 10/11)
-- **Optional (for PDF engine verification):** LibreOffice (`soffice`), Microsoft Word (COM), or Microsoft Edge / Google Chrome
+- **Optional office applications** include Word, WPS and LibreOffice for page preview. Use Microsoft Word to verify Word pagination. PDF export tries Word COM, LibreOffice and headless Edge or Chrome before requesting print fallback. Static drawings require Word or LibreOffice.
 
 ### 1.2 Repository Initialization & Git Hygiene
 
@@ -258,7 +258,7 @@ For direct style capture, exercise all four heading levels, a paragraph with mix
 #### Windows WebView2 CDP Execution & Safety Rules
 1. **Launch with CDP enabled:** Verify ports `1420` and `9229` are unused, then run `npm run tauri dev` with `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9229"`. Drive the WebView target (`http://localhost:1420`) using Node 24 built-in `fetch` and `WebSocket` (`Page.startScreencast`, `Page.captureScreenshot`, `Runtime`, `Console`, `Network`).
 2. **Native dialog & workspace isolation:** Pre-seed a disposable `workspace/` folder and switch `onedoc.lastWorkspace.v1` temporarily (restoring the user's original value afterwards) so workspace/file-tree flows bypass blocking OS pickers; for `.dotx` import verification when a Win32 file dialog would block CDP, invoke `import_dotx_template` over live Tauri IPC inside the WebView and clean up temporary templates via `delete_dotx_template` before exit.
-3. **Host Office process safety:** Acceptance runs MUST NEVER kill, close, or mutate pre-existing user `WINWORD.EXE` or `wps.exe` processes/documents. After closing the test OneDoc window, confirm zero orphaned `onedoc.exe` or newly spawned `WINWORD.EXE` processes remain.
+3. **Host Office process safety:** Acceptance runs MUST NEVER kill, close, or mutate pre-existing user `WINWORD.EXE` or `wps.exe` processes/documents. For a Word COM PDF export, verify the returned engine, reopen the PDF and check that its Word process exits. After closing the test OneDoc window, confirm zero orphaned `onedoc.exe` or newly spawned `WINWORD.EXE` processes remain.
 
 ### 4.2 12-Step Desktop Core Smoke Checklist (`npm run tauri dev`)
 

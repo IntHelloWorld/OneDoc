@@ -150,33 +150,20 @@ pub async fn export_pdf(
 ) -> Result<PdfExportResult, String> {
     let templates_dir = app_templates_dir(&app).ok();
     tokio::task::spawn_blocking(move || {
-        let od_file = od_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(Path::new);
-        let mut doc = doc;
-        // A caller's HTML has not been bound to the checked writing snapshot.
-        let html_content = html_content.filter(|_| !doc.blocks.iter().any(|b| b.has_field_refs()));
-        let native_dotx = resolve_native_shell_for_export(
-            templates_dir.as_deref(),
-            &mut [&mut doc],
-            &style,
-            native_template_id.as_deref(),
-            native_shell_hash.as_deref(),
-            native_template_revision.as_deref(),
-            heading_numbering_mode.as_deref(),
-            od_file,
-        )?;
         pdf_exporter::export_pdf_with_shell(
-            &doc,
+            doc,
             &style,
-            output_path,
-            workspace_root,
-            html_content,
-            od_path,
-            native_dotx.as_deref(),
-            heading_numbering_mode.as_deref(),
+            &output_path,
+            pdf_exporter::PdfExportOptions {
+                templates_dir: templates_dir.as_deref(),
+                workspace_root: workspace_root.as_deref(),
+                html_content: html_content.as_deref(),
+                od_path: od_path.as_deref(),
+                native_template_id: native_template_id.as_deref(),
+                native_shell_hash: native_shell_hash.as_deref(),
+                native_template_revision: native_template_revision.as_deref(),
+                heading_numbering_mode: heading_numbering_mode.as_deref(),
+            },
         )
     })
     .await

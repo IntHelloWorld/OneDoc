@@ -724,21 +724,19 @@ pub(super) fn set_settings_even_odd_headers(
     ))
 }
 
-/// Ensures non-colliding `rIdOd{n}`, `odHeader{n}.xml`, `odFooter{n}.xml`, and object/track IDs.
+/// Ensures non-colliding `rIdOd{n}`, `odHeader{n}.xml`, and `odFooter{n}.xml`.
 pub(super) struct OdIdAllocator {
     used_rids: HashSet<String>,
     used_parts: HashSet<String>,
     next_rid: usize,
     next_hdr: usize,
     next_ftr: usize,
-    next_object_id: u64,
 }
 
 impl OdIdAllocator {
-    pub(super) fn from_existing_with_scan(
+    pub(super) fn from_existing(
         rels: &[crate::template_pkg::SanitizedRel],
         existing_paths: &[String],
-        id_scan: &ShellIdScan,
     ) -> Self {
         let used_rids = rels.iter().map(|r| r.id.clone()).collect();
         let used_parts = existing_paths.iter().cloned().collect();
@@ -748,15 +746,7 @@ impl OdIdAllocator {
             next_rid: 1,
             next_hdr: 1,
             next_ftr: 1,
-            next_object_id: id_scan.safe_next_object_id() as u64,
         }
-    }
-
-    #[allow(dead_code)]
-    pub(super) fn next_object_id(&mut self) -> u64 {
-        let id = self.next_object_id;
-        self.next_object_id = self.next_object_id.saturating_add(1);
-        id
     }
 
     pub(super) fn alloc_rid(&mut self) -> String {

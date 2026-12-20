@@ -9,7 +9,7 @@ import {
   reconcileBlockIds,
   serializeBlocksWithLineMap,
 } from "../../lib/odxml";
-import { getBaseName, pathsEqual } from "../../lib/pathUtils";
+import { getBaseName, pathsEqual, resolveExportOutputPath } from "../../lib/pathUtils";
 import { normalizeDocumentFields } from "../../lib/templateFields";
 import { documentLayoutIssue } from "../../lib/style/paragraphLayouts";
 import {
@@ -38,7 +38,6 @@ import {
   cancelAutoSaveTimer,
   scheduleAutoSaveIfNeeded,
 } from "./autoSaveController";
-import { resolveExportOutputPath } from "./documentHelpers";
 import {
   cancelOdRecoveryTimer,
   clearOdRecoveryDraft,

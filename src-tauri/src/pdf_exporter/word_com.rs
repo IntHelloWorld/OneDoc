@@ -177,17 +177,28 @@ try {
   $doc = $word.Documents.Open($env:ONEDOC_DOCX, $false, $true, $false, "", "")
   $doc.ExportAsFixedFormat($env:ONEDOC_PDF, 17)
 } finally {
-  if ($doc -ne $null) {
-    try { $doc.Close($false) } catch {}
-  }
-  if ($ownsWord -and ($word -ne $null)) {
-    try { $word.Quit($false) } catch {}
-  }
-  if ($doc -ne $null) {
-    try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($doc) } catch {}
-  }
-  if ($word -ne $null) {
-    try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) } catch {}
+  $noSave = 0 # wdDoNotSaveChanges
+  try {
+    if ($null -ne $doc) {
+      $doc.Close([ref]$noSave)
+    }
+  } finally {
+    try {
+      if ($ownsWord -and ($null -ne $word)) {
+        if ($word.UserControl -or $word.Visible -or $word.Documents.Count -ne 0 -or
+            $word.ProtectedViewWindows.Count -ne 0) {
+          throw "Refusing to quit Word while it is in use."
+        }
+        $word.Quit([ref]$noSave)
+      }
+    } finally {
+      if ($null -ne $doc) {
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($doc)
+      }
+      if ($null -ne $word) {
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($word)
+      }
+    }
   }
 }
 "#;

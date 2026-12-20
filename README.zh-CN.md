@@ -12,10 +12,11 @@
 - **声明式样式契约与样式工作室**：
   - 内置 4 套行业与国标预置规范：`modern-report`（现代技术/商业报告）、`gov-gbt9704`（党政机关公文 GB/T 9704）、`academic-thesis`（高校学术论文）、`bid-proposal`（招投标书 / 商务方案）。
   - 统一本机模板库（`<app_data_dir>/templates/*.dotx` / `.odtpl`）配合文档级 RFC 6901 Overrides 实现模板隔离与无损升级对比；内置前后端原生同构的多级标题自动编号引擎（含免编号标题与交叉引用检测）。
-- **三通道实时预览与高保真导出**：
-  - **快通道**：AST-to-CSS 毫米比例纸张画布，60fps 实时响应样式调节、块级行内编辑与红/绿 Diff 审阅；
-  - **Word 实景通道**：按需在 Rust 内存编译真实 `.docx` 并经 `docx-preview` 双缓冲渲染，所见即 Word 终稿；
-  - **多引擎导出**：纯 Rust 确定性 `.docx` 编译、带 Word 原生 `<w:ins>`/`<w:del>` 的修订红线导出，以及四级回退 PDF 导出（LibreOffice → Word COM → Edge/Chrome Headless → 系统打印）。
+- **预览与导出**
+  - **编辑画布**支持实时调整样式、行内编辑和可视化审阅修改建议。
+  - **页面预览**通过 PDF.js 显示由 Word、WPS 或 LibreOffice 生成的 PDF。核对 Word 分页时请选择 Microsoft Word 引擎。`docx-preview` 仅用于近似预览。
+  - **Word 导出**可生成普通 `.docx` 或保留 Word 原生修订记录的 `.docx`。
+  - **PDF 导出**依次尝试 Word COM、LibreOffice、无头 Edge 或 Chrome，均不可用时可按文档类型转用系统打印。含静态绘图的文档需要 Word 或 LibreOffice。
 - **存量 `.docx` 逆向分析与 `.od` 导入转换**：
   - 导入外部 Word 范文，经主题色/继承链解析与角色聚类映射生成可复用 `StyleProfile` 或转为可编辑 `.od` 文档（原外部文档保持只读不修改）。
 - **Pi Agent Sidecar 后端与三通道鉴权**：
@@ -31,7 +32,7 @@
 | **桌面外壳** | Tauri v2 | 原生本地文件访问、对话框与轻量桌面容器 |
 | **纯 Rust 文档内核** | Rust（`zip`, `quick-xml`, `lopdf`, `notify`, `tokio` 等） | **零 C/C++/CMake 原生构建依赖**；5 层严格无环 DAG，承接 OOXML 编译/解析/修订红线导出、`.od` 容器、原生编号、原生崩溃恢复与进程监管 |
 | **Pi Agent Sidecar** | Node.js ESM + `@earendil-works/pi-agent-core` / `pi-ai` | JSONL stdio RPC、三通道模型路由、跨进程 `proper-lockfile` 凭据锁、会话存储与压缩 |
-| **前端工作台** | React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + Zustand v5 | 6 层严格无环 DAG（0 循环依赖）、7 个状态 Slice + 领域服务、CodeMirror 6、自研 AST 预览与 `docx-preview` |
+| **前端工作台** | React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + Zustand v5 | 6 层严格无环 DAG、7 个状态 Slice + 领域服务、CodeMirror 6、自研 AST 预览、PDF.js 和 `docx-preview` |
 
 > 完整分层架构图、模块地图、持久化布局与已知基线（Known Limitations）见 [docs/architecture/OVERVIEW.md](./docs/architecture/OVERVIEW.md)。
 
@@ -41,7 +42,7 @@
 
 ### 环境要求
 
-- **Node.js** `>= 20`（建议 22/24 LTS）
+- **Node.js** `>= 22.19.0`，含 npm（建议使用 24 LTS）
 - **Rust 工具链**（`rustc` / `cargo`，Windows 需安装 MSVC 生成工具与 Windows SDK；无需任何 C/C++ 第三方库编译）
 - **WebView2 Runtime**（Windows 10/11 通常已内置）
 
@@ -84,4 +85,4 @@ npm run tauri build
 - **[工程宪章与 AI Agent 协作指南（AGENTS.md）](./AGENTS.md)**：核心工程铁律、无环依赖规则、门禁命令与全仓唯一 Code-to-Doc 归属表。
 - **[全栈架构总览（OVERVIEW.md）](./docs/architecture/OVERVIEW.md)** & **[前端状态与渲染规范（FRONTEND_AND_STATE.md）](./docs/architecture/FRONTEND_AND_STATE.md)**：分层架构、模块边界、持久化全景与 Known Limitations。
 - **[开发、测试与冒烟指南（DEVELOPMENT_AND_TESTING.md）](./docs/guides/DEVELOPMENT_AND_TESTING.md)** & **[扩展开发实操手册（EXTENDING_ONEDOC.md）](./docs/guides/EXTENDING_ONEDOC.md)**：本地环境搭建、测试矩阵、12 步桌面冒烟清单与编译期穷举扩展指南。
-- **[架构决策库（docs/adr/README.md）](./docs/adr/README.md)**：`ADR-0001`–`ADR-0013` 一事一文件历史取舍与安全边界记录。
+- **[架构决策库（docs/adr/README.md）](./docs/adr/README.md)** 记录各项设计取舍与安全边界。

@@ -3,6 +3,7 @@ use super::word_com::try_word_com_pdf;
 use super::PdfExportResult;
 use crate::common::fs_io::to_abs_no_verbatim;
 use crate::models::{DocDocument, StyleProfile};
+use crate::od_format::{load_od_assets_map, resolve_native_shell_for_export};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -34,14 +35,12 @@ pub(super) const ENGINE_PRIORITY: [PdfEngineKind; 3] = [
 ];
 
 pub(super) fn load_optional_od_assets(
-    od_path: Option<&str>,
+    od_path: Option<&Path>,
 ) -> Result<Option<HashMap<String, Vec<u8>>>, String> {
-    match od_path.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(p) if Path::new(p).is_file() => {
-            Ok(Some(crate::od_format::load_od_assets_map(Path::new(p))?))
-        }
-        _ => Ok(None),
-    }
+    od_path
+        .filter(|p| p.is_file())
+        .map(load_od_assets_map)
+        .transpose()
 }
 
 pub(super) fn run_pdf_engines_in_order<F>(mut run_engine: F) -> Option<PdfExportResult>
@@ -66,52 +65,43 @@ pub(super) fn fallback_print_result() -> PdfExportResult {
     }
 }
 
-pub fn export_pdf(
-    doc: &DocDocument,
-    style: &StyleProfile,
-    output_path: String,
-    workspace_root: Option<String>,
-    html_content: Option<String>,
-    od_path: Option<String>,
-) -> Result<PdfExportResult, String> {
-    let embedded_dotx = od_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(Path::new)
-        .filter(|p| p.is_file())
-        .map(crate::od_format::load_od_template_dotx)
-        .transpose()?
-        .flatten();
-    let embedded_dotx = match embedded_dotx {
-        Some(bytes) if crate::template_pkg::read_dotx_entry_from_bytes(&bytes)?.id == style.id => {
-            Some(bytes)
-        }
-        _ => None,
-    };
-    export_pdf_with_shell(
-        doc,
-        style,
-        output_path,
-        workspace_root,
-        html_content,
-        od_path,
-        embedded_dotx.as_deref(),
-        None,
-    )
+#[derive(Default)]
+pub(crate) struct PdfExportOptions<'a> {
+    pub templates_dir: Option<&'a Path>,
+    pub workspace_root: Option<&'a str>,
+    pub html_content: Option<&'a str>,
+    pub od_path: Option<&'a str>,
+    pub native_template_id: Option<&'a str>,
+    pub native_shell_hash: Option<&'a str>,
+    pub native_template_revision: Option<&'a str>,
+    pub heading_numbering_mode: Option<&'a str>,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn export_pdf_with_shell(
-    doc: &DocDocument,
+pub(crate) fn export_pdf_with_shell(
+    mut doc: DocDocument,
     style: &StyleProfile,
-    output_path: String,
-    workspace_root: Option<String>,
-    html_content: Option<String>,
-    od_path: Option<String>,
-    native_dotx: Option<&[u8]>,
-    heading_numbering_mode: Option<&str>,
+    output_path: &str,
+    options: PdfExportOptions<'_>,
 ) -> Result<PdfExportResult, String> {
+    let od_file = options
+        .od_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(Path::new);
+    // Check before projecting fields. Caller HTML is not bound to the writing snapshot.
+    let html_content = options
+        .html_content
+        .filter(|_| !doc.blocks.iter().any(|b| b.has_field_refs()));
+    let native_dotx = resolve_native_shell_for_export(
+        options.templates_dir,
+        &mut [&mut doc],
+        style,
+        options.native_template_id,
+        options.native_shell_hash,
+        options.native_template_revision,
+        options.heading_numbering_mode,
+        od_file,
+    )?;
     // A broken layout reference must not silently select a fallback engine.
     style.validate_layouts()?;
     style.validate_layout_references(&doc.blocks)?;
@@ -126,40 +116,42 @@ pub fn export_pdf_with_shell(
             }
         )
     });
-    let abs_pdf = match to_abs_no_verbatim(&output_path) {
+    let abs_pdf = match to_abs_no_verbatim(output_path) {
         Err(e) if needs_native => return Err(e.to_string()),
         Ok(p) => p,
         Err(_) => return Ok(fallback_print_result()),
     };
 
-    let od_assets = load_optional_od_assets(od_path.as_deref())?;
-    crate::docx_compiler::validate_picture_sources(doc, od_assets.as_ref())?;
-    let native_shell = native_dotx.map(|b| (b, heading_numbering_mode));
+    let od_assets = load_optional_od_assets(od_file)?;
+    crate::docx_compiler::validate_picture_sources(&doc, od_assets.as_ref())?;
+    let native_shell = native_dotx
+        .as_deref()
+        .map(|b| (b, options.heading_numbering_mode));
 
     if let Some(res) = run_pdf_engines_in_order(|engine| match engine {
         PdfEngineKind::WordCom => try_word_com_pdf(
-            doc,
+            &doc,
             style,
             &abs_pdf,
-            workspace_root.as_deref(),
+            options.workspace_root,
             od_assets.as_ref(),
             native_shell,
         ),
         PdfEngineKind::LibreOffice => try_libreoffice_pdf(
-            doc,
+            &doc,
             style,
             &abs_pdf,
-            workspace_root.as_deref(),
+            options.workspace_root,
             od_assets.as_ref(),
             native_shell,
         ),
         PdfEngineKind::HeadlessBrowser if needs_native => None,
         PdfEngineKind::HeadlessBrowser => try_headless_browser_pdf(
-            doc,
+            &doc,
             style,
             &abs_pdf,
-            workspace_root.as_deref(),
-            html_content.as_deref(),
+            options.workspace_root,
+            html_content,
             od_assets.as_ref(),
         ),
     }) {

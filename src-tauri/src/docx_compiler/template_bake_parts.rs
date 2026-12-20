@@ -1,7 +1,7 @@
 use super::numbering_xml::{build_footer_xml_with_opts, build_header_xml_with_text};
 use super::ooxml_patch::{
-    float_diff, patch_sect_pr_xml, scan_shell_max_ids, set_settings_even_odd_headers,
-    split_direct_children, upsert_child_slot, ContainerSplit, OdIdAllocator,
+    float_diff, patch_sect_pr_xml, set_settings_even_odd_headers, split_direct_children,
+    upsert_child_slot, ContainerSplit, OdIdAllocator,
 };
 use super::sections::{SectionGeometry, SectionHeaderFooterRefs};
 use crate::common::xml::{attr_val, escape_xml_attr, local_name_str};
@@ -373,21 +373,7 @@ pub(super) fn update_simple_headers_footers(
     existing_paths.extend(shell.theme_entries.keys().cloned());
     existing_paths.extend(shell.part_rels.keys().cloned());
 
-    let mut blobs: Vec<&str> = vec![
-        &shell.prefix_xml,
-        &shell.suffix_xml,
-        &shell.slot_sect_pr_xml,
-        &shell.sect_pr_xml,
-    ];
-    for xml in shell.headers.values() {
-        blobs.push(xml.as_str());
-    }
-    for xml in shell.footers.values() {
-        blobs.push(xml.as_str());
-    }
-    let id_scan = scan_shell_max_ids(&blobs);
-    let mut alloc =
-        OdIdAllocator::from_existing_with_scan(&shell.doc_rels, &existing_paths, &id_scan);
+    let mut alloc = OdIdAllocator::from_existing(&shell.doc_rels, &existing_paths);
 
     let mut upsert_part =
         |is_header: bool, kind: &str, xml_bytes: Vec<u8>| -> Result<String, String> {

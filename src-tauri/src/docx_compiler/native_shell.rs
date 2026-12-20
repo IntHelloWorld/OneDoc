@@ -461,7 +461,7 @@ pub(super) fn compile_with_toc_policy(
     existing_paths.extend(shell.media.keys().cloned());
     existing_paths.extend(shell.theme_entries.keys().cloned());
     existing_paths.extend(shell.part_rels.keys().cloned());
-    let mut alloc = OdIdAllocator::from_existing_with_scan(&doc_rels, &existing_paths, &id_scan);
+    let mut alloc = OdIdAllocator::from_existing(&doc_rels, &existing_paths);
 
     // Core document type declaration (strictly CT_DOCUMENT on export, never CT_TEMPLATE)
     overrides.insert("/word/document.xml".to_string(), CT_DOCUMENT.to_string());

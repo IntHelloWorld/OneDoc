@@ -1,7 +1,6 @@
 import { artworkIssue } from "../../lib/artwork/document";
 import { isPlainTextJsonFile } from "../../lib/docUtils";
 import { astToMarkdown } from "../../lib/markdown";
-import { isAbsoluteFsPath, joinFsPath } from "../../lib/pathUtils";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
 import { createWelcomeDocument } from "../../presets/welcomeDocument";
 import {
@@ -34,24 +33,6 @@ let nextDocIdSeq = 0;
 export function createUniqueDocId(prefix: string): string {
   nextDocIdSeq += 1;
   return `${prefix}-${Date.now().toString(36)}-${nextDocIdSeq}`;
-}
-
-export function resolveExportOutputPath(
-  explicitPath: string | undefined,
-  workspacePath: string | null,
-  defaultFileName: string
-): { isExplicit: boolean; path: string } {
-  if (explicitPath) {
-    const resolved =
-      !isAbsoluteFsPath(explicitPath) && workspacePath
-        ? joinFsPath(workspacePath, explicitPath)
-        : explicitPath;
-    return { isExplicit: true, path: resolved };
-  }
-  const fallback = workspacePath
-    ? joinFsPath(workspacePath, defaultFileName)
-    : defaultFileName;
-  return { isExplicit: false, path: fallback };
 }
 
 export function createEmptyExternalDoc(

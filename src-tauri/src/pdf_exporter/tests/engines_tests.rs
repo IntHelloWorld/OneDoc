@@ -32,17 +32,18 @@ fn picture_layout_pdf_rejects_invalid_dimensions_or_sources_before_fallback() {
         "2026-12-19T00:00:00Z",
         vec![image],
     );
-    let export = |doc: &crate::models::DocDocument| {
-        export_pdf(
+    let export = |doc| {
+        export_pdf_with_shell(
             doc,
             &style,
-            path.to_string_lossy().to_string(),
-            None,
-            Some("<p>fallback</p>".into()),
-            None,
+            &path.to_string_lossy(),
+            PdfExportOptions {
+                html_content: Some("<p>fallback</p>"),
+                ..Default::default()
+            },
         )
     };
-    assert!(export(&doc).unwrap_err().contains("missing.png"));
+    assert!(export(doc.clone()).unwrap_err().contains("missing.png"));
     if let DocBlock::Image {
         layout: Some(layout),
         ..
@@ -50,7 +51,30 @@ fn picture_layout_pdf_rejects_invalid_dimensions_or_sources_before_fallback() {
     {
         layout.width_emu = 0;
     }
-    assert!(export(&doc).unwrap_err().contains("EMU"));
+    assert!(export(doc).unwrap_err().contains("EMU"));
+    assert!(!path.exists());
+}
+
+#[test]
+fn pdf_export_rejects_unavailable_pinned_revision_before_engine_fallback() {
+    let dir = crate::test_support::TempTestDir::new("pinned_pdf");
+    let path = dir.path().join("result.pdf");
+    let style = sample_gbt9704_style();
+    let doc = sample_pdf_doc("pdf", "Pinned", &style, "2026-12-19T00:00:00Z", vec![]);
+    let err = export_pdf_with_shell(
+        doc,
+        &style,
+        &path.to_string_lossy(),
+        PdfExportOptions {
+            templates_dir: Some(dir.path()),
+            native_template_id: Some(&style.id),
+            native_template_revision: Some(&"a".repeat(64)),
+            html_content: Some("<p>fallback</p>"),
+            ..Default::default()
+        },
+    )
+    .expect_err("a pinned revision must never fall back to an untemplated PDF");
+    assert_eq!(err, crate::template_pkg::PINNED_HASH_MISMATCH_ERR);
     assert!(!path.exists());
 }
 
@@ -109,10 +133,9 @@ fn test_od3b_pdf_export_resolves_od_assets_in_html_and_docx_engines() {
     crate::od_format::write_od_file(&od_path, &doc, &style, &BTreeMap::new(), Some(dir))
         .expect("write .od failed");
     let loaded = crate::od_format::read_od_file(&od_path).expect("read .od failed");
-    let od_path_str = od_path.to_string_lossy().to_string();
 
     // 1. HTML engine path (headless browser / print fallback): assets/* resolved to data URIs
-    let loaded_assets = load_optional_od_assets(Some(&od_path_str))
+    let loaded_assets = load_optional_od_assets(Some(&od_path))
         .expect("load_optional_od_assets failed")
         .expect("must load assets from existing .od");
     assert_eq!(loaded_assets.len(), 2);
@@ -150,19 +173,22 @@ fn test_od3b_pdf_export_resolves_od_assets_in_html_and_docx_engines() {
     assert!(doc_xml.contains("<w:drawing>"));
     assert!(!doc_xml.contains("[图片占位"));
 
-    // 3. Corrupt .od file passed to export_pdf fails cleanly during asset loading
+    // 3. A corrupt package must fail before engine selection.
     let corrupt_od = dir.join("corrupt.od");
     fs::write(&corrupt_od, b"not-a-zip").unwrap();
-    let err = export_pdf(
-        &loaded.document,
+    let path = dir.join("out.pdf");
+    let err = export_pdf_with_shell(
+        loaded.document,
         &loaded.template_snapshot,
-        dir.join("out.pdf").to_string_lossy().to_string(),
-        None,
-        None,
-        Some(corrupt_od.to_string_lossy().to_string()),
+        &path.to_string_lossy(),
+        PdfExportOptions {
+            od_path: Some(&corrupt_od.to_string_lossy()),
+            ..Default::default()
+        },
     )
     .expect_err("corrupt od_path must return error");
     assert!(err.contains("无效的 .od 压缩包"), "got: {err}");
+    assert!(!path.exists());
 }
 
 #[test]
@@ -474,10 +500,16 @@ fn test_word_com_powershell_script_safety_guardrails() {
         "AutomationSecurity=3 and DisplayAlerts=0 must precede Documents.Open"
     );
     assert!(WORD_COM_PS_SCRIPT.contains("$env:ONEDOC_WORD_PID_FILE"));
-    assert!(WORD_COM_PS_SCRIPT.contains("$doc.Close($false)"));
-    assert!(
-        WORD_COM_PS_SCRIPT.contains("if ($ownsWord -and ($word -ne $null))"),
-        "Quit($false) must be gated strictly behind $ownsWord"
-    );
-    assert!(WORD_COM_PS_SCRIPT.contains("$word.Quit($false)"));
+    let cleanup = &WORD_COM_PS_SCRIPT[open_idx..];
+    assert!(cleanup.contains("$noSave = 0"));
+    let close = cleanup.find("$doc.Close([ref]$noSave)").unwrap();
+    let owned = cleanup
+        .find("if ($ownsWord -and ($null -ne $word))")
+        .unwrap();
+    let unused = cleanup.find("$word.Documents.Count -ne 0").unwrap();
+    let quit = cleanup
+        .find("$word.Quit([ref]$noSave)")
+        .expect("PowerShell requires a reference for Word.Application.Quit");
+    assert!(close < owned && owned < unused && unused < quit);
+    assert!(!cleanup.contains("catch {}"));
 }

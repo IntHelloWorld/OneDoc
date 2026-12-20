@@ -9,6 +9,7 @@ import {
   normalizeDocumentFields,
 } from "../../lib/templateFields";
 import { findReferencesToChangedNumbers } from "../../lib/numbering";
+import { resolveExportOutputPath } from "../../lib/pathUtils";
 import { documentLayoutIssue } from "../../lib/style/paragraphLayouts";
 import {
   checkInstalledFonts,
@@ -25,7 +26,6 @@ import type {
   PdfExportResult,
 } from "../../types/document";
 import type { AppState, StoreGet, StoreSet } from "../types";
-import { resolveExportOutputPath } from "../services/documentHelpers";
 
 export type LintAndExportSlice = Pick<
   AppState,

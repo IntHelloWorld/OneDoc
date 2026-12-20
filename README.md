@@ -12,10 +12,11 @@
 - **Declarative Style Contracts & Visual Style Studio**:
   - Ships with 4 built-in presets: `modern-report` (technical/business report), `gov-gbt9704` (Chinese official document GB/T 9704), `academic-thesis` (academic paper), and `bid-proposal` (commercial/tender proposal).
   - Unified `<app_data_dir>/templates/*.dotx` (`.odtpl`) template library paired with document-scoped RFC 6901 overrides for clean template isolation and non-destructive upgrade conflict detection, plus an isomorphic Rust/TypeScript multi-level heading numbering engine with unnumbered heading propagation and cross-reference checks.
-- **Three-Channel Live Preview & High-Fidelity Export**:
-  - **Fast Channel**: Millimeter-scaled AST-to-CSS paper canvas with 60fps live style tuning, inline block editing, and red/green Diff review.
-  - **Live True-DOCX Channel**: On-demand in-memory `.docx` compilation in Rust rendered via double-buffered `docx-preview` for exact pagination and Word field-code verification.
-  - **Multi-Engine Export**: Deterministic `.docx` compilation, Word-native `<w:ins>`/`<w:del>` Track Changes redline `.docx` export, and 4-tier fallback PDF export (LibreOffice → Word COM → Edge/Chrome Headless → System Print).
+- **Preview and export**
+  - **Editing canvas** supports live style adjustments, inline editing and visual review of proposed changes.
+  - **Page preview** displays a PDF rendered by Word, WPS or LibreOffice using PDF.js. Choose Microsoft Word to check Word pagination. The `docx-preview` fallback approximates the layout.
+  - **Word export** produces a `.docx` file with optional native tracked changes.
+  - **PDF export** tries Word COM, LibreOffice and headless Edge or Chrome in that order, then offers system printing where supported. Static drawings require Word or LibreOffice.
 - **External `.docx` Reverse Style Analysis & `.od` Import**:
   - Inspect external Word templates across theme colors, inheritance chains, and statistical role clustering to extract a reusable `StyleProfile` or convert `.docx` / `.pdf` documents into editable `.od` files without modifying the original files.
 - **Pi Agent Sidecar & Three-Channel Authentication**:
@@ -31,7 +32,7 @@
 | **Desktop Shell** | Tauri v2 | Native file dialogs, desktop window lifecycle, and IPC host bridge |
 | **Pure-Rust Document Core** | Rust (`zip`, `quick-xml`, `lopdf`, `notify`, `tokio`, etc.) | **Zero C/C++/CMake crate dependencies**; 5-layer acyclic DAG for OOXML compilation/inspection/redline export, `.od` packaging, native heading numbering, crash recovery, and process supervision |
 | **Pi Agent Sidecar** | Node.js ESM + `@earendil-works/pi-agent-core` / `pi-ai` | JSONL stdio RPC, three-channel model routing, cross-process `proper-lockfile` credential locking, session persistence, and compaction |
-| **Frontend Workbench** | React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + Zustand v5 | 6-layer acyclic DAG (zero cycles), 7 Zustand slices + domain services, CodeMirror 6, AST paper canvas, and `docx-preview` |
+| **Frontend Workbench** | React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + Zustand v5 | 6-layer acyclic DAG, 7 Zustand slices + domain services, CodeMirror 6, AST paper canvas, PDF.js and `docx-preview` |
 
 > See [docs/architecture/OVERVIEW.md](./docs/architecture/OVERVIEW.md) for the full layered architecture diagram, module inventory, persistence layout, and Out-of-Scope Known Limitations.
 
@@ -41,7 +42,7 @@
 
 ### Prerequisites
 
-- **Node.js** `>= 20` (22 / 24 LTS recommended)
+- **Node.js** `>= 22.19.0` with npm (24 LTS recommended)
 - **Rust toolchain** (`rustup` / `rustc` / `cargo` with MSVC build tools & Windows SDK; no third-party C/C++ libraries required)
 - **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 10/11)
 
@@ -85,5 +86,5 @@ All engineering documentation is maintained in English as the repository's Singl
 - **[System Architecture (OVERVIEW.md)](./docs/architecture/OVERVIEW.md)** & **[Frontend & State (FRONTEND_AND_STATE.md)](./docs/architecture/FRONTEND_AND_STATE.md)** — Layered topology, module boundaries, persistence layout, and render isolation.
 - **[Specifications (docs/specs/)](./docs/INDEX.md)** — [OD Format & ODXML](./docs/specs/OD_FORMAT_AND_ODXML.md), [Style & OOXML](./docs/specs/STYLE_AND_OOXML.md), [IPC & Sidecar RPC](./docs/specs/IPC_AND_SIDECAR_RPC.md), and [Agent Tools & Linter](./docs/specs/AGENT_TOOLS_AND_LINTER.md).
 - **[Development & Testing](./docs/guides/DEVELOPMENT_AND_TESTING.md)** & **[Extending OneDoc](./docs/guides/EXTENDING_ONEDOC.md)** — Environment setup, test matrix, 12-step desktop smoke checklist, and extension recipes.
-- **[Architecture Decision Records (docs/adr/README.md)](./docs/adr/README.md)** — Historical design rationale and security baselines (`ADR-0001`–`ADR-0013`).
+- **[Architecture Decision Records (docs/adr/README.md)](./docs/adr/README.md)** — Historical design rationale and security baselines.
 - **[README (简体中文)](./README.zh-CN.md)** — Chinese product overview and quick start.

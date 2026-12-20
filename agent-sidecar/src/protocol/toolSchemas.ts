@@ -255,7 +255,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
     name: "export_pdf",
     label: "导出 PDF",
     description:
-      "将当前文档按激活的样式方案导出为 PDF 文件（自动检测 LibreOffice / Word / Edge Headless，不可用时回退系统打印）。",
+      "将当前文档按激活的样式方案导出为 PDF，依次尝试 Word COM、LibreOffice、无头 Edge 或 Chrome，均不可用时可转用系统打印。含填写项时禁止转用系统打印。含静态绘图时必须使用 Word 或 LibreOffice。",
     parameters: {
       type: "object",
       properties: {

@@ -372,6 +372,23 @@ describe("Studio delivery owns the selected document and package revision", () =
     expect(store().activeNativeTemplate).toBe(original);
   });
 
+  it("resolves explicit export filenames under the workspace without showing a picker", async () => {
+    bridge.exportDocx.mockResolvedValue("C:/ws/report.docx");
+    bridge.exportPdf.mockResolvedValue({ ok: true, outputPath: "C:/ws/report.pdf" });
+    bridge.exportDocxRedline.mockResolvedValue("C:/ws/changes.docx");
+    store().applyAgentProposal("proposed", [{ type: "paragraph", id: "b", runs: [{ text: "changed" }] }]);
+
+    await store().exportActiveDocx("report.docx");
+    await store().exportActivePdf("report.pdf");
+    await store().exportActiveRedlineDocx("changes.docx");
+
+    expect(bridge.exportDocx.mock.calls[0][2]).toBe("C:/ws/report.docx");
+    expect(bridge.exportPdf.mock.calls[0][2]).toBe("C:/ws/report.pdf");
+    expect(bridge.exportDocxRedline.mock.calls[0][3]).toBe("C:/ws/changes.docx");
+    expect(bridge.pickSaveDocxPath).not.toHaveBeenCalled();
+    expect(bridge.pickSavePdfPath).not.toHaveBeenCalled();
+  });
+
   it.each(["exportActiveDocx", "exportActivePdf", "exportActiveRedlineDocx"] as const)(
     "pins %s to the original fields, shell and origin when a picker yields", async method => {
       bridge.pickSaveDocxPath.mockResolvedValue("C:/out.docx");
