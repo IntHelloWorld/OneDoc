@@ -39,7 +39,7 @@ export function executeOdTree(
   }
   const snapshot = getCanonicalCurrentOdXml();
   const activeStyle = store.getActiveStyle();
-  const docRevision = computeOdXmlRevision(snapshot.xml);
+  const docRevision = computeOdXmlRevision(snapshot.xml, snapshot.writingRevision);
   const totalLines = snapshot.xml ? snapshot.xml.split("\n").length : 0;
   const sections = snapshot.corruptError
     ? []
@@ -88,6 +88,14 @@ export function executeOdTree(
     totalLines,
     blockCount: snapshot.blocks.length,
     hasPendingDiff: Boolean(store.pendingDiff),
+    ...(snapshot.protectedSource ? {
+      protectedWriting: {
+        prefixIds: snapshot.protectedSource.policy.prefixIds,
+        suffixIds: snapshot.protectedSource.policy.suffixIds,
+        editableFieldKeys: snapshot.protectedSource.policy.editableFieldKeys,
+        requiresExpectedRevision: true,
+      },
+    } : {}),
     numberingEnabled: activeStyle.numbering.enabled,
     sections,
     assets,
@@ -123,7 +131,7 @@ export function executeOdRead(
     snapshot.xml,
     snapshot.blocks,
     snapshot.lineMap,
-    { sectionId, startLine, endLine },
+    { sectionId, startLine, endLine, writingRevision: snapshot.writingRevision },
     activeStyle.numbering
   );
   if (slice.error) {
@@ -192,7 +200,7 @@ export function executeOdSearch(
     totalHits: searchRes.hits.length,
     truncated: searchRes.truncated,
     totalLines: normXml ? normXml.split("\n").length : 0,
-    docRevision: computeOdXmlRevision(normXml),
+    docRevision: computeOdXmlRevision(normXml, snapshot.writingRevision),
     hits: searchRes.hits,
     ...(snapshot.corruptError ? { corruptError: snapshot.corruptError } : {}),
   });
@@ -241,6 +249,10 @@ export function executeOdEdit(
       ? args.expectedRevision.trim()
       : undefined;
 
+  const docRevision = computeOdXmlRevision(snapshot.xml, snapshot.writingRevision);
+  if (snapshot.protectedSource && !expectedRevision) {
+    return toolErr({ error: "[OD_PROTECTED] 请先调用 od_read，并提供当前 expectedRevision。", docRevision });
+  }
   const batchRes = applyAtomicBatchXmlEdits({
     snapshot,
     rawEdits,
@@ -267,7 +279,7 @@ export function executeOdEdit(
     batchRes.fieldsChanged ? batchRes.proposedFields : undefined
   );
   if (issue) {
-    return toolErr({ ok: false, error: issue, docRevision: computeOdXmlRevision(snapshot.xml) });
+    return toolErr({ ok: false, error: issue, docRevision });
   }
 
   return toolOk({
@@ -305,7 +317,7 @@ export function executeOdWrite(
   const normCurrentXml = snapshot.xml
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n");
-  const currentDocRevision = computeOdXmlRevision(normCurrentXml);
+  const currentDocRevision = computeOdXmlRevision(normCurrentXml, snapshot.writingRevision);
   const activeStyle = store.getActiveStyle();
   const existingIds = collectBaselineBlockIds();
   const sectionId =
@@ -317,6 +329,9 @@ export function executeOdWrite(
       ? args.expectedRevision.trim()
       : undefined;
 
+  if (snapshot.protectedSource && !expectedRevision) {
+    return toolErr({ error: "[OD_PROTECTED] 请先调用 od_read，并提供当前 expectedRevision。", docRevision: currentDocRevision });
+  }
   let proposedBlocks: DocBlock[];
   let warnings: unknown[];
   let effectiveFields = normalizeDocumentFields(snapshot.fields);
@@ -329,7 +344,7 @@ export function executeOdWrite(
           normCurrentXml,
           snapshot.blocks,
           snapshot.lineMap,
-          { sectionId },
+          { sectionId, writingRevision: snapshot.writingRevision },
           activeStyle.numbering
         );
     if (slice.error) {
@@ -393,6 +408,7 @@ export function executeOdWrite(
     const candidateXml = [...beforeLines, replacementBody, ...afterLines].join("\n");
 
     const parsed = odXmlToBlocks(candidateXml, {
+      protectedSource: snapshot.protectedSource,
       numbering: activeStyle.numbering,
       profile: activeStyle,
       allowGenericSafe: true,
@@ -409,7 +425,11 @@ export function executeOdWrite(
       });
     }
 
+    if (snapshot.protectedSource && !areDocumentFieldsEqual(snapshot.fields, parsed.fields)) {
+      return toolErr({ error: "[OD_PROTECTED] 章节修改不能更改字段绑定或字段值。", docRevision: currentDocRevision });
+    }
     const normalized = normalizeBlocksAgainstProfile(parsed.blocks, activeStyle, {
+      writingPolicy: snapshot.protectedSource?.policy,
       migrateLegacyNum: true,
     });
     const nextBlocks = [...normalized.blocks];
@@ -428,7 +448,7 @@ export function executeOdWrite(
         nextBlocks[targetIdx] = { ...nextBlocks[targetIdx], id: sectionId };
       }
     }
-    proposedBlocks = reconcileBlockIds(snapshot.blocks, nextBlocks);
+    proposedBlocks = snapshot.protectedSource ? nextBlocks : reconcileBlockIds(snapshot.blocks, nextBlocks);
     warnings = [...extraWarnings, ...parsed.warnings];
   } else {
     if (expectedRevision && expectedRevision !== currentDocRevision) {
@@ -444,6 +464,7 @@ export function executeOdWrite(
       ? rawXml
       : `<?xml version="1.0" encoding="UTF-8"?>\n<od-doc version="1">\n${rawXml}\n</od-doc>\n`;
     const parsed = odXmlToBlocks(candidateXml, {
+      protectedSource: snapshot.protectedSource,
       numbering: activeStyle.numbering,
       profile: activeStyle,
       allowGenericSafe: true,
@@ -459,9 +480,10 @@ export function executeOdWrite(
       });
     }
     const normalized = normalizeBlocksAgainstProfile(parsed.blocks, activeStyle, {
+      writingPolicy: snapshot.protectedSource?.policy,
       migrateLegacyNum: true,
     });
-    proposedBlocks = reconcileBlockIds(snapshot.blocks, normalized.blocks);
+    proposedBlocks = snapshot.protectedSource ? normalized.blocks : reconcileBlockIds(snapshot.blocks, normalized.blocks);
     warnings = parsed.warnings;
     if (parsed.hasFieldsElement) {
       const nextFields = normalizeDocumentFields(parsed.fields);
@@ -479,17 +501,18 @@ export function executeOdWrite(
   );
 
   const finalSerialized = serializeBlocksWithLineMap(proposedBlocks, {
+    includeIds: Boolean(snapshot.protectedSource),
     profile: activeStyle,
     ...(effectiveFields ? { fields: effectiveFields } : {}),
   });
-  const finalDocRevision = computeOdXmlRevision(finalSerialized.xml);
+  const finalDocRevision = computeOdXmlRevision(finalSerialized.xml, snapshot.writingRevision);
   let finalSectionRevision: string | undefined;
   if (sectionId) {
     const updatedSlice = readOdXmlSliceFromAst(
       finalSerialized.xml,
       proposedBlocks,
       finalSerialized.lineMap,
-      { sectionId },
+      { sectionId, writingRevision: snapshot.writingRevision },
       activeStyle.numbering
     );
     if (!updatedSlice.error) {

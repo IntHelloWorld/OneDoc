@@ -1,6 +1,8 @@
 import { artworkIssue } from "../../lib/artwork/document";
 import { tableGridIssue, TableGridError } from "../../lib/tableGrid";
 import { isEditableDocumentKind } from "../../lib/docUtils";
+import { isProtectedWriting, protectedSource, STALE_WRITING_ERROR, writingChangeIssue, writingRevision } from "../../lib/writingPolicy";
+import { deepEqual } from "../../lib/style/pointer";
 import {
   acceptAllDiffs as resolveAcceptAllDiffs,
   createPendingDiff,
@@ -18,7 +20,7 @@ import {
   areDocumentFieldsEqual,
   normalizeDocumentFields,
 } from "../../lib/templateFields";
-import type { DocDocument } from "../../types/document";
+import type { DocDocument, PendingDiff } from "../../types/document";
 import type {
   AppState,
   StoreGet,
@@ -64,6 +66,27 @@ function validArtworkChange(
   return false;
 }
 
+function reviewIssue(state: AppState, diff: PendingDiff): string | null {
+  if (diff.writingRevision !== writingRevision(state)) return STALE_WRITING_ERROR;
+  if (!diff.writingRevision) return null;
+  const doc = state.document;
+  if (!deepEqual(doc.blocks, diff.baseBlocks)) return STALE_WRITING_ERROR;
+  const fields = diff.proposedFields ?? doc.fields;
+  return writingChangeIssue(state, { ...doc, blocks: diff.proposedBlocks, fields }) ??
+    writingChangeIssue(state, { ...doc, blocks: resolveAcceptAllDiffs(diff), fields });
+}
+
+function rejectReview(state: AppState, issue: string | null): boolean {
+  if (!issue) return false;
+  state.showToast("error", issue);
+  return true;
+}
+
+function resolvesTitle(diff: PendingDiff, key: string): boolean {
+  const title = diff.proposedBlocks.find(b => b.type === "title");
+  return Boolean(diff.proposedTitle && title && diff.entries.some(e => e.key === key && e.newBlock?.id === title.id));
+}
+
 export function createDiffSlice(
   set: StoreSet,
   get: StoreGet,
@@ -77,12 +100,21 @@ export function createDiffSlice(
     const cur = state.document;
     const activeStyle = state.getActiveStyle();
     const nextTitle = newTitle?.trim() || cur.title;
+    const revision = writingRevision(state);
+    const invalid = (state.pendingDiff && reviewIssue(state, state.pendingDiff)) ??
+      writingChangeIssue(state, {
+        ...cur, blocks: proposedBlocks,
+        fields: proposedFields ?? state.pendingDiff?.proposedFields ?? cur.fields,
+      });
+    if (invalid) return invalid;
 
     const artworkError = artworkIssue(state.activeFileKind, proposedBlocks);
     if (artworkError) return artworkError;
     let norm;
     try {
-      norm = normalizeBlocksAgainstProfile(proposedBlocks, activeStyle, { migrateLegacyNum: true });
+      norm = normalizeBlocksAgainstProfile(proposedBlocks, activeStyle, {
+        migrateLegacyNum: true, writingPolicy: protectedSource(state)?.policy,
+      });
     } catch (error) {
       if (!(error instanceof TableGridError || error instanceof PictureLayoutError)) throw error;
       return error.message;
@@ -122,8 +154,11 @@ export function createDiffSlice(
       return null;
     }
 
-    const reconciled = reconcileBlockIds(cur.blocks, norm.blocks);
-    const baseDiff = createPendingDiff(summary, cur.blocks, reconciled);
+    const reconciled = revision ? norm.blocks : reconcileBlockIds(cur.blocks, norm.blocks);
+    const baseDiff = createPendingDiff(summary, cur.blocks, reconciled, revision);
+    if (revision && (newTitle || state.pendingDiff?.proposedTitle)) {
+      baseDiff.proposedTitle = newTitle ? nextTitle : state.pendingDiff?.proposedTitle;
+    }
     const effectiveProposedFields = hasExplicitFieldChange
       ? normalizedProposedFields ?? {}
       : proposedFields === undefined
@@ -133,10 +168,12 @@ export function createDiffSlice(
       effectiveProposedFields !== undefined
         ? { ...baseDiff, proposedFields: effectiveProposedFields }
         : baseDiff;
+    const issueBeforePublish = reviewIssue(state, diff);
+    if (issueBeforePublish) return issueBeforePublish;
     set({
       pendingDiff: diff,
-      document: newTitle ? { ...cur, title: nextTitle } : cur,
-      ...(newTitle
+      document: newTitle && !revision ? { ...cur, title: nextTitle } : cur,
+      ...(newTitle && !revision
         ? {
             editRevision: state.editRevision + 1,
             isDirty: isEditableDocumentKind(state.activeFileKind)
@@ -152,7 +189,11 @@ export function createDiffSlice(
   acceptDiffEntry: (key) => {
     const state = get();
     const diff = state.pendingDiff;
-    if (!diff) return;
+    if (!diff || rejectReview(state, reviewIssue(state, diff))) return;
+    if (diff.writingRevision && !diff.entries.some(e => e.key === key && e.kind !== "unchanged")) {
+      rejectReview(state, STALE_WRITING_ERROR);
+      return;
+    }
     const { nextBase, remaining } = resolveDiffEntry(diff, key, true);
     if (!validArtworkChange(state, nextBase, remaining?.proposedBlocks)) return;
     const nextRemaining =
@@ -162,24 +203,36 @@ export function createDiffSlice(
     const cur = state.document;
     const activeStyle = state.getActiveStyle();
     const norm = normalizeBlocksAgainstProfile(nextBase, activeStyle, {
+      writingPolicy: protectedSource(state)?.policy,
       migrateLegacyNum: true,
     });
     if (!canAcceptChanges(state, norm.blocks)) return;
-    const reconciled = reconcileBlockIds(cur.blocks, norm.blocks);
+    const reconciled = diff.writingRevision ? norm.blocks : reconcileBlockIds(cur.blocks, norm.blocks);
     const applyProposedFields =
       !nextRemaining && diff.proposedFields !== undefined;
     const resolvedFields = applyProposedFields
       ? normalizeDocumentFields(diff.proposedFields)
       : normalizeDocumentFields(cur.fields);
     const { fields: _omitCurFields, ...curWithoutFields } = cur;
+    const applyTitle = !nextRemaining || resolvesTitle(diff, key) ? diff.proposedTitle : undefined;
     const nextDoc: DocDocument = {
       ...curWithoutFields,
+      ...(applyTitle ? { title: applyTitle } : {}),
       blocks: reconciled,
       ...(resolvedFields ? { fields: resolvedFields } : {}),
       updatedAt: new Date().toISOString(),
     };
+    if (rejectReview(state, writingChangeIssue(state, nextDoc))) return;
+    if (nextRemaining && diff.writingRevision) {
+      if (applyTitle) delete nextRemaining.proposedTitle;
+      const nextState = { ...state, document: nextDoc, editRevision: state.editRevision + 1 };
+      nextRemaining.writingRevision = writingRevision(nextState);
+      nextRemaining.baseBlocks = nextDoc.blocks;
+      if (rejectReview(state, reviewIssue(nextState, nextRemaining))) return;
+    }
     const historyPatch = ctx.historyManager.record(cur, { kind: "discrete" });
     const repr = deriveDocumentRepresentations({
+      includeIds: isProtectedWriting(state),
       doc: nextDoc,
       kind: state.activeFileKind,
       fileName: state.activeFileName,
@@ -219,8 +272,14 @@ export function createDiffSlice(
   rejectDiffEntry: (key) => {
     const state = get();
     const diff = state.pendingDiff;
-    if (!diff) return;
+    if (!diff || rejectReview(state, reviewIssue(state, diff))) return;
     const { nextBase, remaining } = resolveDiffEntry(diff, key, false);
+    if (diff.writingRevision) {
+      if (remaining && resolvesTitle(diff, key)) delete remaining.proposedTitle;
+      if (remaining && rejectReview(state, reviewIssue(state, remaining))) return;
+      set({ pendingDiff: remaining });
+      return;
+    }
     if (!validArtworkChange(state, nextBase, remaining?.proposedBlocks)) return;
     const nextRemaining =
       remaining && diff.proposedFields !== undefined
@@ -277,16 +336,17 @@ export function createDiffSlice(
   acceptAllDiffs: () => {
     const state = get();
     const diff = state.pendingDiff;
-    if (!diff) return;
+    if (!diff || rejectReview(state, reviewIssue(state, diff))) return;
     const cur = state.document;
     const activeStyle = state.getActiveStyle();
     const resolvedBlocks = resolveAcceptAllDiffs(diff);
     if (!validArtworkChange(state, resolvedBlocks)) return;
     const norm = normalizeBlocksAgainstProfile(resolvedBlocks, activeStyle, {
+      writingPolicy: protectedSource(state)?.policy,
       migrateLegacyNum: true,
     });
     if (!canAcceptChanges(state, norm.blocks)) return;
-    const reconciled = reconcileBlockIds(cur.blocks, norm.blocks);
+    const reconciled = diff.writingRevision ? norm.blocks : reconcileBlockIds(cur.blocks, norm.blocks);
     const resolvedFields =
       diff.proposedFields !== undefined
         ? normalizeDocumentFields(diff.proposedFields)
@@ -294,12 +354,15 @@ export function createDiffSlice(
     const { fields: _omitCurFields, ...curWithoutFields } = cur;
     const nextDoc: DocDocument = {
       ...curWithoutFields,
+      ...(diff.proposedTitle ? { title: diff.proposedTitle } : {}),
       blocks: reconciled,
       ...(resolvedFields ? { fields: resolvedFields } : {}),
       updatedAt: new Date().toISOString(),
     };
+    if (rejectReview(state, writingChangeIssue(state, nextDoc))) return;
     const historyPatch = ctx.historyManager.record(cur, { kind: "discrete" });
     const repr = deriveDocumentRepresentations({
+      includeIds: isProtectedWriting(state),
       doc: nextDoc,
       kind: state.activeFileKind,
       fileName: state.activeFileName,
@@ -340,7 +403,7 @@ export function createDiffSlice(
   rejectAllDiffs: () => {
     const state = get();
     const diff = state.pendingDiff;
-    if (diff) {
+    if (diff && !diff.writingRevision && !isProtectedWriting(state)) {
       const keptBlocks = resolveRejectAllDiffs(diff);
       const cur = state.document;
       const activeStyle = state.getActiveStyle();

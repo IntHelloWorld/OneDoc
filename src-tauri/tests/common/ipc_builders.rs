@@ -346,6 +346,7 @@ pub fn golden_od_package_payload() -> OdPackagePayload {
         disk_revision: "a".repeat(64),
         path: "/workspace/demo/report.od".to_string(),
         manifest: OdManifest {
+        required_capabilities: None,
             format: "onedoc-document".to_string(),
             schema_version: 1,
             doc_id: doc.id.clone(),

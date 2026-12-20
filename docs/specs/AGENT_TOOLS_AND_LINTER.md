@@ -104,6 +104,16 @@ Edit a structured table through its [ODXML origins](./OD_FORMAT_AND_ODXML.md). O
 
 Both `od_write` and `od_edit` check the complete normalized proposal against the current effective style before applying a first draft or publishing a diff. Each `layoutRef` must identify a layout defined for the heading's level. A missing or mismatched layout returns `isError: true` with the current `docRevision` and leaves the document, fields, title, history and any previous proposal intact. To inherit the template's formatting, omit `layoutRef`.
 
+### 3.6 Protected writing documents
+
+For an open `protected_writing` snapshot, `od_tree.protectedWriting` supplies `prefixIds`, `suffixIds`, `editableFieldKeys` and `requiresExpectedRevision: true`. The transient XML returned by `od_read` includes block IDs. Preserve fixed elements verbatim in the same leading and trailing positions, including their IDs and local formatting. Ordinary documents keep the ID-free view and revision rules above.
+
+Both `od_edit` and `od_write` require the current `expectedRevision` for every protected write. Obtain `docRevision` from a fresh document read or the section `revision` from `od_read(sectionId)`. These tokens bind normalized XML to the document identity, path, editor revision, disk revision, writing snapshot and policy. A section token also binds the section ID. Undo to equal text and a save to a different package revision both invalidate earlier tokens. A stale proposal must be dismissed before building on the changed document.
+
+The Agent can change ordinary content between the fixed ends, including either inner boundary. Keep at least one body block. Changes to sections, fixed structure, formatting, bindings or shared styles are refused. Whole-document writes can set only declared single-line field values of at most 4096 UTF-16 units. Section writes preserve fields. A protected review stages title and value changes with the proposed blocks. The Store verifies the complete proposal again before accepting a single change, accepting all changes or updating a pending review.
+
+Policy failures return `isError: true` and a result with `ok: false`, `code: "OD_PROTECTED"` and a readable `error`. Optimistic conflicts retain `conflict: true` and the current revision. A denied batch, automatic fix or style change leaves the editor and pending proposal intact with no undo entry. [Writing policy contracts](../../tests/contracts/writingPolicy.test.ts) exercise these paths through the registered tools.
+
 ---
 
 ## 4. `docLinter` Quality Ruleset ([docLinter.ts](../../src/lib/docLinter.ts))

@@ -19,9 +19,10 @@ export interface AstSliceContext {
   numbering?: HeadingNumbering;
 }
 
-export function computeOdXmlRevision(xml: string): string {
+export function computeOdXmlRevision(xml: string, writingRevision?: string): string {
   const normalized = xml.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  return `rev_${sha256HexUtf8(normalized).slice(0, 12)}`;
+  const input = writingRevision ? JSON.stringify([writingRevision, normalized]) : normalized;
+  return `rev_${sha256HexUtf8(input).slice(0, 12)}`;
 }
 
 function countBlockChars(block: DocBlock): number {
@@ -223,6 +224,7 @@ export function buildVirtualOutline(
 }
 
 export interface ReadOdXmlSliceOptions {
+  writingRevision?: string;
   sectionId?: string;
   startLine?: number;
   endLine?: number;
@@ -285,7 +287,7 @@ export function readOdXmlSlice(
   const normXml = xml.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = normXml.split("\n");
   const totalLines = lines.length;
-  const docRevision = computeOdXmlRevision(normXml);
+  const docRevision = computeOdXmlRevision(normXml, opts?.writingRevision);
 
   let startLine = 1;
   let endLine = totalLines;
@@ -327,7 +329,8 @@ export function readOdXmlSlice(
     ? computeOdXmlRevision(
         lines
           .slice(sectionRange.startLine - 1, sectionRange.endLine)
-          .join("\n")
+          .join("\n"),
+        opts?.writingRevision && JSON.stringify([opts.writingRevision, opts.sectionId])
       )
     : docRevision;
 

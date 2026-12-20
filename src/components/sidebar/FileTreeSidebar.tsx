@@ -1,3 +1,4 @@
+import { isWritingSnapshot } from "../../lib/writingPolicy";
 import { useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -58,7 +59,7 @@ export function FileTreeSidebar({
   const sidebarTab = useAppStore((s) => s.sidebarTab);
   const lintReport = useAppStore((s) => s.lintReport);
   const nativeDotxTemplates = useAppStore((s) => s.dotxTemplates);
-  const detachedWriting = useAppStore((s) => s.activeNativeTemplate?.sourceKind === "direct_writing");
+  const detachedWriting = useAppStore((s) => isWritingSnapshot(s.activeNativeTemplate));
   const selectionChanged = newTemplate && !nativeDotxTemplates.some(t =>
     t.id === newTemplate.id && t.templateRevision === newTemplate.templateRevision &&
     t.shellHash === newTemplate.shellHash && t.sourceKind === newTemplate.sourceKind);

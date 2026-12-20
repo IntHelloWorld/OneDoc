@@ -3,7 +3,8 @@ import type {
   TextRun,
   XmlNormalizeWarning,
 } from "../../types/document";
-import type { HeadingNumbering, StyleProfile } from "../../types/style";
+import type { HeadingNumbering, StyleProfile, WritingPolicy } from "../../types/style";
+import { fieldIssue, fixedBlocks, FIXED_SOURCE_ERROR } from "../writingPolicy";
 import {
   collectPlainText,
   convertHeadingElement,
@@ -16,7 +17,7 @@ import { tableLayoutIssue } from "../style/tableLayouts";
 import { paragraphLayoutIssue } from "../style/paragraphLayouts";
 import { artworkIssue } from "../artwork/document";
 import { BlockIdAllocator, checkElementAttributes } from "./normalizer";
-import { blocksToOdXml } from "./serializer";
+import { blocksToOdXml, serializeBlocksWithLineMap } from "./serializer";
 import { normalizeDocumentFields } from "../templateFields";
 import {
   parseXmlTree,
@@ -135,6 +136,8 @@ export interface OdXmlParseOptions {
    * blocks never reuse a deleted block's ID and cause `docDiff` to misalign a delete+add as `modified`.
    */
   existingIds?: Set<string>;
+  /** Protected source and Agent views preserve block IDs even though disk XML omits them. */
+  protectedSource?: { policy: WritingPolicy; blocks: DocBlock[] };
 }
 
 export interface OdXmlParseResult {
@@ -535,11 +538,19 @@ export function parseOdXmlInternal(
   const nonFieldsChildren: XmlNode[] = [];
   for (const child of parsed.root.children) {
     if (child.kind === "element" && child.tag === "od-fields") {
+      if (opts?.protectedSource && (hasFieldsElement || child.children.some(c =>
+        c.kind === "element" && c.attrs.get("key") !== c.attrs.get("key")?.trim()))) {
+        return { items: [], warnings, error: FIXED_SOURCE_ERROR };
+      }
       hasFieldsElement = true;
       extractFieldsFromSection(child, rawFields, warnings);
     } else {
       nonFieldsChildren.push(child);
     }
+  }
+  if (opts?.protectedSource) {
+    const issue = fieldIssue(opts.protectedSource.policy, Object.fromEntries(rawFields));
+    if (issue) return { items: [], warnings, error: issue };
   }
   const fields =
     rawFields.size > 0
@@ -553,6 +564,27 @@ export function parseOdXmlInternal(
   } catch (error) {
     if (!(error instanceof TableXmlError)) throw error;
     return { items: [], warnings, error: error.message, errorLine: error.line };
+  }
+  if (opts?.protectedSource) {
+    const { policy, blocks } = opts.protectedSource;
+    const fixed = fixedBlocks(blocks, policy);
+    if (items.length <= fixed.length || warnings.some(w => w.kind === "duplicate-id" ||
+        w.kind === "stripped-attribute" || w.kind === "stripped-tag" || w.kind === "syntax-recovered")) {
+      return { items: [], warnings, error: FIXED_SOURCE_ERROR };
+    }
+    // Check source before lossy normalization can strip formatting or a duplicate can inherit a fixed ID.
+    const expected = serializeBlocksWithLineMap(fixed, { profile: opts.profile, includeIds: true });
+    const original = expected.xml.split("\n");
+    const candidate = xml.replace(/\r\n?/g, "\n").split("\n");
+    for (const [i, before] of fixed.entries()) {
+      const item = items[i < policy.prefixIds.length ? i : items.length - fixed.length + i];
+      const [start, end] = expected.lineMap.get(before.id)!;
+      if (before.id !== item.block.id ||
+          original.slice(start - 1, end).join("\n").trim() !== candidate.slice(item.startLine - 1, item.endLine).join("\n").trim()) {
+        return { items: [], warnings, error: FIXED_SOURCE_ERROR, errorLine: item.startLine };
+      }
+      item.block = before;
+    }
   }
   const drawings = items.filter(({ block }) => block.type === "paragraph" && block.artwork !== undefined);
   if (drawings.length > 0) {

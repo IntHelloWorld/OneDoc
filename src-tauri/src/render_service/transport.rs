@@ -419,16 +419,15 @@ pub(super) async fn prepare_docx_bytes_offloaded(
                     Some(p) if p.is_file() => Some(od_format::load_od_assets_map(p)?),
                     _ => None,
                 };
-                let native_dotx = template_pkg::resolve_native_shell_bytes_by_revision(
+                let native_dotx = od_format::resolve_native_shell_for_export(
                     templates_dir.as_deref(),
-                    &style_c.id,
+                    &[&doc_c],
+                    &style_c,
                     native_id_c.as_deref(),
                     native_hash_c.as_deref(),
                     revision_c.as_deref(),
-                    || match od_file.as_deref().filter(|p| p.is_file()) {
-                        Some(p) => od_format::load_od_template_dotx(p),
-                        None => Ok(None),
-                    },
+                    heading_mode_c.as_deref(),
+                    od_file.as_deref(),
                 )?;
                 let base_dir = ws_c
                     .as_deref()

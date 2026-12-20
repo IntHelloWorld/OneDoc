@@ -510,6 +510,7 @@ fn test_b1_b6_b9_read_wide_write_strict_and_legacy_asset_migration() {
 
     // Build a legacy .od package containing a safe multi-segment asset path `assets/sub/photo.png`
     let manifest = OdManifest {
+        required_capabilities: None,
         format: OD_FORMAT.to_string(),
         schema_version: 1,
         doc_id: "legacy-img-doc".to_string(),

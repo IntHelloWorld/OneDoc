@@ -394,12 +394,14 @@ function foldHeadingNumberingDiffs(entries: BlockDiffEntry[]): BlockDiffEntry[] 
 export function createPendingDiff(
   summary: string,
   baseBlocks: DocBlock[],
-  proposedBlocks: DocBlock[]
+  proposedBlocks: DocBlock[],
+  writingRevision?: string
 ): PendingDiff {
-  const alignedProposed = reconcileBlockIds(baseBlocks, proposedBlocks);
+  const alignedProposed = writingRevision ? proposedBlocks : reconcileBlockIds(baseBlocks, proposedBlocks);
   const entries = computeBlockDiffCore(baseBlocks, alignedProposed);
   return {
     id: `diff-${Date.now()}`,
+    ...(writingRevision ? { writingRevision } : {}),
     summary,
     baseBlocks,
     proposedBlocks: alignedProposed,

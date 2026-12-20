@@ -1,4 +1,9 @@
 import { buildAssetsCacheKey } from "../../lib/odPreviewController";
+import { deepEqual } from "../../lib/style/pointer";
+import {
+  FIXED_STYLE_ERROR, isProtectedWriting, isWritingSnapshot,
+  STALE_WRITING_ERROR, writingChangeIssue, writingContextIssue,
+} from "../../lib/writingPolicy";
 import {
   normalizeBlocksAgainstProfile,
   reconcileBlockIds,
@@ -51,13 +56,22 @@ function savedRevisionPatch(
   const current = latest.activeNativeTemplate;
   const projected = saved.writingTemplate;
   const source = written.activeNativeTemplate;
-  if (source?.sourceKind === "direct_writing" && source.id === written.templateSnapshot.id) {
-    if (projected?.sourceKind !== "direct_writing" || projected.id !== source.id ||
+  const invalid = writingContextIssue({
+    ...written, document: saved.document, odManifest: saved.manifest,
+    activeNativeTemplate: projected ?? null, odDiskRevision: saved.diskRevision,
+  }) ?? writingChangeIssue(written, saved.document);
+  if (invalid) throw new Error(invalid);
+  if (isWritingSnapshot(source) && source.id === written.templateSnapshot.id) {
+    if (projected?.sourceKind !== source.sourceKind || projected.id !== source.id ||
         projected.profile.id !== source.id || !projected.templateRevision ||
         !projected.shellHash || !saved.diskRevision) {
       throw Error("保存结果缺少文档对应的写作快照，请重新打开文档。");
     }
-    if (current?.sourceKind === "direct_writing" && current.id === source.id &&
+    if (source.writingPolicy && (!deepEqual(source.writingPolicy, projected.writingPolicy) ||
+        projected.templateRevision !== source.templateRevision || projected.shellHash !== source.shellHash)) {
+      throw new Error(STALE_WRITING_ERROR);
+    }
+    if (current?.sourceKind === source.sourceKind && current.id === source.id &&
         current.templateRevision === source.templateRevision) {
       return {
         odDiskRevision: saved.diskRevision,
@@ -75,8 +89,14 @@ function nativeSaveOptions(
   templateId: string
 ): Parameters<typeof writeOdFile>[7] {
   // Saves may adopt a newer revision while queued. Check the actual revision being written.
-  const issue = documentLayoutIssue(state.document.blocks, state.effectiveStyle);
+  const issue = writingContextIssue(state) ?? documentLayoutIssue(state.document.blocks, state.effectiveStyle);
   if (issue) throw new Error(issue);
+  if (isProtectedWriting(state) && (state.activeFileDeletedOnDisk || !state.activeFilePath)) {
+    throw new Error("[OD_PROTECTED] 找不到已核验的源文件，请先恢复原文件后再保存。");
+  }
+  if (isProtectedWriting(state) && (state.pendingClearDotxOnSave || !deepEqual(state.effectiveStyle, state.templateSnapshot))) {
+    throw new Error(FIXED_STYLE_ERROR);
+  }
   const expectedDiskRevision = state.activeFilePath && !state.activeFileDeletedOnDisk
     ? state.odDiskRevision : undefined;
   const active = state.activeNativeTemplate;
@@ -88,15 +108,15 @@ function nativeSaveOptions(
     };
   }
   if (active.sourceKind === "direct_master" ||
-      (active.sourceKind === "direct_writing" && !active.templateRevision)) {
+      (isWritingSnapshot(active) && !active.templateRevision)) {
     throw new Error("缺少已核验的文档模板快照，请重新打开文档。");
   }
-  const choice = active.doubleNumbering?.recommendedChoice;
+  const choice = active.writingPolicy ? undefined : active.doubleNumbering?.recommendedChoice;
   return {
     nativeTemplateId: active.id,
     nativeShellHash: active.shellHash,
     ...(expectedDiskRevision ? { expectedDiskRevision } : {}),
-    ...(active.sourceKind === "direct_writing" ? { nativeTemplateRevision: active.templateRevision } : {}),
+    ...(isWritingSnapshot(active) ? { nativeTemplateRevision: active.templateRevision } : {}),
     ...(choice === "native" || choice === "suppress"
       ? { nativeHeadingNumberingMode: choice }
       : {}),
@@ -442,6 +462,10 @@ export function createFileSaveActions(
             initialDeleted || (canUpgrade && beforeWrite.activeFileDeletedOnDisk);
 
           try {
+            if (isProtectedWriting(stateAtStart) && (!canUpgrade ||
+                stateAtStart.activeNativeTemplate?.templateRevision !== beforeWrite.activeNativeTemplate?.templateRevision)) {
+              throw new Error(STALE_WRITING_ERROR);
+            }
             const written = canUpgrade ? beforeWrite : stateAtStart;
             const writeOpts = nativeSaveOptions(written, writeTemplate.id);
             const saved = await writeOdFile(
@@ -503,9 +527,9 @@ export function createFileSaveActions(
                 const norm = normalizeBlocksAgainstProfile(
                   saved.document.blocks,
                   latestStyle,
-                  { migrateLegacyNum: true }
+                  { migrateLegacyNum: true, writingPolicy: saved.writingTemplate?.writingPolicy }
                 );
-                const reconciled = reconcileBlockIds(
+                const reconciled = saved.writingTemplate?.writingPolicy ? norm.blocks : reconcileBlockIds(
                   latest.document.blocks,
                   norm.blocks
                 );
@@ -515,6 +539,7 @@ export function createFileSaveActions(
                   saved.docXml === latest.odDocXml
                     ? latest.odDocXml
                     : serializeBlocksWithLineMap(reconciled, {
+                        includeIds: Boolean(saved.writingTemplate?.writingPolicy),
                         profile: latestStyle,
                         ...(fields ? { fields } : {}),
                       }).xml;

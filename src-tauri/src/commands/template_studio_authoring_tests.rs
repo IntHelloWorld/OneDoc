@@ -137,7 +137,7 @@ fn open_library(
 fn prior_reader_rejects_master_but_accepts_projected_shell_with_no_author_content() {
     let writing = writing_fixture();
     let blocks = rich_blocks();
-    let bytes = package::encode(&writing, blocks.clone()).unwrap();
+    let bytes = package::encode(&writing, blocks.clone(), None).unwrap();
     let decoded = package::open(&bytes).unwrap();
     assert_eq!(decoded.blocks, blocks);
     assert_eq!(decoded.entry.source_kind, package::MASTER);
@@ -208,7 +208,7 @@ fn prior_reader_rejects_master_but_accepts_projected_shell_with_no_author_conten
         title: None,
         max_level: Some(0),
     }];
-    assert!(package::encode(&writing, bad_toc).is_err());
+    assert!(package::encode(&writing, bad_toc, None).is_err());
     let invalid = vec![DocBlock::Image {
         id: "img".into(),
         src: String::new(),
@@ -218,16 +218,16 @@ fn prior_reader_rejects_master_but_accepts_projected_shell_with_no_author_conten
         align: None,
         alt: None,
     }];
-    assert!(package::encode(&writing, invalid).is_err());
+    assert!(package::encode(&writing, invalid, None).is_err());
     let too_large = vec![make_paragraph("large", &"A".repeat(2 * 1024 * 1024))];
-    assert!(package::encode(&writing, too_large).is_err());
+    assert!(package::encode(&writing, too_large, None).is_err());
 }
 
 #[test]
 fn projection_is_editable_independent_and_contains_exact_render_snapshot() {
     let tmp = TempTestDir::new("authoring-projection");
     let dir = tmp.path();
-    let bytes = package::encode(&writing_fixture(), rich_blocks()).unwrap();
+    let bytes = package::encode(&writing_fixture(), rich_blocks(), None).unwrap();
     let entry = authoring::import(dir, &bytes, None).unwrap();
     let master = dir.join(format!("{}.dotx", entry.id));
     let one = dir.join("one.od");
@@ -250,12 +250,14 @@ fn projection_is_editable_independent_and_contains_exact_render_snapshot() {
     );
     assert!(create(dir, &one, &entry).is_err());
     let resolve = |revision: Option<&str>| {
-        style::resolve_native_shell_for_export(
+        od_format::resolve_native_shell_for_export(
             Some(dir),
-            &entry.id,
+            &[&opened.document],
+            &opened.template_snapshot,
             Some(&entry.id),
             Some(&entry.shell_hash),
             revision,
+            None,
             Some(&one),
         )
     };
@@ -366,7 +368,7 @@ fn empty_start_and_atomic_replacement_check_full_revision_and_pin_prior_master()
     let tmp = TempTestDir::new("authoring-cas");
     let dir = tmp.path();
     let writing = writing_fixture();
-    let original = package::encode(&writing, vec![]).unwrap();
+    let original = package::encode(&writing, vec![], None).unwrap();
     let entry = authoring::import(dir, &original, None).unwrap();
     let path = dir.join(format!("{}.dotx", entry.id));
     let first = create(dir, &dir.join("empty.od"), &entry).unwrap();
@@ -398,7 +400,7 @@ fn empty_start_and_atomic_replacement_check_full_revision_and_pin_prior_master()
     let updated = save_studio_request(dir, &manager, req.clone()).unwrap();
     assert_eq!(updated.entry.name, "Renamed");
     assert_eq!(fs::read(&pin).unwrap(), original);
-    let changed = package::encode(&writing, vec![make_paragraph("p", "External")]).unwrap();
+    let changed = package::encode(&writing, vec![make_paragraph("p", "External")], None).unwrap();
     fs::write(&path, &changed).unwrap();
     assert_eq!(
         package::open(&changed).unwrap().entry.shell_hash,
@@ -644,7 +646,7 @@ fn only_live_stories_and_their_resources_survive_in_the_master_or_writing_snapsh
         crate::docx_compiler::SharedStyleConflictStrategy::Reject,
     )
     .unwrap();
-    let master = package::encode(&writing, vec![]).unwrap();
+    let master = package::encode(&writing, vec![], None).unwrap();
     let reopened = package::open(&master).unwrap();
     for bytes in [master, reopened.writing_bytes] {
         let clean = parts(&bytes);
@@ -712,3 +714,6 @@ async fn active_input_is_refused_before_publishing_an_unmarked_reference() {
     assert_eq!(fs::read(&source).unwrap(), bytes);
     assert!(!dir.join("studio-sessions/ss-active").exists());
 }
+
+#[path = "template_studio_protection_tests.rs"]
+mod protection_tests;

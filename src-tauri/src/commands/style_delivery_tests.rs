@@ -310,11 +310,13 @@ fn check_docx(path: &Path, entry: &DotxTemplateEntry, client: &str, other: &str,
     assert_eq!(native.slot_meta, entry.slot_meta);
     assert_eq!(native.role_map, entry.role_map);
     assert_eq!(native.double_numbering, entry.double_numbering);
-    let dotx = resolve_native_shell_for_export(
+    let dotx = od_format::resolve_native_shell_for_export(
         None,
-        &entry.id,
+        &[&reopened.document],
+        &reopened.template_snapshot,
         Some(&entry.id),
         Some(&entry.shell_hash),
+        None,
         None,
         Some(path),
     )

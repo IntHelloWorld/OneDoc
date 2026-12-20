@@ -416,6 +416,8 @@ pub struct TemplateSnippet {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DotxTemplateEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writing_policy: Option<super::WritingPolicy>,
     pub id: String,
     pub name: String,
     pub description: String,

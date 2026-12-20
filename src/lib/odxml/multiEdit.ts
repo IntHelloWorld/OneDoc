@@ -9,7 +9,7 @@ import {
   areDocumentFieldsEqual,
   normalizeDocumentFields,
 } from "../templateFields";
-import { odXmlToBlocks } from "./converter";
+import { odXmlToBlocks, type OdXmlParseOptions } from "./converter";
 import { normalizeBlocksAgainstProfile } from "./normalizer";
 import {
   computeOdXmlRevision,
@@ -21,6 +21,8 @@ import { serializeBlocksWithLineMap } from "./serializer";
 
 export interface CanonicalOdXmlState {
   xml: string;
+  protectedSource?: OdXmlParseOptions["protectedSource"];
+  writingRevision?: string;
   lineMap: Map<string, [number, number]>;
   blocks: DocBlock[];
   fields?: Record<string, string>;
@@ -163,7 +165,7 @@ export function applyAtomicBatchXmlEdits(params: {
   const { snapshot, rawEdits, sectionId, expectedRevision, activeStyle, existingIds } =
     params;
   const normXml = snapshot.xml.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const currentDocRevision = computeOdXmlRevision(normXml);
+  const currentDocRevision = computeOdXmlRevision(normXml, snapshot.writingRevision);
   const { lines, lineStartOffsets, lineEndOffsets } = computeLineOffsets(normXml);
   const totalLines = lines.length;
 
@@ -181,7 +183,7 @@ export function applyAtomicBatchXmlEdits(params: {
           normXml,
           snapshot.blocks,
           snapshot.lineMap,
-          { sectionId },
+          { sectionId, writingRevision: snapshot.writingRevision },
           activeStyle.numbering
         );
     if (scopeSlice.error) {
@@ -411,6 +413,7 @@ export function applyAtomicBatchXmlEdits(params: {
   }
 
   const parsed = odXmlToBlocks(candidateXml, {
+    protectedSource: snapshot.protectedSource,
     numbering: activeStyle.numbering,
     profile: activeStyle,
     allowGenericSafe: true,
@@ -426,11 +429,15 @@ export function applyAtomicBatchXmlEdits(params: {
       warnings: parsed.warnings,
     };
   }
+  if (sectionId && snapshot.protectedSource && !areDocumentFieldsEqual(snapshot.fields, parsed.fields)) {
+    return { ok: false, error: "[OD_PROTECTED] 章节修改不能更改字段绑定或字段值。", docRevision: currentDocRevision, warnings: [] };
+  }
 
   const normalized = normalizeBlocksAgainstProfile(parsed.blocks, activeStyle, {
+    writingPolicy: snapshot.protectedSource?.policy,
     migrateLegacyNum: true,
   });
-  const proposedBlocks = reconcileBlockIds(snapshot.blocks, normalized.blocks);
+  const proposedBlocks = snapshot.protectedSource ? normalized.blocks : reconcileBlockIds(snapshot.blocks, normalized.blocks);
   const { headingNumberChanges, staleReferences } = buildChangedReferenceSummary(
     snapshot.blocks,
     proposedBlocks,
@@ -446,17 +453,18 @@ export function applyAtomicBatchXmlEdits(params: {
   const proposedFields = fieldsChanged ? (parsedFields ?? {}) : undefined;
 
   const finalSerialized = serializeBlocksWithLineMap(proposedBlocks, {
+    includeIds: Boolean(snapshot.protectedSource),
     profile: activeStyle,
     ...(effectiveFields ? { fields: effectiveFields } : {}),
   });
-  const finalDocRevision = computeOdXmlRevision(finalSerialized.xml);
+  const finalDocRevision = computeOdXmlRevision(finalSerialized.xml, snapshot.writingRevision);
   let finalSectionRevision: string | undefined;
   if (sectionId) {
     const updatedSlice = readOdXmlSliceFromAst(
       finalSerialized.xml,
       proposedBlocks,
       finalSerialized.lineMap,
-      { sectionId },
+      { sectionId, writingRevision: snapshot.writingRevision },
       activeStyle.numbering
     );
     if (!updatedSlice.error) {

@@ -223,6 +223,7 @@ export interface BlockDiffEntry {
 export interface OdManifest {
   format: "onedoc-document" | string;
   schemaVersion: number;
+  requiredCapabilities?: string[];
   docId: string;
   title: string;
   templateId: string;
@@ -293,6 +294,9 @@ export interface VirtualSectionInfo {
 
 export interface PendingDiff {
   id: string;
+  /** Bound to the exact live revision of a protected writing document. */
+  writingRevision?: string;
+  proposedTitle?: string;
   summary: string;
   baseBlocks: DocBlock[];
   proposedBlocks: DocBlock[];

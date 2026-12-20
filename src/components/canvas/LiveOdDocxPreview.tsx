@@ -1,3 +1,4 @@
+import { isWritingSnapshot } from "../../lib/writingPolicy";
 import { forwardRef, useCallback, useEffect, useMemo } from "react";
 import { Loader2 } from "lucide-react";
 import {
@@ -121,8 +122,8 @@ export const LiveOdDocxPreview = forwardRef<
       : null;
   const nativeTemplateId = matchingNative?.id;
   const nativeShellHash = matchingNative?.shellHash;
-  const nativeTemplateRevision = matchingNative?.sourceKind === "direct_writing" ? matchingNative.templateRevision : undefined;
-  const hnChoice = matchingNative?.doubleNumbering?.recommendedChoice;
+  const nativeTemplateRevision = isWritingSnapshot(matchingNative) ? matchingNative.templateRevision : undefined;
+  const hnChoice = matchingNative?.writingPolicy ? undefined : matchingNative?.doubleNumbering?.recommendedChoice;
   const headingNumberingMode =
     hnChoice === "native" || hnChoice === "suppress" ? hnChoice : undefined;
   const styleFingerprint = useMemo(() => {

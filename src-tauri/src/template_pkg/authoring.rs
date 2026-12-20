@@ -25,6 +25,8 @@ use zip::{CompressionMethod, ZipArchive};
 
 #[path = "authoring_stories.rs"]
 mod stories;
+#[path = "writing.rs"]
+pub(crate) mod writing;
 
 pub(crate) fn prepare_source_stories(
     bytes: &[u8],
@@ -51,6 +53,8 @@ type Parts = BTreeMap<String, (Vec<u8>, CompressionMethod)>;
 struct Master {
     metadata: DotxMetadata,
     ordinary_blocks: Vec<DocBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    protection: Option<writing::Protection>,
 }
 
 pub(crate) struct OpenMaster {
@@ -58,24 +62,7 @@ pub(crate) struct OpenMaster {
     pub blocks: Vec<DocBlock>,
     pub shell: SanitizedDotxShell,
     pub writing_bytes: Vec<u8>,
-}
-
-fn block_id(block: &mut DocBlock) -> &mut String {
-    match block {
-        DocBlock::Title { id, .. }
-        | DocBlock::Subtitle { id, .. }
-        | DocBlock::Heading { id, .. }
-        | DocBlock::Paragraph { id, .. }
-        | DocBlock::List { id, .. }
-        | DocBlock::Quote { id, .. }
-        | DocBlock::CodeBlock { id, .. }
-        | DocBlock::Table { id, .. }
-        | DocBlock::Divider { id, .. }
-        | DocBlock::PageBreak { id, .. }
-        | DocBlock::Image { id, .. }
-        | DocBlock::Toc { id, .. }
-        | DocBlock::SectionBreak { id, .. } => id,
-    }
+    pub protection: Option<writing::Protection>,
 }
 
 pub(crate) fn writing_blocks(mut blocks: Vec<DocBlock>) -> Vec<DocBlock> {
@@ -90,7 +77,7 @@ pub(crate) fn writing_blocks(mut blocks: Vec<DocBlock>) -> Vec<DocBlock> {
         });
     }
     for block in &mut blocks {
-        *block_id(block) = format!("b-{}", Uuid::new_v4().simple());
+        *block.id_mut() = format!("b-{}", Uuid::new_v4().simple());
     }
     blocks
 }
@@ -113,7 +100,7 @@ fn validate_content(meta: &DotxMetadata, blocks: &mut [DocBlock]) -> Result<(), 
     }
     let mut ids = HashSet::new();
     for block in &mut *blocks {
-        let id = block_id(block);
+        let id = block.id_mut();
         if id.trim().is_empty() || id.len() > 128 || !ids.insert(id.clone()) {
             return Err("模板内容标识无效或重复".into());
         }
@@ -154,6 +141,7 @@ fn write_parts(
     shell: &SanitizedDotxShell,
     writing: &DotxMetadata,
     blocks: Vec<DocBlock>,
+    protection: Option<writing::Protection>,
 ) -> Result<Parts, String> {
     stories::validate(shell)?;
     if !shell.fields.is_empty()
@@ -167,11 +155,15 @@ fn write_parts(
     let mut master = Master {
         metadata: writing.clone(),
         ordinary_blocks: blocks,
+        protection,
     };
     let meta = &mut master.metadata;
     meta.meta_version = 3;
     meta.source_kind = MASTER.into();
     validate_content(meta, &mut master.ordinary_blocks)?;
+    if let Some(protection) = &master.protection {
+        protection.validate(&master.ordinary_blocks)?;
+    }
     let mut parts = assemble_dotx_zip_entries(shell, writing)?;
     let mut types = String::new();
     let mut rels = String::new();
@@ -218,11 +210,15 @@ fn write_parts(
     Ok(parts)
 }
 
-pub(crate) fn encode(writing_bytes: &[u8], blocks: Vec<DocBlock>) -> Result<Vec<u8>, String> {
+pub(crate) fn encode(
+    writing_bytes: &[u8],
+    blocks: Vec<DocBlock>,
+    protection: Option<writing::Protection>,
+) -> Result<Vec<u8>, String> {
     let mut shell = super::sanitize_dotx_bytes(writing_bytes)?;
     let meta = shell.existing_meta.take().ok_or("缺少写作版式")?;
     shell.existing_item_id = None;
-    let parts = write_parts(&shell, &meta, blocks)?;
+    let parts = write_parts(&shell, &meta, blocks, protection)?;
     serialize_dotx_zip_entries(&parts, true)
 }
 
@@ -322,6 +318,7 @@ pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
     let Master {
         mut metadata,
         mut ordinary_blocks,
+        protection,
     } = serde_json::from_str(&text).map_err(|e| format!("模板内容无效：{e}"))?;
     validate_content(&metadata, &mut ordinary_blocks)?;
 
@@ -363,7 +360,12 @@ pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
     );
     let mut shell = super::sanitize_dotx_bytes(&serialize_dotx_zip_entries(&provisional, true)?)?;
     shell.existing_item_id = None;
-    let checked = write_parts(&shell, &metadata, ordinary_blocks.clone())?;
+    let checked = write_parts(
+        &shell,
+        &metadata,
+        ordinary_blocks.clone(),
+        protection.clone(),
+    )?;
     verify_parts(&parts, &checked)?;
 
     let writing_bytes = super::write_sanitized_dotx_bytes(&shell, &metadata)?;
@@ -378,5 +380,6 @@ pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
         blocks: ordinary_blocks,
         shell,
         writing_bytes,
+        protection,
     })
 }

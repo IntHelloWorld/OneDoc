@@ -1,3 +1,4 @@
+import { isWritingSnapshot } from "../../lib/writingPolicy";
 import { StudioRangeConfirmation, useStudioRangeGuard } from "./StudioRangeConfirmation";
 import { useStudioHistory, useStudioWindowClose } from "./useStudioHistory";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -241,7 +242,7 @@ function TemplateStudioOverlayBody() {
 
   const microSampleBlockIds = tunePreview?.microSampleBlockIds ?? [];
   const { previewOdPath, previewTemplate } = studio;
-  const directWriting = previewTemplate?.sourceKind === "direct_writing";
+  const directWriting = isWritingSnapshot(previewTemplate);
   const nativeTemplateRevision = directWriting ? previewTemplate.templateRevision : undefined;
   const targetCacheKey = useMemo(
     () =>
@@ -257,7 +258,7 @@ function TemplateStudioOverlayBody() {
     nativeTemplateRevision,
     odPath: previewOdPath,
     workspacePath,
-    headingNumberingMode: studio.effectiveHeadingNumberingMode,
+    headingNumberingMode: previewTemplate?.writingPolicy ? undefined : studio.effectiveHeadingNumberingMode,
     targetCacheKey,
     docIdentityKey,
     docKey: librarySession?.draftDocKey ?? "studio-preview",
@@ -510,7 +511,7 @@ function TemplateStudioOverlayBody() {
           nativeTemplateId={previewTemplate?.id}
           nativeShellHash={previewTemplate?.shellHash}
           nativeTemplateRevision={nativeTemplateRevision}
-          headingNumberingMode={studio.effectiveHeadingNumberingMode}
+          headingNumberingMode={previewTemplate?.writingPolicy ? undefined : studio.effectiveHeadingNumberingMode}
           docIdentityKey={docIdentityKey}
           initialAnchorBlockId={studio.initialAnchorBlockId}
           choice={choice}

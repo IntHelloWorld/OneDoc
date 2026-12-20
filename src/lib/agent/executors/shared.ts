@@ -9,6 +9,7 @@ import {
   type CanonicalOdXmlState,
 } from "../../odxml/index";
 import { normalizeDocumentFields } from "../../templateFields";
+import { protectedSource, writingRevision, writingContextIssue, STALE_WRITING_ERROR } from "../../writingPolicy";
 import type { DocBlock } from "../../../types/document";
 import type { FileTreeNode } from "../../../types/workspace";
 
@@ -29,6 +30,10 @@ export function toolOk(payload: unknown): ToolExecutionOutcome {
 }
 
 export function toolErr(payload: unknown): ToolExecutionOutcome {
+  if (typeof payload === "object" && payload && "error" in payload &&
+      typeof payload.error === "string" && payload.error.startsWith("[OD_PROTECTED]")) {
+    return { result: JSON.stringify({ ...payload, ok: false, code: "OD_PROTECTED" }), isError: true };
+  }
   return { result: JSON.stringify(payload), isError: true };
 }
 
@@ -38,7 +43,11 @@ export function isPlainJsonActive(): boolean {
 }
 
 export function checkEditableDocumentOwnership(): string | null {
-  const { activeFileKind, activeFileName, activeFilePath } = useAppStore.getState();
+  const state = useAppStore.getState();
+  const { activeFileKind, activeFileName, activeFilePath } = state;
+  const issue = writingContextIssue(state);
+  if (issue) return issue;
+  if (state.pendingDiff && state.pendingDiff.writingRevision !== writingRevision(state)) return STALE_WRITING_ERROR;
   const pathHint = activeFilePath ? `（路径: ${activeFilePath}）` : "";
   if (activeFileKind === "docx") {
     return `当前打开的「${activeFileName}」${pathHint}是外部只读 .docx 文件，严禁通过 od_tree / od_read / od_search / od_edit / od_write 读取或改写其内容。如需阅读参考其文本，请调用 read_workspace_file；如需编辑或修订该文档，请提示用户先在界面中将其转换为 .od 文档。`;
@@ -91,11 +100,14 @@ export function getCanonicalCurrentOdXml(): CanonicalOdXmlState {
     };
   }
   const { xml, lineMap } = serializeBlocksWithLineMap(blocks, {
+    includeIds: Boolean(protectedSource(state)),
     profile: activeStyle,
     ...(fields ? { fields } : {}),
   });
   return {
     xml,
+    protectedSource: protectedSource(state),
+    writingRevision: writingRevision(state),
     lineMap,
     blocks,
     ...(fields ? { fields } : {}),

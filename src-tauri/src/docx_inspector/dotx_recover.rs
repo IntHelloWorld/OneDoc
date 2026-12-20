@@ -26,6 +26,7 @@ fn meta_to_entry(
     template_revision: String,
 ) -> DotxTemplateEntry {
     DotxTemplateEntry {
+        writing_policy: None,
         id: meta.template_id,
         name: meta.profile.name.clone(),
         description: meta.profile.description.clone(),

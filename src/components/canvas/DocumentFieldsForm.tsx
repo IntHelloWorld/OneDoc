@@ -16,6 +16,7 @@ export interface DocumentFieldsFormProps {
   nativeTemplate?: DotxTemplateEntry | null;
   compactFluid?: boolean;
   readOnly?: boolean;
+  proposedFields?: Record<string, string>;
   onChangeField: (key: string, value: DocumentFieldInput) => void;
 }
 
@@ -33,6 +34,7 @@ export function DocumentFieldsForm({
   nativeTemplate,
   compactFluid = false,
   readOnly = false,
+  proposedFields,
   onChangeField,
 }: DocumentFieldsFormProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -42,7 +44,11 @@ export function DocumentFieldsForm({
       ? nativeTemplate
       : null;
 
-  const templateFields = matchedTemplate?.fields ?? [];
+  const writableKeys = matchedTemplate?.writingPolicy?.editableFieldKeys;
+  const templateFields = useMemo(() => {
+    const fields = matchedTemplate?.fields ?? [];
+    return writableKeys ? fields.filter(field => writableKeys.includes(field.key)) : fields;
+  }, [matchedTemplate, writableKeys]);
   const docFields = useMemo(
     () => normalizeDocumentFields(doc.fields) ?? {},
     [doc.fields]
@@ -64,7 +70,7 @@ export function DocumentFieldsForm({
         isOrphanValue: false,
       });
     }
-    const extraKeys = Object.keys(docFields)
+    const extraKeys = (writableKeys ?? Object.keys(docFields))
       .map((k) => k.trim())
       .filter((k) => k.length > 0 && !seenKeys.has(k))
       .sort(compareCodePoint);
@@ -73,12 +79,12 @@ export function DocumentFieldsForm({
         key,
         label: key,
         required: false,
-        badges: ["文档附加字段"],
-        isOrphanValue: true,
+        badges: [writableKeys ? "可填写" : "文档附加字段"],
+        isOrphanValue: !writableKeys,
       });
     }
     return out;
-  }, [templateFields, docFields]);
+  }, [templateFields, docFields, writableKeys]);
 
   const missingRequired = useMemo<TemplateFieldDef[]>(
     () => collectMissingRequiredFields(templateFields, docFields),
@@ -127,7 +133,7 @@ export function DocumentFieldsForm({
           )}
         </div>
         <span className="text-[11px] text-[#64748B] hidden sm:inline shrink-0">
-          自动同步至 Word 原生固定区
+          {writableKeys ? "填写内容随文档保存" : "自动同步至 Word 原生固定区"}
         </span>
       </button>
 
@@ -136,6 +142,7 @@ export function DocumentFieldsForm({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {rows.map((row) => {
               const currentValue = docFields[row.key] ?? "";
+              const nextValue = proposedFields?.[row.key];
               const blank = docFields[row.key] === "";
               const isEmptyRequired = row.required && currentValue.trim().length === 0;
               const inputId = `od-doc-field-${row.key}`;
@@ -194,6 +201,11 @@ export function DocumentFieldsForm({
                         : ""
                     }`}
                   />
+                  {proposedFields && nextValue !== docFields[row.key] && (
+                    <p className="text-xs text-blue-800 break-all">
+                      AI 建议{nextValue === undefined ? "清除填写值" : nextValue === "" ? "留空" : `改为「${nextValue}」`}
+                    </p>
+                  )}
                   {!row.isOrphanValue && currentValue === "" && (
                     <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
                       <input
@@ -227,9 +239,9 @@ export function DocumentFieldsForm({
             </div>
           )}
 
-          <p className="text-[11px] text-[#64748B] leading-relaxed">
+          {!writableKeys && <p className="text-[11px] text-[#64748B] leading-relaxed">
             删除文字后默认沿用模板内容。勾选“导出时留空”可将对应位置留白，必填项仍会提示。设置随文档保存。
-          </p>
+          </p>}
         </div>
       )}
     </section>

@@ -2,6 +2,7 @@ use super::assets::{
     collect_and_rewrite_doc_assets, load_existing_od_assets, read_archive_entries_safely,
     validate_zip_entries_for_write,
 };
+use super::protection::{self, Checked, LOCKED};
 use super::xml_parser::od_xml_to_document;
 use super::xml_writer::try_document_to_od_xml;
 use super::{OD_FORMAT, OD_SCHEMA_VERSION};
@@ -10,8 +11,7 @@ use crate::common::fs_io::write_exclusive_new_file;
 use crate::common::image::asset_bytes_to_data_uri;
 use crate::common::text::runs_plain_text;
 use crate::models::{
-    DocBlock, DocDocument, DotxTemplateEntry, OdManifest, OdPackagePayload, OdSaveResult,
-    StyleProfile,
+    DocBlock, DocDocument, OdManifest, OdPackagePayload, OdSaveResult, StyleProfile,
 };
 use crate::style_store::{
     apply_style_overrides, atomic_write, compute_style_hash, resolve_layout_overrides,
@@ -26,24 +26,47 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
+    Ok(read_checked(path)?.payload)
+}
+
+pub(crate) fn read_checked(path: &Path) -> Result<Checked, String> {
     let mut file = File::open(path).map_err(|e| format!("无法打开 .od 文件: {e}"))?;
     let disk_revision = super::revision::fingerprint(&mut file)?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("无效的 .od 压缩包: {e}"))?;
-    let entries = read_archive_entries_safely(&mut archive, |_| true)?;
+    let entries = super::assets::read_all(&mut archive)?;
+    decode(entries, path, disk_revision)
+}
 
+pub(super) fn decode(
+    mut entries: BTreeMap<String, Vec<u8>>,
+    path: &Path,
+    disk_revision: String,
+) -> Result<Checked, String> {
     let manifest_bytes = entries
         .get("manifest.json")
         .ok_or_else(|| "无效的 .od 文件：缺少 manifest.json".to_string())?;
     let manifest: OdManifest = serde_json::from_slice(manifest_bytes)
         .map_err(|e| format!("解析 manifest.json 失败: {e}"))?;
-    if manifest.format != OD_FORMAT || manifest.schema_version < 1 {
-        return Err("无效的 .od 文件：manifest 格式或版本不匹配".to_string());
-    }
-
-    let native_template: Option<DotxTemplateEntry> = entries
-        .get("template.dotx")
-        .map(|bytes| read_dotx_entry_from_bytes(bytes))
-        .transpose()?;
+    let protected = protection::is_protected(&manifest)?;
+    let embedded = entries.remove("template.dotx");
+    let (native_template, compiler_shell, bindings) = if protected {
+        let writing =
+            crate::template_pkg::authoring::writing::open(embedded.as_deref().ok_or(LOCKED)?)?;
+        (
+            Some(writing.entry),
+            Some(writing.shell_bytes),
+            Some(writing.bindings),
+        )
+    } else {
+        (
+            embedded
+                .as_deref()
+                .map(read_dotx_entry_from_bytes)
+                .transpose()?,
+            None,
+            None,
+        )
+    };
     if native_template.as_ref().is_some_and(|entry| {
         entry.source_kind == crate::template_pkg::authoring::WRITING
             && entry.id != manifest.template_id
@@ -114,7 +137,7 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
         updated_at: manifest.updated_at.clone(),
     };
 
-    Ok(OdPackagePayload {
+    let mut payload = OdPackagePayload {
         disk_revision,
         path: path.to_string_lossy().to_string(),
         manifest,
@@ -126,6 +149,14 @@ pub fn read_od_file(path: &Path) -> Result<OdPackagePayload, String> {
         warnings,
         error: parse_error,
         native_template,
+    };
+    if let Some(expected) = bindings {
+        protection::check_read(&mut payload, &entries, &expected)?;
+    }
+    Ok(Checked {
+        payload,
+        embedded,
+        compiler_shell,
     })
 }
 
@@ -135,17 +166,14 @@ pub enum OdTemplateDotxWrite<'a> {
     InheritExisting,
     Clear,
     Embed(&'a [u8]),
+    Protect(&'a [u8], &'a crate::models::WritingPolicy),
 }
 
 pub fn load_od_template_dotx(path: &Path) -> Result<Option<Vec<u8>>, String> {
     let file = File::open(path).map_err(|e| format!("无法打开 .od 文件: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("无效的 .od 压缩包: {e}"))?;
     let mut entries = read_archive_entries_safely(&mut archive, |name| name == "template.dotx")?;
-    let Some(bytes) = entries.remove("template.dotx") else {
-        return Ok(None);
-    };
-    validate_template_dotx_bytes(&bytes)?;
-    Ok(Some(bytes))
+    Ok(entries.remove("template.dotx"))
 }
 
 #[derive(Default)]
@@ -225,6 +253,10 @@ pub fn write_od_file_with_template(
     options: &OdWriteOptions<'_>,
     template_dotx: OdTemplateDotxWrite<'_>,
 ) -> Result<OdSaveResult, String> {
+    let _lock = super::revision::WRITE_LOCK
+        .lock()
+        .map_err(|_| "文档写入锁不可用")?;
+    let review = super::revision::Review::legacy(path, options)?;
     publish(
         path,
         doc,
@@ -232,7 +264,7 @@ pub fn write_od_file_with_template(
         doc_overrides,
         options,
         template_dotx,
-        None,
+        review,
     )
 }
 
@@ -256,18 +288,14 @@ pub(crate) fn write_reviewed_od(
         &doc.id,
         expected_disk_revision,
     )?;
-    let opts = OdWriteOptions {
-        create_new: review.create_new(),
-        ..*options
-    };
     publish(
         path,
         doc,
         template_snapshot,
         doc_overrides,
-        &opts,
+        options,
         template_dotx,
-        Some(review),
+        review,
     )
 }
 
@@ -278,8 +306,12 @@ fn publish(
     doc_overrides: &BTreeMap<String, serde_json::Value>,
     options: &OdWriteOptions<'_>,
     template_dotx: OdTemplateDotxWrite<'_>,
-    review: Option<super::revision::Review>,
+    review: super::revision::Review,
 ) -> Result<OdSaveResult, String> {
+    let options = &OdWriteOptions {
+        create_new: review.create_new(),
+        ..*options
+    };
     let existing_or_workspace_root = options.existing_or_workspace_root;
     let source_od_path = options.source_od_path;
     let fallback_assets = options.fallback_assets;
@@ -291,6 +323,26 @@ fn publish(
         ));
     }
 
+    let guarded = review.protected.as_ref();
+    if let Some(source) = guarded {
+        if !matches!(template_dotx, OdTemplateDotxWrite::InheritExisting)
+            || !doc_overrides.is_empty()
+        {
+            return Err(LOCKED.into());
+        }
+        source.validate_edit(doc, template_snapshot)?;
+    }
+    if let OdTemplateDotxWrite::Protect(_, policy) = template_dotx {
+        if !options.create_new
+            || source_od_path.is_some()
+            || !doc_overrides.is_empty()
+            || doc.style_profile_id != template_snapshot.id
+        {
+            return Err(LOCKED.into());
+        }
+        policy.validate_document(doc)?;
+    }
+    let protected = guarded.is_some() || matches!(template_dotx, OdTemplateDotxWrite::Protect(..));
     resolve_layout_overrides(template_snapshot, doc_overrides)?
         .validate_layout_references(&doc.blocks)?;
     // Ordinary style validation must not block saving user prose.
@@ -357,7 +409,8 @@ fn publish(
     let mut snapshot_norm = template_snapshot.clone();
     snapshot_norm.schema_version = Some(snapshot_norm.schema_version.unwrap_or(1).max(1));
 
-    let manifest = OdManifest {
+    let mut manifest = OdManifest {
+        required_capabilities: None,
         format: OD_FORMAT.to_string(),
         schema_version: OD_SCHEMA_VERSION,
         doc_id: saved_doc.id.clone(),
@@ -368,6 +421,10 @@ fn publish(
         updated_at: saved_doc.updated_at.clone(),
     };
 
+    if protected {
+        manifest.format = protection::FORMAT.into();
+        manifest.required_capabilities = Some(vec![protection::CAPABILITY.into()]);
+    }
     let doc_xml = try_document_to_od_xml(&saved_doc.blocks, saved_doc.fields.as_ref())?;
     let mut manifest_json = serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("序列化 manifest.json 失败: {e}"))?;
@@ -407,6 +464,12 @@ fn publish(
             validate_template_dotx_bytes(raw)?;
             Some(raw.to_vec())
         }
+        OdTemplateDotxWrite::Protect(shell, policy) => {
+            Some(protection::seal(shell, policy, &saved_doc, &final_assets)?)
+        }
+        OdTemplateDotxWrite::InheritExisting if guarded.is_some() => {
+            Some(guarded.and_then(|c| c.embedded.clone()).ok_or(LOCKED)?)
+        }
         OdTemplateDotxWrite::InheritExisting => {
             let candidates = [
                 if !options.create_new && path.is_file() {
@@ -431,12 +494,14 @@ fn publish(
     };
     let mut writing_template = None;
     if let Some(dotx_bytes) = embedded_dotx_bytes {
-        let entry = read_dotx_entry_from_bytes(&dotx_bytes)?;
-        if entry.source_kind == crate::template_pkg::authoring::WRITING {
-            if entry.id != snapshot_norm.id {
-                return Err("内嵌写作版式与文档标识不符".into());
+        if !protected {
+            let entry = read_dotx_entry_from_bytes(&dotx_bytes)?;
+            if entry.source_kind == crate::template_pkg::authoring::WRITING {
+                if entry.id != snapshot_norm.id {
+                    return Err("内嵌写作版式与文档标识不符".into());
+                }
+                writing_template = Some(entry);
             }
-            writing_template = Some(entry);
         }
         zip_entries.insert(
             "template.dotx".to_string(),
@@ -466,9 +531,17 @@ fn publish(
             .map_err(|e| format!("封装 .od 压缩包失败: {e}"))?;
     }
 
-    if let Some(review) = review {
-        review.recheck()?;
+    if protected {
+        if !warnings.is_empty() {
+            return Err(LOCKED.into());
+        }
+        let mut archive =
+            ZipArchive::new(Cursor::new(cursor.get_ref())).map_err(|e| e.to_string())?;
+        let prospective = decode(super::assets::read_all(&mut archive)?, path, String::new())?;
+        prospective.validate_edit(&saved_doc, &snapshot_norm)?;
+        writing_template = prospective.payload.native_template;
     }
+    review.recheck(&doc.id)?;
     if options.create_new {
         write_exclusive_new_file(path, cursor.get_ref())?;
     } else {

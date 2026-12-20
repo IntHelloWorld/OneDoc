@@ -1,3 +1,4 @@
+import { isWritingSnapshot } from "../../lib/writingPolicy";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   ChevronDown,
@@ -214,7 +215,7 @@ export function StudioInspectorPanel({
   const cancelResetRef = useStudioConfirmationFocus(confirmReset);
   const markedFieldCount = fixedZoneFields.markedCount;
   const unassigned = !matchedNativeTemplate && zoning && !zoning.styleOnly && !zoning.selectedRange;
-  const direct = matchedNativeTemplate?.sourceKind === "direct_master" || matchedNativeTemplate?.sourceKind === "direct_writing";
+  const direct = matchedNativeTemplate?.sourceKind === "direct_master" || isWritingSnapshot(matchedNativeTemplate);
   const showFields = !direct && !zoning?.styleOnly && (entryIntent !== "browse_builtin" || hasSourceAttached);
 
   const handleToggleNumbering = () => {

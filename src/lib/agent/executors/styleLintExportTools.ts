@@ -1,6 +1,9 @@
 import { cloneStyleProfile } from "../../../presets/stylePresets";
 import { useAppStore } from "../../../store/useAppStore";
 import { autoFixLintIssues, lintDocument } from "../../docLinter";
+import {
+  FIXED_STYLE_ERROR, isProtectedWriting, STALE_WRITING_ERROR, writingChangeIssue, writingRevision,
+} from "../../writingPolicy";
 import { findReferencesToChangedNumbers } from "../../numbering";
 import { buildChangedReferenceSummary } from "../../odxml/index";
 import { checkInstalledFonts, isTauriRuntime } from "../../tauri";
@@ -31,6 +34,7 @@ export function executeUpdateStyleProfile(
   args: Record<string, unknown>,
   store: AgentStoreState
 ): ToolExecutionOutcome {
+  if (isProtectedWriting(store)) return toolErr({ error: FIXED_STYLE_ERROR });
   if (args.styleId) {
     const target = store
       .getAllStyles()
@@ -102,6 +106,9 @@ export async function executeLintDocument(
     }
   }
 
+  if (autoFix && writingRevision(store) !== writingRevision(useAppStore.getState())) {
+    return toolErr({ error: STALE_WRITING_ERROR });
+  }
   const curDoc = useAppStore.getState().document;
   const curStyle = useAppStore.getState().getActiveStyle();
   const activeNative = useAppStore.getState().activeNativeTemplate;
@@ -162,7 +169,9 @@ export async function executeLintDocument(
           }));
         }
       }
-      store.updateDocument(targetDoc, true);
+      const issue = writingChangeIssue(useAppStore.getState(), targetDoc);
+      if (issue) return toolErr({ error: issue });
+      if (!store.updateDocument(targetDoc, true)) return toolErr({ error: "文档修改校验未通过。" });
     }
   }
 

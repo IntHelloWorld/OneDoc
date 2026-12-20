@@ -219,6 +219,7 @@ impl RenderServiceManager {
     /// shell as the render worker before starting any truth-render rounds.
     async fn has_prefix_toc(
         &self,
+        doc: &DocDocument,
         style: &StyleProfile,
         source: &TocConvergenceSource<'_>,
     ) -> Option<bool> {
@@ -236,21 +237,22 @@ impl RenderServiceManager {
         if templates_dir.is_none() && od.is_none() {
             return Some(false);
         }
-        let style_id = style.id.clone();
+        let style = style.clone();
+        let doc = doc.clone();
+        let heading = source.heading_numbering_mode.map(str::to_owned);
         let native_id = source.native_template_id.map(str::to_owned);
         let hash = source.native_shell_hash.map(str::to_owned);
         let revision = source.native_template_revision.map(str::to_owned);
         tokio::task::spawn_blocking(move || -> Result<bool, String> {
-            let bytes = template_pkg::resolve_native_shell_bytes_by_revision(
+            let bytes = od_format::resolve_native_shell_for_export(
                 templates_dir.as_deref(),
-                &style_id,
+                &[&doc],
+                &style,
                 native_id.as_deref(),
                 hash.as_deref(),
                 revision.as_deref(),
-                || match od.as_deref().filter(|p| p.is_file()) {
-                    Some(p) => od_format::load_od_template_dotx(p),
-                    None => Ok(None),
-                },
+                heading.as_deref(),
+                od.as_deref(),
             )?;
             let Some(bytes) = bytes else {
                 return Ok(false);
@@ -368,7 +370,7 @@ impl RenderServiceManager {
             && (!initial_estimates.is_empty()
                 || source.native_template_id.is_some()
                 || source.od_path.is_some());
-        if !editable && !self.has_prefix_toc(style, &source).await? {
+        if !editable && !self.has_prefix_toc(doc, style, &source).await? {
             return None;
         }
         if !self.has_usable_render_engine() {

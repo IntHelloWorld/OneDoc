@@ -119,6 +119,7 @@ export interface InitialDocumentBundle {
  * - `welcome`: supports both Markdown source editor and live DOCX preview; keeps both in sync.
  */
 export function deriveDocumentRepresentations(opts: {
+  includeIds?: boolean;
   doc: DocDocument;
   kind: FileKind | "welcome";
   fileName: string;
@@ -141,6 +142,7 @@ export function deriveDocumentRepresentations(opts: {
       odDocXml:
         opts.overrideOdDocXml ??
         serializeBlocksWithLineMap(doc.blocks, {
+          includeIds: opts.includeIds,
           profile: activeStyle,
           ...(fields ? { fields } : {}),
         }).xml,

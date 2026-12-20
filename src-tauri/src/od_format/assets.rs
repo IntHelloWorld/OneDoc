@@ -43,21 +43,36 @@ pub(super) fn validate_zip_entries_for_write(
     Ok(())
 }
 
+pub(super) fn read_all<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    zip_read_archive_entries_safely(archive, ".od", ZipLimits::default_archive(), |_| true)
+}
+
 pub(super) fn read_archive_entries_safely<R: Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
     filter: impl Fn(&str) -> bool,
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut entries =
         zip_read_archive_entries_safely(archive, ".od", ZipLimits::default_archive(), |name| {
-            name == "template.dotx" || filter(name)
+            matches!(name, "template.dotx" | "manifest.json") || filter(name)
         })?;
-    // Partial reads (search, assets for export) are also writing-document
-    // boundaries. Never let a private master through an omitted ZIP member.
-    if !filter("template.dotx") {
-        if let Some(bytes) = entries.remove("template.dotx") {
-            crate::template_pkg::validate_template_dotx_bytes(&bytes)?;
+    // Even an asset-only or search read must not expose an unsupported
+    // protected document. Legacy partial readers may lack a manifest.
+    let protected = match entries.get("manifest.json") {
+        Some(bytes) => {
+            let manifest = serde_json::from_slice(bytes)
+                .map_err(|e| format!("解析 manifest.json 失败: {e}"))?;
+            super::protection::is_protected(&manifest)?
         }
+        None => false,
+    };
+    if protected {
+        super::container::decode(read_all(archive)?, Path::new(""), String::new())?;
+    } else if let Some(bytes) = entries.get("template.dotx") {
+        crate::template_pkg::validate_template_dotx_bytes(bytes)?;
     }
+    entries.retain(|name, _| filter(name));
     Ok(entries)
 }
 

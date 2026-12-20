@@ -1,3 +1,4 @@
+import { isWritingSnapshot, STALE_WRITING_ERROR } from "../../lib/writingPolicy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Minus, Plus } from "lucide-react";
 import { computePageBreakBoundaries } from "../../lib/pdf/layoutMap";
@@ -76,6 +77,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const docContentVersion = useAppStore((s) => s.docContentVersion);
   const styleVersion = useAppStore((s) => s.styleVersion);
   const isAgentRunning = useAppStore((s) => s.isAgentRunning);
+  const pendingDiff = useAppStore((s) => s.pendingDiff);
   const pendingOdRecoveryDraft = useAppStore((s) => s.pendingOdRecoveryDraft);
   const odDiskRevision = useAppStore((s) => s.odDiskRevision);
   const templateUpgradeBanner = useAppStore((s) => s.templateUpgradeBanner);
@@ -145,6 +147,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
     activeNativeTemplate && activeNativeTemplate.id === activeStyle.id
       ? activeNativeTemplate
       : null;
+  const writingPolicy = activeFileKind === "od" ? matchedNativeTemplate?.writingPolicy : undefined;
 
   const desktopRuntime = isTauriRuntime();
   const isRichSemanticDoc =
@@ -303,7 +306,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const embeddedBannerKey = `${activeFilePath ?? doc.id}::${templateSnapshot.id}`;
   const showUninstalledTemplateBanner =
     activeFileKind === "od" &&
-    activeNativeTemplate?.sourceKind !== "direct_writing" &&
+    !isWritingSnapshot(activeNativeTemplate) &&
     (stylesLoaded || !desktopRuntime) &&
     !allStyles.some((s) => s.id === templateSnapshot.id) &&
     dismissedEmbeddedKey !== embeddedBannerKey;
@@ -359,6 +362,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
     isRichSemanticDoc &&
     Boolean(
       (matchedNativeTemplate?.fields?.length ?? 0) > 0 ||
+        (writingPolicy?.editableFieldKeys.length ?? 0) > 0 ||
         Object.keys(doc.fields ?? {}).length > 0
     );
   const showEditableBodyBoundary =
@@ -391,6 +395,8 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
         <DocumentFieldsForm
           doc={doc}
           nativeTemplate={matchedNativeTemplate}
+          readOnly={Boolean(writingPolicy && pendingDiff)}
+          proposedFields={writingPolicy ? pendingDiff?.proposedFields : undefined}
           compactFluid={effectiveViewMode === "split"}
           onChangeField={updateDocumentField}
         />
@@ -425,7 +431,7 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
       >
         <div className="h-px flex-1 bg-[rgba(15,23,42,0.08)]" />
         <span className="px-2 py-0.5 rounded-full bg-[#F1F5F9] text-[#475569] border border-[rgba(15,23,42,0.06)]">
-          OneDoc 可编辑正文
+          {writingPolicy ? "正文 · 锁定标记处仅供查看" : "OneDoc 可编辑正文"}
         </span>
         <div className="h-px flex-1 bg-[rgba(15,23,42,0.08)]" />
       </div>
@@ -461,7 +467,17 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const renderCodeEditor = () =>
     activeFileKind === "od" ? (
       <CodeEditor
+        key={writingPolicy ? `protected-${doc.id}-${activeFilePath}` : "od"}
         value={odDocXml}
+        commitChange={writingPolicy ? (next, previous) => {
+          const current = useAppStore.getState();
+          if (current.document.id !== doc.id || current.activeFilePath !== activeFilePath ||
+              previous !== current.odDocXml || current.activeNativeTemplate?.writingPolicy !== writingPolicy) {
+            showToast("error", STALE_WRITING_ERROR);
+            return false;
+          }
+          return updateOdDocXml(next);
+        } : undefined}
         onChange={(next) => {
           updateOdDocXml(next);
         }}
@@ -496,6 +512,14 @@ export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
 
   return (
     <main className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[var(--surface-canvas)]">
+      {writingPolicy && (
+        <div className="no-print shrink-0 border-b border-[var(--border-hairline)] bg-white px-4 py-2 text-xs text-slate-600">
+          <strong className="mr-2 text-slate-800">固定内容受保护</strong>
+          {[writingPolicy.prefixIds.length ? `开头 ${writingPolicy.prefixIds.length} 块` : "",
+            writingPolicy.suffixIds.length ? `末尾 ${writingPolicy.suffixIds.length} 块` : ""].filter(Boolean).join("和")}
+          仅供查看，可编辑正文{writingPolicy.editableFieldKeys.length ? "和指定填写项" : ""}。
+        </div>
+      )}
       <CanvasBanners
         odCorruptError={odCorruptError}
         viewMode={viewMode}

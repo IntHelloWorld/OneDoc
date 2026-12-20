@@ -1,3 +1,5 @@
+import { FIXED_SOURCE_ERROR, isWritingSnapshot, writingContextIssue } from "../../lib/writingPolicy";
+import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
 import { markdownToAst } from "../../lib/markdown";
 import {
   normalizeBlocksAgainstProfile,
@@ -92,8 +94,14 @@ export function createFileOpenActions(
       if (node.kind === "od" || node.path.toLowerCase().endsWith(".od")) {
         const payload = await readOdFile(node.path);
         const embedded = payload.nativeTemplate;
+        const invalid = writingContextIssue({
+          activeFileKind: "od", odManifest: payload.manifest, activeNativeTemplate: embedded ?? null,
+          odDiskRevision: payload.diskRevision, document: payload.document,
+          templateSnapshot: payload.templateSnapshot, docOverrides: payload.docOverrides,
+        });
+        if (invalid) throw new Error(invalid);
         if (embedded?.sourceKind === "direct_master" ||
-            (embedded?.sourceKind === "direct_writing" && (!embedded.templateRevision || !embedded.shellHash ||
+            (isWritingSnapshot(embedded) && (!embedded.templateRevision || !embedded.shellHash ||
               !payload.diskRevision || embedded.id !== payload.templateSnapshot.id ||
               embedded.id !== payload.document.styleProfileId || embedded.id !== embedded.profile.id))) {
           throw new Error("文档内嵌模板不是有效的写作快照，已停止打开。");
@@ -110,7 +118,13 @@ export function createFileOpenActions(
         const corruptError: string | null = payload.error ?? null;
         let legacyNumMismatches = 0;
 
-        if (!corruptError) {
+        if (embedded?.writingPolicy) {
+          if (corruptError || payload.warnings.length) throw new Error(FIXED_SOURCE_ERROR);
+          // Rust verified the package and restored fixed IDs. Do not infer them from duplicate text.
+          loadedXml = serializeBlocksWithLineMap(loadedDoc.blocks, {
+            profile: effectiveStyle, includeIds: true, fields: loadedDoc.fields,
+          }).xml;
+        } else if (!corruptError) {
           const existingIds = new Set(payload.document.blocks.map((b) => b.id));
           const parsed = odXmlToBlocks(payload.docXml, {
             numbering: effectiveStyle.numbering,
@@ -190,7 +204,7 @@ export function createFileOpenActions(
         }
 
         const matchedLocalDotx =
-          get().dotxTemplates.find((d) => d.id === templateSnapshot.id && d.sourceKind !== "direct_master") ?? null;
+          get().dotxTemplates.find((d) => d.id === templateSnapshot.id && d.sourceKind !== "direct_master" && !isWritingSnapshot(d)) ?? null;
         const effectiveNative = payload.nativeTemplate ?? matchedLocalDotx;
         const banner = computeTemplateUpgradeBanner(
           templateSnapshot,
@@ -265,6 +279,13 @@ export function createFileOpenActions(
       }
 
       const res = await readWorkspaceFile(node.path);
+      // A protected shell belongs to one exact document. Never carry it into text editing or conversion.
+      const detachedStyle = get().activeNativeTemplate?.writingPolicy ? cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]) : undefined;
+      const detached = detachedStyle ? {
+        activeNativeTemplate: null, activeStyleId: detachedStyle.id, templateSnapshot: detachedStyle,
+        effectiveStyle: detachedStyle, docOverrides: {}, pendingClearDotxOnSave: false,
+        styleVersion: get().styleVersion + 1,
+      } : {};
       if (res.kind === "docx") {
         if (!verifyReadyToCommit()) {
           return;
@@ -276,10 +297,11 @@ export function createFileOpenActions(
           activeFileKind: "docx",
           activeFileDeletedOnDisk: false,
           activeFileSyncUncertain: false,
-          document: createEmptyExternalDoc("docx", res.name, state.activeStyleId),
+          document: createEmptyExternalDoc("docx", res.name, detachedStyle?.id ?? state.activeStyleId),
           rawText: "",
           docOverrides: {},
           effectiveStyle: state.templateSnapshot,
+          ...detached,
           odManifest: null,
           odDiskRevision: undefined,
           odDocXml: "",
@@ -313,10 +335,11 @@ export function createFileOpenActions(
           activeFileKind: "pdf",
           activeFileDeletedOnDisk: false,
           activeFileSyncUncertain: false,
-          document: createEmptyExternalDoc("pdf", res.name, state.activeStyleId),
+          document: createEmptyExternalDoc("pdf", res.name, detachedStyle?.id ?? state.activeStyleId),
           rawText: res.content,
           docOverrides: {},
           effectiveStyle: state.templateSnapshot,
+          ...detached,
           odManifest: null,
           odDiskRevision: undefined,
           odDocXml: "",
@@ -341,11 +364,11 @@ export function createFileOpenActions(
 
       if (res.kind === "txt") {
         const isJson = res.name.toLowerCase().endsWith(".json");
-        const activeStyle = get().getActiveStyle();
+        const activeStyle = detachedStyle ?? get().getActiveStyle();
         let doc: DocDocument;
         let nextOdXml = "";
         if (isJson) {
-          doc = createEmptyExternalDoc("json", res.name, get().activeStyleId);
+          doc = createEmptyExternalDoc("json", res.name, activeStyle.id);
         } else {
           const lines = res.content.replace(/\r\n/g, "\n").split("\n");
           const rawBlocks: DocBlock[] = lines
@@ -362,7 +385,7 @@ export function createFileOpenActions(
           doc = {
             id: createUniqueDocId("txt"),
             title: res.name.replace(/\.txt$/i, ""),
-            styleProfileId: get().activeStyleId,
+            styleProfileId: activeStyle.id,
             updatedAt: new Date().toISOString(),
             blocks: norm.blocks,
           };
@@ -375,6 +398,7 @@ export function createFileOpenActions(
           activeFilePath: res.path,
           activeFileName: res.name,
           activeFileKind: "txt",
+          ...detached,
           activeFileDeletedOnDisk: false,
           activeFileSyncUncertain: false,
           document: doc,
@@ -403,11 +427,11 @@ export function createFileOpenActions(
       }
 
       // Markdown
-      const activeStyle = get().getActiveStyle();
+      const activeStyle = detachedStyle ?? get().getActiveStyle();
       const parsedMd = markdownToAst(
         res.content,
         res.name.replace(/\.(md|markdown)$/i, ""),
-        get().activeStyleId
+        activeStyle.id
       );
       const normMd = normalizeBlocksAgainstProfile(parsedMd.blocks, activeStyle, {
         migrateLegacyNum: true,
@@ -421,6 +445,7 @@ export function createFileOpenActions(
         activeFilePath: res.path,
         activeFileName: res.name,
         activeFileKind: "md",
+        ...detached,
         activeFileDeletedOnDisk: false,
         activeFileSyncUncertain: false,
         document: doc,

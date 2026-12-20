@@ -52,8 +52,10 @@ fn editor_checks_source_and_destination_before_clear_inherit_and_save_as() {
     let review = revision::Review::new(&other, Some(&path), "d1", Some(&changed));
     assert!(review.is_err());
     let review = revision::Review::new(&path, None, "d1", Some(&changed)).unwrap();
+    let legacy = revision::Review::legacy(&path, &Default::default()).unwrap();
     fs::write(&path, b"replacement").unwrap();
-    assert!(review.recheck().is_err());
+    assert!(review.recheck("d1").is_err());
+    assert!(legacy.recheck("d1").is_err());
     assert!(save(&path, None, &doc, Some(&changed)).is_err());
     assert_eq!(fs::read(&path).unwrap(), b"replacement");
 }

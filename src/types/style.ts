@@ -315,8 +315,17 @@ export interface DeleteDotxTemplateRequest {
   expectedRevision: string;
 }
 
+export interface WritingPolicy {
+  version: 1;
+  docId: string;
+  prefixIds: string[];
+  suffixIds: string[];
+  editableFieldKeys: string[];
+}
+
 export interface DotxTemplateEntry {
   id: string;
+  writingPolicy?: WritingPolicy;
   name: string;
   description: string;
   category: string;

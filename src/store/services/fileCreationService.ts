@@ -1,3 +1,4 @@
+import { isProtectedWriting, isWritingSnapshot, STALE_WRITING_ERROR, writingContextIssue } from "../../lib/writingPolicy";
 import {
   BUILTIN_STYLE_PRESETS,
   cloneStyleProfile,
@@ -123,7 +124,7 @@ export function createFileCreationActions(
     };
 
     const allStyles = before.getAllStyles();
-    const detachedWriting = !requestedTplId && !explicit && before.activeNativeTemplate?.sourceKind === "direct_writing";
+    const detachedWriting = !requestedTplId && !explicit && isWritingSnapshot(before.activeNativeTemplate);
     const matchedNativeDotx =
       explicit ??
       (kind === "od" && requestedTplId
@@ -136,7 +137,7 @@ export function createFileCreationActions(
       before.showToast("error", "请在桌面端打开工作区，并从模板库选择已保存的模板版本。");
       return false;
     }
-    if (matchedNativeDotx?.sourceKind === "direct_writing") {
+    if (isWritingSnapshot(matchedNativeDotx)) {
       before.showToast("error", "请从模板库选择原模板，文档内的快照仅供当前文档使用。");
       return false;
     }
@@ -218,7 +219,13 @@ export function createFileCreationActions(
               return false;
             }
             const writing = saved.writingTemplate;
-            if (direct !== Boolean(writing) || (direct && (writing?.sourceKind !== "direct_writing" ||
+            const invalid = writingContextIssue({
+              activeFileKind: "od", odManifest: saved.manifest, activeNativeTemplate: writing ?? null,
+              odDiskRevision: saved.diskRevision, document: saved.document,
+              templateSnapshot: writing?.profile ?? templateSnap, docOverrides: {},
+            });
+            if (invalid) throw new Error(invalid);
+            if (direct !== Boolean(writing) || (direct && (!isWritingSnapshot(writing) ||
                 writing.id !== templateSnap.id || writing.profile.id !== writing.id ||
                 !writing.templateRevision || !writing.shellHash || !saved.diskRevision ||
                 saved.document.id !== newDoc.id || saved.document.styleProfileId !== writing.id ||
@@ -229,7 +236,7 @@ export function createFileCreationActions(
             const savedNorm = normalizeBlocksAgainstProfile(
               saved.document.blocks,
               activeSnapshot,
-              { migrateLegacyNum: true }
+              { migrateLegacyNum: true, writingPolicy: writing?.writingPolicy }
             );
             const reconciled = direct ? savedNorm.blocks : reconcileBlockIds(newDoc.blocks, savedNorm.blocks);
             const savedFields = normalizeDocumentFields(
@@ -242,6 +249,7 @@ export function createFileCreationActions(
               ...(savedFields ? { fields: savedFields } : {}),
             };
             const finalSavedXml = serializeBlocksWithLineMap(reconciled, {
+              includeIds: Boolean(writing?.writingPolicy),
               profile: activeSnapshot,
               ...(savedFields ? { fields: savedFields } : {}),
             }).xml;
@@ -370,6 +378,7 @@ export function createFileCreationActions(
           activeFileDeletedOnDisk: false,
           activeFileSyncUncertain: false,
           document: fileDoc,
+          ...(detachedWriting ? { activeNativeTemplate: null } : {}),
           rawText: raw,
           viewMode: kind === "txt" ? "source" : state.viewMode,
           activeStyleId: templateSnap.id,
@@ -415,6 +424,7 @@ export function createFileCreationActions(
         activeFileDeletedOnDisk: false,
         activeFileSyncUncertain: false,
         document: fileDoc,
+        ...(detachedWriting ? { activeNativeTemplate: null } : {}),
         rawText: raw,
         viewMode: kind === "txt" ? "source" : state.viewMode,
         activeStyleId: templateSnap.id,
@@ -453,6 +463,8 @@ export function createFileCreationActions(
     workspaceRoot,
     createNew,
   }) => {
+    const current = get();
+    if (isProtectedWriting(current) && current.document.id === doc.id) throw new Error(STALE_WRITING_ERROR);
     return ctx.fileSaveCoordinator.enqueue<OdSaveResult>({
       targetPath,
       docId: doc.id,
@@ -477,7 +489,8 @@ export function createFileCreationActions(
   importPdfAsEditableOd: async ({ filePath, fileName, rawText }) => {
     try {
       const state = get();
-      const activeStyle = state.effectiveStyle;
+      const detached = isWritingSnapshot(state.activeNativeTemplate);
+      const activeStyle = detached ? cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]) : state.effectiveStyle;
       const rawDoc = pdfTextToDocument(
         rawText,
         fileName,
@@ -502,8 +515,8 @@ export function createFileCreationActions(
         const saved = await get().writeManagedOdFile({
           targetPath,
           doc: nextDoc,
-          templateSnapshot: state.templateSnapshot,
-          docOverrides: state.docOverrides,
+          templateSnapshot: detached ? activeStyle : state.templateSnapshot,
+          docOverrides: detached ? {} : state.docOverrides,
           workspaceRoot: state.workspacePath,
         });
         await get().refreshFileTree();
@@ -534,6 +547,10 @@ export function createFileCreationActions(
         activeFileDeletedOnDisk: false,
         activeFileSyncUncertain: false,
         document: nextDoc,
+        ...(detached ? {
+          activeNativeTemplate: null, activeStyleId: activeStyle.id, templateSnapshot: activeStyle,
+          effectiveStyle: activeStyle, docOverrides: {}, pendingClearDotxOnSave: false,
+        } : {}),
         rawText: "",
         odManifest: null,
         odDiskRevision: undefined,

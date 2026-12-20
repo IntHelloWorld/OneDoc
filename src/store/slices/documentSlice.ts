@@ -11,6 +11,11 @@ import {
 } from "../../lib/numbering";
 import { markdownToAst } from "../../lib/markdown";
 import { pathsEqual } from "../../lib/pathUtils";
+import {
+  fieldIssue, FIXED_SOURCE_ERROR, isProtectedWriting, protectedSource,
+  STALE_WRITING_ERROR, writingChangeIssue, writingContextIssue, writingRevision,
+} from "../../lib/writingPolicy";
+import { readOdFile } from "../../lib/tauri";
 import { documentLayoutIssue, textFileLayoutIssue } from "../../lib/style/paragraphLayouts";
 import { PictureLayoutError } from "../../lib/odxml/pictureLayout";
 import {
@@ -90,12 +95,18 @@ export function createDocumentSlice(
   ctx: WorkspaceRuntimeContext,
   initial: InitialDocumentBundle
 ): DocumentSlice {
+  function reject(issue: string | null | undefined): boolean {
+    if (!issue) return false;
+    get().showToast("error", issue);
+    return true;
+  }
+
   function restoreHistory(direction: "undo" | "redo") {
     const state = get();
     const { undoStack, redoStack } = ctx.historyManager.snapshot();
     const stack = direction === "undo" ? undoStack : redoStack;
     const target = stack[stack.length - 1];
-    if (!target) return;
+    if (!target || reject(writingChangeIssue(state, target))) return;
     // History snapshots contain blocks, while layout definitions live in the current style.
     // Validate before changing either stack or releasing any retained assets.
     const activeStyle = state.getActiveStyle();
@@ -105,6 +116,7 @@ export function createDocumentSlice(
       return;
     }
     const norm = normalizeBlocksAgainstProfile(target.blocks, activeStyle, {
+      writingPolicy: protectedSource(state)?.policy,
       migrateLegacyNum: true,
     });
     const issue = documentLayoutIssue(
@@ -116,7 +128,9 @@ export function createDocumentSlice(
       return;
     }
     const restored = norm.blocks === target.blocks ? target : { ...target, blocks: norm.blocks };
+    if (reject(writingChangeIssue(state, restored))) return;
     const repr = deriveDocumentRepresentations({
+      includeIds: isProtectedWriting(state),
       doc: restored,
       kind: state.activeFileKind,
       fileName: state.activeFileName,
@@ -183,7 +197,7 @@ export function createDocumentSlice(
     }
     const { doc, totalCount } = result;
     if (totalCount > 0) {
-      get().updateDocument(doc, true);
+      if (!get().updateDocument(doc, true)) return 0;
       get().showToast("success", `已替换 ${totalCount} 处匹配内容`);
     } else {
       get().showToast("info", `未找到“${find}”`);
@@ -228,7 +242,7 @@ export function createDocumentSlice(
     }
 
     const refHits = findReferencesToChangedNumbers(renumbered, changes);
-    get().updateDocument({ ...curDoc, blocks: renumbered }, true);
+    if (!get().updateDocument({ ...curDoc, blocks: renumbered }, true)) return 0;
     set({ lastRenumberRefHits: refHits });
 
     if (refHits.length > 0) {
@@ -264,7 +278,7 @@ export function createDocumentSlice(
   insertBlockAfterSelected: (block) => {
     const cur = get().document;
     const selected = get().selectedBlockIds;
-    let insertIdx = cur.blocks.length;
+    let insertIdx = cur.blocks.length - (protectedSource(get())?.policy.suffixIds.length ?? 0);
     if (selected.length > 0) {
       const lastId = selected[selected.length - 1];
       const found = cur.blocks.findIndex((b) => b.id === lastId);
@@ -277,7 +291,7 @@ export function createDocumentSlice(
       block,
       ...cur.blocks.slice(insertIdx),
     ];
-    get().updateDocument({ ...cur, blocks: nextBlocks }, true);
+    if (!get().updateDocument({ ...cur, blocks: nextBlocks }, true)) return;
     const insertedId = get().document.blocks[insertIdx]?.id ?? block.id;
     set({ selectedBlockIds: [insertedId] });
     get().requestScrollToBlock(insertedId);
@@ -285,19 +299,18 @@ export function createDocumentSlice(
 
   updateDocument: (nextDoc, pushUndo = true) => {
     const state = get();
-    const issue = artworkIssue(state.activeFileKind, nextDoc.blocks)
+    const issue = writingChangeIssue(state, nextDoc)
+      ?? artworkIssue(state.activeFileKind, nextDoc.blocks)
       ?? textFileLayoutIssue(state.activeFileKind, nextDoc.blocks);
-    if (issue) {
-      state.showToast("error", issue);
-      return;
-    }
+    if (reject(issue)) return false;
     const prev = state.document;
     const activeStyle = state.getActiveStyle();
     const norm = normalizeBlocksAgainstProfile(nextDoc.blocks, activeStyle, {
+      writingPolicy: protectedSource(state)?.policy,
       migrateLegacyNum: true,
     });
     const reconciledBlocks =
-      nextDoc.id === prev.id
+      nextDoc.id === prev.id && !isProtectedWriting(state)
         ? reconcileBlockIds(prev.blocks, norm.blocks)
         : norm.blocks;
     const finalDoc: DocDocument = {
@@ -306,12 +319,14 @@ export function createDocumentSlice(
       updatedAt: new Date().toISOString(),
     };
 
+    if (reject(writingChangeIssue(state, finalDoc))) return false;
     const historyPatch = pushUndo
       ? ctx.historyManager.record(prev, { kind: "discrete" })
       : ctx.historyManager.snapshot();
     const { rawText: nextRaw, odDocXml: nextOdXml } =
       deriveDocumentRepresentations({
         doc: finalDoc,
+        includeIds: isProtectedWriting(state),
         kind: state.activeFileKind,
         fileName: state.activeFileName,
         activeStyle,
@@ -348,9 +363,12 @@ export function createDocumentSlice(
         : state.isDirty,
     });
     scheduleAutoSaveIfNeeded(get);
+    return true;
   },
 
   updateDocumentField: (key, value) => {
+    const policy = protectedSource(get())?.policy;
+    if (policy && reject(fieldIssue(policy, { [key]: typeof value === "string" ? value : "" }))) return;
     const trimmedKey = key.trim();
     if (!trimmedKey) return;
     const curDoc = get().document;
@@ -370,6 +388,7 @@ export function createDocumentSlice(
   updateDocumentFields: (fields, pushUndo = false) => {
     const state = get();
     const curDoc = state.document;
+    if (reject(writingChangeIssue(state, { ...curDoc, fields }))) return;
     const nextFields = normalizeDocumentFields(fields);
     if (areDocumentFieldsEqual(curDoc.fields, nextFields)) return;
     const activeStyle = state.getActiveStyle();
@@ -384,6 +403,7 @@ export function createDocumentSlice(
     });
     const repr = deriveDocumentRepresentations({
       doc: nextDoc,
+      includeIds: isProtectedWriting(state),
       kind: state.activeFileKind,
       fileName: state.activeFileName,
       activeStyle,
@@ -406,6 +426,10 @@ export function createDocumentSlice(
 
   updateRawText: (text) => {
     const state = get();
+    if (isProtectedWriting(state)) {
+      reject(FIXED_SOURCE_ERROR);
+      return;
+    }
     const kind = state.activeFileKind;
     const curDoc = state.document;
 
@@ -502,11 +526,13 @@ export function createDocumentSlice(
 
   updateOdDocXml: (nextXml, opts) => {
     const state = get();
+    if (reject(writingContextIssue(state))) return false;
     const curDoc = state.document;
     const activeStyle = state.getActiveStyle();
     const existingIds = collectBaselineBlockIds(curDoc, state.pendingDiff);
 
     const parsed = odXmlToBlocks(nextXml, {
+      protectedSource: protectedSource(state),
       numbering: activeStyle.numbering,
       profile: activeStyle,
       existingIds,
@@ -517,7 +543,11 @@ export function createDocumentSlice(
         parsed.errorLine !== undefined && !parsed.error.includes(`第 ${parsed.errorLine} 行`)
           ? `第 ${parsed.errorLine} 行: ${parsed.error}`
           : parsed.error;
-      // Preserve user's raw XML text, mark dirty, and debounce-persist recovery draft so edits are NEVER lost
+      if (isProtectedWriting(state)) {
+        reject(errMsg.includes("[OD_PROTECTED]") ? errMsg : FIXED_SOURCE_ERROR + " " + errMsg);
+        return false;
+      }
+      // Legacy unprotected documents retain invalid raw XML in recovery.
       set({
         odDocXml: nextXml,
         odCorruptError: errMsg,
@@ -537,14 +567,15 @@ export function createDocumentSlice(
       state.showToast("error", issue);
       return false;
     }
-    cancelOdRecoveryTimer();
     const norm = normalizeBlocksAgainstProfile(parsed.blocks, activeStyle, {
+      writingPolicy: protectedSource(state)?.policy,
       migrateLegacyNum: true,
     });
-    const reconciledBlocks = reconcileBlockIds(curDoc.blocks, norm.blocks);
+    const reconciledBlocks = isProtectedWriting(state) ? norm.blocks : reconcileBlockIds(curDoc.blocks, norm.blocks);
     const nextFields = normalizeDocumentFields(parsed.fields);
     const canonicalXml = opts?.normalize
       ? serializeBlocksWithLineMap(reconciledBlocks, {
+          includeIds: isProtectedWriting(state),
           profile: activeStyle,
           ...(nextFields ? { fields: nextFields } : {}),
         }).xml
@@ -563,6 +594,8 @@ export function createDocumentSlice(
       ...(nextFields ? { fields: nextFields } : {}),
       updatedAt: new Date().toISOString(),
     };
+    if (reject(writingChangeIssue(state, nextDoc))) return false;
+    cancelOdRecoveryTimer();
     const historyPatch = ctx.historyManager.record(curDoc, {
       kind: opts?.normalize ? "discrete" : "typing-xml",
     });
@@ -620,7 +653,7 @@ export function createDocumentSlice(
     }
   },
 
-  restoreOdRecoveryDraft: () => {
+  restoreOdRecoveryDraft: async () => {
     const state = get();
     const draft = state.pendingOdRecoveryDraft;
     if (!draft) return;
@@ -629,8 +662,29 @@ export function createDocumentSlice(
       state.showToast("error", "恢复草稿与当前文件版本不一致。已保留草稿和当前文档。");
       return;
     }
-    set({ pendingOdRecoveryDraft: null, viewMode: "source" });
+    if (isProtectedWriting(state)) {
+      if (state.isDirty || state.pendingDiff || !state.activeFilePath || !draft.diskRevision) {
+        reject(STALE_WRITING_ERROR);
+        return;
+      }
+      try {
+        const disk = await readOdFile(state.activeFilePath);
+        const latest = get();
+        if (disk.document.id !== draft.docId || disk.diskRevision !== draft.diskRevision ||
+            disk.nativeTemplate?.templateRevision !== state.activeNativeTemplate?.templateRevision ||
+            latest.pendingOdRecoveryDraft !== draft || latest.pendingDiff ||
+            writingRevision(latest) !== writingRevision(state)) {
+          reject(STALE_WRITING_ERROR);
+          return;
+        }
+      } catch (error) {
+        reject(`[OD_PROTECTED] 无法核对恢复草稿的源文件，已保留当前内容。 ${String(error)}`);
+        return;
+      }
+    }
     const ok = get().updateOdDocXml(draft.xml);
+    if (!ok && isProtectedWriting(state)) return;
+    set({ pendingOdRecoveryDraft: null, viewMode: "source" });
     get().showToast(
       ok ? "success" : "info",
       ok

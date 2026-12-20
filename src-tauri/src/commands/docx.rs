@@ -1,7 +1,8 @@
-use super::style::{app_templates_dir, resolve_native_shell_for_export};
+use super::style::app_templates_dir;
 use crate::docx_inspector::{self, DocxStyleAnalysis};
 use crate::docx_patcher;
 use crate::models::{DocDocument, ExtractedStyleResult, StyleProfile};
+use crate::od_format::resolve_native_shell_for_export;
 use crate::render_service::RenderServiceManager;
 use std::collections::HashMap;
 use std::path::Path;
@@ -30,10 +31,12 @@ pub async fn export_docx_redline(
             .map(Path::new);
         let native_dotx = resolve_native_shell_for_export(
             templates_dir.as_deref(),
-            &style.id,
+            &[&base_doc, &proposed_doc],
+            &style,
             native_template_id.as_deref(),
             native_shell_hash.as_deref(),
             native_template_revision.as_deref(),
+            heading_numbering_mode.as_deref(),
             od_file,
         )?;
         docx_patcher::export_docx_redline_with_shell(

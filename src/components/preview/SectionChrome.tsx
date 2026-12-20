@@ -23,6 +23,7 @@ export function SectionDividerPill({
   isSelected,
   isPulsed,
   hasPendingDiff,
+  fixed,
   onSelect,
   onToggleOrientation,
   onFocusPromptForBlock,
@@ -33,6 +34,7 @@ export function SectionDividerPill({
   isSelected: boolean;
   isPulsed: boolean;
   hasPendingDiff: boolean;
+  fixed?: boolean;
   onSelect: (id: string, multi: boolean) => void;
   onToggleOrientation: (sb: SectionBreakBlock) => void;
   onFocusPromptForBlock?: (id: string) => void;
@@ -62,6 +64,7 @@ export function SectionDividerPill({
       >
         <SeparatorHorizontal className="w-3.5 h-3.5 text-[#2563EB] shrink-0" strokeWidth={1.5} />
         <span>
+          {fixed && "固定内容 · "}
           分节{sb.label ? ` (${sb.label})` : ""} ·{" "}
           {isLandscape ? "横向" : "纵向"} ·{" "}
           {pageNumberStyleLabel(sb.pageNumberStyle)}
@@ -69,7 +72,7 @@ export function SectionDividerPill({
       </div>
       <div className="flex-1 border-t border-dashed border-[#BFDBFE]" />
 
-      {isSelected && !hasPendingDiff && (
+      {!fixed && isSelected && !hasPendingDiff && (
         <div
           onClick={(e) => e.stopPropagation()}
           className="animate-lens-pop absolute -top-9 right-0 z-20 flex items-center gap-0.5 bg-white text-[#475569] p-1 rounded-lg onedoc-lens-elevation text-[11px]"

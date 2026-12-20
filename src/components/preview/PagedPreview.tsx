@@ -97,6 +97,9 @@ export function PagedPreview({
   const toggleBlockSelection = useAppStore((s) => s.toggleBlockSelection);
   const requestScrollToBlock = useAppStore((s) => s.requestScrollToBlock);
   const activeNativeTemplate = useAppStore((s) => s.activeNativeTemplate);
+  const policy = fileKind === "od" ? activeNativeTemplate?.writingPolicy : undefined;
+  const fixedIds = useMemo(() =>
+    policy ? new Set([...policy.prefixIds, ...policy.suffixIds]) : undefined, [policy]);
   const insertTemplateSnippet = useAppStore((s) => s.insertTemplateSnippet);
   const acceptDiffEntry = useAppStore((s) => s.acceptDiffEntry);
   const rejectDiffEntry = useAppStore((s) => s.rejectDiffEntry);
@@ -405,7 +408,8 @@ export function PagedPreview({
             : undefined
         }
         isSelected={selectedIdSet.has(b.id)}
-        isEditing={actions.editingId === b.id}
+        fixed={fixedIds?.has(b.id)}
+        isEditing={!fixedIds?.has(b.id) && actions.editingId === b.id}
         isPulsed={pulsedBlockId === b.id}
         hasPendingDiff={Boolean(pendingDiff)}
         isTruthStale={isTruthStale}
@@ -465,8 +469,10 @@ export function PagedPreview({
     );
   };
 
-  const changedEntriesCount =
-    pendingDiff?.entries.filter((e) => e.kind !== "unchanged").length ?? 0;
+  const changedValues = pendingDiff?.proposedFields && policy
+    ? policy.editableFieldKeys.filter(key => pendingDiff.proposedFields?.[key] !== doc.fields?.[key]).length
+    : 0;
+  const changedEntriesCount = changedDiffEntries.length + changedValues;
 
   const docSections = pendingDiff
     ? splitIntoSections(
@@ -606,6 +612,7 @@ export function PagedPreview({
                             <SectionDividerPill
                               key={`sb-pill-${sb.id}`}
                               sb={sb}
+                              fixed={fixedIds?.has(sb.id)}
                               isSelected={selectedIdSet.has(sb.id)}
                               isPulsed={pulsedBlockId === sb.id}
                               hasPendingDiff={Boolean(pendingDiff)}

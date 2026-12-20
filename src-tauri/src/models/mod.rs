@@ -30,9 +30,11 @@ pub use source_format::*;
 pub use studio_compare::*;
 pub use studio_pages::*;
 pub use style::*;
+mod writing_policy;
 pub use table_grid::*;
 pub use table_layout::*;
 pub use template_studio::*;
+pub use writing_policy::WritingPolicy;
 
 #[cfg(test)]
 mod tests;

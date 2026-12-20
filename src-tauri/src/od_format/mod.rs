@@ -1,8 +1,10 @@
 mod assets;
 mod container;
 mod picture;
+mod protection;
 mod revision;
-pub(crate) use container::write_reviewed_od;
+pub(crate) use container::{read_checked, write_reviewed_od};
+pub(crate) use protection::{resolve_native_shell_for_export, with_recovery_guard};
 mod span;
 mod xml_parser;
 mod xml_parser_active;

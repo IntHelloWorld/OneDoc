@@ -109,7 +109,7 @@ function FindReplaceBarContent({
       useAppStore.getState().showToast("error", error.message);
       return;
     }
-    updateDocument(nextDoc, true);
+    if (!updateDocument(nextDoc, true)) return;
     const nextMatches = collectDocumentMatches(nextDoc, findQuery, caseSensitive);
     if (nextMatches.length > 0) {
       const nextIdx = safeIndex % nextMatches.length;

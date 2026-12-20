@@ -33,27 +33,6 @@ impl OwnedOdDotxWrite {
     }
 }
 
-pub(crate) fn resolve_native_shell_for_export(
-    templates_dir: Option<&Path>,
-    style_id: &str,
-    native_template_id: Option<&str>,
-    expected_shell_hash: Option<&str>,
-    expected_revision: Option<&str>,
-    od_path: Option<&Path>,
-) -> Result<Option<Vec<u8>>, String> {
-    template_pkg::resolve_native_shell_bytes_by_revision(
-        templates_dir,
-        style_id,
-        native_template_id,
-        expected_shell_hash,
-        expected_revision,
-        || match od_path.filter(|p| p.is_file()) {
-            Some(p) => od_format::load_od_template_dotx(p),
-            None => Ok(None),
-        },
-    )
-}
-
 fn validate_document_numbering(mode: &str) -> Result<(), String> {
     match mode {
         "native" | "suppress" => Ok(()),
@@ -94,6 +73,25 @@ pub(crate) fn resolve_od_dotx_write_mode(
     source_od_path: Option<&Path>,
     create_new: bool,
 ) -> Result<OwnedOdDotxWrite, String> {
+    let embedded = if !create_new {
+        target_od_path
+            .filter(|p| p.is_file())
+            .or_else(|| source_od_path.filter(|p| p.is_file()))
+            .map(od_format::read_checked)
+            .transpose()?
+    } else {
+        None
+    };
+    if let Some(checked) = embedded.as_ref().filter(|c| c.protected()) {
+        checked.validate_pins(
+            snapshot_id,
+            native_template_id,
+            native_shell_hash,
+            native_template_revision,
+            native_heading_numbering_mode,
+        )?;
+        return Ok(OwnedOdDotxWrite::InheritExisting);
+    }
     if let Some(mode) = native_heading_numbering_mode {
         validate_document_numbering(mode)?;
         if native_template_id.unwrap_or(snapshot_id).trim().is_empty() {
@@ -121,48 +119,40 @@ pub(crate) fn resolve_od_dotx_write_mode(
         .filter(|s| !s.is_empty())
         .map(|s| s.to_ascii_lowercase());
 
-    if !create_new {
-        let embedded_cand = target_od_path
-            .filter(|p| p.is_file())
-            .or_else(|| source_od_path.filter(|p| p.is_file()));
-        if let Some(od_file) = embedded_cand {
-            if let Some(embedded_bytes) = od_format::load_od_template_dotx(od_file)? {
-                if let Ok(embedded_entry) =
-                    template_pkg::read_dotx_entry_from_bytes(&embedded_bytes)
-                {
-                    if embedded_entry.source_kind == template_pkg::authoring::WRITING
-                        && embedded_entry.id == target_id
-                        && (desired_rev.as_ref() != embedded_entry.template_revision.as_ref()
-                            || desired_hash.as_ref() != Some(&embedded_entry.shell_hash))
+    if let Some(checked) = embedded {
+        if let (Some(embedded_bytes), Some(embedded_entry)) =
+            (checked.embedded, checked.payload.native_template)
+        {
+            if embedded_entry.source_kind == template_pkg::authoring::WRITING
+                && embedded_entry.id == target_id
+                && (desired_rev.as_ref() != embedded_entry.template_revision.as_ref()
+                    || desired_hash.as_ref() != Some(&embedded_entry.shell_hash))
+            {
+                return Err(template_pkg::PINNED_HASH_MISMATCH_ERR.into());
+            }
+            let matches_pin = embedded_entry.id == target_id
+                && desired_hash
+                    .as_deref()
+                    .is_none_or(|hash| embedded_entry.shell_hash.eq_ignore_ascii_case(hash))
+                && desired_rev.as_deref().is_none_or(|rev| {
+                    template_pkg::compute_template_revision(&embedded_bytes)
+                        .eq_ignore_ascii_case(rev)
+                });
+            if matches_pin {
+                if let Some(mode) = native_heading_numbering_mode {
+                    if embedded_entry
+                        .double_numbering
+                        .as_ref()
+                        .is_none_or(|report| report.recommended_choice != mode)
                     {
-                        return Err(template_pkg::PINNED_HASH_MISMATCH_ERR.into());
-                    }
-                    let matches_pin = embedded_entry.id == target_id
-                        && desired_hash.as_deref().is_none_or(|hash| {
-                            embedded_entry.shell_hash.eq_ignore_ascii_case(hash)
-                        })
-                        && desired_rev.as_deref().is_none_or(|rev| {
-                            template_pkg::compute_template_revision(&embedded_bytes)
-                                .eq_ignore_ascii_case(rev)
-                        });
-                    if matches_pin {
-                        if let Some(mode) = native_heading_numbering_mode {
-                            if embedded_entry
-                                .double_numbering
-                                .as_ref()
-                                .is_none_or(|report| report.recommended_choice != mode)
-                            {
-                                return with_document_numbering(embedded_bytes, mode)
-                                    .map(OwnedOdDotxWrite::Embed);
-                            }
-                        }
-                        return Ok(OwnedOdDotxWrite::InheritExisting);
+                        return with_document_numbering(embedded_bytes, mode)
+                            .map(OwnedOdDotxWrite::Embed);
                     }
                 }
+                return Ok(OwnedOdDotxWrite::InheritExisting);
             }
         }
     }
-
     let resolved = template_pkg::resolve_native_shell_bytes_by_revision(
         templates_dir,
         snapshot_id,

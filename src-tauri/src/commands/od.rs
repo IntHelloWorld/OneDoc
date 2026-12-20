@@ -1,7 +1,6 @@
-use super::style::{
-    app_templates_dir, resolve_native_shell_for_export, resolve_od_dotx_write_mode,
-};
+use super::style::{app_templates_dir, resolve_od_dotx_write_mode};
 use crate::models::{DocDocument, OdPackagePayload, OdSaveResult, StyleProfile};
+use crate::od_format::resolve_native_shell_for_export;
 use crate::recovery::{self, RecoveryDraft};
 use crate::{docx_compiler, od_format};
 use base64::engine::general_purpose::STANDARD;
@@ -166,10 +165,12 @@ fn compile_od_preview_base64_inner(
     };
     let native_dotx = resolve_native_shell_for_export(
         templates_dir,
-        &style.id,
+        &[doc],
+        style,
         native_template_id,
         native_shell_hash,
         native_template_revision,
+        heading_numbering_mode,
         od_path,
     )?;
     let docx_bytes = if let Some(dotx_bytes) = native_dotx {
@@ -271,9 +272,29 @@ pub async fn save_recovery_draft(
     draft: RecoveryDraft,
 ) -> Result<RecoveryDraft, String> {
     let dir = app_recovery_dir(&app)?;
-    tokio::task::spawn_blocking(move || recovery::save_recovery_draft_in_dir(&dir, &draft))
-        .await
-        .map_err(|e| format!("保存恢复草稿任务失败: {e}"))?
+    tokio::task::spawn_blocking(move || {
+        let save = || recovery::save_recovery_draft_in_dir(&dir, &draft);
+        if let Some(path) = draft
+            .path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(Path::new)
+        {
+            if path.is_file() || draft.disk_revision.is_some() {
+                return od_format::with_recovery_guard(
+                    path,
+                    &draft.doc_id,
+                    draft.disk_revision.as_deref(),
+                    &draft.xml,
+                    save,
+                );
+            }
+        }
+        save()
+    })
+    .await
+    .map_err(|e| format!("保存恢复草稿任务失败: {e}"))?
 }
 
 #[tauri::command]

@@ -1,6 +1,6 @@
 import type { FileKind } from "../../types/workspace";
 import { memo } from "react";
-import { ArrowDown, ArrowUp, Pencil, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, LockKeyhole, Pencil, Trash2 } from "lucide-react";
 import type { HeadingDisplayMap } from "../../lib/style";
 import { resolveHeadingLayout } from "../../lib/style/headingLayouts";
 import { resolveParagraphLayout } from "../../lib/style/paragraphLayouts";
@@ -29,6 +29,7 @@ export interface BlockCardProps {
   isEditing: boolean;
   isPulsed: boolean;
   hasPendingDiff: boolean;
+  fixed?: boolean;
   isTruthStale?: boolean;
   onSelect: (blockId: string, multi: boolean) => void;
   onBeginEdit: (blockId: string) => void;
@@ -54,6 +55,7 @@ function BlockCardImpl({
   isEditing,
   isPulsed,
   hasPendingDiff,
+  fixed = false,
   isTruthStale = false,
   onSelect,
   onBeginEdit,
@@ -79,16 +81,17 @@ function BlockCardImpl({
   return (
     <div
       data-block-id={block.id}
+      data-fixed={fixed || undefined}
       onClick={(e) => {
         e.stopPropagation();
         onSelect(block.id, e.ctrlKey || e.metaKey);
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        if (!hasPendingDiff && canInlineEdit) onBeginEdit(block.id);
+        if (!fixed && !hasPendingDiff && canInlineEdit) onBeginEdit(block.id);
       }}
       onContextMenu={(e) => {
-        if (block.type === "heading" && !hasPendingDiff && !isEditing) {
+        if (block.type === "heading" && !fixed && !hasPendingDiff && !isEditing) {
           e.preventDefault();
           e.stopPropagation();
           onOpenHeadingContextMenu(block.id, e.clientX, e.clientY);
@@ -104,6 +107,12 @@ function BlockCardImpl({
           : "hover:ring-1 hover:ring-[rgba(15,23,42,0.12)] hover:bg-[#0F172A]/[0.015]"
       }`}
     >
+      {fixed && (
+        <span className="no-print absolute right-full top-1 mr-1 select-none text-slate-500"
+          role="img" aria-label="固定内容" title="固定内容，仅供查看">
+          <LockKeyhole size={12} aria-hidden="true" />
+        </span>
+      )}
       {isTruthStale && !hasPendingDiff && (
         <span
           data-testid="block-truth-stale-badge"
@@ -114,7 +123,7 @@ function BlockCardImpl({
         </span>
       )}
       {/* Subtle hover cues when unselected */}
-      {!isSelected && !isEditing && !hasPendingDiff && (
+      {!fixed && !isSelected && !isEditing && !hasPendingDiff && (
         <div className="no-print opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-2.5 right-1 z-10 inline-flex items-center gap-1 select-none">
           {block.type === "heading" && (
             <button
@@ -152,7 +161,7 @@ function BlockCardImpl({
       )}
 
       {/* Elevated AI-native floating pill toolbar when selected */}
-      {isSelected && !isEditing && !hasPendingDiff && (
+      {!fixed && isSelected && !isEditing && !hasPendingDiff && (
         <div
           onClick={(e) => e.stopPropagation()}
           className="no-print animate-lens-pop absolute -top-9 right-0 z-20 flex items-center gap-0.5 bg-white text-[#475569] p-1 rounded-lg onedoc-lens-elevation text-[11px] select-none"

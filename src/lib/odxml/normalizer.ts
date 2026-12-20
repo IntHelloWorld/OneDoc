@@ -3,7 +3,7 @@ import type {
   TextRun,
   XmlNormalizeWarning,
 } from "../../types/document";
-import type { StyleProfile } from "../../types/style";
+import type { StyleProfile, WritingPolicy } from "../../types/style";
 import { assertNever } from "../assertNever";
 import { assertParagraphArtwork } from "../artwork/document";
 import { assertHeadingRuns, withHeadingPrefix, withHeadingRuns } from "../headingRuns";
@@ -83,6 +83,7 @@ export function isDefaultImageAlign(block: Extract<DocBlock, { type: "image" }>)
 
 export interface NormalizeAgainstProfileOptions {
   migrateLegacyNum?: boolean;
+  writingPolicy?: WritingPolicy;
 }
 
 export interface NormalizeAgainstProfileResult {
@@ -118,7 +119,10 @@ export function normalizeBlocksAgainstProfile(
   let legacyNumMismatches = 0;
   let anyChanged = false;
 
-  const normalizedBlocks: DocBlock[] = blocks.map((block) => {
+  const policy = opts?.writingPolicy;
+  const normalizedBlocks: DocBlock[] = blocks.map((block, index) => {
+    // The native snapshot binds full fixed objects, including explicit defaults.
+    if (policy && (index < policy.prefixIds.length || index >= blocks.length - policy.suffixIds.length)) return block;
     const nextBlock = ((): DocBlock => {
       switch (block.type) {
         case "heading": {

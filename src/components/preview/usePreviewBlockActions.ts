@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { isSafeImageSrc } from "../../lib/imagePolicy";
+import { STALE_WRITING_ERROR, writingRevision } from "../../lib/writingPolicy";
 import { artworkIssue } from "../../lib/artwork/document";
 import { isHeadingLevelManaged } from "../../lib/numbering";
 import { resolveParagraphLayout } from "../../lib/style/paragraphLayouts";
@@ -28,6 +29,7 @@ export function usePreviewBlockActions() {
   const [editingTarget, setEditingTarget] = useState<{
     docId: string;
     blockId: string;
+    writingRevision?: string;
   } | null>(null);
   const [manualImageOpen, setManualImageOpen] = useState(false);
   const [manualImageSrc, setManualImageSrc] = useState("");
@@ -101,7 +103,7 @@ export function usePreviewBlockActions() {
         }
         return nextHeading;
       });
-      updateDocument({ ...state.document, blocks: nextBlocks }, true);
+      if (!updateDocument({ ...state.document, blocks: nextBlocks }, true)) return;
       setHeadingContextMenu(null);
       showToast(
         "info",
@@ -112,8 +114,15 @@ export function usePreviewBlockActions() {
   );
 
   const handleBeginEdit = useCallback((blockId: string) => {
+    const state = useAppStore.getState();
+    const policy = state.activeFileKind === "od" ? state.activeNativeTemplate?.writingPolicy : undefined;
+    if (policy && (policy.prefixIds.includes(blockId) || policy.suffixIds.includes(blockId))) {
+      state.showToast("info", "此处为固定内容，请在正文或指定填写项中编辑。");
+      return;
+    }
     setEditingTarget({
-      docId: useAppStore.getState().document.id,
+      docId: state.document.id,
+      writingRevision: writingRevision(state),
       blockId,
     });
   }, []);
@@ -125,6 +134,11 @@ export function usePreviewBlockActions() {
   const handleCommitEdit = useCallback(
     (blockId: string, payload: InlineEditPayload) => {
       const state = useAppStore.getState();
+      if (writingRevision(state) !== editingTarget?.writingRevision ||
+          (editingTarget?.writingRevision && (editingTarget.blockId !== blockId || state.pendingDiff))) {
+        showToast("error", STALE_WRITING_ERROR);
+        return;
+      }
       if ("pageBreakEdit" in payload) {
         const { original, layoutRef } = payload.pageBreakEdit;
         if (state.activeFileKind !== "od" || state.document.id !== docId || state.pendingDiff ||
@@ -147,10 +161,10 @@ export function usePreviewBlockActions() {
           return;
         }
       }
-      updateDocument(nextDoc, true);
+      if (!updateDocument(nextDoc, true)) return;
       setEditingTarget(null);
     },
-    [docId, updateDocument, showToast]
+    [docId, editingTarget, updateDocument, showToast]
   );
 
   const handleOpenHeadingContextMenu = useCallback(
@@ -210,10 +224,17 @@ export function usePreviewBlockActions() {
 
   const handleInsertImage = async () => {
     if (isTauriRuntime()) {
+      const initial = useAppStore.getState();
+      const revision = writingRevision(initial);
       const picked = await pickImageFile();
       if (!picked) return;
       try {
         const dataUri = await readLocalImageDataUri(picked, workspacePath);
+        const latest = useAppStore.getState();
+        if (revision !== writingRevision(latest) || (revision && latest.selectedBlockIds !== initial.selectedBlockIds)) {
+          showToast("error", STALE_WRITING_ERROR);
+          return;
+        }
         const fileName = picked.split(/[\\/]/).pop() ?? "图片";
         insertBlockAfterSelected({
           type: "image",

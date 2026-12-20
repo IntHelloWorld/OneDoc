@@ -1,3 +1,4 @@
+import { isWritingSnapshot } from "../../lib/writingPolicy";
 import {
   BUILTIN_STYLE_PRESETS,
   CURRENT_STYLE_SCHEMA_VERSION,
@@ -111,7 +112,7 @@ export function createStyleLibraryActions(
 
     const existingEntry = existingDotx.find((d) => d.id === candidate.id);
     if (existingEntry?.sourceKind === "direct_master" ||
-        (get().activeNativeTemplate?.sourceKind === "direct_writing" && get().activeNativeTemplate?.id === candidate.id)) {
+        (isWritingSnapshot(get().activeNativeTemplate) && get().activeNativeTemplate?.id === candidate.id)) {
       get().showToast("error", "请在模板工作室中编辑可写模板，以保留初始内容。");
       return null;
     }
@@ -154,7 +155,7 @@ export function createStyleLibraryActions(
 
     const state = get();
     if (state.activeFileKind === "od") {
-      if (state.templateSnapshot.id === savedProfile.id && state.activeNativeTemplate?.sourceKind !== "direct_writing") {
+      if (state.templateSnapshot.id === savedProfile.id && !isWritingSnapshot(state.activeNativeTemplate)) {
         const hasOverrides = Object.keys(state.docOverrides).length > 0;
         const issue = documentLayoutIssue(state.document.blocks, savedProfile);
         if (!hasOverrides && !issue) {
@@ -283,7 +284,7 @@ export function createStyleLibraryActions(
 
   installEmbeddedTemplate: async () => {
     const initialState = get();
-    if (initialState.activeNativeTemplate?.sourceKind === "direct_writing" ||
+    if (isWritingSnapshot(initialState.activeNativeTemplate) ||
         initialState.dotxTemplates.some(d => d.id === initialState.templateSnapshot.id && d.sourceKind === "direct_master")) {
       initialState.showToast("error", "文档内的写作快照不能替换模板库中的原模板。");
       return null;

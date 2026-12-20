@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { EditorState } from "@codemirror/state";
+import { EditorState, Transaction } from "@codemirror/state";
 import {
   EditorView,
   highlightActiveLine,
@@ -21,6 +21,8 @@ export type CodeEditorLanguage = "markdown" | "xml" | "text";
 interface CodeEditorProps {
   value: string;
   onChange: (nextValue: string) => void;
+  /** Validate and commit guarded documents synchronously before editor history can change. */
+  commitChange?: (nextValue: string, previousValue: string) => boolean;
   onSave?: () => void;
   language?: CodeEditorLanguage;
   isMarkdown?: boolean;
@@ -161,6 +163,7 @@ const quietPrecisionHighlight = HighlightStyle.define([
 export function CodeEditor({
   value,
   onChange,
+  commitChange,
   onSave,
   language,
   isMarkdown = true,
@@ -171,11 +174,14 @@ export function CodeEditor({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
+  const commitRef = useRef(commitChange);
+  const syncing = useRef(false);
   const onSaveRef = useRef(onSave);
   const debounceTimer = useRef<number | null>(null);
   const isInternalUpdate = useRef(false);
 
   onChangeRef.current = onChange;
+  commitRef.current = commitChange;
   onSaveRef.current = onSave;
 
   useEffect(() => {
@@ -251,7 +257,7 @@ export function CodeEditor({
         },
       }),
       EditorView.updateListener.of((update) => {
-        if (update.docChanged) {
+        if (update.docChanged && !commitRef.current && !syncing.current) {
           const text = update.state.doc.toString();
           isInternalUpdate.current = true;
           if (debounceTimer.current) {
@@ -279,6 +285,12 @@ export function CodeEditor({
     const view = new EditorView({
       state,
       parent: el,
+      dispatchTransactions(transactions, editor) {
+        const last = transactions[transactions.length - 1];
+        if (!syncing.current && commitRef.current && transactions.some(t => t.docChanged) &&
+            !commitRef.current(last.newDoc.toString(), editor.state.doc.toString())) return;
+        editor.update(transactions);
+      },
     });
 
     viewRef.current = view;
@@ -307,9 +319,15 @@ export function CodeEditor({
         window.clearTimeout(debounceTimer.current);
         debounceTimer.current = null;
       }
-      view.dispatch({
-        changes: { from: 0, to: cur.length, insert: value },
-      });
+      syncing.current = true;
+      try {
+        view.dispatch({
+          changes: { from: 0, to: cur.length, insert: value },
+          ...(commitRef.current ? { annotations: Transaction.addToHistory.of(false) } : {}),
+        });
+      } finally {
+        syncing.current = false;
+      }
     }
   }, [value]);
 

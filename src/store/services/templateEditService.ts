@@ -1,3 +1,4 @@
+import { FIXED_STYLE_ERROR, isProtectedWriting, isWritingSnapshot, protectedSource } from "../../lib/writingPolicy";
 import { tableGridIssue } from "../../lib/tableGrid";
 import { cloneStyleProfile } from "../../presets/stylePresets";
 import {
@@ -151,7 +152,7 @@ export function createTemplateEditActions(
         );
         return null;
       }
-      if (matched.sourceKind === "direct_master" || matched.sourceKind === "direct_writing") {
+      if (matched.sourceKind === "direct_master" || isWritingSnapshot(matched)) {
         state.showToast("info", "可写模板没有可在 Word 中另行编辑的固定区。");
         return null;
       }
@@ -219,7 +220,7 @@ export function createTemplateEditActions(
       if (!diff || session?.sessionId !== diff.sessionId || session.templateId !== diff.templateId) return null;
       if (diff.candidateEntry.sourceKind === "direct_master" ||
           (stateBefore.activeNativeTemplate?.id === diff.templateId &&
-            stateBefore.activeNativeTemplate.sourceKind === "direct_writing")) return null;
+            isWritingSnapshot(stateBefore.activeNativeTemplate))) return null;
       const switchSeq = ctx.openSwitchSeq;
 
       if (stateBefore.templateSnapshot.id === diff.templateId ||
@@ -412,6 +413,10 @@ export function createTemplateEditActions(
     },
 
     saveCurrentDocAsDotxTemplate: async (request: SaveAsTemplateRequest) => {
+      if (isProtectedWriting(get())) {
+        get().showToast("error", FIXED_STYLE_ERROR);
+        return null;
+      }
       const err = validateStyleProfile(request.styleProfile) ?? templateContentIssue(request.styleProfile, {
         skeleton: request.includeSkeletonBlocks && { blocks: request.includeSkeletonBlocks },
         snippets: request.includeSnippets,
@@ -486,7 +491,7 @@ export function createTemplateEditActions(
         return { result: null, error: "可写模板需要已打开的桌面草稿，且只能保存到模板库。" };
       }
       if ((existing?.sourceKind === "direct_master" && !request.directAuthoring) ||
-          (request.upgradeCurrentDocument && before.activeNativeTemplate?.sourceKind === "direct_writing")) {
+          (request.upgradeCurrentDocument && isWritingSnapshot(before.activeNativeTemplate))) {
         return { result: null, error: "无法用制模内容替换文档的写作快照。" };
       }
       const contentIssue = templateContentIssue(request.effectiveProfile, request, existing);
@@ -716,7 +721,7 @@ export function createTemplateEditActions(
       }
       const curDoc = get().document;
       const selected = get().selectedBlockIds;
-      let insertIdx = curDoc.blocks.length;
+      let insertIdx = curDoc.blocks.length - (protectedSource(get())?.policy.suffixIds.length ?? 0);
       if (selected.length > 0) {
         const lastSelected = selected[selected.length - 1];
         const foundIdx = curDoc.blocks.findIndex((b) => b.id === lastSelected);
@@ -726,7 +731,7 @@ export function createTemplateEditActions(
       }
       const nextBlocks = [...curDoc.blocks];
       nextBlocks.splice(insertIdx, 0, ...cloned);
-      get().updateDocument({ ...curDoc, blocks: nextBlocks }, true);
+      if (!get().updateDocument({ ...curDoc, blocks: nextBlocks }, true)) return false;
       set({ selectedBlockIds: [cloned[0].id] });
       get().showToast("success", `已插入常用内容「${snippet.title}」`);
       return true;

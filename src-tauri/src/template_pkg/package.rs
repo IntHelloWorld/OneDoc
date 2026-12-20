@@ -646,6 +646,7 @@ fn dotx_entry_from_shell(
         Some(shell.diagnostics.clone())
     };
     Ok(DotxTemplateEntry {
+        writing_policy: None,
         id: meta.template_id,
         name: meta.profile.name.clone(),
         description: meta.profile.description.clone(),

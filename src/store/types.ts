@@ -332,13 +332,13 @@ export interface AppState {
   toggleBlockSelection: (blockId: string, multi?: boolean) => void;
   clearSelection: () => void;
   insertBlockAfterSelected: (block: DocBlock) => void;
-  updateDocument: (doc: DocDocument, pushUndo?: boolean) => void;
+  updateDocument: (doc: DocDocument, pushUndo?: boolean) => boolean;
   updateDocumentField: (key: string, value: DocumentFieldInput) => void;
   updateDocumentFields: (fields: Record<string, string>, pushUndo?: boolean) => void;
   updateRawText: (text: string) => void;
   updateOdDocXml: (nextXml: string, opts?: { normalize?: boolean }) => boolean;
   flushOdRecoveryDraft: () => void;
-  restoreOdRecoveryDraft: () => void;
+  restoreOdRecoveryDraft: () => Promise<void>;
   discardOdRecoveryDraft: () => void;
   undo: () => void;
   redo: () => void;

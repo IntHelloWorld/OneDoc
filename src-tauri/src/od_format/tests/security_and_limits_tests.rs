@@ -175,6 +175,7 @@ fn test_non_blocking_save_invalid_style_and_read_broken_xml_and_local_img_securi
     // 2. Broken doc.xml inside .od MUST return Ok(payload) with raw docXml + error for source repair
     let broken_od = dir.join("broken_xml.od");
     let manifest = OdManifest {
+        required_capabilities: None,
         format: OD_FORMAT.to_string(),
         schema_version: 1,
         doc_id: "broken-1".to_string(),

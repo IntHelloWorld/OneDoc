@@ -1,3 +1,4 @@
+import { isWritingSnapshot } from "../../lib/writingPolicy";
 import type { FixedZoneReloadFieldItem, StudioZoneSelection, StyleProfile, TemplateReloadDiff } from "../../types/style";
 import { ModalDialog } from "../common/ModalDialog";
 import { DotxDoubleNumberingDialog } from "./DotxDoubleNumberingDialog";
@@ -139,7 +140,7 @@ export function StudioOverlayModals({
         isBuiltinSource={studio.isBuiltinDraft}
         isNewDraft={studio.isNewDraft}
         canUpgradeCurrentDoc={!directAuthoring && studio.canUpgradeCurrentDoc &&
-          studio.previewTemplate?.sourceKind !== "direct_writing"}
+          !isWritingSnapshot(studio.previewTemplate)}
         useActiveDocumentSource={studio.entryIntent === "tune_active_doc"}
         documentSource={studio.entryIntent === "tune_active_doc" ? studio.previewTemplate ?? undefined : undefined}
         activeOdPath={

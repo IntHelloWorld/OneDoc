@@ -1,6 +1,7 @@
-use super::style::{app_templates_dir, resolve_native_shell_for_export};
+use super::style::app_templates_dir;
 use crate::font_checker::{self, FontCheckResult};
 use crate::models::{DocDocument, FieldCacheHints, StyleProfile};
+use crate::od_format::resolve_native_shell_for_export;
 use crate::pdf_exporter::{self, PdfExportResult};
 use crate::render_service::{RenderServiceManager, TocConvergenceSource};
 use crate::{common, docx_compiler, od_format, pdf_reader};
@@ -36,10 +37,12 @@ async fn export_docx_inner_with_hints(
             .map(Path::new);
         let native_dotx = resolve_native_shell_for_export(
             templates_dir.as_deref(),
-            &style.id,
+            &[&doc],
+            &style,
             native_template_id.as_deref(),
             native_shell_hash.as_deref(),
             native_template_revision.as_deref(),
+            heading_numbering_mode.as_deref(),
             od_file,
         )?;
         if let Some(dotx_bytes) = native_dotx {
@@ -153,10 +156,12 @@ pub async fn export_pdf(
             .map(Path::new);
         let native_dotx = resolve_native_shell_for_export(
             templates_dir.as_deref(),
-            &style.id,
+            &[&doc],
+            &style,
             native_template_id.as_deref(),
             native_shell_hash.as_deref(),
             native_template_revision.as_deref(),
+            heading_numbering_mode.as_deref(),
             od_file,
         )?;
         pdf_exporter::export_pdf_with_shell(

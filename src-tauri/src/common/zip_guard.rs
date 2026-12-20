@@ -153,7 +153,9 @@ pub fn read_archive_entries_safely<R: Read + Seek>(
             limits.max_total_bytes,
         )?;
 
-        entries.insert(name, buf);
+        if entries.insert(name, buf).is_some() && archive_label == ".od" {
+            return Err("无效的 .od 文件：重复条目".into());
+        }
     }
 
     Ok(entries)

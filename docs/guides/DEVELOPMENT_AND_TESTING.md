@@ -221,6 +221,8 @@ Built on Node's native `node:test` + `node:assert/strict` (zero external test ru
 
 The direct-authoring regression suites exercise ordinary source conversion, archive reachability and stale disk revisions. Run `cargo test --manifest-path src-tauri/Cargo.toml --lib authoring`, then repeat with `ordinary_tests` and `revision_tests`. Use the IPC Golden tests for archive and recovery tokens. When changing the package split, open both the master and the derived writing document with a pre-split reader. The reader must reject the master and open the document with its writing snapshot intact.
 
+For protected writing, exercise the same visible text on both sides of a fixed boundary. Confirm a mixed edit, paste, batch replacement and stale review fail atomically, including selection and history. Check the two legal insertion points, allowed field values, save, reopen, recovery and export. Replace a reviewed test file externally and confirm the replacement survives an attempted save. A reader predating this capability must reject the protected file and accept the ordinary control. Keep both fixtures in a disposable acceptance workspace.
+
 ## 4. Desktop Functional & Visual Acceptance (`npm run tauri dev`)
 
 Automated unit/contract tests (`npm run verify`) do not replace live WebView2 + Windows COM rendering checks. Desktop acceptance follows a **three-tier cadence** and preserves local visual evidence under `.agent-acceptance/`.

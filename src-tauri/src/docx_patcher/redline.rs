@@ -279,12 +279,15 @@ pub fn export_docx_redline(
         .filter(|s| !s.is_empty())
         .map(Path::new)
         .filter(|p| p.is_file())
-        .and_then(|p| crate::od_format::load_od_template_dotx(p).ok().flatten())
-        .filter(|bytes| {
-            crate::template_pkg::read_dotx_entry_from_bytes(bytes)
-                .map(|e| e.id == style.id)
-                .unwrap_or(false)
-        });
+        .map(crate::od_format::load_od_template_dotx)
+        .transpose()?
+        .flatten();
+    let embedded_dotx = match embedded_dotx {
+        Some(bytes) if crate::template_pkg::read_dotx_entry_from_bytes(&bytes)?.id == style.id => {
+            Some(bytes)
+        }
+        _ => None,
+    };
     export_docx_redline_with_shell(
         base_doc,
         proposed_doc,

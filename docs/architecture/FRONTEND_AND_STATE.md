@@ -40,6 +40,16 @@
    - To eliminate runtime cycles between `src/store/` and `src/lib/agent/`, store slices and file services MUST NOT import `src/lib/agent/*`; instead they emit typed `"workspace:loaded"` and `"document:switched"` events onto `storeEvents`.
    - On startup, [useWorkspaceSync.ts](../../src/hooks/useWorkspaceSync.ts) calls `bindAgentStoreLifecycle()` (from [src/lib/agent/index.ts](../../src/lib/agent/index.ts)) to subscribe and coordinate Sidecar session refreshes and document switches.
 
+### Protected writing documents
+
+[ADR-0015](../adr/0015-direct-template-authoring.md) permits one continuous writable body. The desktop reader verifies the package, binds the fixed objects and restores their block IDs before publishing a `protected_writing` snapshot. [writingPolicy.ts](../../src/lib/writingPolicy.ts) checks agreement among the manifest, document, template, revision and `fixed-edges-v1` policy before the Store activates the file. A failed check leaves the previous document intact. The snapshot cannot be installed, refreshed from the library, switched or given document style overrides. Opening a different file detaches the policy.
+
+The canvas marks fixed blocks and displays the permitted values from `editableFieldKeys`. Inserting without a selection appends to the writable body before the fixed suffix. A selection inside fixed material grants no permission. The shared guard compares each proposed document against the current document before any history, selection, asset or dirty-state update. Fixed blocks retain their complete structure, formatting and IDs at their original ends. Tables and anchored objects move only with their containing block. Edits can change pagination, insert at either inner boundary and change approved values. The body must retain at least one block and cannot introduce section breaks. Mixed replacements, automatic fixes, undo and redo pass through the same checks.
+
+Protected source and Agent views include explicit block IDs in memory. Fixed XML is checked before normalization or ID reconciliation, so identical adjacent text cannot substitute for a deleted block. CodeMirror commits a protected transaction synchronously before adding it to editor history. Invalid paste or malformed source leaves both editors unchanged. Ordinary files keep their existing tolerant source editing and recovery behavior. Protected recovery reopens the source to confirm the disk and writing revisions, checks the live editor again after the read and validates the proposed XML before consuming the draft.
+
+Protected proposals retain their title and field changes for review. Single and bulk acceptance validate the original revision and the entire result, including any remaining proposal. A successful partial acceptance advances the revision of the remaining review. Dismissing a stale review leaves subsequent human edits intact. The [Agent contract](../specs/AGENT_TOOLS_AND_LINTER.md) describes proposal and read tokens. Ordinary saves, previews and exports pin the exact writing revision. The native writer rechecks the package and assets under its write guard.
+
 ---
 
 ## 2. UI Topology & Lifecycle Hooks

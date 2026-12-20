@@ -259,6 +259,13 @@ fn save_studio_template_with_override_inner(
             return Err(format!("未找到待升级的 .od 文档: {od_str}"));
         }
         let payload = od_format::read_od_file(p)?;
+        if payload
+            .native_template
+            .as_ref()
+            .is_some_and(|entry| entry.writing_policy.is_some())
+        {
+            return Err("[OD_PROTECTED] 无法更换固定区域绑定的模板".into());
+        }
         if request.expected_disk_revision.as_ref() != Some(&payload.disk_revision) {
             return Err("[OD_REVISION_CONFLICT] 文档已变更，请重新打开后再升级模板".into());
         }

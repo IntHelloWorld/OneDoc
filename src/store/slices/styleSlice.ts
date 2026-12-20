@@ -1,3 +1,4 @@
+import { FIXED_STYLE_ERROR, isProtectedWriting, isWritingSnapshot } from "../../lib/writingPolicy";
 import { cloneStyleProfile } from "../../presets/stylePresets";
 import {
   isEditableDocumentKind,
@@ -187,6 +188,10 @@ export function createStyleSlice(
   },
 
   switchDocumentTemplate: (styleId, opts) => {
+    if (isProtectedWriting(get())) {
+      get().showToast("error", FIXED_STYLE_ERROR);
+      return false;
+    }
     const matchedNativeDotx = get().dotxTemplates.find((d) => d.id === styleId) ?? null;
     if (matchedNativeDotx?.sourceKind === "direct_master") {
       get().showToast("info", "请在新建文档时选择此模板，当前文档将保留原内容。");
@@ -320,6 +325,10 @@ export function createStyleSlice(
   setActiveStyleId: (styleId) => get().switchDocumentTemplate(styleId),
 
   applyStyleToCurrentDoc: (editedProfile, headingNumberingMode) => {
+    if (isProtectedWriting(get())) {
+      get().showToast("error", FIXED_STYLE_ERROR);
+      return false;
+    }
     const layoutError = validateTableLayouts(editedProfile.tableLayouts)
       ?? validateParagraphLayouts(editedProfile.paragraphLayouts);
     if (layoutError) {
@@ -394,6 +403,10 @@ export function createStyleSlice(
 
   resetStyleOverride: (pointer) => {
     const state = get();
+    if (isProtectedWriting(state)) {
+      state.showToast("error", FIXED_STYLE_ERROR);
+      return false;
+    }
     const kind = state.activeFileKind;
     const skipDocMutation = isNonSemanticDocument(kind, state.activeFileName);
     const curDoc = state.document;
@@ -469,7 +482,7 @@ export function createStyleSlice(
     const banner = get().templateUpgradeBanner;
     if (!banner) return false;
     if (banner.dotxEntry?.sourceKind === "direct_master" ||
-        get().activeNativeTemplate?.sourceKind === "direct_writing" ||
+        isWritingSnapshot(get().activeNativeTemplate) ||
         get().dotxTemplates.some(d => d.id === banner.templateId && d.sourceKind === "direct_master")) {
       get().showToast("error", "无法用制模内容替换文档的写作快照。");
       return false;

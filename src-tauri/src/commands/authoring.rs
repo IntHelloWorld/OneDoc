@@ -15,16 +15,21 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use uuid::Uuid;
 
-fn validate_projection(blocks: &[DocBlock]) -> Result<(), String> {
+fn validate_projection(blocks: &[DocBlock]) -> Result<Vec<DocBlock>, String> {
     let xml = od_format::try_document_to_od_xml(blocks, None)?;
-    let parsed = od_format::od_xml_to_document(&xml)?;
+    let mut parsed = od_format::od_xml_to_document(&xml)?;
     if parsed.blocks.len() != blocks.len()
         || !parsed.warnings.is_empty()
         || od_format::try_document_to_od_xml(&parsed.blocks, None)? != xml
     {
         return Err("普通内容不能无损写入文档，请检查图片、表格和段落格式".into());
     }
-    Ok(())
+    // A blank line or a plain heading can have more than one equivalent
+    // run representation. Bind fixed objects to the exact disk representation.
+    for (block, original) in parsed.blocks.iter_mut().zip(blocks) {
+        *block.id_mut() = original.id().into();
+    }
+    Ok(parsed.blocks)
 }
 
 fn validate_source(fields: &StudioFields, req: &StudioTemplateSaveRequest) -> Result<(), String> {
@@ -91,10 +96,10 @@ pub(super) fn save(
     profile.category = req.category;
     profile.description = req.description.unwrap_or_default();
     style_store::validate_style_profile(&profile)?;
-    let (shell, blocks): (_, Vec<DocBlock>) = match &fields.library {
+    let (shell, blocks, protection): (_, Vec<DocBlock>, _) = match &fields.library {
         Some(_) => {
             let master = authoring::open(&fields.bytes)?;
-            (master.shell, master.blocks)
+            (master.shell, master.blocks, master.protection)
         }
         None => {
             crate::render_service::check_print_source(&fields.bytes)?;
@@ -107,7 +112,7 @@ pub(super) fn save(
             shell.existing_item_id = None;
             let blocks =
                 crate::docx_inspector::convert_ordinary_content(&fields.bytes, &mut profile)?;
-            (shell, blocks)
+            (shell, blocks, None)
         }
     };
     style_store::validate_style_profile(&profile)?;
@@ -131,7 +136,7 @@ pub(super) fn save(
     // A plain heading omits redundant run segmentation on the wire.
     // Compare the canonical content and every stable identity after reopen.
     let canonical = serde_json::to_vec(&blocks).map_err(|e| e.to_string())?;
-    let bytes = authoring::encode(&writing, blocks)?;
+    let bytes = authoring::encode(&writing, blocks, protection)?;
     let prospective = authoring::open(&bytes)?;
     let entry = prospective.entry;
     if entry.id != id
@@ -256,18 +261,28 @@ pub(super) fn create(
         }
         style_store::validate_style_profile(&entry.profile)?;
         doc.blocks = authoring::writing_blocks(master.blocks);
-        validate_projection(&doc.blocks)?;
+        let canonical = validate_projection(&doc.blocks)?;
+        if master.protection.is_some() {
+            doc.blocks = canonical;
+        }
         let opts = OdWriteOptions {
             create_new: true,
             ..Default::default()
         };
+        let policy = master
+            .protection
+            .map(|protection| protection.bind(&doc))
+            .transpose()?;
         od_format::write_od_file_with_template(
             target,
             &doc,
             &entry.profile,
             &BTreeMap::new(),
             &opts,
-            OdTemplateDotxWrite::Embed(&master.writing_bytes),
+            match &policy {
+                Some(policy) => OdTemplateDotxWrite::Protect(&master.writing_bytes, policy),
+                None => OdTemplateDotxWrite::Embed(&master.writing_bytes),
+            },
         )
     })
 }

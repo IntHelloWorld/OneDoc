@@ -1,3 +1,4 @@
+import { isWritingSnapshot, writingChangeIssue, writingRevision, STALE_WRITING_ERROR } from "../../lib/writingPolicy";
 import { autoFixLintIssues, lintDocument } from "../../lib/docLinter";
 import {
   collectStyleFontList,
@@ -69,11 +70,11 @@ function buildNativeExportOpts(
     }
   | undefined {
   if (!activeNative) return undefined;
-  const hnChoice = activeNative.doubleNumbering?.recommendedChoice;
+  const hnChoice = activeNative.writingPolicy ? undefined : activeNative.doubleNumbering?.recommendedChoice;
   return {
     nativeTemplateId: activeNative.id,
     nativeShellHash: activeNative.shellHash,
-    ...(activeNative.sourceKind === "direct_writing" ? { nativeTemplateRevision: activeNative.templateRevision } : {}),
+    ...(isWritingSnapshot(activeNative) ? { nativeTemplateRevision: activeNative.templateRevision } : {}),
     ...(hnChoice === "native" || hnChoice === "suppress"
       ? { headingNumberingMode: hnChoice }
       : {}),
@@ -81,8 +82,12 @@ function buildNativeExportOpts(
 }
 
 function canExportLayouts(state: AppState, ...revisions: DocDocument["blocks"][]) {
+  if (state.pendingDiff && state.pendingDiff.writingRevision !== writingRevision(state) && revisions.length > 1) {
+    state.showToast("error", STALE_WRITING_ERROR);
+    return false;
+  }
   for (const blocks of revisions) {
-    const issue = documentLayoutIssue(blocks, state.effectiveStyle);
+    const issue = writingChangeIssue(state, { ...state.document, blocks }) ?? documentLayoutIssue(blocks, state.effectiveStyle);
     if (issue) {
       state.showToast("error", `无法导出：${issue}`);
       return false;
@@ -162,7 +167,7 @@ export function createLintAndExportSlice(
         headingChanges.length > 0
           ? findReferencesToChangedNumbers(fixedDoc.blocks, headingChanges)
           : [];
-      get().updateDocument(fixedDoc, true);
+      if (!get().updateDocument(fixedDoc, true)) return 0;
       const nextReport = lintDocument(fixedDoc, curStyle, { nativeTemplate });
       set({ lintReport: nextReport, lastRenumberRefHits: refHits });
       if (refHits.length > 0) {
