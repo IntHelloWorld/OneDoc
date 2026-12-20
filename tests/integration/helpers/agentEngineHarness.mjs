@@ -80,9 +80,7 @@ export async function loadRealAgentEngineHarness({ isDesktop }) {
   const emittedNames = new Set([
     "isTauriRuntime",
     "piStartSidecar",
-    "piSidecarStatus",
     "piSendCommand",
-    "piStopSidecar",
     "subscribePiAgentEvent",
     "subscribePiToolRequest",
     "subscribePiSidecarExit",
@@ -113,9 +111,6 @@ export async function loadRealAgentEngineHarness({ isDesktop }) {
       st.running = true;
       return { running: true, instanceId, entryPath: "/mock/server.js" };
     }
-    export async function piSidecarStatus() {
-      return { running: st.running && st.instanceCounter > 0, instanceId: st.instanceCounter, entryPath: "/mock/server.js" };
-    }
     export async function piSendCommand(cmd, expectedInstanceId) {
       st.sentCalls.push({ cmd, expectedInstanceId: expectedInstanceId ?? null });
       if (
@@ -140,7 +135,6 @@ export async function loadRealAgentEngineHarness({ isDesktop }) {
       }
       return st.instanceCounter;
     }
-    export async function piStopSidecar() {}
     export async function subscribePiAgentEvent(handler) {
       st.agentEventHandlers.push(handler);
       return () => {

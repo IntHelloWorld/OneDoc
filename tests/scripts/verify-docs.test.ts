@@ -32,6 +32,7 @@ describe("scripts/verify-docs.mjs", () => {
   it("INV-5 catches stale facts in both English and Chinese live docs", () => {
     withTempRepo(
       {
+        "src-tauri/src/lib.rs": "tauri::generate_handler![open, save]",
         "docs/architecture/OVERVIEW.md": [
           "Tauri backend exposes 21 Tauri commands.",
           "Sidecar exposes 9 agent tools and 10 DocBlock variants.",
@@ -46,7 +47,7 @@ describe("scripts/verify-docs.mjs", () => {
         const res = checkInv5StaleFacts(root);
         expect(res.status).toBe("fail");
         expect(res.errors.length).toBeGreaterThanOrEqual(8);
-        expect(res.errors.some((e) => e.includes("[stale-command-count-21]"))).toBe(true);
+        expect(res.errors.some((e) => e.includes("[stale-command-count]"))).toBe(true);
         expect(res.errors.some((e) => e.includes("[stale-tool-count-9]"))).toBe(true);
         expect(res.errors.some((e) => e.includes("[stale-docblock-count-10]"))).toBe(true);
         expect(res.errors.some((e) => e.includes("[stale-undo-steps-20]"))).toBe(true);
@@ -61,7 +62,8 @@ describe("scripts/verify-docs.mjs", () => {
   it("INV-5 allows accurate live English descriptions without false positives", () => {
     withTempRepo(
       {
-        "AGENTS.md": "# Charter\n50 Tauri commands and 13 Agent tools.\n",
+        "src-tauri/src/lib.rs": "tauri::generate_handler![open, save]",
+        "AGENTS.md": "# Charter\n2 Tauri commands and 13 Agent tools.\n",
         "docs/specs/STYLE_AND_OOXML.md": [
           "Primary template storage lives in `<app_data_dir>/templates/*.dotx` (`.odtpl` exchange).",
           "Legacy workspace style folders are read once during migration.",
@@ -73,6 +75,33 @@ describe("scripts/verify-docs.mjs", () => {
         const res = checkInv5StaleFacts(root);
         expect(res.status).toBe("pass");
         expect(res.errors).toEqual([]);
+      }
+    );
+  });
+
+  it("INV-5 compares every stated total to the current handler registry", () => {
+    withTempRepo(
+      {
+        "src-tauri/src/commands/mod.rs": "pub mod workspace;",
+        "src-tauri/src/lib.rs": "tauri::generate_handler![open, save]",
+        "docs/INDEX.md": [
+          "53 Tauri commands and 53 Rust commands",
+          "2 IPC commands",
+          "64 个 Tauri 命令",
+          "20 RPC commands",
+          "21 commands",
+          "64 Active Commands",
+          "Inbound RPC (20 Commands · `KNOWN_RPC_COMMAND_TYPES`)",
+          "### 1.2 Commands by Domain",
+        ].join("\n"),
+        "docs/adr/history.md": "21 Tauri commands",
+      },
+      (root) => {
+        const { errors } = checkInv5StaleFacts(root);
+        expect(errors).toHaveLength(5);
+        expect(errors.every((line) => line.includes("2 registered commands"))).toBe(true);
+        fs.writeFileSync(path.join(root, "src-tauri/src/lib.rs"), "tauri::generate_handler![open]");
+        expect(checkInv5StaleFacts(root).errors).toHaveLength(6);
       }
     );
   });

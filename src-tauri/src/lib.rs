@@ -41,7 +41,6 @@ pub fn run() {
             commands::workspace::read_text_file,
             commands::workspace::write_text_file,
             commands::workspace::read_file_base64,
-            commands::workspace::delete_workspace_file,
             commands::workspace::create_sample_workspace,
             commands::workspace::search_workspace,
             commands::document::export_docx,
@@ -93,10 +92,8 @@ pub fn run() {
             commands::docx::apply_role_mapping_to_profile,
             commands::docx::import_docx_to_ast_with_mapping,
             commands::docx::extract_docx_text,
-            commands::agent::pi_sidecar_status,
             commands::agent::pi_start_sidecar,
             commands::agent::pi_send_command,
-            commands::agent::pi_stop_sidecar,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

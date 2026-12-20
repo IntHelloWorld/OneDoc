@@ -8,10 +8,6 @@ import type {
   SidecarRpcEvent,
 } from "../../types/agent";
 
-export async function piSidecarStatus(): Promise<PiSidecarStatus> {
-  return invoke<PiSidecarStatus>("pi_sidecar_status");
-}
-
 export async function piStartSidecar(): Promise<PiSidecarStatus> {
   return invoke<PiSidecarStatus>("pi_start_sidecar");
 }
@@ -39,10 +35,6 @@ export async function piSendCommand(
     commandJson: JSON.stringify(command),
     expectedInstanceId: validExpected,
   });
-}
-
-export async function piStopSidecar(): Promise<void> {
-  return invoke<void>("pi_stop_sidecar");
 }
 
 export async function subscribePiAgentEvent(

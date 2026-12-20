@@ -457,49 +457,21 @@ export function extractSidecarAgentTools(tsSource) {
   return tools.sort(compareLex);
 }
 
-export function checkInv1IpcCommands(repoRoot, { write = false } = {}) {
-  const candidateFiles = [
-    "src-tauri/src/commands/mod.rs",
-    "src-tauri/src/lib.rs",
-  ]
-    .map((rel) => resolveFirstExisting(repoRoot, [rel]))
-    .filter(Boolean);
-
-  if (candidateFiles.length === 0) {
-    return {
-      id: "INV-1",
-      status: "fail",
-      detail: "missing Rust command registry",
-      errors: [
-        "INV-1: Missing src-tauri/src/commands/mod.rs and src-tauri/src/lib.rs",
-      ],
-      notes: [],
-    };
+export function readTauriCommandRegistry(repoRoot) {
+  for (const rel of ["src-tauri/src/commands/mod.rs", "src-tauri/src/lib.rs"]) {
+    const rustFile = resolveFirstExisting(repoRoot, [rel]);
+    if (!rustFile) continue;
+    const source = readUtf8Lf(rustFile.abs);
+    if (!stripCStyleComments(source).includes("generate_handler!")) continue;
+    return { rustFile, commands: extractRustTauriCommands(source) };
   }
+  throw new Error("Could not locate `generate_handler![...]` in commands/mod.rs or lib.rs");
+}
 
-  let rustFile = null;
-  let commands;
-  let lastLocateErr = null;
+export function checkInv1IpcCommands(repoRoot, { write = false } = {}) {
+  let rustFile, commands;
   try {
-    for (const candidate of candidateFiles) {
-      try {
-        commands = extractRustTauriCommands(readUtf8Lf(candidate.abs));
-        rustFile = candidate;
-        break;
-      } catch (err) {
-        if (err.message.includes("Could not locate `generate_handler![...]`")) {
-          lastLocateErr = err;
-          continue;
-        }
-        throw err;
-      }
-    }
-    if (!rustFile) {
-      throw (
-        lastLocateErr ??
-        new Error("Could not locate `generate_handler![...]` in Rust source")
-      );
-    }
+    ({ rustFile, commands } = readTauriCommandRegistry(repoRoot));
   } catch (err) {
     return {
       id: "INV-1",

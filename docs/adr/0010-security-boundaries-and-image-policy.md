@@ -40,3 +40,7 @@ These three baselines apply during the local desktop development phase and **MUS
 
 - **Benefits:** Keeps active security defenses non-negotiable while preventing scope creep around unscheduled CSP, IPC confinement, or Sidecar bundling work, aligned with the local Windows development workflow.
 - **Costs:** Before shipping public end-user installers, dedicated milestones MUST address all three Known Limitations and record superseding ADRs.
+
+## Amendments
+
+- **2026-12** The unused `delete_workspace_file` command and its deletion implementation were removed. The local image reader retains its workspace containment check. The file I/O limitations above remain unchanged.

@@ -114,7 +114,7 @@ function assertNoNullValues(value: unknown, pathLabel: string): void {
 }
 
 describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command set", () => {
-  it("matches Rust and TypeScript Tauri command sets 1-to-1 (exact 64 == 64)", () => {
+  it("matches Rust and TypeScript Tauri command sets 1-to-1", () => {
     const libRs = readRepoTextFile("src-tauri", "src", "lib.rs");
     const tauriApiFiles = listRepoDir("src", "lib", "tauri").filter((f) =>
       f.endsWith(".ts")
@@ -126,7 +126,7 @@ describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command 
     const rustCommands = extractRustRegisteredCommands(libRs);
     const tsCommands = extractTsInvokedCommands(tsSources);
 
-    expect(rustCommands).toHaveLength(64);
+    expect(rustCommands).toHaveLength(61);
     expect(tsCommands).toEqual(rustCommands);
   });
 });

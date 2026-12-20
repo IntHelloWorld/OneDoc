@@ -4,19 +4,19 @@
 
 ---
 
-## 1. Tauri Commands Contract (64 Active Commands)
+## 1. Tauri Commands Contract
 
 ### 1.1 Auto-Verified Command Index
 
 <!-- AUTO-GEN:IPC-COMMANDS -->
-> **Auto-verified Tauri Commands Index (64 total, alphabetical):** `align_attached_exemplar` · `analyze_docx_styles` · `apply_fixed_zone_field_rewrites` · `apply_role_mapping_to_profile` · `audit_dotx_template_leak` · `cancel_dotx_edit_copy` · `cancel_render` · `check_installed_fonts` · `clear_recovery_draft` · `close_studio_draft_session` · `commit_dotx_upgrade` · `compile_od_preview_base64` · `create_od_file` · `create_sample_workspace` · `delete_dotx_template` · `delete_workspace_file` · `estimate_studio_net_budget` · `export_docx` · `export_docx_redline` · `export_dotx_edit_copy` · `export_odtpl_template` · `export_pdf` · `extract_docx_style_profile` · `extract_docx_text` · `extract_od_text` · `extract_pdf_text` · `get_render_engines` · `get_workspace_watch_status` · `import_docx_to_ast_with_mapping` · `import_dotx_template` · `inspect_docx_body_structure` · `inspect_fixed_zone_text_view` · `inspect_studio_source_format` · `install_embedded_dotx_from_od` · `list_dotx_templates` · `load_recovery_draft` · `open_external_url` · `open_local_file` · `open_studio_draft_session` · `pi_send_command` · `pi_sidecar_status` · `pi_start_sidecar` · `pi_stop_sidecar` · `prepare_builtin_exemplar_docx` · `read_file_base64` · `read_local_image_data_uri` · `read_od_file` · `read_text_file` · `read_workspace_file` · `reload_dotx_edit_copy` · `render_docx_pdf` · `render_studio_draft_pdf` · `render_studio_pages` · `save_document_as_dotx_template` · `save_recovery_draft` · `save_studio_template` · `scan_workspace` · `search_workspace` · `unwatch_workspace` · `update_dotx_heading_numbering_mode` · `update_dotx_template_payload` · `watch_workspace` · `write_od_file` · `write_text_file`
+> **Auto-verified Tauri Commands Index (61 total, alphabetical):** `align_attached_exemplar` · `analyze_docx_styles` · `apply_fixed_zone_field_rewrites` · `apply_role_mapping_to_profile` · `audit_dotx_template_leak` · `cancel_dotx_edit_copy` · `cancel_render` · `check_installed_fonts` · `clear_recovery_draft` · `close_studio_draft_session` · `commit_dotx_upgrade` · `compile_od_preview_base64` · `create_od_file` · `create_sample_workspace` · `delete_dotx_template` · `estimate_studio_net_budget` · `export_docx` · `export_docx_redline` · `export_dotx_edit_copy` · `export_odtpl_template` · `export_pdf` · `extract_docx_style_profile` · `extract_docx_text` · `extract_od_text` · `extract_pdf_text` · `get_render_engines` · `get_workspace_watch_status` · `import_docx_to_ast_with_mapping` · `import_dotx_template` · `inspect_docx_body_structure` · `inspect_fixed_zone_text_view` · `inspect_studio_source_format` · `install_embedded_dotx_from_od` · `list_dotx_templates` · `load_recovery_draft` · `open_external_url` · `open_local_file` · `open_studio_draft_session` · `pi_send_command` · `pi_start_sidecar` · `prepare_builtin_exemplar_docx` · `read_file_base64` · `read_local_image_data_uri` · `read_od_file` · `read_text_file` · `read_workspace_file` · `reload_dotx_edit_copy` · `render_docx_pdf` · `render_studio_draft_pdf` · `render_studio_pages` · `save_document_as_dotx_template` · `save_recovery_draft` · `save_studio_template` · `scan_workspace` · `search_workspace` · `unwatch_workspace` · `update_dotx_heading_numbering_mode` · `update_dotx_template_payload` · `watch_workspace` · `write_od_file` · `write_text_file`
 <!-- /AUTO-GEN:IPC-COMMANDS -->
 
-> **Cross-boundary contract lock:** [ipcContract.golden.test.ts](../../tests/contracts/ipcContract.golden.test.ts) asserts strict **64 == 64** bidirectional set equality between Rust `generate_handler!` and all `invoke()` calls across `src/lib/tauri/*.ts`; `node scripts/verify-docs.mjs` (`INV-1`) locks the Rust handler registry against this specification. All legacy unreferenced commands, the 6 retired `.ods` style library commands, and `llm_proxy.rs` are permanently removed.
+> [IPC contract tests](../../tests/contracts/ipcContract.golden.test.ts) require identical command sets in Rust `generate_handler!` and TypeScript `invoke()` calls across `src/lib/tauri/*.ts`. The `INV-1` check derives the index above from the Rust registry.
 
 ### 1.2 Commands by Domain
 
-#### A. Workspace Files & Directory Watching (11 Commands · [workspaceApi.ts](../../src/lib/tauri/workspaceApi.ts))
+#### A. Workspace Files & Directory Watching ([workspaceApi.ts](../../src/lib/tauri/workspaceApi.ts))
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
@@ -28,11 +28,10 @@
 | `read_text_file` | `async` (`spawn_blocking`) | `path` | `string` | Reads UTF-8 text file directly (Known Limitation: accepts arbitrary absolute paths; see [ADR-0010](../adr/0010-security-boundaries-and-image-policy.md)) |
 | `write_text_file` | `async` (`spawn_blocking`) | `path`, `content`, `createNew?` | `void` | Writes UTF-8 text; when `createNew: true`, fails if target already exists, otherwise creates parent dirs and overwrites |
 | `read_file_base64` | `async` (`spawn_blocking`) | `path` | `string` | Reads file bytes as standard Base64 (used to feed read-only `.docx` to `docx-preview`) |
-| `delete_workspace_file` | `async` (`spawn_blocking`) | `workspaceRoot`, `filePath` | `void` | Runs `fs::canonicalize` on both paths and **MUST** verify `target.starts_with(root)`, blocking path-traversal deletes |
 | `search_workspace` | `async` (`spawn_blocking`) | `rootPath`, `query`, `maxResults?`, `caseSensitive?` | `WorkspaceSearchHit[]` | Full-text search across `.od`/`.docx`/`.pdf`/`.md`/`.txt`/`.json`; max depth `8`, plain-text cap `2 MiB` per file, `maxResults` clamped to `[1, 500]` (default `50`) |
 | `create_sample_workspace` | `async` (`spawn_blocking`) | `targetDir` | `string` | Generates sample workspace (sample `.od`, `.docx`, `.md` files) and returns canonical directory path |
 
-#### B. `.od` Package & Restricted Local Image Reader (6 Commands · [documentApi.ts](../../src/lib/tauri/documentApi.ts))
+#### B. `.od` Package & Restricted Local Image Reader ([documentApi.ts](../../src/lib/tauri/documentApi.ts))
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
@@ -43,7 +42,7 @@
 | `extract_od_text` | `async` (`spawn_blocking`) | `path` | `string` | Extracts plain text from an `.od` archive for reference file reading and workspace search |
 | `read_local_image_data_uri` | `async` (`spawn_blocking`) | `imagePath`, `workspaceRoot?`, `directAuthoring?` | `string` | **UI file picker only.** Keep this command unavailable to Agent tools. Reject UNC paths, enforce workspace containment (`canonicalize`), cap at `20 MiB` and validate PNG/JPEG/GIF/WebP/BMP signatures. `directAuthoring: true` additionally requires the [direct picture checks](#editing-a-direct-master) before returning bytes to the WebView. |
 
-#### C. Native Crash-Recovery Draft Persistence (3 Commands · [recoveryApi.ts](../../src/lib/tauri/recoveryApi.ts))
+#### C. Native Crash-Recovery Draft Persistence ([recoveryApi.ts](../../src/lib/tauri/recoveryApi.ts))
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
@@ -51,7 +50,7 @@
 | `load_recovery_draft` | `async` (`spawn_blocking`) | `filePath?`, `docId?` | `RecoveryDraft \| null` | Requires at least one lookup key; prefers `filePath` then `docId`; `24 MiB` read cap; malformed JSON returns an explicit error instead of failing silently |
 | `clear_recovery_draft` | `async` (`spawn_blocking`) | `filePath?`, `docId?` | `boolean` | Removes candidate drafts for `filePath` and/or `docId`; returns `true` if at least one file was deleted, `false` when idempotently absent |
 
-#### D. Global Template Library (`.odtpl` & `<app_data_dir>/templates/*.dotx` · 14 Commands · [styleApi.ts](../../src/lib/tauri/styleApi.ts))
+#### D. Global Template Library (`.odtpl` & `<app_data_dir>/templates/*.dotx` · [styleApi.ts](../../src/lib/tauri/styleApi.ts))
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
@@ -70,7 +69,7 @@
 | `save_studio_template` | `async` (`spawn_blocking`) | `request: StudioTemplateSaveRequest` (`directAuthoring?`, `directChanges?`, `expectedDiskRevision?`, `sessionId?`, `expectedFieldRevision?`, `sourceFilePath?`, `zoneSelection?`, `baseProfile?`) | `StudioTemplateSaveResult` | Surgically bakes `effectiveProfile` into `word/styles.xml` (`basedOn`-cascade-safe + optional `table` style) and body-slot `slot_sect_pr_xml` (`bake_style_into_shell`) while protecting cover `prefix_xml`, trailing 3-section `sect_pr_xml`, native `word/numbering.xml`, and complex headers/footers (or re-extracting sanitized shell bytes from `sourceFilePath` + `zoneSelection`, enforcing `[BUILTIN_READONLY]`, whole-package CAS (`[TEMPLATE_CAS_CONFLICT]`), `[SHARED_STYLE_CONFLICT]` vs `SplitDerived`, and Mode B split confirmation (`applyToLibrary` / `upgradeCurrentDocument`)) |
 | `export_odtpl_template` | `async` (`spawn_blocking`) | `templateId`, `outputPath`, `expectedRevision?`, `profileOverride?`, `headingNumberingMode?`, `stripMetadata?` | `string` | Applies the optional `native` or `suppress` choice only to the exported package. Validates `templateId` & optional CAS `expectedRevision` via `build_net_odtpl_bytes_for_export` (preserving unchanged bytes or re-baking modified `profileOverride`, or synthesizing managed `.odtpl` for built-in presets), optionally strips `docProps/core.xml`, `docProps/app.xml`, and foreign `docProps/custom.xml` properties via `strip_odtpl_doc_props_metadata` when `stripMetadata` is `true`, enforces `validate_managed_odtpl_bytes`, and atomically writes standalone `.odtpl` |
 
-#### E. DOCX / PDF Compilation, Import & Font Checks (12 Commands · [documentApi.ts](../../src/lib/tauri/documentApi.ts) & [styleApi.ts](../../src/lib/tauri/styleApi.ts))
+#### E. DOCX / PDF Compilation, Import & Font Checks ([documentApi.ts](../../src/lib/tauri/documentApi.ts) & [styleApi.ts](../../src/lib/tauri/styleApi.ts))
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
@@ -85,18 +84,16 @@
 | `extract_docx_text` | `async` (`spawn_blocking`) | `path` | `string` | Resolves `.doc`/`.dot` via leading-magic routing / cached `ConvertDocToDocx` and safely extracts plain text |
 | `extract_pdf_text` | `async` (`spawn_blocking`) | `path` | `string` | Extracts readable text from `.pdf` via pure-Rust `lopdf` |
 
-#### F. Pi Sidecar Supervision & External Launch (6 Commands · [sidecarApi.ts](../../src/lib/tauri/sidecarApi.ts) & [workspaceApi.ts](../../src/lib/tauri/workspaceApi.ts))
+#### F. Pi Sidecar Supervision & External Launch ([sidecarApi.ts](../../src/lib/tauri/sidecarApi.ts) & [workspaceApi.ts](../../src/lib/tauri/workspaceApi.ts))
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
-| `pi_sidecar_status` | `async` | None | `PiSidecarStatus` | Returns `{ running, instanceId, entryPath?, lastError? }` |
-| `pi_start_sidecar` | `async` | None | `PiSidecarStatus` | Serialized by `lifecycle_lock` to idempotently spawn `node agent-sidecar/dist/server.js`, allocate monotonic `instanceId`, and start stdout/stderr readers |
+| `pi_start_sidecar` | `async` | None | `PiSidecarStatus` | Returns `{ running, instanceId, entryPath?, lastError? }`. Serialized by `lifecycle_lock` to idempotently spawn `node agent-sidecar/dist/server.js`, allocate monotonic `instanceId`, and start stdout/stderr readers |
 | `pi_send_command` | `async` | `commandJson`, `expectedInstanceId?` | `number` (`deliveredInstanceId`) | Writes one JSONL line to Sidecar stdin; when `expectedInstanceId` is given, rejects mismatches with `[SIDECAR_INSTANCE_MISMATCH]` and **MUST NOT auto-restart** |
-| `pi_stop_sidecar` | `async` | None | `void` | Stops child process with a 3s bounded wait; if kill or wait times out while alive, retains handle and returns `[SIDECAR_STOP_FAILED]` |
 | `open_external_url` | Sync | `url` | `void` | Permits `http://` and `https://` only; on Windows, passes URL via `$env:ONEDOC_OPEN_URL` to hidden PowerShell `Start-Process` to eliminate shell injection and `&` truncation |
 | `open_local_file` | Sync | `path`, `app?` | `void` | Rejects empty and UNC (`\\`/`//`) paths, verifies an existing regular file (`is_file()`), and allowlists `.docx`/`.doc`/`.dotx`/`.pdf`/`.od` extensions; when `app` (`"word" \| "wps" \| "libreOffice"`) is omitted, launches via OS default handler (`$env:ONEDOC_OPEN_PATH` + hidden PowerShell `Start-Process` on Windows, `open` on macOS, `xdg-open` on Linux), and when `app` is provided, resolves the installed executable and spawns it directly with the validated path |
 
-#### G. Truth Preview Worker & Render Cache (3 Commands · [renderApi.ts](../../src/lib/tauri/renderApi.ts))
+#### G. Truth Preview Worker & Render Cache ([renderApi.ts](../../src/lib/tauri/renderApi.ts))
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |
@@ -104,7 +101,7 @@
 | `cancel_render` | `async` | `docKey`, `requestId?` | `CancelRenderResult` | Drops queued job for `docKey` if pending and kills active worker + tracked Office PIDs if matching in-flight job without tripping circuit breaker |
 | `get_render_engines` | `async` (`spawn_blocking`) | None | `RenderEnginesStatus` | Probes effective Windows default `.docx` host (`UserChoiceLatest\ProgId` -> `UserChoice\ProgId` -> `HKCR\.docx`, supporting `Word`, `WPS`, and `LibreOffice`), installed engine metadata, and default-engine circuit-breaker state |
 
-#### H. Template Studio Draft-Truth Compare, Zoning, Net Budget & Built-In Exemplar Session (11 Commands · [studioApi.ts](../../src/lib/tauri/studioApi.ts))
+#### H. Template Studio Draft-Truth Compare, Zoning, Net Budget & Built-In Exemplar Session ([studioApi.ts](../../src/lib/tauri/studioApi.ts))
 
 | Command | Execution Model | Core Arguments (JS camelCase) | Return Type | Semantics & Security Constraints |
 | :--- | :---: | :--- | :--- | :--- |

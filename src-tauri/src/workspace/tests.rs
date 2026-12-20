@@ -238,62 +238,6 @@ fn test_write_text_file_create_new_is_exclusive_and_never_overwrites() {
 }
 
 #[test]
-fn test_g7_delete_workspace_file_blocks_outside_and_deletes_inside() {
-    let parent_guard = TempTestDir::new("onedoc_g7_delete_parent");
-    let ws_root = parent_guard.path().join("workspace");
-    let sibling_prefix_trap = parent_guard.path().join("workspace_evil");
-    let outside_guard = TempTestDir::new("onedoc_g7_delete_outside");
-
-    fs::create_dir_all(ws_root.join("nested").join("subdir")).unwrap();
-    fs::create_dir_all(&sibling_prefix_trap).unwrap();
-
-    let inside_file = ws_root.join("nested").join("keep_then_delete.md");
-    let inside_subdir = ws_root.join("nested").join("subdir");
-    let inside_subfile = inside_subdir.join("child.txt");
-    let outside_file = outside_guard.path().join("secret.txt");
-    let trap_file = sibling_prefix_trap.join("trap.txt");
-
-    fs::write(&inside_file, "# inside").unwrap();
-    fs::write(&inside_subfile, "child").unwrap();
-    fs::write(&outside_file, "do not delete").unwrap();
-    fs::write(&trap_file, "sibling prefix trap").unwrap();
-
-    let ws_str = ws_root.to_string_lossy().to_string();
-
-    // 1. Direct outside path rejected
-    let err_out = delete_workspace_file(&ws_str, &outside_file.to_string_lossy())
-        .expect_err("outside file must be blocked");
-    assert!(err_out.contains("安全拦截"), "unexpected err: {err_out}");
-    assert!(outside_file.is_file());
-
-    // 2. Parent traversal (`..`) rejected
-    let traversal = ws_root.join("..").join("workspace_evil").join("trap.txt");
-    let err_trav = delete_workspace_file(&ws_str, &traversal.to_string_lossy())
-        .expect_err("traversal outside workspace must be blocked");
-    assert!(err_trav.contains("安全拦截"), "unexpected err: {err_trav}");
-    assert!(trap_file.is_file());
-
-    // 3. Sibling prefix-trap directory (`workspace_evil` vs `workspace`) rejected
-    let err_trap = delete_workspace_file(&ws_str, &trap_file.to_string_lossy())
-        .expect_err("sibling prefix trap must be blocked");
-    assert!(err_trap.contains("安全拦截"), "unexpected err: {err_trap}");
-    assert!(trap_file.is_file());
-
-    // 4. Missing target file returns error
-    assert!(delete_workspace_file(&ws_str, &ws_root.join("missing.md").to_string_lossy()).is_err());
-
-    // 5. Legitimate file inside workspace is deleted
-    delete_workspace_file(&ws_str, &inside_file.to_string_lossy())
-        .expect("legitimate inside file delete should succeed");
-    assert!(!inside_file.exists());
-
-    // 6. Legitimate subdirectory inside workspace is deleted recursively
-    delete_workspace_file(&ws_str, &inside_subdir.to_string_lossy())
-        .expect("legitimate inside directory delete should succeed");
-    assert!(!inside_subdir.exists());
-}
-
-#[test]
 fn test_g7_build_tree_truncates_beyond_depth_6() {
     let tmp_dir = TempTestDir::new("onedoc_g7_depth_test");
     let root = tmp_dir.path();

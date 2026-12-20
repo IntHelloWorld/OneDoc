@@ -43,10 +43,6 @@ export function createTauriAgentBridgeMock<T extends object>(
       running: true,
       instanceId: bridge.instanceId,
     })),
-    piSidecarStatus: vi.fn(async (): Promise<PiSidecarStatus> => ({
-      running: true,
-      instanceId: bridge.instanceId,
-    })),
     piSendCommand: vi.fn(
       async (
         command: Record<string, unknown>,

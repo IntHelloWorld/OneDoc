@@ -163,9 +163,8 @@ async fn test_concurrent_start_serialized_without_clobbering_child() {
     );
     assert_eq!(started_io_count, 1);
 
-    manager.stop().await.unwrap();
-    let final_status = manager.status().await;
-    assert!(!final_status.running);
+    manager.stop_sync();
+    assert!(!manager.inner.lock().await.running);
 }
 
 fn spawn_mock_node(script: &str) -> Result<SpawnedSidecar, String> {
@@ -244,7 +243,7 @@ async fn test_expected_instance_id_rejects_exited_and_mismatched_without_auto_re
     );
 
     // 2. Stop instance #1 -> expected_instance_id = Some(1) must reject WITHOUT auto-restarting!
-    manager.stop().await.unwrap();
+    manager.stop_sync();
     let c_after_stop = spawn_count.clone();
     let exited_res = manager
         .resolve_send_target(Some(1), move || async move {
@@ -291,7 +290,7 @@ async fn test_expected_instance_id_rejects_exited_and_mismatched_without_auto_re
     assert!(stale_err.contains("[SIDECAR_INSTANCE_MISMATCH]"));
     assert_eq!(spawn_count.load(Ordering::SeqCst), 2);
 
-    manager.stop().await.unwrap();
+    manager.stop_sync();
 }
 
 #[test]
@@ -327,143 +326,48 @@ fn test_emitted_exit_instances_bounded_and_deduplicates_evicted_ids() {
 }
 
 #[tokio::test]
-async fn test_stop_distinguishes_already_exited_child_without_error() {
+async fn test_stop_sync_accepts_already_exited_child() {
     let manager = PiSidecarManager::default();
     let out = manager
         .start_serialized(|| async { spawn_mock_node("process.exit(0)") })
         .await
         .unwrap();
     assert_eq!(out.status.instance_id, 1);
-    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    {
+        let mut state = manager.inner.lock().await;
+        let child = state.child.as_mut().unwrap();
+        assert!(child.wait().await.unwrap().success());
+    }
 
-    manager.stop().await.unwrap();
-    let status = manager.status().await;
-    assert!(!status.running);
-    assert_eq!(
-        status.last_error, None,
-        "Stopping an already-exited child must NOT record a stop failure"
-    );
+    manager.stop_sync();
+    manager.stop_sync();
+    let state = manager.inner.lock().await;
+    assert!(!state.running);
+    assert!(state.child.is_none() && state.stdin.is_none());
+    assert_eq!(state.last_error, None);
 }
 
 #[tokio::test]
-async fn test_stop_returns_err_bounded_and_preserves_live_child_on_kill_failure() {
+async fn test_stop_sync_preserves_live_child_on_kill_failure_and_allows_retry() {
     let manager = PiSidecarManager::default();
     let out = manager
         .start_serialized(|| async { spawn_mock_node("setTimeout(() => {}, 30000)") })
         .await
         .unwrap();
-    assert_eq!(out.status.instance_id, 1);
-
-    let started = std::time::Instant::now();
-    let res = manager
-        .stop_with_options(std::time::Duration::from_millis(80), |_child| {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "simulated start_kill EPERM",
-            ))
-        })
-        .await;
-    let elapsed = started.elapsed();
-
-    let err = res.expect_err("stop() must return Err when kill fails and child stays alive");
-    assert!(
-        err.contains("[SIDECAR_STOP_FAILED]"),
-        "expected [SIDECAR_STOP_FAILED] marker, got: {err}"
-    );
-    assert!(
-        elapsed < std::time::Duration::from_millis(1000),
-        "stop() must return promptly without unbounded child.wait().await (took {elapsed:?})"
-    );
-
-    // lifecycle_lock MUST be released immediately (no deadlock!)
-    assert!(
-        manager.lifecycle_lock.try_lock().is_ok(),
-        "lifecycle_lock must be immediately acquirable after failed stop()"
-    );
-
-    // Live child handle & running=true MUST be preserved
+    manager.stop_sync_with(|_| Err(std::io::ErrorKind::PermissionDenied.into()));
     {
-        let guard = manager.inner.lock().await;
-        assert!(
-            guard.child.is_some(),
-            "live child handle must be put back into inner.child"
-        );
-        assert!(
-            guard.stdin.is_some(),
-            "live stdin handle must be preserved alongside live child"
-        );
-    }
-    let status = manager.status().await;
-    assert!(
-        status.running,
-        "running must remain true while child is still alive"
-    );
-    assert!(
-        status
+        let state = manager.inner.lock().await;
+        assert!(state.running);
+        assert_eq!(state.instance_id, out.status.instance_id);
+        assert!(state.child.is_some() && state.stdin.is_some());
+        assert!(state
             .last_error
             .as_deref()
-            .unwrap_or("")
-            .contains("[SIDECAR_STOP_FAILED]"),
-        "last_error must record stop failure, got: {:?}",
-        status.last_error
-    );
-
-    // Real stop() must subsequently succeed and cleanly reap the surviving process
-    manager.stop().await.unwrap();
-    let final_status = manager.status().await;
-    assert!(!final_status.running);
-}
-
-#[tokio::test]
-async fn test_stop_returns_err_bounded_and_preserves_live_child_on_wait_timeout() {
-    let manager = PiSidecarManager::default();
-    let out = manager
-        .start_serialized(|| async { spawn_mock_node("setTimeout(() => {}, 30000)") })
-        .await
-        .unwrap();
-    assert_eq!(out.status.instance_id, 1);
-
-    let started = std::time::Instant::now();
-    // Simulate a kill call that returns Ok(()) while the child refuses to exit within timeout
-    let res = manager
-        .stop_with_options(std::time::Duration::from_millis(60), |_child| Ok(()))
-        .await;
-    let elapsed = started.elapsed();
-
-    let err = res.expect_err("stop() must return Err when bounded wait times out on live child");
-    assert!(
-        err.contains("[SIDECAR_STOP_FAILED]"),
-        "expected [SIDECAR_STOP_FAILED] marker, got: {err}"
-    );
-    assert!(
-        elapsed >= std::time::Duration::from_millis(45)
-            && elapsed < std::time::Duration::from_millis(1500),
-        "stop() wait must be bounded around configured timeout (took {elapsed:?})"
-    );
-
-    // lifecycle_lock MUST be released immediately (no deadlock!)
-    assert!(
-        manager.lifecycle_lock.try_lock().is_ok(),
-        "lifecycle_lock must be immediately acquirable after timed-out stop()"
-    );
-
-    {
-        let guard = manager.inner.lock().await;
-        assert!(
-            guard.child.is_some(),
-            "surviving child handle must be restored after bounded wait timeout"
-        );
+            .is_some_and(|msg| msg.contains("[SIDECAR_STOP_FAILED]")));
     }
-    let status = manager.status().await;
-    assert!(status.running);
-    assert!(status
-        .last_error
-        .as_deref()
-        .unwrap_or("")
-        .contains("[SIDECAR_STOP_FAILED]"));
 
-    // Clean up the surviving child via real stop()
-    manager.stop().await.unwrap();
-    let final_status = manager.status().await;
-    assert!(!final_status.running);
+    manager.stop_sync();
+    let state = manager.inner.lock().await;
+    assert!(!state.running);
+    assert!(state.child.is_none() && state.stdin.is_none());
 }

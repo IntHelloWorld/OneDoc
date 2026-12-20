@@ -71,18 +71,6 @@ pub async fn read_file_base64(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn delete_workspace_file(
-    workspace_root: String,
-    file_path: String,
-) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        workspace::delete_workspace_file(&workspace_root, &file_path)
-    })
-    .await
-    .map_err(|e| format!("删除工作区文件任务失败: {e}"))?
-}
-
-#[tauri::command]
 pub async fn create_sample_workspace(target_dir: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || workspace::create_sample_workspace(&target_dir))
         .await
@@ -111,7 +99,6 @@ mod tests {
     #[tokio::test]
     async fn test_async_workspace_io_commands_roundtrip_and_errors() {
         let tmp = TempTestDir::new("onedoc_cmd_workspace_async");
-        let root = tmp.path().to_string_lossy().to_string();
         let file = tmp.path().join("note.md");
         let file_str = file.to_string_lossy().to_string();
 
@@ -127,13 +114,8 @@ mod tests {
         let ws_file = read_workspace_file(file_str.clone()).await.unwrap();
         assert_eq!(ws_file.content, "第一行内容");
 
-        let b64 = read_file_base64(file_str.clone()).await.unwrap();
+        let b64 = read_file_base64(file_str).await.unwrap();
         assert!(!b64.is_empty());
-
-        delete_workspace_file(root.clone(), file_str.clone())
-            .await
-            .expect("delete inside workspace should succeed");
-        assert!(!file.exists());
 
         let sample_dir = tmp.path().join("sample").to_string_lossy().to_string();
         let created = create_sample_workspace(sample_dir).await.unwrap();

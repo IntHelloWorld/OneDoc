@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { readTauriCommandRegistry } from "./contractsInv.mjs";
 import {
   compareLex,
   createExactCaseChecker,
@@ -107,13 +108,10 @@ export function checkInv4MarkdownLinks(repoRoot) {
 // INV-5: Stale Fact Guard (AGENTS.md, docs/INDEX.md, docs/{architecture,specs,guides}/)
 // ============================================================================
 
+// Domain subtotals and Sidecar RPC commands have their own inventories.
+const TAURI_TOTAL = /(?<![\w.])(\d+)\s*(?:个\s*)?(?:(?:Tauri|IPC|Rust)\s*)?(?:后端|(?:backend|active)\s+)?(?:命令|commands?\b)/gi;
+
 export const STALE_FACT_RULES = [
-  {
-    id: "stale-command-count-21",
-    pattern:
-      /(?:^|[^\d])21\s*(?:个\s*)?(?:Tauri\s*|IPC\s*)?(?:后端|backend\s+)?(?:命令|Commands?\b)/i,
-    reason: "Tauri command count is no longer 21 (check src-tauri/src/lib.rs)",
-  },
   {
     id: "stale-tool-count-9",
     pattern:
@@ -183,12 +181,26 @@ function collectInv5LiveDocs(repoRoot) {
 export function checkInv5StaleFacts(repoRoot) {
   const errors = [];
   const targets = collectInv5LiveDocs(repoRoot);
+  let commandCount;
+  try {
+    commandCount = readTauriCommandRegistry(repoRoot).commands.length;
+  } catch (err) {
+    errors.push(`INV-5: Cannot verify Tauri command totals. ${err.message}`);
+  }
 
   for (const abs of targets) {
     const rel = toPosixRel(repoRoot, abs);
     const lines = readUtf8Lf(abs).split("\n");
     for (let idx = 0; idx < lines.length; idx += 1) {
       const line = lines[idx];
+      for (const [claim, count] of line.matchAll(TAURI_TOTAL)) {
+        if (/^\d+\s+commands?$/i.test(claim) && /\bRPC\b|\bRpcCommand\b/i.test(line)) continue;
+        if (commandCount !== undefined && Number(count) !== commandCount) {
+          errors.push(
+            `INV-5: ${rel}:${idx + 1} [stale-command-count] "${claim}" conflicts with ${commandCount} registered commands. Link to the generated IPC index.`
+          );
+        }
+      }
       for (const rule of STALE_FACT_RULES) {
         const m = rule.pattern.exec(line);
         if (m) {
@@ -203,7 +215,7 @@ export function checkInv5StaleFacts(repoRoot) {
   return {
     id: "INV-5",
     status: errors.length === 0 ? "pass" : "fail",
-    detail: `guarded ${targets.length} live docs against ${STALE_FACT_RULES.length} stale-fact rules`,
+    detail: `checked Tauri totals and ${STALE_FACT_RULES.length} other stale-fact rules in ${targets.length} live docs`,
     errors,
     notes: [],
   };

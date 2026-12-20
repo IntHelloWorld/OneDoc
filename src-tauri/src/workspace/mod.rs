@@ -6,8 +6,8 @@ pub mod watcher;
 mod watcher_loop;
 
 pub use fs_ops::{
-    delete_workspace_file, read_file_base64, read_text_file, read_workspace_file, scan_workspace,
-    write_text_file, write_text_file_with_options,
+    read_file_base64, read_text_file, read_workspace_file, scan_workspace, write_text_file,
+    write_text_file_with_options,
 };
 pub use sample::create_sample_workspace;
 pub use search::{search_workspace, WorkspaceSearchHit};

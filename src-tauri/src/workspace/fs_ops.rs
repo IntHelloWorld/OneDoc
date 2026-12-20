@@ -182,16 +182,3 @@ pub fn read_file_base64(path: &str) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|e| format!("读取二进制文件失败: {e}"))?;
     Ok(STANDARD.encode(bytes))
 }
-
-pub fn delete_workspace_file(workspace_root: &str, file_path: &str) -> Result<(), String> {
-    let root = fs::canonicalize(workspace_root).map_err(|e| format!("无效工作区路径: {e}"))?;
-    let target = fs::canonicalize(file_path).map_err(|e| format!("目标文件不存在: {e}"))?;
-    if !target.starts_with(&root) {
-        return Err("安全拦截：禁止删除工作区外的文件".to_string());
-    }
-    if target.is_dir() {
-        fs::remove_dir_all(&target).map_err(|e| format!("删除目录失败: {e}"))
-    } else {
-        fs::remove_file(&target).map_err(|e| format!("删除文件失败: {e}"))
-    }
-}

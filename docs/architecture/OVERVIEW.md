@@ -35,7 +35,7 @@ flowchart TD
   end
 
   subgraph RUST_L43["Rust IPC & Orchestration (src-tauri/src/ L4-L3)"]
-    R_L4["lib.rs (152L) & commands/* (8 Domain Modules)"]
+    R_L4["lib.rs & commands/*"]
     R_L3["workspace/* · pdf_exporter/* · render_service/*"]
   end
 
@@ -87,12 +87,12 @@ Named [table layouts](../specs/STYLE_AND_OOXML.md#named-table-layouts) belong to
 
 ### 2.1 Rust 5-Layer Acyclic Core (`src-tauri/src/` — All 18 Top-Level Modules)
 
-[lib.rs](../../src-tauri/src/lib.rs) (152 lines) serves purely as the desktop launcher: it declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, `WorkspaceWatcherManager`, and `TemplateEditSessionManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
+[lib.rs](../../src-tauri/src/lib.rs) serves as the desktop launcher. It declares the **18 `pub mod` modules** below, manages `PiSidecarManager`, `RenderServiceManager`, `WorkspaceWatcherManager`, `TemplateEditSessionManager` and `TemplateStudioSessionManager` state, registers all Tauri commands using full module paths inside `tauri::generate_handler!`, and tears down child processes and watchers synchronously on `RunEvent::Exit` (see [AGENTS.md](../../AGENTS.md) for DAG rules and [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md) for the zero-C-dependency invariant).
 
 | Layer | Top-Level Module (`pub mod`) | Entrypoint | Core Responsibilities & Dependency Boundaries |
 | :---: | :--- | :--- | :--- |
-| **L4** | `commands` | [commands/mod.rs](../../src-tauri/src/commands/mod.rs) | Tauri IPC boundary across 8 domains (`workspace`, `document`, `render`, `style`, `od`, `docx`, `template_ops`, `agent`); runs heavy I/O via `async` + `spawn_blocking` and coordinates `compile_od_preview_base64` (see [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md)) |
-| **L3** | `workspace` | [workspace/mod.rs](../../src-tauri/src/workspace/mod.rs) | Workspace rules (`rules`), tree scanning and safe deletion (`fs_ops`), sample workspace generation (`sample`), cross-format full-text search (`search`), and `notify` v8 directory watching (`watcher` / `watcher_loop`) |
+| **L4** | `commands` | [commands/mod.rs](../../src-tauri/src/commands/mod.rs) | Tauri IPC boundary for document, workspace, render, template, Studio and Agent operations. Runs heavy I/O via `async` + `spawn_blocking` and coordinates `compile_od_preview_base64` (see [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md)) |
+| **L3** | `workspace` | [workspace/mod.rs](../../src-tauri/src/workspace/mod.rs) | Workspace rules (`rules`), tree scanning and file I/O (`fs_ops`), sample workspace generation (`sample`), cross-format full-text search (`search`), and `notify` v8 directory watching (`watcher` / `watcher_loop`) |
 | **L3** | `pdf_exporter` | [pdf_exporter/mod.rs](../../src-tauri/src/pdf_exporter/mod.rs) | Validates the template and embedded assets before selecting an [export engine](../specs/IPC_AND_SIDECAR_RPC.md#12-commands-by-domain). The Windows Word exporter closes its read-only document and calls `Quit` with `wdDoNotSaveChanges` by reference only for its own unused, hidden Word instance. |
 | **L3** | `render_service` | [render_service/mod.rs](../../src-tauri/src/render_service/mod.rs) | Pool-1 truth-preview scheduler (`onedoc.exe --render-worker` pure-Rust Windows COM `Word`/`WPS` + `LibreOffice` fallback), Windows `UserChoice` default `.docx` host detection + explicit engine override, per-`docKey` queue coalescing, watchdog timeout + per-engine circuit breaker, bounded `<app_data_dir>/render-cache/` LRU PDF disk cache, and legacy `.doc`/`.dot` leading-magic routing with isolated `ConvertDocToDocx` (`Zone.Identifier` ADS stripping + `legacy-docx/<sha256>.docx` cache) |
 | **L2** | `docx_compiler` | [docx_compiler/mod.rs](../../src-tauri/src/docx_compiler/mod.rs) | Deterministic pure-Rust OOXML compiler (`style_builder`, `styles_patch`, `ooxml_patch`, `native_shell`, `numbering_xml`, `sections`, `block_emitters`, `table_renderer`, `media_renderer`); **zero dependency on `od_format`** |
@@ -210,5 +210,5 @@ The [local Word comparison command](../guides/DEVELOPMENT_AND_TESTING.md#15-loca
 The following three constraints are formally recorded in [ADR-0010](../adr/0010-security-boundaries-and-image-policy.md) as explicit, documented baselines for the current local desktop development stage (**MUST NOT** be altered opportunistically inside unrelated PRs; they will be addressed via dedicated security/packaging milestones prior to public end-user distribution):
 
 1. **Permissive WebView CSP:** [src-tauri/tauri.conf.json](../../src-tauri/tauri.conf.json) currently sets `"security": { "csp": null }`.
-2. **Unconfined basic file read/write IPCs:** `read_text_file`, `write_text_file`, and `read_file_base64` accept arbitrary absolute paths without asserting workspace root containment (only `delete_workspace_file` and `read_local_image_data_uri` enforce `canonicalize` workspace containment).
+2. **Unconfined basic file read/write IPCs:** `read_text_file`, `write_text_file`, and `read_file_base64` accept arbitrary absolute paths without asserting workspace root containment. The separate `read_local_image_data_uri` command checks canonical containment when a workspace root is supplied.
 3. **Sidecar runtime depends on host `node`:** [pi_sidecar/process.rs](../../src-tauri/src/pi_sidecar/process.rs) requires host `node` (or `ONEDOC_NODE_PATH`) at runtime; `tauri.conf.json` does not yet bundle `agent-sidecar/dist/server.js` or a stripped Node runtime via `externalBin` / `resources`.

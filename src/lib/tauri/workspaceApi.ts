@@ -82,13 +82,6 @@ export async function readFileBase64(path: string): Promise<string> {
   return invoke<string>("read_file_base64", { path });
 }
 
-export async function deleteWorkspaceFile(
-  workspaceRoot: string,
-  filePath: string
-): Promise<void> {
-  return invoke<void>("delete_workspace_file", { workspaceRoot, filePath });
-}
-
 export async function searchWorkspace(
   rootPath: string,
   query: string,
