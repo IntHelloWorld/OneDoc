@@ -1,6 +1,6 @@
 # Direct template authoring on Word pages
 
-**Design for the next version of Template Studio.** This document defines the intended experience and its acceptance criteria. The [current template specification](./STYLE_AND_OOXML.md) and [existing decisions](../adr/README.md) still govern shipped behavior. Persistence, compatibility and rendering changes require separate technical review.
+**Design for the next version of Template Studio.** This document defines the intended experience and its acceptance criteria. The [current template specification](./STYLE_AND_OOXML.md) and [existing decisions](../adr/README.md) still govern shipped behavior. [ADR-0015](../adr/0015-direct-template-authoring.md) describes the target architecture for authoring, compatibility and Word page selection.
 
 ## 1. Start on the document
 

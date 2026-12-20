@@ -23,10 +23,11 @@ This directory stores OneDoc's architectural, formatting, and security trade-off
 | **ADR-0008** | [0008-global-ods-style-library-overrides.md](./0008-global-ods-style-library-overrides.md) | Global `.ods` style library & document-scoped RFC 6901 overrides | Accepted (Partially Superseded) | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 | **ADR-0009** | [0009-lossless-docx-patcher-and-redline.md](./0009-lossless-docx-patcher-and-redline.md) | Byte-preserving lossless `.docx` patching & AST redline export | Accepted (Amended) | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 | **ADR-0010** | [0010-security-boundaries-and-image-policy.md](./0010-security-boundaries-and-image-policy.md) | Security boundaries, image whitelist policy, Known Limitations & local gates | Accepted | [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md) |
-| **ADR-0011** | [0011-odtpl-unified-template-and-studio.md](./0011-odtpl-unified-template-and-studio.md) | Unified `.odtpl` template model, `.ods` retirement & full-screen Template Studio | Accepted | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
+| **ADR-0011** | [0011-odtpl-unified-template-and-studio.md](./0011-odtpl-unified-template-and-studio.md) | Unified `.odtpl` template model, `.ods` retirement & full-screen Template Studio | Accepted (Partially Superseded) | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 | **ADR-0012** | [0012-native-word-drawings.md](./0012-native-word-drawings.md) | Validated native vector drawings in retained Word template stories | Accepted | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 | **ADR-0013** | [0013-inline-office-math.md](./0013-inline-office-math.md) | Editable equations in ordered text runs | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
 | **ADR-0014** | [0014-passive-body-artwork.md](./0014-passive-body-artwork.md) | Passive artwork and paragraph wrapping | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
+| **ADR-0015** | [0015-direct-template-authoring.md](./0015-direct-template-authoring.md) | Editable template masters, isolated writing documents and Word page selection | Accepted | [TEMPLATE_AUTHORING.md](../specs/TEMPLATE_AUTHORING.md) |
 
 ---
 

@@ -1,6 +1,7 @@
 # ADR-0011: Unified `.odtpl` Template Model, `.ods` Retirement & Full-Screen Template Studio
 
 - **Status:** Accepted (2026-12)
+- **Superseded by ADR-0015** in part. [Direct authoring](./0015-direct-template-authoring.md) revises the master version, content retention and proofs in sections 1, 4 and 6. Legacy templates retain this decision.
 - **Related Specifications:** [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) · [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md) · [FRONTEND_AND_STATE.md](../architecture/FRONTEND_AND_STATE.md) · [AGENTS.md](../../AGENTS.md)
 - **Supersedes (Partially):** [ADR-0008](./0008-global-ods-style-library-overrides.md)
 

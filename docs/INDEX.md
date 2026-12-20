@@ -14,7 +14,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | **Onboard as a contributor or AI Agent** | [AGENTS.md](../AGENTS.md) | Engineering invariants (pure Rust, fail-fast, zero dead code, PR discipline), acyclic DAGs, local gates, and Code-to-Doc ownership |
 | **Understand full-stack architecture & persistence** | [OVERVIEW.md](./architecture/OVERVIEW.md) | Layered architecture diagram, 18 Rust modules, Sidecar layout, three-channel preview, disk & `localStorage` layout, Known Limitations |
 | **Work on Zustand state, UI components, or modals** | [FRONTEND_AND_STATE.md](./architecture/FRONTEND_AND_STATE.md) | Zustand 7 slices + domain services, `effectiveStyle`, `HistoryManager`, `assetManager`, render isolation, and `ModalDialog` stack |
-| **Plan template authoring on Word pages** | [TEMPLATE_AUTHORING.md](./specs/TEMPLATE_AUTHORING.md) | Proposed Studio workflow, paragraph selection, fields, examples, tables and Word proofs |
+| **Plan template authoring on Word pages** | [TEMPLATE_AUTHORING.md](./specs/TEMPLATE_AUTHORING.md) | Proposed Studio workflow and [master, writing and page contracts](./adr/0015-direct-template-authoring.md) |
 | **Use Google Stitch for UI design** | [Google Stitch MCP in Codex](./guides/DEVELOPMENT_AND_TESTING.md#14-google-stitch-mcp-for-ui-design-optional) | Optional setup, read-only connection check, and local OneDoc design references |
 | **Modify `.od` packaging, ODXML, or `DocBlock`** | [OD_FORMAT_AND_ODXML.md](./specs/OD_FORMAT_AND_ODXML.md) | `.od` ZIP layout & security limits, 13 `DocBlock` contracts, profile-less parity, read-lenient/write-strict rules, image whitelist, 16 Golden fixtures |
 | **Modify `StyleProfile`, `.odtpl`, numbering, or DOCX engines** | [STYLE_AND_OOXML.md](./specs/STYLE_AND_OOXML.md) | `StyleProfile` schema, `<app_data_dir>/templates/*.dotx` & RFC 6901 overrides, 4 presets, heading numbering state machine, OOXML & `docx_patcher` invariants |
@@ -22,7 +22,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | **Modify the 13 Agent tools or `docLinter` rules** | [AGENT_TOOLS_AND_LINTER.md](./specs/AGENT_TOOLS_AND_LINTER.md) | 13 Agent tool contracts (`AUTO-GEN` synced), boolean `isError` bridge, `.od` five-tool optimistic locking/MultiEdit, and 11 `docLinter` rules |
 | **Set up Windows tooling, run tests, or run smoke checks** | [DEVELOPMENT_AND_TESTING.md](./guides/DEVELOPMENT_AND_TESTING.md) | Windows toolchain, `.git-blame-ignore-revs`, `npm run verify`, Vitest/Sidecar/Cargo test matrix, and 12-step desktop smoke checklist |
 | **Add a `DocBlock`, Tauri command, Agent tool, or preset** | [EXTENDING_ONEDOC.md](./guides/EXTENDING_ONEDOC.md) | End-to-end extension checklists backed by compile-time exhaustiveness (`match` / `assertNever` / `Record<OneDocToolName, ToolExecutor>`) |
-| **Review historical design rationale & security baselines** | [docs/adr/README.md](./adr/README.md) | Immutable `ADR-0001`–`ADR-0013` records (original decision text preserved; updates appended as amendments) |
+| **Review historical design rationale & security baselines** | [docs/adr/README.md](./adr/README.md) | `ADR-0001`–`ADR-0015` preserve the original decisions and record later amendments |
 
 ---
 
@@ -44,7 +44,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | [docs/specs/AGENT_TOOLS_AND_LINTER.md](./specs/AGENT_TOOLS_AND_LINTER.md) | Agent harness engineers | 13 Agent tool contracts (`AUTO-GEN` index, boolean `isError`, `.od` five-tool optimistic locking/MultiEdit) & `docLinter` ruleset | Sidecar wire framing details |
 | [docs/guides/DEVELOPMENT_AND_TESTING.md](./guides/DEVELOPMENT_AND_TESTING.md) | All contributors | Windows setup, `.git-blame-ignore-revs`, Cargo/Vitest/Sidecar test matrix, and 12-step desktop smoke checklist | Architectural rationale |
 | [docs/guides/EXTENDING_ONEDOC.md](./guides/EXTENDING_ONEDOC.md) | Feature contributors | Compile-time-exhaustive recipes for adding `DocBlock`s, Tauri commands, Agent tools, and built-in style presets | Full field schemas |
-| [docs/adr/README.md](./adr/README.md) (`0001`–`0013`) | Reviewers, maintainers | Per-decision architectural history (immutable original text with appended `Status` & `Amendments`) | Live API specifications |
+| [docs/adr/README.md](./adr/README.md) (`0001`–`0015`) | Reviewers, maintainers | Per-decision architectural history (immutable original text with appended `Status` & `Amendments`) | Live API specifications |
 
 ---
 
