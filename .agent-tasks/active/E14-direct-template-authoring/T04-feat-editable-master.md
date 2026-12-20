@@ -13,7 +13,7 @@ Keep the source read-only. Validate package bindings, revision checks, asset lim
 - Round-trip a short letter, headings with a table and an image, empty content and an existing template through the same pathways the UI will use. Move away the reference, create two documents, edit just one and verify independence. Check that ordinary text survives by default.
 - Exercise invalid references, interrupted writes, stale master revisions, unsupported active content and unsupported mixed structures. Require no partial replacement. Check the unmodified profile-less fixtures and native-shell output.
 
-Tier 0. Run `npm run verify` and record the results. Keep any private test inputs and evidence local.
+Run `npm run verify`. Tier 0 applies to internal changes only. For any visible save, reopen, new-document or end-to-end IPC change, also run Tier 1 in `npm run tauri dev` with an unmarked document and a legacy template. Keep screenshots, transition frames and error logs local.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 

@@ -13,7 +13,7 @@ Cover document editing, paste, delete, replace-all, source changes, Agent writes
 - Test positive edits on either legal boundary, a permitted value change and protected content adjacent to duplicate text. Reject restyling, deleting a containing table, crossing a lock, changing bindings and accepting a stale proposal. Audit save and reload for bypasses.
 - Check legacy documents and ordinary free writing for unchanged behavior. Add contract tests proving rejected Agent operations return structured errors with no mutation or unintended history.
 
-Tier 0. Run `npm run verify` and record the results. Keep any private test inputs and evidence local.
+Run `npm run verify`. Tier 0 applies to internal validation only. For any change to live editing, review or end-to-end IPC behavior, also run Tier 1 in `npm run tauri dev`. Exercise a rejected paste, batch replacement and stale Agent diff alongside allowed writes. Keep screenshots, transition frames and error logs local.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
