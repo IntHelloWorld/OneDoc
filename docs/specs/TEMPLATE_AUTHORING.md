@@ -1,0 +1,110 @@
+# Direct template authoring on Word pages
+
+**Design for the next version of Template Studio.** This document defines the intended experience and its acceptance criteria. The [current template specification](./STYLE_AND_OOXML.md) and [existing decisions](../adr/README.md) still govern shipped behavior. Persistence, compatibility and rendering changes require separate technical review.
+
+## 1. Start on the document
+
+A template author opens a DOCX, selects familiar material on the page and tells OneDoc how to use it. The first screen should answer “Where do I start?” with a usable document and one short hint, `选中内容，设置用途`. Ordinary content starts editable. An author can save a supported document without marking a body range, deleting the example text or completing a wizard.
+
+A typical course paper illustrates the whole flow.
+
+1. Open a copy in `制作模板`. Hover over the narrow strip next to the cover, drag through its last paragraph and choose `固定区域`.
+2. Select the author's name inside that cover and choose `设为填写项`. Name it `姓名`. Link a second occurrence to the same value if needed.
+3. Select a chapter heading and choose `提取样式 → 一级标题`. Repeat for body text, a caption and a table. Review the effect before applying it.
+4. Select the sample chapter in the strip and choose `仅作示例`. Keep its headings, paragraphs, illustration and table visible while designing.
+5. Inspect the complete Word proof, then switch to `新建文档效果`. Confirm the fixed cover, empty name field and a place to start writing. Save and reopen the template without the source.
+6. Create a document, fill the name once and write a different chapter. The heading, caption and table styles are available. The sample chapter contributes no text or images to the new file or the writing Agent.
+
+These are independent actions. For example, an author who only needs a letterhead can stop after fixing it and saving. Editing a template always uses its own draft and undo history. Import, cancel and save leave the source DOCX, the open writing document and other templates untouched.
+
+## 2. One work surface
+
+Use the main document workbench in a distinct template mode. Give the page most of the width. Keep navigation and detailed settings collapsed until requested. The top bar identifies the template draft, save state and rendering engine. Keep undo, redo, preview and save within reach. Show an original comparison on demand when the reference is available.
+
+| Selection | Primary actions in context |
+| --- | --- |
+| Text or an insertion point | Edit the text, insert content, define or reuse a field |
+| One paragraph | Edit it, capture or apply a built-in style, inspect formatting |
+| Paragraph range in the margin | Fix, mark as examples or return to ordinary content |
+| Picture | Inspect placement, replace the picture or select its owning paragraph |
+| Table, row or cell | Choose a reusable table style, allow filling, or define a repeating row |
+
+Enable the actions valid for the selection. A short contextual toolbar handles common actions. A single properties panel shows details for the current object, including page and section settings when requested. The author can insert, change or remove text, paragraphs, pictures and tables in the draft. A focused editor can temporarily cover the selected content. Commit a local change as one undoable operation, then refresh the Word page. Cancel restores the previous selection and content.
+
+### Paragraph selection in the margin
+
+- Show a light interval alongside each logical paragraph, including blank paragraphs. A table occupies one interval. Within the page the author can still select individual cells. A picture follows its anchor paragraph when a range is fixed.
+- Hovering an interval highlights the content immediately. Hovering the content identifies its interval. Show the current purpose on hover and persistent, subdued markers for assigned ranges. Hover and selection never change content, create history or call Word.
+- Click to select one interval. Drag or use Shift-click to extend to an inclusive range, including across pages and in reverse. Highlight both endpoints and all included content before applying. Escape cancels. Undo restores the previous assignment and any affected exceptions together.
+- A paragraph split by pagination has one identity and a visible fragment on each page. Selecting one fragment selects the paragraph. Expose the full scope when a selected anchor owns a floating object. Never split a table, field, section boundary or linked structure silently. Explain an unsafe selection and offer a valid adjustment for the author to confirm.
+
+A range follows the document as it reflows. It has no fixed page number or screen coordinates. Authors can change or release a range by selecting it again. The first version needs no nested locks, arbitrary rectangles, start/end handles, block IDs or named body regions.
+
+## 3. What a template contains
+
+| Purpose | Authoring and complete proof | New document and writing |
+| --- | --- | --- |
+| Ordinary content (default) | Retain the text, objects and formatting. | Start with this content. The writer and Agent may edit it. |
+| Fixed range | Retain the selected content, structure, spacing and anchored objects. The template author can revise it. | Protect it against editing, restyling, removal and movement. Allow normal Word reflow and declared exceptions. |
+| Fillable value | Show the label and a representative value. Keep the surrounding runs or cell structure intact. | Start empty or with an explicitly chosen default. Change only the value. Bound occurrences update together. |
+| Example only | Keep the full sample in its original context, including illustrations, table data and headings. | Omit the sample and its private assets. Preserve the reusable styles and a writable start when needed. |
+
+Decide content purpose separately from style. Extracting a heading style leaves the source paragraph's purpose unchanged. Fixing a range keeps its explicitly allowed fields. Switching to examples removes conflicting live bindings only after showing what would change. Releasing a fixed range returns it to ordinary content. Make the result and any dependent changes reversible in one step.
+
+**Fields.** Select the exact text, blank position or cell, then give it a human-readable label. OneDoc manages stable identities. Authors explicitly link existing values or create independent ones, even if the visible labels match. They can find all occurrences and remove a binding without deleting adjacent labels.
+
+**Examples.** Implement the “virtual paragraphs” concept as authoring content with a separate lifetime. Authors can reuse selected source material, edit it or insert neutral examples for missing roles. Provide examples for headings, body paragraphs, a picture with caption and a table even after source details have been removed. Real Word layout needs full sample content in the proof. Keep that content isolated from writing data. Show which source samples and assets a saved master retains and allow removal or replacement before sharing it.
+
+**Protection.** Apply the same validation to typing, paste, deletion, replacement, source edits, Agent edits and accepting a proposed diff. Reject a mixed operation that would cross a protected boundary atomically. Identify the affected range. Revalidate after intervening edits. Writers can fill permitted values and add allowed rows. Changing the rules requires opening the template for authoring.
+
+A fixed cover and an appendix can surround a single writing area. A mandatory statement **between** two independently editable sections also needs stable write targets on both sides. Verify this case on real material and approve the necessary document, Agent and export contracts before enabling it. Section breaks and changes of page layout alone never create writing areas. Users always select what to protect.
+
+## 4. Styles, tables and page layout
+
+### Capture by example
+
+Select a representative paragraph or object. Show its effective Word formatting, the proposed built-in destination and any differences or unsupported properties. The author explicitly chooses the role and confirms the scope. Use the existing role vocabulary for titles, heading levels, body, quotations, captions and table text. Preserve local exceptions, and distinguish changing one occurrence from updating the reusable style. A picture example supplies layout and caption treatment independently of its image bytes.
+
+Keep page size, margins, section starts, headers, footers, page numbers and heading numbering available in context. Preserve inherited settings until edited. Build a live table of contents from the headings in the selected view, report stale or changed entries for review, and verify links and printed page numbers after reflow. A generated label is distinct from editable text.
+
+### Two table jobs
+
+| Author's intent | Authoring action | Writer or Agent action |
+| --- | --- | --- |
+| Fill an existing form | Keep the table, fix its structure and labels, select cells for short values or longer editable content. Mark a representative data row as repeatable when needed. | Fill allowed cells and add rows from the approved pattern. Preserve headers, fixed columns, merges, widths and footer rows outside that pattern. |
+| Generate a new table | Select a whole example and save its table style. Review header, body, borders, widths, alignment and caption. Several styles can coexist. The source table can be example-only. | Choose a saved style and supply new headings, dimensions and data. Create a fresh editable table without copying the example's data. |
+
+A form can also supply a reusable style. Capturing a style does not grant permission to change the form. For incompatible dimensions or a merge spanning a repeat boundary, explain the conflict before changing anything. An inserted row receives new identities and no previous writer's values. A reusable style must work with new data and supported changes in row and column counts.
+
+## 5. What will Word actually print?
+
+Use the same canvas for editing and preview. **Show marks** changes only the overlays. **Preview content** determines which content goes through the real export and rendering pipeline.
+
+| View | Content and purpose |
+| --- | --- |
+| `制作模板` | The editable draft with full examples, a paragraph strip and contextual controls. |
+| `完整示例` | Word renders the draft with examples, representative fields and sample tables. Hide the editing overlays to inspect actual pages. |
+| `新建文档效果` | Word renders exactly the starting content a writer will receive. Recompute numbering, contents and pagination after excluding examples. |
+
+Switching views preserves the draft, history and nearest valid reading position. Markers for template purposes and Word formatting can be toggled separately. Show paragraph ends, empty paragraphs, spaces, tabs, manual line and page breaks, section boundaries and cell ends. Distinguish page-break-before formatting from a manual break. Automatic wraps and page changes have no inserted character. Derive nonprinting marks from structure. Use a margin indication when their precise position is unknown. No overlay appears in print or export.
+
+Show the engine, the freshness of the proof and a way to refresh or retry. Render after a committed change or on request, keeping the last successful page visible and clearly marked while waiting. A stale page cannot target new edits. Missing Word, other engines and approximate views must be clearly identified. Only a current Microsoft Word render establishes Word appearance.
+
+### Interaction on a long document
+
+Pair each rendered page with a mapping from its visible elements to the same document revision. Combine logical ranges with actual rendered glyphs and object geometry. Screen pixels, repeated strings and raw Word insertion coordinates alone cannot establish identity. Reject uncertain hits near borders or overlapping elements. Offer a larger valid target or a retry instead of guessing.
+
+Load visible pages first. Prepare nearby pages on demand and bound the cache. Scrolling, hovering and dragging within prepared pages use local geometry. Ignore obsolete replies after edits, zoom changes, view switches and cancellation. Remap affected pages and downstream pagination before restoring an editable target. Keep typing responsive without starting a full Word export per keystroke.
+
+## 6. Delivery and acceptance
+
+Save an independent, validated template. Reopen, revise and use it in a clean workspace without the original DOCX. The writing document includes only the data and assets needed for writing and output. Its embedded template, history, recovery, search, word count, outline, Agent context and tool responses must exclude example-only material. Show the writing Agent available styles, permitted targets and structured operations. Review proposed changes through the usual document diff. A source sample or an old revision must never become a write target by accident.
+
+Evaluate these outcomes independently.
+
+1. **Usability.** Complete the course-paper flow through desktop controls. Also save a simple unmarked template. No hand-authored markup, internal identifiers, coordinate entry or copying formatting values from Word.
+2. **Selection and latency.** Test text, empty and split paragraphs, cells, graphics and formatting marks against independent targets at several zoom levels. Count correct, wrong and unresolved hits separately. A wrong accepted target fails. Track coverage so refusing everything cannot pass. Report cold display, first selectable page, warm interaction, scrolling and post-edit refresh separately on a long document.
+3. **Writing.** Exercise allowed and forbidden human and Agent operations, repeated fields, both table jobs, sample isolation and a real change in pagination. Confirm the source and master remain intact.
+4. **Fidelity.** Recreate the six agreed DOCX cases through the desktop flow. Compare independently exported documents with matching content against stable, twice-rendered originals under the [Word comparison procedure](../guides/DEVELOPMENT_AND_TESTING.md#15-local-word-comparisons). Require identical page geometry and zero changed pixels on every page. Test different content and detached reuse separately.
+
+The first version defers custom style categories, template-specific writing instructions for the Agent, a separate trial-fill workflow, fine-grained permission editors and continuous live Word editing. Existing [file safety](./OD_FORMAT_AND_ODXML.md), [Agent contracts](./AGENT_TOOLS_AND_LINTER.md) and [desktop acceptance](../guides/DEVELOPMENT_AND_TESTING.md#4-desktop-functional--visual-acceptance-npm-run-tauri-dev) remain in force.

@@ -1,6 +1,6 @@
 # OneDoc Documentation Index
 
-This file is the **sole navigation hub** and **Single Source of Truth (SSOT) boundary index** for the OneDoc repository. All 12 living documentation files and the `docs/adr/` architecture decision library are guarded against drift by the 8 automated invariants (`INV-1`–`INV-8`) in [scripts/verify-docs.mjs](../scripts/verify-docs.mjs).
+This file is the **sole navigation hub** and **Single Source of Truth (SSOT) boundary index** for the OneDoc repository. The living documentation and the `docs/adr/` architecture decision library are guarded against drift by the 8 automated invariants (`INV-1`–`INV-8`) in [scripts/verify-docs.mjs](../scripts/verify-docs.mjs).
 
 > **Documentation Language Policy:** All engineering documentation—`AGENTS.md`, `docs/**`, `.github/PULL_REQUEST_TEMPLATE.md`, and the primary [README.md](../README.md)—MUST be authored in English (`INV-7`). Domain literals that inherently contain Chinese characters (e.g., preset font names, CJK numbering templates, or default localized title strings) MUST sit inside backtick inline code spans or fenced code blocks. [README.zh-CN.md](../README.zh-CN.md) is the sole Chinese-language document in the repository.
 
@@ -14,6 +14,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | **Onboard as a contributor or AI Agent** | [AGENTS.md](../AGENTS.md) | Engineering invariants (pure Rust, fail-fast, zero dead code, PR discipline), acyclic DAGs, local gates, and Code-to-Doc ownership |
 | **Understand full-stack architecture & persistence** | [OVERVIEW.md](./architecture/OVERVIEW.md) | Layered architecture diagram, 18 Rust modules, Sidecar layout, three-channel preview, disk & `localStorage` layout, Known Limitations |
 | **Work on Zustand state, UI components, or modals** | [FRONTEND_AND_STATE.md](./architecture/FRONTEND_AND_STATE.md) | Zustand 7 slices + domain services, `effectiveStyle`, `HistoryManager`, `assetManager`, render isolation, and `ModalDialog` stack |
+| **Plan template authoring on Word pages** | [TEMPLATE_AUTHORING.md](./specs/TEMPLATE_AUTHORING.md) | Proposed Studio workflow, paragraph selection, fields, examples, tables and Word proofs |
 | **Use Google Stitch for UI design** | [Google Stitch MCP in Codex](./guides/DEVELOPMENT_AND_TESTING.md#14-google-stitch-mcp-for-ui-design-optional) | Optional setup, read-only connection check, and local OneDoc design references |
 | **Modify `.od` packaging, ODXML, or `DocBlock`** | [OD_FORMAT_AND_ODXML.md](./specs/OD_FORMAT_AND_ODXML.md) | `.od` ZIP layout & security limits, 13 `DocBlock` contracts, profile-less parity, read-lenient/write-strict rules, image whitelist, 16 Golden fixtures |
 | **Modify `StyleProfile`, `.odtpl`, numbering, or DOCX engines** | [STYLE_AND_OOXML.md](./specs/STYLE_AND_OOXML.md) | `StyleProfile` schema, `<app_data_dir>/templates/*.dotx` & RFC 6901 overrides, 4 presets, heading numbering state machine, OOXML & `docx_patcher` invariants |
@@ -25,7 +26,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 
 ---
 
-## 2. Repository SSOT Boundary Matrix (12 Living Docs + ADR Library)
+## 2. Repository SSOT Boundary Matrix (Living Docs + ADR Library)
 
 > **Single Source of Truth (SSOT) Rule:** Each structured contract is maintained authoritatively in exactly one document listed below; all other documents link to it instead of duplicating details. Pre-restructure legacy documents (`docs/{ARCHITECTURE,DESIGN_DECISIONS,STYLE_AND_OOXML}.md`) were removed cleanly with zero stub redirects (see [ADR-0010](./adr/0010-security-boundaries-and-image-policy.md)).
 
@@ -37,6 +38,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | [docs/architecture/OVERVIEW.md](./architecture/OVERVIEW.md) | New contributors, architects | Full-stack layered diagram, 18 Rust modules, Sidecar layout, preview pipeline, persistence layout, Known Limitations | Full IPC command signatures or tool parameters |
 | [docs/architecture/FRONTEND_AND_STATE.md](./architecture/FRONTEND_AND_STATE.md) | Frontend engineers | Zustand 7 slices + domain services, render isolation, UI dependency rules, `ModalDialog` stack | Rust backend internals |
 | [docs/specs/OD_FORMAT_AND_ODXML.md](./specs/OD_FORMAT_AND_ODXML.md) | Rust & TS core engineers | `.od` ZIP layout & limits, 13 `DocBlock` variants, ODXML syntax, profile-less parity, read-lenient/write-strict, image whitelist, 16 fixtures | OOXML unit conversions or UI interactions |
+| [docs/specs/TEMPLATE_AUTHORING.md](./specs/TEMPLATE_AUTHORING.md) | Product designers, Studio engineers, reviewers | Proposed template interactions, writing rules and acceptance criteria | Shipped format contracts or task status |
 | [docs/specs/STYLE_AND_OOXML.md](./specs/STYLE_AND_OOXML.md) | Typography & OOXML engineers | `StyleProfile`/`.odtpl`/RFC 6901 overrides, 4 built-in presets, isomorphic heading numbering state machine, `docx_*` engine invariants | ODXML tag grammar |
 | [docs/specs/IPC_AND_SIDECAR_RPC.md](./specs/IPC_AND_SIDECAR_RPC.md) | Full-stack / Sidecar engineers | All 53 Tauri commands (`AUTO-GEN`) & 6 events, zero-`null` wire DTOs, crash recovery, Sidecar JSONL RPC, three-channel auth & credential locks | Agent tool business logic |
 | [docs/specs/AGENT_TOOLS_AND_LINTER.md](./specs/AGENT_TOOLS_AND_LINTER.md) | Agent harness engineers | 13 Agent tool contracts (`AUTO-GEN` index, boolean `isError`, `.od` five-tool optimistic locking/MultiEdit) & `docLinter` ruleset | Sidecar wire framing details |
