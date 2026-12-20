@@ -14,6 +14,10 @@ In the Windows development build, the inspector requested a fresh Word export fo
 
 The tender warm selection and recorded memory peaks exceed the original budgets. Prioritize eliminating redundant full exports for nearby selections while preserving same-generation evidence, bound resident page buffers and release inactive comparison views. Repeat measurements with a single surface, separately for each layout, and sample idle and post-close memory. Keep the original ceilings. Local measurements are under `.agent-acceptance/2026-12-20-E14-T06/head/`.
 
+### Baseline from T08
+
+In WebView2 on the 75-page reference, 80 pairs in both directions at page fit, 75% and 100% produced 480 trusted automatic drags and 480 paired scripted scrolls. All endpoints and ordered members matched, including the table on pages 8 through 12 and the paragraph with two anchors. No pointer event started a new Word request. The T01 scripted-scroll control met both ceilings, with nearest-rank hover p50 / p95 of 2.56 / 5.40 ms and drag of 12.25 / 21.38 ms. Automatic drag elapsed time was 44.78 / 75.46 ms. Subtracting just the measured wait for edge scrolling left 23.88 / 36.04 ms, including the extra CDP moves and result read. This exceeds 33 ms at p95. Do not substitute the 4.2 / 10.2 ms event-handler sum for end-to-end results. Recheck both paths and aim to reduce input handling, scheduling and full-window refresh costs. Retain the T01 ceilings. Raw measurements are under `.agent-acceptance/2026-12-20-E14-T08/head/`.
+
 ## Acceptance
 
 - Use the [T01 p95 and memory ceilings](./T01-spike-page-targets.md#measurements-and-release-budgets) on each layout. Include the actual visible frame and usable hit, warm Word work versus cached navigation, and peak Word versus incremental UI working sets. Report nearest-rank quantiles with sample counts and prewarm conditions.

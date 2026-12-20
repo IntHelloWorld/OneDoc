@@ -19,15 +19,16 @@ Tier 1. Run `npm run verify` and exercise the affected path in `npm run tauri de
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Identify how the current page surface maps a visible fragment to a paragraph and sketch test cases for both directions of selection.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E14
+- **Claimed At** — `2026-12-20T18:40:51+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `613408a` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `613408a`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Measure up to five consecutive pages in one Word generation. Verify complete story spans, ordered members and attached pictures. Allow a one-position gap only after a confirmed compiler table spacer. Keep references read-only and reject incomplete selections.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T08.
+- `2026-12-20` — Landed `613408a [feat] Select verified cross-page paragraphs and tables on the Word canvas`. Independent review and both full Windows checks passed. On the 75-page reference all 480 real edge-scroll drags and 480 scripted-scroll controls matched both endpoints and every logical member, with zero extra Word requests. Authoring and reopen verified one blank, split paragraphs, a multi-page table, the following paragraph and independent nonprinting marks. Escape, capture loss, missing middle page, translation, zoom and preview cancelled. See T22 for the latency split. Local evidence in `.agent-acceptance/2026-12-20-E14-T08/head/`.
