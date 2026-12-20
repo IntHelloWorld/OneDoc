@@ -18,15 +18,16 @@ Tier 1. Run `npm run verify` and exercise the affected path in `npm run tauri de
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Trace the inline editor, table grid operations and asset history through a single isolated draft edit.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E14
+- **Claimed At** — `2026-12-20T19:04:31+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `8398dd5` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `8398dd5`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Replay confirmed actions against a native session baseline. Restore the logical target on automatic remap only. Text input stays local. New and replacement PNG or JPEG files must pass bounded decode in the picker and replay.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T09.
+- `2026-12-20` — Landed `8398dd5 [feat] edit selected template content against fresh Word pages`. The branch and main passed all gates. Desktop checks withheld authority for a second consecutive space and the margin of a centered picture. IME input changed only the second duplicate, survived undo and redo and retained its logical ID after reflow to page two. Confirmed picture replacement, insertion, single-cell edits, object deletion and undo, reset, save and reopen. Word geometry and the resulting media bytes matched. Damaged and unsupported inputs failed explicitly. Local evidence under `.agent-acceptance/2026-12-20-E14-T09/head/` includes 34 lossless screenshots and 1,027 transition frames, with no unexpected errors.

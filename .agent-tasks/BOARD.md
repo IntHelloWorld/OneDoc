@@ -13,7 +13,7 @@
 | `E14-T06` | `建立文字、段落、表格、图片和格式标记的定位映射` | `[feat]` | `DONE` | `E14-T05` | `a3ae8b3 [feat] Resolve Word page targets from verified story ranges and PDF geometry` | [T06](./active/E14-direct-template-authoring/T06-feat-page-map.md) |
 | `E14-T07` | `以单页工作区取代强制划区，提供可直接保存的首屏` | `[feat]` | `DONE` | `E14-T04`, `E14-T06` | `2f5ef5a [feat] Open and save unmarked Word templates on a single Studio canvas` | [T07](./active/E14-direct-template-authoring/T07-feat-studio-canvas.md) |
 | `E14-T08` | `页边显示段落区间，悬停联动、拖选和跨页扩选` | `[feat]` | `DONE` | `E14-T07` | `613408a [feat] Select verified cross-page paragraphs and tables on the Word canvas` | [T08](./active/E14-direct-template-authoring/T08-feat-paragraph-rail.md) |
-| `E14-T09` | `在页面上就地编辑文字、段落、图片和表格` | `[feat]` | `TODO` | `E14-T08` | - | [T09](./active/E14-direct-template-authoring/T09-feat-direct-edit.md) |
+| `E14-T09` | `在页面上就地编辑文字、段落、图片和表格` | `[feat]` | `DONE` | `E14-T08` | `8398dd5 [feat] edit selected template content against fresh Word pages` | [T09](./active/E14-direct-template-authoring/T09-feat-direct-edit.md) |
 | `E14-T10` | `统一校验写作者与 Agent 对固定内容的修改` | `[feat]` | `DONE` | `E14-T04` | `d2fd120 [feat] Enforce fixed template regions across editing, review and native writes` | [T10](./active/E14-direct-template-authoring/T10-feat-write-guards.md) |
 | `E14-T11` | `选中连续段落固定或解除，保护版式与锚定对象` | `[feat]` | `TODO` | `E14-T08`, `E14-T10` | - | [T11](./active/E14-direct-template-authoring/T11-feat-fixed-ranges.md) |
 | `E14-T12` | `选中文字或空位设为填写项，支持同值联动` | `[feat]` | `TODO` | `E14-T11`, `E14-T09` | - | [T12](./active/E14-direct-template-authoring/T12-feat-fields.md) |
