@@ -19,16 +19,17 @@ Run `npm run verify`. Tier 0 applies to internal changes only. For any visible s
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — Codex / implementation preflight
-- **Claimed At** — `2026-12-20T16:02:57+08:00`
-- **Branch / Base SHA / Worktree** — `main` / `2a3e093` / no feature branch created
-- **Modified / Uncommitted** — None. No feature code started.
-- **Last Green Command** — `npm run check:docs` on `2a3e093`. The approved architecture passed `npm run verify` on `cd0f2f5`.
-- **Blocker** — The task skill requires `swarm` and `swarm_pane` for implementation. Neither is available in this session. Resume with those tools or explicit approval for native Codex agents with isolated Git worktrees and independent review.
-- **Next First Action** — After coordination is available, start the specified branch. Test explicit direct authoring of a short letter alongside the legacy missing-range rejection in `template_pkg/body_regions.rs`. Verify that the existing inspector cannot drop any editable child before saving.
-- **Decisions** — Use ADR-0015. Keep authoring bytes out of document creation, including the native embed and inheritance paths.
+- **Claimant / Session** — Codex / E14
+- **Claimed At** — `2026-12-20T16:42:07+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `b3c0dfd` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `b3c0dfd`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Use the exact reviewed v3 master for creation and a detached v2 writing projection for each document. Reject unsupported conversions before replacement. Preserve explicit legacy ranges.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T04.
 - `2026-12-20` — Prerequisites met. Implementation awaits the required orchestration tools or approval of the equivalent workflow.
+- `2026-12-20` — Landed `b3c0dfd [feat] save unmarked Word content as independent editable template masters`. Full verification passed on the task branch and main. WebView2 preserved the unmarked letter and its literal token after moving the reference. Two documents had distinct identities and only the edited file changed. The legacy path retained its semantics. A pre-split reader rejected the v3 master and opened both v2 writing snapshots with five blocks and no warnings. No unexpected console, page or IPC errors. One hidden automation window needed a targeted close. A dedicated shutdown rerun exited cleanly. Local evidence in `.agent-acceptance/2026-12-20-E14-T04/`.

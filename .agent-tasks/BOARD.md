@@ -8,7 +8,7 @@
 | `E14-T01` | `验证真实 Word 页面定位、跨页选择和长文档性能` | `[spike]` | `DONE` | `E13` | `Spike / Go for guarded targets` | [T01](./active/E14-direct-template-authoring/T01-spike-page-targets.md) |
 | `E14-T02` | `核对真实模板的制模步骤、示例用途与多正文需求` | `[spike]` | `DONE` | `E13` | `Spike / Go for E12 contract` | [T02](./active/E14-direct-template-authoring/T02-spike-authoring-cases.md) |
 | `E14-T03` | `评审模板内容、示例隔离和页面定位契约` | `[docs]` | `DONE` | `E14-T01`, `E14-T02` | `cd0f2f5 [docs] define editable template masters and Word page selection` | [T03](./active/E14-direct-template-authoring/T03-docs-authoring-contract.md) |
-| `E14-T04` | `普通内容默认可写，直接保存并脱离原稿重开` | `[feat]` | `BLOCKED` | `E14-T03` | `Codex / preflight` | [T04](./active/E14-direct-template-authoring/T04-feat-editable-master.md) |
+| `E14-T04` | `普通内容默认可写，直接保存并脱离原稿重开` | `[feat]` | `DONE` | `E14-T03` | `b3c0dfd [feat] save unmarked Word content as independent editable template masters` | [T04](./active/E14-direct-template-authoring/T04-feat-editable-master.md) |
 | `E14-T05` | `按需渲染真实 Word 页面，标识版本与过期结果` | `[feat]` | `DONE` | `E14-T03` | `4a8a88c [feat] recheck Word print options before accepting page output` | [T05](./active/E14-direct-template-authoring/T05-feat-word-pages.md) |
 | `E14-T06` | `建立文字、段落、表格、图片和格式标记的定位映射` | `[feat]` | `TODO` | `E14-T05` | - | [T06](./active/E14-direct-template-authoring/T06-feat-page-map.md) |
 | `E14-T07` | `以单页工作区取代强制划区，提供可直接保存的首屏` | `[feat]` | `TODO` | `E14-T04`, `E14-T06` | - | [T07](./active/E14-direct-template-authoring/T07-feat-studio-canvas.md) |
