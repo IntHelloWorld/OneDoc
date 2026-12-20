@@ -10,6 +10,7 @@ Cancel or discard superseded jobs. Preserve the last good page while reporting a
 
 ## Acceptance
 
+- Carry a common pagination generation and distinct page output identities. An early raster remains inspection-only until paired with its verified map. Prove that a replaced page invalidates a multi-page selection even without a draft revision change.
 - Bind the page and geometry to the actual Word render and environment, including volatile fields. Reproduce same-byte input with changed rendered digits. Invalidate the previous map even when the page dimensions and logical revision still match.
 - Test switching documents, closing, timeouts, out-of-order replies, missing Word and cleanup without interfering with the user's Office sessions. Verify typed command parity and zero-null wire fixtures for any added command.
 - Through the desktop render path inspect the first, middle and last pages of a long document. Compare them to corresponding full Word output and demonstrate that an initial page can arrive before a document-wide geometry scan.

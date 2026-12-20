@@ -10,6 +10,7 @@ Keep the source read-only. Validate package bindings, revision checks, asset lim
 
 ## Acceptance
 
+- Test the [format split](../../../docs/adr/0015-direct-template-authoring.md#compatibility-and-ownership) with a prior reader. Keep the old missing-range rejection on the legacy path. Reject an embedded authoring master, including Save As, recovery, re-import and upgrades with an unchanged shell hash.
 - Preserve every supported source child, including blank paragraphs, native contents and picture relationships. Prove any structure-preserving conversion. A diagnostic import that skipped a table or supplied an empty image placeholder cannot authorize a save.
 - Round-trip a short letter, headings with a table and an image, empty content and an existing template through the same pathways the UI will use. Move away the reference, create two documents, edit just one and verify independence. Check that ordinary text survives by default.
 - Exercise invalid references, interrupted writes, stale master revisions, unsupported active content and unsupported mixed structures. Require no partial replacement. Check the unmodified profile-less fixtures and native-shell output.

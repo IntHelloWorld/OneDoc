@@ -10,6 +10,7 @@ Cover document editing, paste, delete, replace-all, source changes, Agent writes
 
 ## Acceptance
 
+- Test an external replacement between open and autosave, Save As or recovery. Under the native write guard reject incompatible or stale destinations without changing their bytes.
 - Test positive edits on either legal boundary, a permitted value change and protected content adjacent to duplicate text. Reject restyling, deleting a containing table, crossing a lock, changing bindings and accepting a stale proposal. Audit save and reload for bypasses.
 - Check legacy documents and ordinary free writing for unchanged behavior. Add contract tests proving rejected Agent operations return structured errors with no mutation or unintended history.
 

@@ -10,6 +10,7 @@ Show what the master retains when saving or sharing, with an explicit removal or
 
 ## Acceptance
 
+- Include private sample headings in numbering diagnostics and exercise direct Agent reads of known proof paths alongside workspace search. Inspect pending proposals, recovery and asset names. Verify projection occurs before any writing state is published.
 - Seed distinct synthetic text, field values and binary assets. Verify author and full proof input retain them after source-free reopen, while every writing surface and exported package excludes them. Retain assets also referenced by live content. Check a sample-only body yields a writable start with the intended styles.
 - Exercise conflict cancellation, undo, replacing private samples before sharing, deleted sample headings, empty content and templates without examples. Prove no unintended field defaults or orphan relationships survive.
 

@@ -10,6 +10,7 @@ Support click, drag, reverse drag, Shift-click, cross-page extension, automatic 
 
 ## Acceptance
 
+- Verify every included page and map in one generation. Reject a replaced middle page, a missing participant or a view change before commit. A reference or proof cannot grant authority to edit.
 - Repeat [the 80-pair matrix](./T01-spike-page-targets.md#measurements-and-release-budgets) with real automatic scrolling and pointer capture. Freeze or cancel on a missing page, transform or render change. Record exact endpoint identities and cancellation results separately from timing.
 - Test selection across paragraphs and pages at the T01 zooms, including empty paragraphs, long tables, multi-page paragraphs and unsupported boundaries. Confirm exact logical members, cancellation and preserved scroll position. No accepted wrong target.
 - Verify hover, zoom and selection never dirty the draft, add history, invoke Word per pointer move or change printable output. Check the interaction budget on the long document.

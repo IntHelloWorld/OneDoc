@@ -4,7 +4,7 @@
 
 A person can open a DOCX, select content directly on Word-rendered pages, assign its purpose and save an independent template. Start with editable ordinary content. Make the paragraph strip the natural way to fix material. Let the author see both a complete example and the actual starting document. Preserve the output quality established by [E13](../../archive/2026-12-E13-manual-style-studio/EPIC.md).
 
-The [product design](../../../docs/specs/TEMPLATE_AUTHORING.md) defines the workflow. The [board](../../BOARD.md) owns status and claims. Keep the first version focused on common authoring jobs. Defer custom roles, Agent writing notes, trial filling, nested permissions and continuous Word rendering while typing.
+The [product design](../../../docs/specs/TEMPLATE_AUTHORING.md) defines the workflow. [ADR-0015](../../../docs/adr/0015-direct-template-authoring.md) defines the architecture and compatibility gates. The [board](../../BOARD.md) owns status and claims. Keep the first version focused on common authoring jobs. Defer custom roles, Agent writing notes, trial filling, nested permissions and continuous Word rendering while typing.
 
 ## Delivery order
 
