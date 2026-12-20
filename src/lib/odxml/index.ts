@@ -65,5 +65,4 @@ export {
   unwrapOdDocBodyIfPresent,
   type BatchEditValidationError,
   type CanonicalOdXmlState,
-  type RawBatchEditInput,
 } from "./multiEdit";

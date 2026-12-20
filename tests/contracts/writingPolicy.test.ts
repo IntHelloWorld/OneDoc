@@ -254,10 +254,10 @@ describe("Agent and review contracts for protected writing", () => {
     expect(read.revision).toBe(expectedRevision);
     expect((await tool("od_search", { query: "Duplicate" })).docRevision).toBe(expectedRevision);
     const denied = [
-      await tool("od_edit", { expectedRevision, edits: [
+      await tool("od_edit", { summary: "Edit body and footer", expectedRevision, edits: [
         { oldText: "Body two", newText: "Accepted alone" }, { oldText: "Footer", newText: "Changed" },
       ] }),
-      await tool("od_edit", { edits: [{ oldText: "Body two", newText: "Missing revision" }] }),
+      await tool("od_edit", { summary: "Edit body", edits: [{ oldText: "Body two", newText: "Missing revision" }] }),
       await tool("od_write", { expectedRevision, xml: before.xml.replace("Duplicate", "Changed") }),
       await tool("od_write", { expectedRevision, xml: before.xml.replace('id="cover"', 'id="moved"') }),
       await tool("od_write", { expectedRevision, xml: before.xml.replace("</od-doc>",
@@ -284,14 +284,14 @@ describe("Agent and review contracts for protected writing", () => {
     expect(state().odDocXml).toBe(xml);
     expect((await tool("od_tree")).docRevision).not.toBe(expectedRevision);
     const before = draft();
-    expect(await tool("od_edit", { expectedRevision, edits: [{ oldText: "Body two", newText: "Changed" }] }))
+    expect(await tool("od_edit", { summary: "Edit body", expectedRevision, edits: [{ oldText: "Body two", newText: "Changed" }] }))
       .toMatchObject({ ok: false, conflict: true, isError: true });
     expect(draft()).toEqual(before);
   });
 
   it("edits the named duplicate while preserving fixed IDs across partial acceptance and final review", async () => {
     const { docRevision: expectedRevision } = await tool("od_tree");
-    const first = await tool("od_edit", { expectedRevision, edits: [
+    const first = await tool("od_edit", { summary: "Edit two paragraphs", expectedRevision, edits: [
       { oldText: 'id="body">Duplicate', newText: 'id="body">New 1' },
       { oldText: "Body two", newText: "New 2" },
     ] });
@@ -299,6 +299,7 @@ describe("Agent and review contracts for protected writing", () => {
     expect((await tool("od_tree")).docRevision).toBe(first.docRevision);
     const before = draft();
     const rejected = await tool("od_edit", {
+      summary: "Change fixed cell",
       expectedRevision: first.docRevision, edits: [{ oldText: "Fixed cell", newText: "Changed" }],
     });
     expect(rejected).toMatchObject({ isError: true, code: "OD_PROTECTED" });
@@ -405,7 +406,7 @@ describe("Agent and review contracts for protected writing", () => {
     await state().openFileNode(node);
     expect(state().odDocXml).not.toContain('id="cover"');
     expect(state().replaceAllInDocument("Duplicate", "Both")).toBe(2);
-    expect((await tool("od_edit", { edits: [{ oldText: "Fixed cell", newText: "Changed" }] })).isError).toBe(false);
+    expect((await tool("od_edit", { summary: "Change cell", edits: [{ oldText: "Fixed cell", newText: "Changed" }] })).isError).toBe(false);
     state().acceptAllDiffs();
     expect(state().odDocXml).toContain("Changed");
   });
@@ -517,7 +518,7 @@ describe("detached inline field references", () => {
     });
     await state().openFileNode(node);
     const { docRevision: expectedRevision } = await tool("od_tree");
-    const proposal = await tool("od_edit", { expectedRevision, edits: [
+    const proposal = await tool("od_edit", { summary: "Fill field", expectedRevision, edits: [
       { oldText: "Initial", newText: "Filled" },
     ] });
     expect(proposal).toMatchObject({ ok: true, isError: false });
@@ -586,7 +587,7 @@ describe("detached inline field references", () => {
     ]) expect(state().updateDocument({ ...guarded, blocks: [guarded.blocks[0], changed, body] })).toBe(false);
     const tree = await tool("od_tree");
     expect(tree.protectedWriting.form).toEqual(form);
-    const proposal = await tool("od_edit", { expectedRevision: tree.docRevision, edits: [
+    const proposal = await tool("od_edit", { summary: "Remove reference", expectedRevision: tree.docRevision, edits: [
       { oldText: "Initial", newText: "Mixed" }, { oldText: ref, newText: "" },
     ] });
     expect(proposal).toMatchObject({ isError: true, code: "OD_PROTECTED" });

@@ -253,6 +253,8 @@ A table may carry an explicit [grid](./OD_FORMAT_AND_ODXML.md). Its optional omi
 - **Entrypoint resolution order (`resolve_sidecar_entry`):** `ONEDOC_PI_SIDECAR_PATH` env var → `<cwd>/agent-sidecar/dist/server.js` → `<cwd>/../agent-sidecar/dist/server.js` → `<exe_dir>/agent-sidecar/dist/server.js` → `<resource_dir>/agent-sidecar/dist/server.js`.
 - **Spawn & clean shutdown:** Launches via `ONEDOC_NODE_PATH` (defaulting to host `node`) with `kill_on_drop(true)` (and `CREATE_NO_WINDOW` on Windows). Stdin/stdout exchange UTF-8 newline-delimited JSON; non-empty stderr lines update `lastError`; `RunEvent::Exit` invokes `PiSidecarManager::stop_sync()` and `WorkspaceWatcherManager::stop_sync()` for clean teardown.
 
+Before forwarding an [`od_edit` call](./AGENT_TOOLS_AND_LINTER.md#33-atomic-multiedit-semantics-od_edit--applyatomicbatchxmledits), the Sidecar compares Pi’s validated arguments with the original values in `beforeToolCall`. An implicit conversion blocks the call before it reaches the host.
+
 ### 3.2 Inbound `RpcCommand`s (20 Commands · `KNOWN_RPC_COMMAND_TYPES`)
 
 Every inbound frame passes `validateInboundRpcCommand()` before dispatch; non-objects, unknown commands, malformed `requestId` values, or missing fields fail immediately with `command_result(ok: false)` / `test_connection_result(ok: false)` / `error`:

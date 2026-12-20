@@ -39,6 +39,12 @@ describe("src/lib/agent toolRegistry and storeEvents lifecycle (PR-4c)", () => {
     expect(badJson.isError).toBe(true);
     expect(JSON.parse(badJson.result).error).toContain("JSON");
 
+    for (const raw of ["null", "[]", "0"]) {
+      const res = await executeTool("od_edit", raw);
+      expect(res.isError).toBe(true);
+      expect(JSON.parse(res.result).error).toContain("JSON");
+    }
+
     const unknownTool = await executeTool("nonexistent_tool", "{}");
     expect(unknownTool.isError).toBe(true);
     expect(JSON.parse(unknownTool.result).error).toContain("未知工具");
@@ -47,6 +53,73 @@ describe("src/lib/agent toolRegistry and storeEvents lifecycle (PR-4c)", () => {
     const protoTool = await executeTool("toString", "{}");
     expect(protoTool.isError).toBe(true);
     expect(JSON.parse(protoTool.result).error).toContain("未知工具");
+  });
+
+  it("requires an explicit od_edit batch and only stages deletion for an empty string", async () => {
+    const { useAppStore } = await import("../../../store/useAppStore");
+    const { executeTool } = await import("../toolRegistry");
+    const document = {
+      ...useAppStore.getState().document,
+      title: "File name",
+      blocks: [
+        { type: "title" as const, id: "title1", text: "Displayed heading" },
+        { type: "paragraph" as const, id: "p1", runs: [{ text: "Keep this draft" }] },
+      ],
+    };
+    useAppStore.setState({ document, activeFileKind: "od", pendingDiff: null });
+    const before = useAppStore.getState();
+    const edit = (args: object) => executeTool("od_edit", JSON.stringify(args));
+    const summary = "Remove draft";
+    const oldText = " draft";
+    const edits = [{ oldText, newText: "" }];
+    const search = await executeTool("od_search", JSON.stringify({ query: "draft" }));
+    const { docRevision, hits } = JSON.parse(search.result);
+    const startLine: number = hits[0].line;
+
+    for (const args of [
+      { summary, oldText },
+      { summary, oldText, newText: "" },
+      { summary, edits: [] },
+      { summary, edits: edits[0] },
+      { edits },
+      { summary: 1, edits },
+      { summary, edits, sectionId: null },
+      { summary, edits, sectionId: " " },
+      { summary, edits, expectedRevision: false },
+      { summary, edits, expectedRevision: "" },
+      { summary, edits: [{ startLine: String(startLine), oldText, newText: "" }], expectedRevision: docRevision },
+      { summary, edits: [{ oldText }] },
+      { summary, edits: [{ oldText, newText: null }] },
+      { summary, edits: [{ oldText, newText: 0 }] },
+    ]) {
+      const res = await edit(args);
+      expect(res.isError, JSON.stringify(args)).toBe(true);
+      expect(JSON.parse(res.result)).toMatchObject({ ok: false, error: expect.any(String) });
+      expect(useAppStore.getState()).toBe(before);
+    }
+
+    const deletion = await edit({
+      summary, edits: [{ startLine, oldText, newText: "" }], expectedRevision: docRevision,
+    });
+    expect(deletion.isError).toBe(false);
+    const pending = useAppStore.getState();
+    expect(pending.document).toBe(document);
+    expect(pending.editRevision).toBe(before.editRevision);
+    expect(pending.isDirty).toBe(before.isDirty);
+    expect(pending.pendingDiff).toMatchObject({
+      summary,
+      proposedBlocks: [
+        { type: "title", text: "Displayed heading" },
+        { type: "paragraph", runs: [{ text: "Keep this" }] },
+      ],
+    });
+
+    const rejected = await edit({ summary, edits: [
+      { oldText: "Keep", newText: "Change" }, { oldText: " this" },
+    ] });
+    expect(rejected.isError).toBe(true);
+    expect(JSON.parse(rejected.result)).toMatchObject({ failedIndex: 1, error: expect.stringContaining("newText") });
+    expect(useAppStore.getState()).toBe(pending);
   });
 
   it("bindAgentStoreLifecycle wires and cleanly unsubscribes storeEvents without cycles", async () => {

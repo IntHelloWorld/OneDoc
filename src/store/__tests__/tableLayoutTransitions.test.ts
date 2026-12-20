@@ -36,6 +36,7 @@ describe("table layout references across proposal and template boundaries", () =
     const state = (await setup()).getState;
     const { executeOdEdit } = await import("../../lib/agent/executors/odTools");
     const edit = executeOdEdit({
+      summary: "Apply the small table layout",
       edits: [{ oldText: 'data-grid="true"', newText: 'data-layout-ref="small"' }],
     }, state());
     expect(edit.isError).toBe(false);

@@ -3,6 +3,57 @@ import test from "node:test";
 import { ONEDOC_TOOL_NAMES } from "../../dist/protocol/index.js";
 import { createSidecarRuntime } from "../../dist/runtime.js";
 
+test("od_edit sends only valid, uncoerced model arguments to the host", async () => {
+  const summary = "Remove draft";
+  const oldText = " draft";
+  const edits = [{ oldText, newText: "" }];
+  const args = [
+    { summary, oldText },
+    { summary, oldText, newText: "" },
+    { summary, edits: [] },
+    { summary, edits: edits[0] },
+    { edits },
+    { summary: false, edits },
+    { summary, edits: [{ oldText }] },
+    { summary, edits: [{ oldText, newText: null }] },
+    { summary, edits: [{ oldText, newText: 0 }] },
+    { summary, edits: [{ startLine: "3", newText: "" }], expectedRevision: "revision" },
+    { summary, edits },
+  ];
+  const requests = [];
+  const errors = [];
+  let firstTurn = true;
+  const runtime = createSidecarRuntime({
+    streamFnFactory: () => () => {
+      const message = {
+        role: "assistant",
+        content: firstTurn ? args.map((value, i) => ({
+          type: "toolCall", id: `call-${i}`, name: "od_edit", arguments: value,
+        })) : [{ type: "text", text: "Done" }],
+        stopReason: firstTurn ? "toolUse" : "stop",
+        timestamp: Date.now(),
+      };
+      firstTurn = false;
+      return {
+        async result() { return message; },
+        async *[Symbol.asyncIterator]() { yield { type: "done", message }; },
+      };
+    },
+    emit(ev) {
+      if (ev.type === "tool_call_request") {
+        requests.push(ev.args);
+        void runtime.dispatchRaw({ type: "tool_call_result", callId: ev.callId, result: "{}" });
+      } else if (ev.event?.type === "tool_execution_end") {
+        errors.push(ev.event.isError);
+      }
+    },
+  });
+
+  await runtime.agent.prompt("Edit the draft");
+  assert.deepEqual(requests, [{ summary, edits }]);
+  assert.deepEqual(errors, args.map((_, i) => i !== args.length - 1));
+});
+
 test("SidecarRuntime: injectable emit decouples ready, get_state, reset, and invalid JSON handling from stdio", async () => {
   const events = [];
   const runtime = createSidecarRuntime({

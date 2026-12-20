@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Agent, type StreamFn } from "@earendil-works/pi-agent-core";
 import {
   createInitialSystemMessage,
@@ -123,6 +124,16 @@ export function createSidecarRuntime(
     toolExecution: "sequential",
     steeringMode: "one-at-a-time",
     followUpMode: "one-at-a-time",
+    beforeToolCall: async ({ toolCall, args }) => {
+      // Pi's schema validator can coerce raw model values, even null to a string.
+      if (toolCall.name === "od_edit" && !isDeepStrictEqual(toolCall.arguments, args)) {
+        return {
+          block: true,
+          reason: "od_edit 参数类型不匹配，请按协议传入 edits 数组和字符串 newText（删除请显式传空字符串）",
+        };
+      }
+      return undefined;
+    },
     prepareRequest: (request, signal) => {
       if (signal) {
         bindRunContext(signal, request.model);

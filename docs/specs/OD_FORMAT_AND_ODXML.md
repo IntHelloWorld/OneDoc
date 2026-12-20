@@ -148,6 +148,7 @@ A top-level `<table data-layout-ref="summary">` carries `grid.layoutRef`. The re
 
 ### 2.2 ID-Less Disk Format & Two-Pass ID Assignment
 - On-disk `doc.xml` and Agent `od_read`/`od_edit`/`od_write` payloads omit runtime `id` attributes by default.
+- [Line-addressed edits](./AGENT_TOOLS_AND_LINTER.md#33-atomic-multiedit-semantics-od_edit--applyatomicbatchxmledits) use 1-based line numbers in the serialized ODXML snapshot. The editor requires positive integers for `startLine` and `endLine` and rejects numeric strings.
 - Both Rust and TypeScript readers execute an **identical two-pass ID assignment algorithm**:
   1. **Pass 1:** Pre-scan all direct child blocks under `<od-doc>` for non-empty declared `id` attributes and collect them into `reserved`.
   2. **Pass 2:** Maintain per-block-type counters (`ttl`..`pb` above) and assign the first `{prefix}{n}` absent from both `reserved` and `assigned` to any block with a missing or duplicate `id`, preventing earlier ID-less blocks from colliding with later explicit IDs. Duplicate IDs MUST emit a warning.

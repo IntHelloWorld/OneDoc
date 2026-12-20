@@ -13,7 +13,6 @@ import {
   searchCurrentDocument,
   serializeBlocksWithLineMap,
   unwrapOdDocBodyIfPresent,
-  type RawBatchEditInput,
 } from "../../odxml/index";
 import {
   areDocumentFieldsEqual,
@@ -218,40 +217,29 @@ export function executeOdEdit(
   if (ownershipErr) {
     return toolErr({ error: ownershipErr });
   }
-  let rawEdits: RawBatchEditInput[];
-  if (Array.isArray(args.edits)) {
-    if (args.edits.length === 0) {
-      return toolErr({
-        ok: false,
-        error: "edits 数组不能为空，请至少提供 1 条编辑操作",
-      });
-    }
-    rawEdits = args.edits as RawBatchEditInput[];
-  } else if (
-    args.edits === undefined &&
-    (args.oldText !== undefined || args.newText !== undefined)
-  ) {
-    // Silent fallback compatibility for legacy top-level oldText/newText calls
-    rawEdits = [{ oldText: args.oldText, newText: args.newText ?? "" }];
-  } else {
+  const { summary, edits, sectionId, expectedRevision } = args;
+  if (!Array.isArray(edits) || edits.length === 0) {
     return toolErr({
       ok: false,
-      error:
-        "缺少 edits 参数，请提供 edits: [{ oldText?, startLine?, endLine?, newText }] 数组",
+      error: "请提供非空 edits 数组，每项必须包含字符串 newText（删除请显式传空字符串）",
     });
+  }
+  if (typeof summary !== "string") {
+    return toolErr({ ok: false, error: "请提供字符串 summary" });
+  }
+  if (sectionId !== undefined && (typeof sectionId !== "string" || !sectionId.trim())) {
+    return toolErr({ ok: false, error: "sectionId 必须为非空字符串" });
+  }
+  if (
+    expectedRevision !== undefined &&
+    (typeof expectedRevision !== "string" || !expectedRevision.trim())
+  ) {
+    return toolErr({ ok: false, error: "expectedRevision 必须为非空字符串" });
   }
 
   const snapshot = getCanonicalCurrentOdXml();
   const activeStyle = store.getActiveStyle();
   const existingIds = collectBaselineBlockIds();
-  const sectionId =
-    typeof args.sectionId === "string" && args.sectionId.trim()
-      ? args.sectionId.trim()
-      : undefined;
-  const expectedRevision =
-    typeof args.expectedRevision === "string" && args.expectedRevision.trim()
-      ? args.expectedRevision.trim()
-      : undefined;
 
   const docRevision = computeOdXmlRevision(snapshot.xml, snapshot.writingRevision);
   if (snapshot.protectedSource && !expectedRevision) {
@@ -259,9 +247,9 @@ export function executeOdEdit(
   }
   const batchRes = applyAtomicBatchXmlEdits({
     snapshot,
-    rawEdits,
-    sectionId,
-    expectedRevision,
+    rawEdits: edits,
+    sectionId: sectionId?.trim(),
+    expectedRevision: expectedRevision?.trim(),
     activeStyle,
     existingIds,
   });
@@ -270,12 +258,10 @@ export function executeOdEdit(
     return toolErr(batchRes);
   }
 
-  const titleBlock = batchRes.proposedBlocks.find((b) => b.type === "title");
-  const newTitle =
-    titleBlock && titleBlock.type === "title" && titleBlock.text.trim()
-      ? titleBlock.text
-      : undefined;
-  const summary = String(args.summary ?? "局部编辑文档 XML");
+  // A document's metadata title can differ from the visible title block.
+  const previousTitle = snapshot.blocks.find((b) => b.type === "title")?.text;
+  const nextTitle = batchRes.proposedBlocks.find((b) => b.type === "title")?.text;
+  const newTitle = nextTitle?.trim() && nextTitle !== previousTitle ? nextTitle : undefined;
   const issue = store.applyAgentProposal(
     summary,
     batchRes.proposedBlocks,

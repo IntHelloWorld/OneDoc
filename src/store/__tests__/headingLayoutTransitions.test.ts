@@ -161,6 +161,7 @@ describe("heading layout references across document transitions", () => {
     const sectionId = sections.find((s: { level: number }) => s.level === 1).sectionId;
     const write = executeOdWrite({ sectionId, xml: '<h1 layoutRef="absent">标题</h1>' }, previous);
     const edit = executeOdEdit({
+      summary: "Attempt an unknown heading layout",
       edits: [
         { oldText: "待审", newText: "不可部分生效" },
         { oldText: 'layoutRef="last"', newText: 'layoutRef="absent"' },
@@ -178,6 +179,7 @@ describe("heading layout references across document transitions", () => {
     const { executeOdEdit } = await import("../../lib/agent/executors/odTools");
     store.setState({ document: plain });
     const edit = executeOdEdit({
+      summary: "Apply the last heading layout",
       edits: [{ oldText: "<h1", newText: '<h1 layoutRef="last"' }],
     }, store.getState());
     expect(edit.isError).toBe(false);

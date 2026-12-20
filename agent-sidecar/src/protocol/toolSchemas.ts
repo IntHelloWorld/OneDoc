@@ -73,6 +73,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
         summary: { type: "string", description: "本次修改的简短中文摘要" },
         edits: {
           type: "array",
+          minItems: 1,
           description:
             "基于同一份原始快照的原子编辑列表（支持 1 至多项互不重叠替换）",
           items: {
@@ -95,7 +96,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
               newText: {
                 type: "string",
                 description:
-                  "替换后的新受限 XHTML 语义片段（严禁写 id 与 style/font/size/class 等细节样式属性；删除内容可传空字符串）",
+                  "替换后的新受限 XHTML 语义片段（严禁写 id 与 style/font/size/class 等细节样式属性；删除内容必须显式传空字符串）",
               },
             },
             required: ["newText"],

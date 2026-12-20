@@ -58,6 +58,9 @@ export async function executeTool(
   } catch {
     return toolErr({ error: "工具参数 JSON 解析失败" });
   }
+  if (args === null || typeof args !== "object" || Array.isArray(args)) {
+    return toolErr({ error: "工具参数必须为 JSON 对象" });
+  }
 
   if (!Object.prototype.hasOwnProperty.call(TOOL_EXECUTORS, name)) {
     return toolErr({ error: `未知工具: ${name}` });

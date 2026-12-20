@@ -70,7 +70,7 @@ export function computeLineOffsets(normXml: string): {
   return { lines, lineStartOffsets, lineEndOffsets };
 }
 
-export interface RawBatchEditInput {
+interface RawBatchEditInput {
   oldText?: unknown;
   startLine?: unknown;
   endLine?: unknown;
@@ -275,9 +275,14 @@ export function applyAtomicBatchXmlEdits(params: {
     }
 
     if (hasStartLine) {
-      const sLine = Number(item.startLine);
-      const eLine = hasEndLine ? Number(item.endLine) : sLine;
-      if (!Number.isInteger(sLine) || !Number.isInteger(eLine)) {
+      const sLine = item.startLine;
+      const eLine = hasEndLine ? item.endLine : sLine;
+      if (
+        typeof sLine !== "number" ||
+        typeof eLine !== "number" ||
+        !Number.isInteger(sLine) ||
+        !Number.isInteger(eLine)
+      ) {
         fail("startLine 与 endLine 必须为正整数行号");
         continue;
       }

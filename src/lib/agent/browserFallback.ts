@@ -58,7 +58,7 @@ ${attached.length > 0 ? `- 用户附加了参考资料文件:\n${attached.map((f
    - 大文档检索关键字、计算后章节编号或交叉引用时，调用 \`od_search(query, regex?, caseSensitive?, maxResults?)\`（检索当前内存 AST 含未保存修改与待审阅 Diff，直接返回 \`line\`、\`sectionId\`、\`sectionTitle\` 与 \`snippet\`）；
    - 调用 \`od_read(sectionId=...)\` 或 \`od_read(startLine, endLine)\` 获取带标准纯行号栏的干净 XML 切片与节级 \`revision\`。
 3. **精准批量编辑 / 起草**：
-   - 局部单处或多处替换用 \`od_edit\`，统一传入 \`edits: [{ oldText?, startLine?, endLine?, newText }]\`（所有编辑项均基于**同一份原始快照**匹配且区间互不重叠，任一项失败整批拒绝；凡使用 \`startLine\`/\`endLine\` 定位必须传 \`expectedRevision\`；建议传 \`sectionId\` 与 \`expectedRevision\`）；
+   - 局部单处或多处替换用 \`od_edit\`，传入 \`summary\` 和 \`edits: [{ oldText?, startLine?, endLine?, newText }]\`。每项必须提供字符串 \`newText\`，删除时显式传 \`""\`。所有编辑项均基于**同一份原始快照**匹配且区间互不重叠，任一项失败整批拒绝。凡使用 \`startLine\`/\`endLine\` 定位必须传 \`expectedRevision\`，建议传 \`sectionId\` 与 \`expectedRevision\`。
    - 整篇起草或整章重写用 \`od_write\`（整篇省略 \`sectionId\`；整章重写传入 \`sectionId\`，若原节以标题开头请以同级 \`<h1>~<h4>\` 开头，否则自动保留原标题行）。
    - 所有修改均自动经 XML 规范化、运行时 ID 对齐与交叉引用检查后提交至画布可视 Diff 审阅区。
 

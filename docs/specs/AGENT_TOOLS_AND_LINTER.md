@@ -69,7 +69,9 @@ OneDoc propagates explicit boolean failure flags end-to-end across Sidecar and h
 
 ### 3.3 Atomic MultiEdit Semantics (`od_edit` · `applyAtomicBatchXmlEdits`)
 
-1. **Input contract:** Accepts non-empty `edits: Array<{ oldText?, startLine?, endLine?, newText }>` (plus legacy top-level `oldText`/`newText` shorthand when `edits` is omitted). Every entry MUST supply string `newText` (`""` for deletion) and at least one locator (`oldText` or `startLine`/`endLine`).
+1. **Input contract.** Both browser and Sidecar calls require a string `summary` and a non-empty `edits` array. Each entry must provide a string `newText` and a locator (`oldText`, `startLine`, or both). To delete a match, pass `newText: ""` explicitly. Top-level `oldText` and `newText` cannot replace the array. If supplied, `sectionId` and `expectedRevision` must be non-blank strings.
+   - The Sidecar checks the original tool call against Pi's validated arguments before forwarding it. Any implicit type conversion rejects the call. The shared [host executor](../../src/lib/agent/executors/odTools.ts) validates the batch for both transports and leaves any existing proposal intact on failure.
+   - A body edit preserves the document title even when it differs from the visible title block. Only a change to that block supplies a new title to the review system.
 2. **Single-snapshot resolution & aggregated error reporting:**
    - All edits resolve independently against **the same original snapshot** (scoped to `[scopeStartLine, scopeEndLine]` when `sectionId` is given):
      - **`oldText` only:** MUST match **exactly once** within the target scope (`0` or `>= 2` matches fail).
