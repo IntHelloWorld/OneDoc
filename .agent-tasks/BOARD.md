@@ -21,7 +21,7 @@
 | `E14-T14` | `按需编辑页面、页眉页脚、编号与目录` | `[feat]` | `DONE` | `E14-T13` | `b4988f0 [feat] Preserve independent Word stories when editing direct page settings` | [T14](./active/E14-direct-template-authoring/T14-feat-page-settings.md) |
 | `E14-T15` | `保留完整示例，隔离正式文档与写作 Agent` | `[feat]` | `DONE` | `E14-T11`, `E14-T12`, `E14-T13` | `7d426bd [feat] Isolate Studio proofs and private references from writing tools` | [T15](./active/E14-direct-template-authoring/T15-feat-examples.md) |
 | `E14-T16` | `切换完整示例和新建文档的 Word 真实预览` | `[feat]` | `DONE` | `E14-T14`, `E14-T15` | `2558491 [feat] Switch between complete and starting Word proofs in Studio` | [T16](./active/E14-direct-template-authoring/T16-feat-word-proof.md) |
-| `E14-T17` | `在固定表格中开放指定单元格填写` | `[feat]` | `TODO` | `E14-T12`, `E14-T16` | - | [T17](./active/E14-direct-template-authoring/T17-feat-form-cells.md) |
+| `E14-T17` | `在固定表格中开放指定单元格填写` | `[feat]` | `DONE` | `E14-T12`, `E14-T16` | `899933f [feat] Set and enforce fill permissions for fixed form cells` | [T17](./active/E14-direct-template-authoring/T17-feat-form-cells.md) |
 | `E14-T18` | `按指定样板行新增数据行，保留表头与固定列` | `[feat]` | `TODO` | `E14-T17` | - | [T18](./active/E14-direct-template-authoring/T18-feat-repeat-rows.md) |
 | `E14-T19` | `提取可复用表格样式，以新数据从零建表` | `[feat]` | `TODO` | `E14-T13`, `E14-T16` | - | [T19](./active/E14-direct-template-authoring/T19-feat-new-tables.md) |
 | `E14-T20` | `让写作 Agent 按模板权限填写、增行和生成新表` | `[feat]` | `TODO` | `E14-T18`, `E14-T19` | - | [T20](./active/E14-direct-template-authoring/T20-feat-agent-writing.md) |
