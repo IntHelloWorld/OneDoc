@@ -30,6 +30,7 @@ This directory stores OneDoc's architectural, formatting, and security trade-off
 | **ADR-0015** | [0015-direct-template-authoring.md](./0015-direct-template-authoring.md) | Editable template masters, isolated writing documents and Word page selection | Accepted (Partially Superseded) | [TEMPLATE_AUTHORING.md](../specs/TEMPLATE_AUTHORING.md) |
 | **ADR-0016** | [0016-inline-writing-fields.md](./0016-inline-writing-fields.md) | Typed inline fields in detached writing documents | Accepted (Partially Superseded) | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
 | **ADR-0017** | [0017-multi-body-writing.md](./0017-multi-body-writing.md) | Independent writing on both sides of fixed instructions | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
+| **ADR-0018** | [0018-repeatable-form-rows.md](./0018-repeatable-form-rows.md) | Independent data rows inside a fixed form | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
 
 ---
 

@@ -420,7 +420,10 @@ pub(super) fn emit_table_block(
         let row_count = rows.len().max(row_runs.map_or(0, |rr| rr.len()));
         let height = row_count + usize::from(has_header);
         for index in 0..height {
-            let rule_row = layout.map_or(index, |l| l.pattern_row(index, height));
+            let (layout_index, layout_height) =
+                grid.map_or((index, height), |g| g.layout_position(index, height));
+            let rule_row =
+                layout.map_or(layout_index, |l| l.pattern_row(layout_index, layout_height));
             let body_index = index.checked_sub(usize::from(has_header));
             let header = body_index.is_none();
             let (texts, rich, spec) = match body_index {

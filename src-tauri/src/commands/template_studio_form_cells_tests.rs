@@ -2,11 +2,13 @@ use super::*;
 use crate::docx_compiler::{compile_docx_with_native_shell_and_ledger, strip_od_bookmarks};
 use crate::models::StudioPageMode::{Complete, Starting};
 
+#[path = "template_studio_repeat_rows_tests.rs"]
+mod repeat_rows_tests;
+
 async fn word_form(
     dir: &Path,
     manager: &TemplateStudioSessionManager,
 ) -> StudioTemplateSaveRequest {
-    let path = dir.join("form.docx");
     let source = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
     <w:tbl>
       <w:tblPr><w:tblBorders><w:top w:val="single" w:sz="12" w:color="125599"/><w:insideV w:val="nil"/></w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr>
@@ -29,6 +31,15 @@ async fn word_form(
         </w:tc>
       </w:tr>
     </w:tbl><w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#;
+    open_word_form(dir, manager, source).await
+}
+
+async fn open_word_form(
+    dir: &Path,
+    manager: &TemplateStudioSessionManager,
+    source: &str,
+) -> StudioTemplateSaveRequest {
+    let path = dir.join("form.docx");
     fs::write(&path, build_zip_bytes(&[
         ("word/document.xml", source.as_bytes()),
         ("[Content_Types].xml",br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#),

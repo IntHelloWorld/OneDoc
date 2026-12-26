@@ -239,6 +239,7 @@ impl MultiBodyPolicy {
         }
         let markers = if let Some(form) = &self.form {
             form.validate(&keys)?;
+            form.check_rows(&doc.blocks, 0..doc.blocks.len())?;
             // Paragraph-spanning grid hosts require a v3 fixed edge.
             form.checked_runs_with_body(&doc.blocks, 0..doc.blocks.len())?
         } else {

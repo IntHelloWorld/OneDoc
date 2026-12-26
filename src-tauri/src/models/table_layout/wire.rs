@@ -66,7 +66,7 @@ pub(super) fn columns<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<u16>
         .map(Some)
 }
 
-fn records<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(in crate::models) fn records<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
     max: usize,
 ) -> Result<Vec<T>, D::Error> {

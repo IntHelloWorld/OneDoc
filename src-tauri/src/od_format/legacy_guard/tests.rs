@@ -92,6 +92,8 @@ fn a_stripped_template_and_relabelled_manifest_cannot_enable_source_repair_or_ov
         "<od-multibody",
         "<od-doc><od-owner><p>private</p></od-owner></od-doc>",
         "<od-doc><x:od-owner/></od-doc>",
+        r#"<od-doc><table data-repeat-rows="[]"/></od-doc>"#,
+        r#"<od-doc><table data-repeat-rows="["#,
         &format!(r#"<od-doc><p id="{id}">private</p></od-doc>"#),
         &format!(
             r#"<od-doc><p id="{}"/></od-doc>"#,
@@ -127,7 +129,12 @@ fn genuine_legacy_code_samples_and_ordinary_repairs_remain_available() {
     let tmp = TempTestDir::new("od-literals");
     let path = tmp.path().join("control.od");
     let xml = r#"<od-doc><!-- <od-owner/> --><p>&lt;od-multibody&gt;</p><pre><code><![CDATA[<od-owner/>]]></code></pre></od-doc>"#;
-    reject_multi_body_xml(xml).unwrap();
+    check_legacy_xml(xml, false).unwrap();
+    check_legacy_xml(
+        r#"<od-doc><!-- <table data-repeat-rows="[]"/> --></od-doc>"#,
+        false,
+    )
+    .unwrap();
     archive(&path, None, xml);
     assert!(load_od_assets_map(&path)
         .unwrap()

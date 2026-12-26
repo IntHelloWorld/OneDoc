@@ -180,6 +180,7 @@ fn many_occurrences_share_one_large_run_without_losing_any_local_style() {
         ]
     })).unwrap();
     let source = StudioFieldForm {
+        repeat_rows: vec![],
         definitions: vec![crate::models::StudioFieldDefinition {
             key: KEY.into(),
             label: "姓名".into(),

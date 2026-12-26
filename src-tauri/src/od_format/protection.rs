@@ -14,6 +14,52 @@ use std::path::Path;
 pub(super) const FORMAT: &str = "onedoc-protected-document";
 const FIXED: &str = "fixed-edges-v1";
 const FIELDS: &str = "inline-fields-v1";
+const REPEAT: &str = "repeat-rows-v1";
+
+pub(super) fn requires_row_hash(manifest: &OdManifest) -> bool {
+    manifest
+        .required_capabilities
+        .iter()
+        .flatten()
+        .any(|cap| cap == REPEAT)
+}
+
+fn row_state(
+    blocks: &[DocBlock],
+) -> impl Iterator<Item = (&str, &[crate::models::RepeatInstance])> {
+    blocks
+        .iter()
+        .filter(|b| !b.repeated().is_empty())
+        .map(|b| (b.id(), b.repeated()))
+}
+
+// Detect damage to the mutable row lists independently of the immutable
+// template envelope. This checksum provides no authentication.
+fn row_hash(blocks: &[DocBlock]) -> Result<String, String> {
+    let state: Vec<_> = row_state(blocks).collect();
+    Ok(sha256_hex(
+        &serde_json::to_vec(&state).map_err(|e| e.to_string())?,
+    ))
+}
+
+pub(super) fn manifest_json(manifest: &OdManifest, blocks: &[DocBlock]) -> Result<String, String> {
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Stored<'a> {
+        #[serde(flatten)]
+        manifest: &'a OdManifest,
+        repeat_rows_hash: String,
+    }
+    if requires_row_hash(manifest) {
+        serde_json::to_string_pretty(&Stored {
+            manifest,
+            repeat_rows_hash: row_hash(blocks)?,
+        })
+    } else {
+        serde_json::to_string_pretty(manifest)
+    }
+    .map_err(|e| format!("序列化 manifest.json 失败: {e}"))
+}
 pub(super) const LOCKED: &str = "[OD_PROTECTED] 固定区域、样式或模板绑定已更改，操作已取消";
 
 type Entries = BTreeMap<String, Vec<u8>>;
@@ -28,8 +74,11 @@ pub(super) fn capabilities(policy: &WritingPolicy) -> Vec<String> {
     if !policy.prefix_ids.is_empty() || !policy.suffix_ids.is_empty() {
         required.push(FIXED.into());
     }
-    if policy.form.is_some() {
+    if let Some(form) = &policy.form {
         required.push(FIELDS.into());
+        if !form.repeat_rows.is_empty() {
+            required.push(REPEAT.into());
+        }
     }
     required
 }
@@ -42,7 +91,8 @@ pub(super) fn is_protected(manifest: &OdManifest) -> Result<bool, String> {
         FORMAT
             if manifest.schema_version == 1
                 && (matches!(manifest.required_capabilities.as_deref(), Some([cap]) if cap == FIXED || cap == FIELDS)
-                    || matches!(manifest.required_capabilities.as_deref(), Some([a,b]) if a == FIXED && b == FIELDS)) =>
+                    || matches!(manifest.required_capabilities.as_deref(), Some([a,b]) if a == FIXED && b == FIELDS)
+                    || matches!(manifest.required_capabilities.as_deref(), Some([a,b,c]) if a == FIXED && b == FIELDS && c == REPEAT)) =>
         {
             Ok(true)
         }
@@ -57,10 +107,59 @@ fn edges<'a>(policy: &WritingPolicy, blocks: &'a [DocBlock]) -> (&'a [DocBlock],
     )
 }
 
+// Only called after the policy has verified every added row. Keep the
+// original typed skeleton, footer, grid and all style assignments pinned.
+fn fixed_content(blocks: &[DocBlock]) -> std::borrow::Cow<'_, [DocBlock]> {
+    if blocks.iter().all(|b| b.repeated().is_empty()) {
+        return std::borrow::Cow::Borrowed(blocks);
+    }
+    let mut content = blocks.to_vec();
+    for block in &mut content {
+        if let DocBlock::Table {
+            grid: Some(grid), ..
+        } = block
+        {
+            grid.repeat_rows.clear();
+        }
+    }
+    std::borrow::Cow::Owned(content)
+}
+
 fn digest(policy: &WritingPolicy, blocks: &[DocBlock]) -> Result<String, String> {
     Ok(sha256_hex(
-        &serde_json::to_vec(&(policy, blocks)).map_err(|e| e.to_string())?,
+        &serde_json::to_vec(&(policy, fixed_content(blocks))).map_err(|e| e.to_string())?,
     ))
+}
+
+fn same_edges(policy: &WritingPolicy, before: &[DocBlock], after: &[DocBlock]) -> bool {
+    let (left, right) = edges(policy, before);
+    let (next_left, next_right) = edges(policy, after);
+    if fixed_content(left) != fixed_content(next_left)
+        || fixed_content(right) != fixed_content(next_right)
+    {
+        return false;
+    }
+    // Undo followed by append before the next save replaces a tail. Past
+    // the longest unchanged prefix, every added ID must be fresh across
+    // all tables, even if a retired ID would stay at the same index.
+    let mut retired = std::collections::HashSet::new();
+    let mut added = std::collections::HashSet::new();
+    for (a, b) in left
+        .iter()
+        .chain(right)
+        .zip(next_left.iter().chain(next_right))
+    {
+        let old = a.repeated();
+        let new = b.repeated();
+        let shared = old
+            .iter()
+            .zip(new)
+            .take_while(|(x, y)| x.id == y.id)
+            .count();
+        retired.extend(old.iter().skip(shared).map(|r| &r.id));
+        added.extend(new.iter().skip(shared).map(|r| &r.id));
+    }
+    retired.is_disjoint(&added)
 }
 
 fn bindings(
@@ -158,6 +257,18 @@ pub(super) fn check_read(
         return Err(LOCKED.into());
     }
     restore(policy, doc)?;
+    if requires_row_hash(&payload.manifest) {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Stamp {
+            repeat_rows_hash: String,
+        }
+        let stamp: Stamp = serde_json::from_slice(entries.get("manifest.json").ok_or(LOCKED)?)
+            .map_err(|_| LOCKED)?;
+        if stamp.repeat_rows_hash != row_hash(&doc.blocks)? {
+            return Err(LOCKED.into());
+        }
+    }
     if &bindings(policy, doc, entries)? != expected {
         return Err(LOCKED.into());
     }
@@ -187,6 +298,38 @@ pub(super) fn seal(
 impl Checked {
     pub(crate) fn protected(&self) -> bool {
         self.compiler_shell.is_some()
+    }
+
+    pub(crate) fn permits_repeat_rows(&self) -> bool {
+        requires_row_hash(&self.payload.manifest)
+    }
+
+    pub(crate) fn validate_recovery(
+        &self,
+        doc_id: &str,
+        revision: Option<&str>,
+        xml: &str,
+    ) -> Result<(), String> {
+        super::legacy_guard::check_legacy_xml(xml, self.permits_repeat_rows())?;
+        if (self.protected() || revision.is_some())
+            && (self.payload.document.id != doc_id
+                || Some(self.payload.disk_revision.as_str()) != revision)
+        {
+            return Err("[OD_REVISION_CONFLICT] 恢复草稿与磁盘版本不一致".into());
+        }
+        if !self.protected() {
+            return Ok(());
+        }
+        let parsed = od_xml_to_document(xml)?;
+        if !parsed.warnings.is_empty()
+            || !row_state(&parsed.blocks).eq(row_state(&self.payload.document.blocks))
+        {
+            return Err(LOCKED.into());
+        }
+        let mut doc = self.payload.document.clone();
+        doc.blocks = parsed.blocks;
+        doc.fields = Some(parsed.fields);
+        self.validate_edit(&doc, &self.payload.template_snapshot)
     }
 
     pub(crate) fn validate_pins(
@@ -221,7 +364,7 @@ impl Checked {
         policy.validate_document(doc)?;
         if doc.style_profile_id != entry.id
             || !same_style(style, &original.template_snapshot)?
-            || edges(policy, &doc.blocks) != edges(policy, &original.document.blocks)
+            || !same_edges(policy, &original.document.blocks, &doc.blocks)
         {
             return Err(LOCKED.into());
         }
@@ -307,24 +450,8 @@ pub(crate) fn with_recovery_guard<T>(
     let _guard = super::revision::WRITE_LOCK
         .lock()
         .map_err(|_| "文档写入锁不可用")?;
-    super::legacy_guard::reject_multi_body_xml(xml)?;
     let checked = super::container::read_checked(path)?;
-    if (checked.protected() || revision.is_some())
-        && (checked.payload.document.id != doc_id
-            || Some(checked.payload.disk_revision.as_str()) != revision)
-    {
-        return Err("[OD_REVISION_CONFLICT] 恢复草稿与磁盘版本不一致".into());
-    }
-    if checked.protected() {
-        let parsed = od_xml_to_document(xml)?;
-        if !parsed.warnings.is_empty() {
-            return Err(LOCKED.into());
-        }
-        let mut doc = checked.payload.document.clone();
-        doc.blocks = parsed.blocks;
-        doc.fields = Some(parsed.fields);
-        checked.validate_edit(&doc, &checked.payload.template_snapshot)?;
-    }
+    checked.validate_recovery(doc_id, revision, xml)?;
     let mut file = std::fs::File::open(path).map_err(|e| format!("核对恢复草稿失败: {e}"))?;
     if super::revision::fingerprint(&mut file)? != checked.payload.disk_revision {
         return Err("[OD_REVISION_CONFLICT] 恢复草稿与磁盘版本不一致".into());

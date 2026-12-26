@@ -302,7 +302,7 @@ fn save_checked_draft(dir: &Path, draft: &RecoveryDraft) -> Result<RecoveryDraft
             );
         }
     }
-    od_format::reject_multi_body_xml(&draft.xml)?;
+    od_format::check_legacy_xml(&draft.xml, false)?;
     save()
 }
 
@@ -314,19 +314,36 @@ fn load_checked_draft(
     let Some(draft) = recovery::load_recovery_draft_in_dir(dir, file_path, doc_id)? else {
         return Ok(None);
     };
-    od_format::reject_multi_body_xml(&draft.xml)?;
     // ID fallback may select an unsaved draft. A path-keyed record can also
     // name a different file. Neither path may expose a multi-body package
     // through ordinary recovery. Keep stale ordinary drafts for review.
     let requested = recovery_path(file_path);
-    let stored = recovery_path(draft.path.as_deref()).filter(|path| Some(*path) != requested);
-    for path in [requested, stored].into_iter().flatten() {
+    let stored = recovery_path(draft.path.as_deref());
+    let mut rows_checked = false;
+    for path in requested
+        .into_iter()
+        .chain(stored.filter(|p| Some(*p) != requested))
+    {
         if path
             .try_exists()
             .map_err(|e| format!("无法核对恢复路径: {e}"))?
         {
-            od_format::read_checked(path)?;
+            let checked = od_format::read_checked(path)?;
+            if checked.permits_repeat_rows() {
+                if stored != Some(path) || requested.is_some_and(|p| p != path) {
+                    return Err("[OD_PROTECTED] 增行草稿与文档路径不一致".into());
+                }
+                checked.validate_recovery(
+                    &draft.doc_id,
+                    draft.disk_revision.as_deref(),
+                    &draft.xml,
+                )?;
+                rows_checked = true;
+            }
         }
+    }
+    if !rows_checked {
+        od_format::check_legacy_xml(&draft.xml, false)?;
     }
     Ok(Some(draft))
 }

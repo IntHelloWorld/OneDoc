@@ -133,6 +133,7 @@ pub(super) struct TableParseState {
     rows: Vec<Row>,
     grid: bool,
     layout_ref: Option<String>,
+    repeat_rows: Option<String>,
     unexpected_content: bool,
 }
 
@@ -143,6 +144,7 @@ impl TableParseState {
         col_aligns: Option<Vec<String>>,
         grid: bool,
         layout_ref: Option<String>,
+        repeat_rows: Option<String>,
     ) -> Self {
         Self {
             id,
@@ -150,6 +152,7 @@ impl TableParseState {
             col_aligns,
             grid: grid || layout_ref.is_some(),
             layout_ref,
+            repeat_rows,
             ..Self::default()
         }
     }
@@ -281,9 +284,21 @@ impl TableParseState {
             let physical = self.rows.into_iter().map(|row| row.physical).collect();
             let (mut grid, mut dense) = TableGrid::from_physical(physical)?;
             grid.layout_ref = self.layout_ref;
+            if let Some(raw) = self.repeat_rows {
+                let added: Vec<crate::models::RepeatInstance> =
+                    serde_json::from_str(&raw).map_err(|e| format!("表格增行数据无效：{e}"))?;
+                crate::models::RepeatInstance::validate(&added)?;
+                if serde_json::to_string(&added).map_err(|e| e.to_string())? != raw {
+                    return Err("增行数据格式、字段顺序或记录不规范".into());
+                }
+                grid.repeat_rows = added;
+            }
             let headers = if header { dense.remove(0) } else { Vec::new() };
             (Some(Box::new(grid)), headers, dense)
         } else {
+            if self.repeat_rows.is_some() {
+                return Err("可增行表格缺少网格".into());
+            }
             let (headers, body) = simple_rows(self.rows);
             (None, headers, body)
         };

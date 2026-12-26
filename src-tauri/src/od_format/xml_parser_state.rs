@@ -233,6 +233,22 @@ pub(super) fn read_attrs(
     for attr in e.attributes() {
         let attr = attr.map_err(|err| format!("doc.xml 元素 <{tag}> 的属性无效：{err}"))?;
         let key = String::from_utf8_lossy(attr.key.as_ref()).to_string();
+        if key.eq_ignore_ascii_case("data-repeat-rows") {
+            if depth != 2
+                || tag != "table"
+                || key != "data-repeat-rows"
+                || attr.value.contains(&b'<')
+            {
+                return Err("data-repeat-rows 仅可用于顶层表格".into());
+            }
+            let value = attr
+                .unescape_value()
+                .map_err(|e| format!("表格增行属性无效：{e}"))?;
+            if map.insert(key, value.into_owned()).is_some() {
+                return Err("表格增行属性重复".into());
+            }
+            continue;
+        }
         if key.eq_ignore_ascii_case("artwork") {
             if depth != 2 || tag != "p" || attr.value.contains(&b'<') {
                 return Err("artwork 仅可在顶层段落使用，属性值必须转义".into());

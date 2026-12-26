@@ -11,6 +11,12 @@ use unicode_segmentation::UnicodeSegmentation;
 pub struct StudioFieldForm {
     pub definitions: Vec<StudioFieldDefinition>,
     pub occurrences: Vec<StudioFieldOccurrence>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "super::repeat_rows::patterns"
+    )]
+    pub repeat_rows: Vec<super::RepeatPattern>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,7 +263,8 @@ impl StudioFieldForm {
         if keys != used {
             return Err(LINK.into());
         }
-        self.visit_spans(blocks, body, |_, _| {})
+        self.visit_spans(blocks, body.clone(), |_, _| {})?;
+        self.validate_patterns(blocks, body)
     }
 
     fn visit_spans(
@@ -307,6 +314,7 @@ impl StudioFieldForm {
     /// A disposable form contains only the locations that must change for
     /// complete printing. Preserve identical selections and their styled runs.
     pub(crate) fn for_complete_proof(mut self, blocks: &[DocBlock]) -> Result<Self, String> {
+        self.repeat_rows.clear();
         let mut counts = HashMap::new();
         for at in &self.occurrences {
             *counts.entry(at.key.clone()).or_insert(0usize) += 1;

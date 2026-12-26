@@ -88,6 +88,22 @@ fn closed_policy_rejects_legacy_keys_null_and_positional_records() {
 }
 
 #[test]
+fn repeat_rules_and_mutable_instances_do_not_enter_multi_body_documents() {
+    let (policy, mut doc) = fixture();
+    let mut raw = serde_json::to_value(&policy).unwrap();
+    raw["form"] = json!({"definitions":[],"occurrences":[],"repeatRows":[{
+        "blockId":id(0,0), "patternRow":1, "beforeRow":2, "occurrenceIds":[format!("o_{:032x}",1)]
+    }]});
+    assert!(serde_json::from_value::<MultiBodyPolicy>(raw).is_err());
+    doc.blocks[0] = serde_json::from_value(json!({
+        "type":"table","id":id(0,0),"headers":["H"],"rows":[["V"]],
+        "grid":{"repeatRows":[{"id":format!("r_{:032x}",42),"values":{}}]}
+    }))
+    .unwrap();
+    assert!(policy.validate_document(&doc).is_err());
+}
+
+#[test]
 fn multi_body_forms_require_named_records_and_explicit_cells() {
     let (policy, _) = fixture();
     let mut raw = serde_json::to_value(&policy).unwrap();

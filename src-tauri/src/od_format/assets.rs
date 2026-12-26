@@ -57,20 +57,22 @@ pub(super) fn read_archive_entries_safely<R: Read + std::io::Seek>(
         zip_read_archive_entries_safely(archive, ".od", ZipLimits::default_archive(), |name| {
             matches!(name, "template.dotx" | "manifest.json" | "doc.xml") || filter(name)
         })?;
-    // Legacy partial reads can lack a manifest. Check the XML independently,
-    // even for a template or asset request with no inline fields.
-    if let Some(bytes) = entries.get("doc.xml") {
-        let xml = std::str::from_utf8(bytes).map_err(|_| "doc.xml 不是合法 UTF-8")?;
-        super::legacy_guard::reject_multi_body_xml(xml)?;
-    }
     let protected = match entries.get("manifest.json") {
         Some(bytes) => super::protection::is_protected(&super::legacy_guard::manifest(bytes)?)?,
         None => false,
     };
     if protected {
         super::container::decode(read_all(archive)?, Path::new(""), String::new())?;
-    } else if let Some(bytes) = entries.get("template.dotx") {
-        crate::template_pkg::validate_template_dotx_bytes(bytes)?;
+    } else {
+        // Legacy partial reads can lack a manifest. Check the XML independently,
+        // even for a template or asset request with no inline fields.
+        if let Some(bytes) = entries.get("doc.xml") {
+            let xml = std::str::from_utf8(bytes).map_err(|_| "doc.xml 不是合法 UTF-8")?;
+            super::legacy_guard::check_legacy_xml(xml, false)?;
+        }
+        if let Some(bytes) = entries.get("template.dotx") {
+            crate::template_pkg::validate_template_dotx_bytes(bytes)?;
+        }
     }
     entries.retain(|name, _| filter(name));
     Ok(entries)

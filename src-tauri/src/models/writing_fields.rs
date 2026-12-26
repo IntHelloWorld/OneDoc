@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 mod projection;
+mod repeat;
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +16,12 @@ const INVALID: &str = "[OD_PROTECTED] 填写项、所在段落或单元格已变
 pub struct WritingFieldForm {
     definitions: Vec<Definition>,
     occurrences: Vec<Occurrence>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "super::repeat_rows::patterns"
+    )]
+    pub repeat_rows: Vec<super::RepeatPattern>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +82,7 @@ pub(super) fn read_named_form<'de, D: serde::Deserializer<'de>>(
     }
     let named: Option<Form> = super::table_layout::present_record(d)?;
     Ok(named.map(|form| WritingFieldForm {
+        repeat_rows: vec![],
         definitions: form.definitions.into_iter().map(|d| d.definition).collect(),
         occurrences: form
             .occurrences
@@ -409,6 +417,9 @@ impl WritingFieldForm {
     /// keeps the marker, including when the current field value is empty.
     pub(crate) fn project(&self, doc: &mut DocDocument) -> Result<(), String> {
         self.checked_runs(&doc.blocks)?;
+        // Clone the typed pattern before normal projection fills it with the
+        // original row's values. A newly added row has its own value space.
+        self.expand_rows(&mut doc.blocks)?;
         let values: HashMap<_, _> = self
             .occurrences
             .iter()

@@ -93,6 +93,20 @@ pub enum StudioDirectOperation {
         id: String,
         block: Box<DocBlock>,
     },
+    SetRepeatRow {
+        index: usize,
+        id: String,
+        #[serde(rename = "patternRow")]
+        pattern_row: usize,
+        #[serde(rename = "beforeRow")]
+        before_row: usize,
+        #[serde(rename = "occurrenceIds")]
+        occurrence_ids: Vec<String>,
+    },
+    ClearRepeatRow {
+        index: usize,
+        id: String,
+    },
     Bind {
         index: usize,
         id: String,

@@ -407,9 +407,13 @@ impl DocBlock {
             Self::Table {
                 header_runs,
                 row_runs,
+                grid,
                 ..
             } => {
-                header_runs.iter().flatten().flatten().any(marker)
+                // Repeated values refer to a pattern's typed fields, even on
+                // malformed input with the visible markers stripped.
+                grid.as_ref().is_some_and(|g| !g.repeat_rows.is_empty())
+                    || header_runs.iter().flatten().flatten().any(marker)
                     || row_runs.iter().flatten().flatten().flatten().any(marker)
             }
             Self::Title { .. }

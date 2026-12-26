@@ -93,7 +93,10 @@ pub(super) fn decode(
         .map_err(|_| "无效的 .od 文件：doc.xml 不是合法 UTF-8".to_string())?
         .to_string();
 
-    super::legacy_guard::reject_multi_body_xml(&doc_xml)?;
+    super::legacy_guard::check_legacy_xml(
+        &doc_xml,
+        super::protection::requires_row_hash(&manifest),
+    )?;
     let (blocks, fields, mut warnings, parse_error) = match od_xml_to_document(&doc_xml) {
         Ok(parsed) => (
             parsed.blocks,
@@ -442,8 +445,7 @@ fn publish(
         manifest.required_capabilities = Some(protection::capabilities(policy));
     }
     let doc_xml = try_document_to_od_xml(&saved_doc.blocks, saved_doc.fields.as_ref())?;
-    let mut manifest_json = serde_json::to_string_pretty(&manifest)
-        .map_err(|e| format!("序列化 manifest.json 失败: {e}"))?;
+    let mut manifest_json = protection::manifest_json(&manifest, &saved_doc.blocks)?;
     manifest_json.push('\n');
     let mut style_json = serde_json::to_string_pretty(&snapshot_norm)
         .map_err(|e| format!("序列化 style.json 失败: {e}"))?;

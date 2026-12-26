@@ -201,9 +201,14 @@ impl WritingFieldForm {
             })
             .collect();
         doc.fields = (!defaults.is_empty()).then_some(defaults);
+        for rule in &mut source.repeat_rows {
+            let i = *index.get(&rule.block_id).ok_or(INVALID)?;
+            rule.block_id = doc.blocks[i].id().to_owned();
+        }
         let form = Self {
             definitions,
             occurrences,
+            repeat_rows: source.repeat_rows,
         };
         form.checked_runs(&doc.blocks)?;
         Ok(form)

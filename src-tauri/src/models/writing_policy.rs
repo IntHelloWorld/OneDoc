@@ -120,6 +120,7 @@ impl WritingPolicy {
         }
         if let Some(form) = &self.form {
             form.checked_runs_with_body(blocks, start..end)?;
+            form.check_rows(blocks, start..end)?;
         } else if blocks.iter().any(DocBlock::has_field_refs) {
             return Err("[OD_PROTECTED] 文档缺少填写项定义".into());
         }

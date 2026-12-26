@@ -75,6 +75,16 @@ fn unbound_drafts_cannot_smuggle_ownership_through_save_or_load() {
 }
 
 #[test]
+fn repeat_rows_require_a_checked_document_on_both_draft_paths() {
+    let tmp = TempTestDir::new("recovery-rows");
+    let mut record = draft(None);
+    record.xml = r#"<od-doc><table data-repeat-rows="[]"/></od-doc>"#.into();
+    assert!(save_checked_draft(tmp.path(), &record).is_err());
+    recovery::save_recovery_draft_in_dir(tmp.path(), &record).unwrap();
+    assert!(load_checked_draft(tmp.path(), None, Some("ordinary")).is_err());
+}
+
+#[test]
 fn malformed_source_for_an_ordinary_document_survives_a_stale_revision_for_review() {
     let tmp = TempTestDir::new("recovery-ordinary");
     let dir = tmp.path().join("drafts");

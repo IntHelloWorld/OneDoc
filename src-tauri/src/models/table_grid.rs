@@ -43,6 +43,15 @@ pub struct TableGrid {
         deserialize_with = "nonempty"
     )]
     pub cells: Vec<TableGridCell>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "super::repeat_rows::instances"
+    )]
+    pub repeat_rows: Vec<super::RepeatInstance>,
+    // Only the validated print projection can remap layout rule indices.
+    #[serde(skip)]
+    pub(crate) source_rows: Option<(usize, Vec<usize>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

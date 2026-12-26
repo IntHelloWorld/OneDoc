@@ -43,6 +43,7 @@ pub(super) fn apply(
     let mut checked_pictures = HashSet::new();
     fields::reserve(form, &mut issued);
     for op in changes.operations {
+        fields::guard_patterns(form.as_ref(), &op)?;
         match op {
             StudioDirectOperation::SetPage {
                 page,
@@ -138,6 +139,32 @@ pub(super) fn apply(
                     *block,
                 );
             }
+            StudioDirectOperation::SetRepeatRow {
+                index,
+                id,
+                pattern_row,
+                before_row,
+                occurrence_ids,
+            } => {
+                target(blocks, index, &id)?;
+                fields::set_pattern(
+                    form.as_mut().ok_or(STALE)?,
+                    blocks,
+                    protection.as_ref().ok_or("请先固定表格")?,
+                    crate::models::RepeatPattern {
+                        block_id: id,
+                        pattern_row,
+                        before_row,
+                        occurrence_ids,
+                    },
+                )?;
+            }
+            StudioDirectOperation::ClearRepeatRow { index, id } => {
+                target(blocks, index, &id)?;
+                let rules = &mut form.as_mut().ok_or(STALE)?.repeat_rows;
+                let pos = rules.iter().position(|r| r.block_id == id).ok_or(STALE)?;
+                rules.remove(pos);
+            }
             StudioDirectOperation::Bind {
                 index,
                 id,
@@ -207,6 +234,13 @@ pub(super) fn apply(
         }
         if let Some(fixed) = protection.as_ref() {
             fixed.validate(blocks)?;
+        }
+        if form.iter().flat_map(|f| &f.repeat_rows).any(|rule| {
+            protection.as_ref().is_none_or(|p| {
+                !p.prefix_ids.contains(&rule.block_id) && !p.suffix_ids.contains(&rule.block_id)
+            })
+        }) {
+            return Err("请先解除表格的增行设置".into());
         }
         crate::template_pkg::authoring::examples::validate(
             blocks,

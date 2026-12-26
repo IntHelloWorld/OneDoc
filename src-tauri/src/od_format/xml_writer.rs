@@ -311,6 +311,15 @@ pub(super) fn write_document(
                     } else if grid.rows.is_empty() && grid.cells.is_empty() {
                         out.push_str(" data-grid=\"true\"");
                     }
+                    if !grid.repeat_rows.is_empty() {
+                        crate::models::RepeatInstance::validate(&grid.repeat_rows)?;
+                        let records =
+                            serde_json::to_string(&grid.repeat_rows).map_err(|e| e.to_string())?;
+                        out.push_str(&format!(
+                            " data-repeat-rows=\"{}\"",
+                            escape_xml_attr(&records)
+                        ));
+                    }
                 }
                 if let Some(widths) = col_widths.as_ref().filter(|w| !w.is_empty()) {
                     let s: Vec<String> = widths.iter().map(|w| format_clean_f64(*w)).collect();

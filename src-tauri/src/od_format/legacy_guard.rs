@@ -1,5 +1,5 @@
 //! Ordinary documents permit unknown metadata, recoverable XML and an ID-less
-//! save. Refuse evidence of a multiple-owner document before those behaviors
+//! save. Refuse ownership or unapproved repeat rows before those behaviors
 //! can erase the distinction, including on reads of just one archive part.
 use crate::models::{DocBlock, OdManifest};
 use quick_xml::{events::Event, Reader};
@@ -22,7 +22,11 @@ pub(super) fn manifest(bytes: &[u8]) -> Result<OdManifest, String> {
     {
         return Err(RESERVED.into());
     }
-    serde_json::from_slice(bytes).map_err(error)
+    let manifest = serde_json::from_slice(bytes).map_err(error)?;
+    if keys.contains_key("repeatRowsHash") != super::protection::requires_row_hash(&manifest) {
+        return Err("[OD_PROTECTED] 增行校验信息与文档能力不匹配".into());
+    }
+    Ok(manifest)
 }
 
 fn writing_id(id: &str) -> bool {
@@ -50,7 +54,7 @@ fn reserved(name: &[u8]) -> bool {
 
 /// Scan markup, never literal examples inside code, comments or prose.
 /// The legacy parser remains responsible for syntax errors and source repair.
-pub(crate) fn reject_multi_body_xml(xml: &str) -> Result<(), String> {
+pub(crate) fn check_legacy_xml(xml: &str, allow_repeat_rows: bool) -> Result<(), String> {
     let xml = xml.trim_start_matches('\u{feff}');
     let mut reader = Reader::from_str(xml);
     reader.config_mut().check_end_names = false;
@@ -68,6 +72,9 @@ pub(crate) fn reject_multi_body_xml(xml: &str) -> Result<(), String> {
                         // An ordinary malformed attribute is a source repair.
                         continue;
                     };
+                    if !allow_repeat_rows && attr.key.as_ref() == b"data-repeat-rows" {
+                        return Err(super::protection::LOCKED.into());
+                    }
                     if attr.key.local_name().as_ref() == b"id"
                         && attr.unescape_value().is_ok_and(|id| writing_id(&id))
                     {
@@ -82,6 +89,9 @@ pub(crate) fn reject_multi_body_xml(xml: &str) -> Result<(), String> {
                 let unparsed = xml.get(offset..).ok_or(RESERVED)?;
                 if unparsed.contains("<od-multibody") || unparsed.contains("<od-owner") {
                     return Err(RESERVED.into());
+                }
+                if !allow_repeat_rows && unparsed.contains("data-repeat-rows=") {
+                    return Err(super::protection::LOCKED.into());
                 }
                 return Ok(());
             }

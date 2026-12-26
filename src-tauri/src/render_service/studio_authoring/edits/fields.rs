@@ -2,10 +2,60 @@
 //! elsewhere. A failed operation discards the entire private replay.
 use super::{DocBlock, HashSet, StudioFieldForm, STALE};
 use crate::models::{studio_form::host_text, StudioFieldDefinition, StudioFieldOccurrence};
+use crate::models::{RepeatPattern, StudioDirectOperation};
 
 const CONFLICT: &str = "选中位置已有填写项，请先解除绑定或选择其他位置";
 const LOCKED: &str = "请先解除这个段落或单元格中的填写项绑定";
 const REMOVAL: &str = "移除内容前请确认所有受影响的填写项";
+
+pub(super) fn guard_patterns(
+    form: Option<&StudioFieldForm>,
+    op: &StudioDirectOperation,
+) -> Result<(), String> {
+    for rule in form.into_iter().flat_map(|f| &f.repeat_rows) {
+        let blocked = match op {
+            StudioDirectOperation::Bind { id, occurrence, .. } => {
+                id == &rule.block_id
+                    && occurrence
+                        .cell
+                        .as_ref()
+                        .is_some_and(|c| c.row == rule.pattern_row)
+            }
+            StudioDirectOperation::Unbind { occurrence_id, .. } => {
+                rule.occurrence_ids.contains(occurrence_id)
+            }
+            StudioDirectOperation::Remove { id, .. } => id == &rule.block_id,
+            StudioDirectOperation::SetExamples(change) => change.ids.contains(&rule.block_id),
+            _ => false,
+        };
+        if blocked {
+            return Err("请先解除表格的增行设置".into());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn set_pattern(
+    form: &mut StudioFieldForm,
+    blocks: &[DocBlock],
+    fixed: &super::Protection,
+    pattern: RepeatPattern,
+) -> Result<(), String> {
+    if form.repeat_rows.contains(&pattern) {
+        return Err("请修改数据行或插入位置".into());
+    }
+    form.repeat_rows.retain(|r| r.block_id != pattern.block_id);
+    form.repeat_rows.push(pattern);
+    let order: std::collections::HashMap<_, _> = blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.id(), i))
+        .collect();
+    form.repeat_rows
+        .sort_by_key(|r| order.get(r.block_id.as_str()));
+    let body = fixed.prefix_ids.len()..blocks.len() - fixed.suffix_ids.len();
+    form.validate_patterns(blocks, body)
+}
 
 pub(super) fn reserve(form: &Option<StudioFieldForm>, issued: &mut HashSet<String>) {
     if let Some(form) = form {
@@ -27,6 +77,7 @@ pub(super) fn bind(
         return Err(STALE.into());
     }
     let form = form.get_or_insert_with(|| StudioFieldForm {
+        repeat_rows: vec![],
         definitions: Vec::new(),
         occurrences: Vec::new(),
     });

@@ -9,7 +9,7 @@ pub(crate) use validation::{
 };
 pub(crate) use wire::parse_table_layout_override;
 use wire::{columns, record, rules};
-pub(super) use wire::{deserialize_layouts, present_record};
+pub(super) use wire::{deserialize_layouts, present_record, records};
 
 const MAX_LAYOUTS: usize = 32;
 const MAX_RULES: usize = 4096;

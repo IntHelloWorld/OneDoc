@@ -251,6 +251,8 @@ Send the same `{baseHash, operations}` as `directDraft.changes` when printing an
 | `bind` | `index`, `id`, `occurrence`, `expected`, optional `definition` | Verify the exact proof substring. Supply a new definition or explicitly link to an existing key by omitting it. |
 | `editField` | `index`, `id`, `occurrenceId`, `definition` | Change a label or initial value for all occurrences of the same key. |
 | `unbind` | `index`, `id`, `occurrenceId` | Restore the original proof at this location and retire an unused definition. |
+| `setRepeatRow` | `index`, `id`, `patternRow`, `beforeRow`, `occurrenceIds` | Verify the [pattern](./STYLE_AND_OOXML.md#direct-authoring-masters) on a fixed table and set or replace its single insertion rule. |
+| `clearRepeatRow` | `index`, `id` | Remove a current rule while preserving the table and its original field bindings. |
 | `remove` | `index`, `id`, optional `unbindIds` | Remove one supported whole item. Refuse removal that would discard a caption or anchor text. |
 | `insert` | `index`, `id`, `side`, `block` | Insert a new item immediately `before` or `after` the target. |
 | `first` | `block` | Insert into an empty master only. |
@@ -264,6 +266,10 @@ Replay starts from the native baseline for every request. At each step the zero-
 For `setExamples`, require exactly the affected fixed IDs in document order and occurrence IDs in form order. Send empty lists when there is no conflict. Marking releases only the selected fixed objects and field positions. A gap in a remaining fixed edge fails the replay. Retire unused field definitions and clear initial values for surviving links affected by this conversion. Author edits preserve membership until an explicit purpose change or deletion.
 
 A bound paragraph or bound cell cannot be updated until unbound. Other cells remain editable. Deleting a bound host requires its complete `unbindIds` list in current occurrence order. Omit the property when the host has no bindings. Retire removed keys and occurrence IDs until replay ends. Fixed-range changes preserve the occurrence graph. Recheck definitions, positions and each host on package reopen. Creation returns only the [detached writing form](./OD_FORMAT_AND_ODXML.md#17-inline-writing-fields).
+
+Clear a repeat rule before altering the pattern's occurrence membership, releasing its fixed table, deleting the host or making it an example. The checked v3 writing form receives the same rule with the fresh host ID. The writer supplies [row instances](./OD_FORMAT_AND_ODXML.md#repeating-form-rows) via `grid.repeatRows` on the existing protected document path. A client cannot supply expanded grid coordinates, replacement formatting or a different policy. The storage checksum stays in the package manifest and is never accepted from IPC.
+
+Saving or loading a recovery draft with row instances requires the checked source document at its pinned path and disk revision. Both operations compare all row identities and values with the disk copy. An unbound draft cannot include `data-repeat-rows`.
 
 - Text edits support titles, subtitles, headings and paragraphs without artwork or equations. Preserve numbering, run formatting and the sequence of tabs and line breaks. Titles, subtitles and headings require visible text.
 - A cell edit changes one visible origin in an explicit grid. Text and rich runs must agree. Preserve the grid, merges, widths and all other cells.
