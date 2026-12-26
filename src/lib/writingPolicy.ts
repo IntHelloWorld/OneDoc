@@ -94,7 +94,7 @@ function shapeIssue(policy: WritingPolicy, doc: DocDocument, baseline?: DocBlock
 
 /** The package, document, embedded snapshot and capabilities must agree before any editable state is published. */
 export function writingContextIssue(state: WritingContext): string | null {
-  if (isMultiBodyWriting(state)) return "[OD_PROTECTED] 多正文文档当前仅支持查看、恢复、保存和另存为。";
+  if (isMultiBodyWriting(state)) return "[OD_PROTECTED] 请在对应正文区域内编辑段落或源码，填写项请单独修改。";
   if (!isProtectedWriting(state)) return writingMarkerIssue(state.document.blocks);
   const { activeNativeTemplate: native, odManifest: manifest, document: doc } = state;
   const policy = native?.writingPolicy;

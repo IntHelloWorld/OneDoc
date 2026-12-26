@@ -278,7 +278,7 @@ impl Session {
         slot.check(expected)?;
         let saved = self
             .base
-            .save(source, destination, &live.doc, &live.assets, &scope)?;
+            .save_editor(source, destination, &live.doc, &live.assets, &scope)?;
         if let Some(path) = target {
             return Ok(Self::new(path.into(), saved));
         }

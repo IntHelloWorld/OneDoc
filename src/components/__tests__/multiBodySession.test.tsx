@@ -368,6 +368,167 @@ async function click(button: HTMLElement) {
 }
 
 describe("native multi-body editing", () => {
+  it("keeps equations out of text inputs while deleting and appending adjacent text", async () => {
+    const p = reply();
+    const id = p.document.blocks[0].id;
+    const equation = { math: "omml", text: "x^{2}" } as const;
+    p.document.blocks[0] = { type: "paragraph", id, runs: [{ text: "Before" }, equation] };
+    p.docXml = multiBodyToXml(p.multiBody.policy, p.document);
+    const updated = step(p, copy => {
+      copy.document.blocks[0] = { type: "paragraph", id, runs: [equation, { text: "After" }] };
+      copy.multiBody.selection = [id];
+    });
+    await open(p);
+    respond(updated);
+    render(<Writer />);
+    await click(screen.getAllByLabelText("编辑段落")[0]);
+    const [left, right] = screen.getAllByRole("textbox") as HTMLTextAreaElement[];
+    expect(left.value).toBe("Before");
+    expect(right.value).toBe("");
+    expect(screen.getByText("行内公式 · 只读")).toBeTruthy();
+    fireEvent.change(left, { target: { value: "" } });
+    fireEvent.change(right, { target: { value: "After" } });
+    await click(screen.getByText("应用修改"));
+    expect(bridge.session.mock.calls[0][0].operations[0].after).toEqual(updated.document.blocks[0]);
+    expect(state().document).toEqual(updated.document);
+    expect(state().updateDocument(p.document)).toBe(false);
+    expect(state().toast?.text).toContain("对应正文区域");
+  });
+
+  it("undoes and redoes native anchor insertion without allowing forward deletion or anchor rebinding", async () => {
+    const p = reply();
+    const { key, policy } = p.multiBody;
+    const ownerId = policy.owners[0].id;
+    const anchorId = p.document.blocks[0].id;
+    const id = anchorId.slice(0, -1) + "2";
+    const picture: Extract<DocBlock, { type: "image" }> = { id, type: "image", src: image,
+      layout: { widthEmu: 300, heightEmu: 100, anchor: {
+        xEmu: -20, yEmu: 0, horizontal: "column", vertical: "paragraph", wrap: "topAndBottom", zIndex: 7,
+      } } };
+    const inserted = step(p, r => {
+      r.document.blocks.splice(1, 0, picture);
+      r.multiBody.selection = [id];
+      r.assets = { [image]: uri };
+    });
+    const undo = step(inserted, r => {
+      r.document = p.document;
+      r.multiBody.selection = [];
+      r.multiBody.dirty = r.multiBody.canUndo = false;
+      r.multiBody.canRedo = true;
+      r.assets = {};
+    });
+    const redo = step(undo, r => {
+      r.document = inserted.document;
+      r.multiBody.selection = [id];
+      r.multiBody.canRedo = false;
+      r.assets = inserted.assets;
+    });
+    const rebound = step(redo, r => {
+      r.document.blocks[1] = { ...picture, layout: { ...picture.layout!, widthEmu: 500 } };
+    });
+    await open(p);
+    respond(inserted, undo, redo, rebound);
+    expect(await state().editMultiBody(key, [{
+      kind: "insert", ownerId, anchorId, side: "after",
+      block: { ...picture, id: "", src: uri.replace("iVBOR", "iVBO R") },
+    }])).toBe(true);
+    await drain();
+    const stable = snapshot();
+    expect(await state().editMultiBody(current().key, [{ kind: "remove", ownerId, before: picture }])).toBe(false);
+    expect(snapshot()).toEqual(stable);
+    await state().undo();
+    expect(current().key).toEqual(undo.multiBody.key);
+    expect(state().document).toEqual(p.document);
+    expect(state().odAssets).toEqual({});
+    expect(state().selectedBlockIds).toEqual([]);
+    await state().redo();
+    expect(current().key).toEqual(redo.multiBody.key);
+    expect(state().document).toEqual(inserted.document);
+    expect(state().odAssets).toEqual(inserted.assets);
+    expect(state().selectedBlockIds).toEqual([id]);
+    const restored = snapshot();
+    await state().undo();
+    expect(snapshot()).toEqual(restored);
+    expect(state().toast?.text).toContain("锚点");
+  });
+
+  it("can redo a recovered frame that omits a later addition with anchored artwork", async () => {
+    const disk = reply();
+    const id = disk.document.blocks[0].id.slice(0, -1) + "2";
+    disk.document.blocks.splice(1, 0, { id, type: "paragraph", runs: [{ text: "Later" }], artwork: {
+      kind: "wrap", shapes: [{ xEmu: -20, yEmu: 30, widthEmu: 400, heightEmu: 300, zIndex: 2 }],
+    } });
+    disk.docXml = multiBodyToXml(disk.multiBody.policy, disk.document);
+    disk.multiBody.recovery = info;
+    const recovered = step(disk, r => {
+      delete r.multiBody.recovery;
+      r.document.blocks.splice(1, 1);
+    });
+    const undo = step(recovered, r => {
+      r.document = disk.document;
+      r.multiBody.dirty = r.multiBody.canUndo = false;
+      r.multiBody.canRedo = true;
+    });
+    const redo = step(undo, r => {
+      r.document = recovered.document;
+      r.multiBody.canRedo = false;
+    });
+    await open(disk);
+    respond(recovered, undo, redo);
+    await state().restoreOdRecoveryDraft();
+    expect(current().canUndo).toBe(true);
+    await state().undo();
+    expect(state().document).toEqual(disk.document);
+    await state().redo();
+    expect(current().key).toEqual(redo.multiBody.key);
+    expect(state().document).toEqual(recovered.document);
+  });
+
+  it("refuses noncanonical image data before sending a mutating IPC", async () => {
+    const p = reply();
+    await open(p);
+    const gap = { ownerId: current().policy.owners[0].id, anchorId: p.document.blocks[0].id, side: "after" } as const;
+    const stable = snapshot();
+    for (const src of [uri.replace("png", "PNG"), uri.slice(0, -1), uri.replace("==", "=A"), "data:image/png;base64,xx=="]) {
+      expect(await state().runMultiBodyCommand(current().key, {
+        action: "image", gap, read: async () => src, alt: "Logo",
+      })).toBe(false);
+      expect(snapshot()).toEqual(stable);
+    }
+    expect(bridge.session).not.toHaveBeenCalled();
+  });
+
+  it("clears whole matches with canonical empty paragraph, list and rich table representations", async () => {
+    const p = reply();
+    const id = (n: number) => p.document.blocks[0].id.slice(0, -1) + n;
+    const rich = [{ text: "a", bold: true }];
+    const kept = [{ text: "keep", italic: true }];
+    p.document.blocks.splice(0, 1,
+      paragraph(id(1), "a"),
+      { id: id(2), type: "list", ordered: true, items: [rich, kept] },
+      { id: id(3), type: "table", headers: ["a"], headerRuns: [rich], rows: [["a"]], rowRuns: [[rich]] },
+      { id: id(4), type: "table", grid: {}, headers: [], rows: [["a", "keep"]], rowRuns: [[rich, kept]] },
+    );
+    p.docXml = multiBodyToXml(p.multiBody.policy, p.document);
+    const revised = step(p, r => {
+      r.document.blocks.splice(0, 4,
+        { id: id(1), type: "paragraph", runs: [] },
+        { id: id(2), type: "list", ordered: true, items: [[], kept] },
+        { id: id(3), type: "table", headers: [""], rows: [[""]] },
+        { id: id(4), type: "table", grid: {}, headers: [], rows: [["", "keep"]], rowRuns: [[[], kept]] },
+      );
+      r.multiBody.selection = [id(4)];
+    });
+    await open(p);
+    respond(revised);
+    expect(await state().runMultiBodyCommand(current().key, {
+      action: "replaceAll", ownerId: current().policy.owners[0].id, find: "a", replace: "",
+    })).toBe(true);
+    const request = bridge.session.mock.calls[0][0];
+    expect(request.operations.map((op: { after: DocBlock }) => op.after)).toEqual(revised.document.blocks.slice(0, 4));
+    expect(state().odDocXml).toBe(revised.docXml);
+  });
+
   it("edits opposite owners, restores the exact selection and refuses the stale equal-text key", async () => {
     const start = reply();
     const left = changeText(start, 0, "First");

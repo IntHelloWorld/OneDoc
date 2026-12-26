@@ -390,6 +390,28 @@ impl CheckedDocument {
         assets: &Assets,
         scope: &MultiBodyScope,
     ) -> Result<Self, String> {
+        self.policy().validate_change(self.doc(), doc, scope)?;
+        self.save_editor(source, target, doc, assets, scope)
+    }
+
+    pub(crate) fn check_frame(
+        &self,
+        doc: &DocDocument,
+        assets: &Assets,
+        scope: &MultiBodyScope,
+    ) -> Result<(), String> {
+        self.verify_editor(doc, assets)?;
+        self.policy().compare_frames(self.doc(), doc, scope, true)
+    }
+
+    pub(crate) fn save_editor(
+        &self,
+        source: &Path,
+        target: &Path,
+        doc: &DocDocument,
+        assets: &Assets,
+        scope: &MultiBodyScope,
+    ) -> Result<Self, String> {
         let _guard = revision::WRITE_LOCK.lock().map_err(|_| INVALID)?;
         let original = open_multi_body(source)?;
         if original.binding != self.binding
@@ -399,10 +421,7 @@ impl CheckedDocument {
         {
             return Err("[OD_REVISION_CONFLICT] 文档已经更改，请重新打开".into());
         }
-        original
-            .policy()
-            .validate_change(original.doc(), doc, scope)?;
-        original.writing.verify(doc, assets)?;
+        original.check_frame(doc, assets, scope)?;
         let mut saved = doc.clone();
         if saved.blocks != self.doc.blocks
             || saved.fields != self.doc.fields

@@ -114,6 +114,8 @@ Both [native](../../src-tauri/src/od_format/multi_body.rs) and [frontend](../../
 
 The [native session](./IPC_AND_SIDECAR_RPC.md#checked-writing-sessions) checks both sides of each move in a single owner. An independent copy gets a new ID. Removing the last material child creates an empty paragraph in the same owner and preserves paragraph layout when available. Edits accept only current embedded pictures or checked raster data converted to content-addressed assets. Dropping the final live reference removes the asset from the next package. Undo and redo keep the bytes reachable through their own history frames. Reviewing and recovering changes preserve these same rules.
 
+Validate a raw image source before embedding it. A direct edit cannot detach an anchor or remove an anchored block. History can undo the insertion of a whole drawing, even after a save. The [checked frame](../../src-tauri/src/od_format/multi_body/package.rs) must still match every anchor frozen into the writing snapshot. Retained blocks keep their anchor properties, marker bindings and section membership.
+
 ## 2. All 13 `DocBlock` Variants & ODXML Mapping
 
 `DocBlock` is the sole block-level AST shared across the frontend canvas, ODXML codecs, Agent tools, and Rust compilation/export engines (Rust uses `#[serde(tag = "type", rename_all = "snake_case")]` with `camelCase` and `snake_case` field aliases; TypeScript defines a discriminated union keyed on literal `type`).

@@ -167,6 +167,7 @@ fn checked(
 }
 
 fn normalize(block: &mut DocBlock, assets: &mut Arc<Assets>) -> Result<(), String> {
+    MultiBodyPolicy::validate_intent_block(block)?;
     if let DocBlock::Image { src, .. } = block {
         if src.starts_with("data:") {
             embed(src, Arc::make_mut(assets))?

@@ -1,6 +1,57 @@
 use super::*;
 
 #[test]
+fn a_complete_new_drawing_is_reversible_across_save_and_recovery_but_not_detachable() {
+    let temp = TempTestDir::new("edit-anchor");
+    let dir = temp.path();
+    let (reg, v) = seed(dir);
+    let mut data = vec![];
+    let mut writer = png::Encoder::new(&mut data, 1, 1).write_header().unwrap();
+    writer.write_image_data(&[27]).unwrap();
+    writer.finish().unwrap();
+    let uri = crate::common::image::asset_bytes_to_data_uri("plot.png", &data);
+    let img = json!({"id":"","type":"image","src":uri,"layout":{"widthEmu":400,"heightEmu":300,
+        "anchor":{"xEmu":1,"yEmu":2,"horizontal":"page","vertical":"page","wrap":"none","zIndex":5}}});
+    for invalid in [format!("{uri} "), uri.replace("base64,", "base64,\u{c}")] {
+        let mut bad = img.clone();
+        bad["src"] = json!(invalid);
+        refuse(&reg, dir, &v, edit(&v, vec![insert(&v, bad)]));
+    }
+    let a = call(&reg, dir, edit(&v, vec![insert(&v, img)])).unwrap();
+    let b = call(&reg, dir, action(&a, "undo")).unwrap();
+    assert_eq!(b["assets"], json!({}));
+    let c = call(&reg, dir, action(&b, "redo")).unwrap();
+    assert_eq!(c["document"], a["document"]);
+    let d = call(&reg, dir, action(&c, "save")).unwrap();
+    let remove = json!({"kind":"remove","ownerId":owner(&v,0),"before":block(&d,1)});
+    refuse(&reg, dir, &d, edit(&d, vec![remove]));
+    let e = call(&reg, dir, action(&d, "undo")).unwrap();
+    assert_eq!(e["document"]["blocks"], v["document"]["blocks"]);
+    assert_eq!(e["assets"], v["assets"]);
+    call(
+        &reg,
+        dir,
+        json!({"action":"checkpoint","key":key(&e),"changes":[]}),
+    )
+    .unwrap();
+    let reg = Sessions::default();
+    let path = Path::new(v["path"].as_str().unwrap());
+    let offered = open(&reg, dir, path);
+    let f = call(&reg, dir, restore_request(&offered)).unwrap();
+    assert_eq!(f["document"], e["document"]);
+    let g = call(&reg, dir, action(&f, "undo")).unwrap();
+    assert_eq!(g["document"], d["document"]);
+    assert_eq!(g["assets"], a["assets"]);
+    let h = call(&reg, dir, action(&g, "redo")).unwrap();
+    let i = call(&reg, dir, action(&h, "save")).unwrap();
+    assert_eq!(i["assets"], json!({}));
+    assert_eq!(
+        open(&reg, dir, path)["document"]["blocks"],
+        v["document"]["blocks"]
+    );
+}
+
+#[test]
 fn linked_fields_are_one_decision_and_only_committed_changes_enter_the_draft() {
     let temp = TempTestDir::new("edit-fields");
     let dir = temp.path();

@@ -51,7 +51,7 @@ export function WritingValue({ id, render }: { id: string; render?: (value: stri
   );
 }
 
-/** An input on each side of every marker keeps editing, paste and IME composition local. */
+/** Text edits on either side of a field or an equation never consume its run. */
 export function WritingTextEditor({ runs, label, disabled, onChange }: {
   runs: TextRun[];
   label: string;
@@ -61,7 +61,7 @@ export function WritingTextEditor({ runs, label, disabled, onChange }: {
   const [draft, setDraft] = useState(runs);
   const parts: TextRun[][] = [[]];
   for (const run of draft) {
-    if (run.fieldRef) parts.push([run], []);
+    if (run.fieldRef || run.math) parts.push([run], []);
     else parts[parts.length - 1].push(run);
   }
   return (
@@ -71,6 +71,10 @@ export function WritingTextEditor({ runs, label, disabled, onChange }: {
         if (id) return <div key={id} className="break-all text-xs text-sky-800">
           <span className="mr-1 text-slate-500">填写项</span>
           <WritingValue id={id} />
+        </div>;
+        if (part[0]?.math) return <div key={index} className="break-all rounded bg-slate-50 px-2 py-1.5">
+          <span className="mr-2 text-xs text-slate-500">行内公式 · 只读</span>
+          <code>{part[0].text}</code>
         </div>;
         const value = part.map(run => run.text).join("");
         return (

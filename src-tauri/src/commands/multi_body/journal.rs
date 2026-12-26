@@ -168,8 +168,7 @@ impl Journal {
         }
         frame.prune();
         frame.select(self.selection.clone())?;
-        policy.validate_change(base.doc(), &frame.doc, &self.scope(base))?;
-        base.verify_editor(&frame.doc, &frame.assets)?;
+        base.check_frame(&frame.doc, &frame.assets, &self.scope(base))?;
         if !frame.dirty(base) || Self::capture(base, &frame)? != *self {
             return Err(INVALID.into());
         }
@@ -210,8 +209,6 @@ pub(super) fn verify_live(
         return Err(INVALID.into());
     }
     let scope = Journal::capture(base, frame)?.scope(base);
-    base.policy()
-        .validate_change(base.doc(), &frame.doc, &scope)?;
-    base.verify_editor(&frame.doc, &frame.assets)?;
+    base.check_frame(&frame.doc, &frame.assets, &scope)?;
     Ok(scope)
 }

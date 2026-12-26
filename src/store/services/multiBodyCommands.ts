@@ -2,6 +2,7 @@ import { assertNever } from "../../lib/assertNever";
 import { replaceAllInDocumentBlocks } from "../../lib/docSearch";
 import { multiBodyOwnerId } from "../../lib/multiBodyPolicy";
 import { computeHeadingDisplay } from "../../lib/numbering";
+import { hasAnyRunFormatting } from "../../lib/odxml/inlineRuns";
 import { deepEqual } from "../../lib/style/pointer";
 import { STALE_WRITING_ERROR } from "../../lib/writingPolicy";
 import type { DocBlock, MultiBodyGap, MultiBodyOperation, TextRun } from "../../types/document";
@@ -66,6 +67,37 @@ export function insertions(gap: MultiBodyGap, blocks: DocBlock[]): MultiBodyOper
   return ordered.map(block => ({ kind: "insert", ...gap, block }));
 }
 
+// Legacy search leaves an empty text run so a plain editor has an input.
+// Strict ODXML uses an empty vector and omits redundant rich cell matrices.
+function canonicalReplacement(block: DocBlock): DocBlock {
+  const clean = (runs: TextRun[]) =>
+    runs.length === 1 && !runs[0].text && !hasAnyRunFormatting(runs) ? [] : runs;
+  const rich = (runs: TextRun[]) => runs.length > 1 || hasAnyRunFormatting(runs);
+  if (block.type === "paragraph") return { ...block, runs: clean(block.runs) };
+  if (block.type === "list") return { ...block, items: block.items.map(clean) };
+  if (block.type === "table") {
+    const result = { ...block };
+    if (!result.caption?.trim()) delete result.caption;
+    if (block.headerRuns?.some(rich)) result.headerRuns = block.headerRuns.map(clean);
+    else delete result.headerRuns;
+    if (block.rowRuns?.some(row => row.some(rich))) result.rowRuns = block.rowRuns.map(row => row.map(clean));
+    else delete result.rowRuns;
+    return result;
+  }
+  if (block.type === "image") {
+    const result = { ...block };
+    if (!result.alt?.trim()) delete result.alt;
+    if (!result.caption?.trim()) delete result.caption;
+    return result;
+  }
+  if (block.type === "quote" || block.type === "toc") {
+    const result = { ...block };
+    if (!result.title?.trim()) delete result.title;
+    return result;
+  }
+  return block;
+}
+
 export async function runMultiBodyCommand(
   get: StoreGet, key: MultiBodyKey, command: MultiBodyCommand
 ): Promise<boolean> {
@@ -88,7 +120,9 @@ export async function runMultiBodyCommand(
         if (!before) throw new Error(BOUNDARY);
         operations = [{ kind: "move", ...gap, before }];
       } else if (command.action === "image") {
-        operations = insertions(gap, [{ type: "image", id: "", alt: command.alt, src: await command.read() }]);
+        operations = insertions(gap, [{
+          type: "image", id: "", ...(command.alt.trim() && { alt: command.alt }), src: await command.read(),
+        }]);
       } else {
         const text = await command.read();
         if (!text || text.includes("\uFFFC")) throw new Error("请粘贴不含字段标记的纯文本。");
@@ -103,7 +137,7 @@ export async function runMultiBodyCommand(
       const result = replaceAllInDocumentBlocks({ ...state.document, blocks: local }, find, replace, caseSensitive);
       if (!result.totalCount) return false;
       operations = result.doc.blocks.flatMap((after, i) => deepEqual(local[i], after)
-        ? [] : [{ kind: "replace", ownerId, before: local[i], after }]);
+        ? [] : [{ kind: "replace", ownerId, before: local[i], after: canonicalReplacement(after) }]);
     } else {
       const ids = new Set(command.blockIds);
       const selected = blocks.filter(b => ids.has(b.id));

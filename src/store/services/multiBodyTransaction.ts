@@ -1,6 +1,7 @@
 import { indexMultiBodyReview } from "../../lib/docDiff";
+import { isDeclaredOdAssetPath } from "../../lib/imagePolicy";
 import {
-  multiBodyChangeIssue, multiBodyOwnerId, multiBodySourceIssue,
+  multiBodyChangeIssue, multiBodyHistoryIssue, multiBodyOwnerId, multiBodySourceIssue,
 } from "../../lib/multiBodyPolicy";
 import { multiBodyFromXml } from "../../lib/odxml/multiBody";
 import { deepEqual } from "../../lib/style/pointer";
@@ -25,6 +26,18 @@ function locate(blocks: DocBlock[], ownerId: string, id: string): number {
   const index = blocks.findIndex(b => b.id === id);
   if (index < 0 || multiBodyOwnerId(id) !== ownerId) refuse(BOUNDARY);
   return index;
+}
+
+// Native embedding accepts canonical raster MIME names and standard Base64.
+// Compare against the same whitespace-free representation the IPC returns.
+function projectedImage(block: DocBlock): DocBlock {
+  if (block.type !== "image" || isDeclaredOdAssetPath(block.src)) return block;
+  const header = /^data:image\/(?:png|jpeg|gif|webp|bmp);base64,/.exec(block.src)?.[0];
+  if (!header) refuse("请使用内嵌的 PNG、JPEG、GIF、WebP 或 BMP 图片。");
+  const body = block.src.slice(header.length).replace(/[ \t\r\n]/g, "");
+  if (body.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(body) ||
+      btoa(atob(body.slice(-4))) !== body.slice(-4)) refuse("图片的 Base64 编码无效。");
+  return { ...block, src: header + body };
 }
 
 /** Private preview of the intent. Placeholder IDs never leave this function.
@@ -104,7 +117,7 @@ export function previewMultiBody(policy: MultiBodyPolicy, base: DocDocument, ope
   const scope = { ownerIds: [...owners], fieldKeys: [...fields], freshIds, allowTitle };
   const issue = multiBodyChangeIssue(policy, base, doc, scope);
   if (issue) refuse(issue);
-  return { scope, doc };
+  return { scope, doc: { ...doc, blocks: doc.blocks.map(projectedImage) } };
 }
 
 // Native allocates new block identities and embeds image bytes. Reconcile only
@@ -122,7 +135,7 @@ function verifyReplay(
       block = { ...planned, id: accepted.id };
     }
     if (block.type === "image" && block.src.startsWith("data:")) {
-      if (accepted.type !== "image" || assets[accepted.src] !== block.src.replace(/\s/g, "")) {
+      if (accepted.type !== "image" || assets[accepted.src] !== block.src) {
         refuse(STALE_WRITING_ERROR);
       }
       block = { ...block, src: accepted.src };
@@ -195,10 +208,12 @@ export async function transactMultiBody(set: StoreSet, get: StoreGet, intent: Mu
       if (freshIds.length !== preview.scope.freshIds.length) refuse(STALE_WRITING_ERROR);
       verifyReplay(preview, result.document, result.assets);
     }
-    const issue = multiBodyChangeIssue(policy, base, result.document, {
-      ownerIds: policy.owners.filter(o => o.kind === "writable").map(o => o.id),
-      fieldKeys: policy.editableFieldKeys, allowTitle: true, ...preview?.scope, freshIds,
-    });
+    const issue = request.action === "undo" || request.action === "redo"
+      ? multiBodyHistoryIssue(policy, base, result.document)
+      : multiBodyChangeIssue(policy, base, result.document, {
+        ownerIds: policy.owners.filter(o => o.kind === "writable").map(o => o.id),
+        fieldKeys: policy.editableFieldKeys, allowTitle: true, ...preview?.scope, freshIds,
+      });
     if (issue) refuse(issue);
     const unchanged = deepEqual(reply.document, start.document);
     set({

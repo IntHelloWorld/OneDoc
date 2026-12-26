@@ -222,6 +222,26 @@ function checkBoundaries(base: DocBlock[], next: DocBlock[]): string | null {
 export function multiBodyChangeIssue(
   policy: MultiBodyPolicy, base: DocDocument, next: DocDocument, scope: MultiBodyScope
 ): string | null {
+  return compareFrames(policy, base, next, scope, "edit");
+}
+
+/** Only for generation-checked native undo/redo replies. Native history also
+ * checks the anchors required by the writing snapshot against each frame. */
+export function multiBodyHistoryIssue(
+  policy: MultiBodyPolicy, base: DocDocument, next: DocDocument
+): string | null {
+  const previous = new Set(base.blocks.map(block => block.id));
+  return compareFrames(policy, base, next, {
+    ownerIds: policy.owners.filter(owner => owner.kind === "writable").map(owner => owner.id),
+    freshIds: next.blocks.filter(block => !previous.has(block.id)).map(block => block.id),
+    fieldKeys: policy.editableFieldKeys, allowTitle: true,
+  }, "history");
+}
+
+function compareFrames(
+  policy: MultiBodyPolicy, base: DocDocument, next: DocDocument,
+  scope: MultiBodyScope, transition: "edit" | "history"
+): string | null {
   const issue = multiBodyIssue(policy, base) ?? multiBodyIssue(policy, next);
   if (issue) return issue;
   const writable = new Set(policy.owners.filter(owner => owner.kind === "writable").map(owner => owner.id));
@@ -257,6 +277,9 @@ export function multiBodyChangeIssue(
   }
   if (fresh.size) return problem(`新块标识 ${fresh.values().next().value} 未使用或已经存在。`);
   for (const block of base.blocks) {
+    // Travelling across an insertion can drop its whole anchored block.
+    // A surviving block must still retain the exact anchor and artwork.
+    if (transition === "history" && !current.has(block.id)) continue;
     if (!deepEqual(binding(block), binding(current.get(block.id)))) {
       return problem(`块 ${block.id} 的锚点和绘图不能拆分或重新绑定。`);
     }

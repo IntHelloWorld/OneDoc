@@ -103,6 +103,10 @@ struct Checked<'d> {
 }
 
 impl MultiBodyPolicy {
+    pub(crate) fn validate_intent_block(block: &DocBlock) -> Result<(), String> {
+        check_block(block).map_err(|e| format!("[OD_PROTECTED] {e}"))
+    }
+
     pub(crate) fn block_owner_id(&self, block_id: &str) -> Result<String, String> {
         let Some((owner, nonce)) = block_id.strip_prefix("b_").and_then(|s| s.split_once('_'))
         else {
@@ -257,6 +261,19 @@ impl MultiBodyPolicy {
         next: &DocDocument,
         scope: &MultiBodyScope,
     ) -> Result<(), String> {
+        self.compare_frames(base, next, scope, false)
+    }
+
+    /// Only for a checked history transition after verifying the frozen
+    /// writing bindings. Undo may retire a complete drawing introduced by
+    /// the writer. Surviving objects, sections and all template anchors stay bound.
+    pub(crate) fn compare_frames(
+        &self,
+        base: &DocDocument,
+        next: &DocDocument,
+        scope: &MultiBodyScope,
+        history: bool,
+    ) -> Result<(), String> {
         let before = self.checked(base)?;
         let after = self.checked(next)?;
         if base.style_profile_id != next.style_profile_id
@@ -292,7 +309,7 @@ impl MultiBodyPolicy {
                 if matches!(owner, MultiBodyOwner::Fixed { .. }) {
                     return Err(format!("[OD_PROTECTED] owners[{i}] 固定区域不可写"));
                 }
-                check_edit(old, new, &mut fresh)
+                check_edit(old, new, &mut fresh, history)
                     .map_err(|e| format!("[OD_PROTECTED] owners[{i}] {e}"))?;
             } else if old != new {
                 return Err(format!(
@@ -352,6 +369,7 @@ fn check_edit(
     before: &[DocBlock],
     after: &[DocBlock],
     fresh: &mut HashSet<&str>,
+    history: bool,
 ) -> Result<(), String> {
     let mut remaining = HashMap::new();
     let mut section = 0;
@@ -375,7 +393,7 @@ fn check_edit(
     }
     if remaining
         .values()
-        .any(|(_, block)| is_section(block) || anchor(block).is_some())
+        .any(|(_, block)| is_section(block) || (!history && anchor(block).is_some()))
     {
         return Err("不能移除分节符或锚定对象".into());
     }
