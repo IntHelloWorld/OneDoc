@@ -28,7 +28,7 @@ function snapshot(store: AgentStoreState, sectionId?: string) {
   const slice = readOdXmlSliceFromAst(xml, doc.blocks, lineMap, { sectionId, writingRevision }, numbering);
   if (slice.error) throw new Error(slice.error);
   return {
-    key, pending, doc, policy, numbering, lineMap, xml, sectionId,
+    key, pending, doc, policy, numbering, lineMap, xml, sectionId, selected: new Set(store.selectedBlockIds),
     startLine: slice.startLine, endLine: slice.endLine, totalLines: slice.totalLines,
     revision: "multi_" + slice.revision, docRevision: "multi_" + slice.docRevision,
   };
@@ -44,7 +44,7 @@ function targetsFor(view: Snapshot) {
     requireInput(ownerId && owners.has(ownerId) && range, "正文块定位失效。");
     const writable = owners.get(ownerId) === "writable" && type !== "section_break";
     return {
-      blockId, ownerId, startLine: range[0], endLine: range[1], writable,
+      blockId, ownerId, startLine: range[0], endLine: range[1], writable, selected: view.selected.has(blockId),
       operations: writable ? ["read", "replace", "source"] : ["read"],
     };
   });

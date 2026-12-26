@@ -494,7 +494,7 @@ export function TitleBar({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
-          {!multiBody && <button
+          <button
             type="button"
             onClick={() => onToggleAgentPanel?.()}
             aria-label="切换 AI 面板"
@@ -507,7 +507,7 @@ export function TitleBar({
             }`}
           >
             <PanelRight className="w-[15px] h-[15px]" strokeWidth={1.5} />
-          </button>}
+          </button>
 
           <div ref={overflowContainerRef} className="relative">
             <button

@@ -14,6 +14,7 @@ import {
   stopAgentExecution,
 } from "../../lib/agent";
 import { useActiveStyle, useAppStore } from "../../store/useAppStore";
+import { isMultiBodyWriting } from "../../lib/writingPolicy";
 import { OneDocAiPrismIcon } from "../common/BrandIcons";
 
 export interface AgentComposerProps {
@@ -30,6 +31,7 @@ export function AgentComposer({
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const activeFileName = useAppStore((s) => s.activeFileName);
+  const multiBody = useAppStore(isMultiBodyWriting);
   const selectedBlockIds = useAppStore((s) => s.selectedBlockIds);
   const attachedFiles = useAppStore((s) => s.attachedFiles);
   const isAgentRunning = useAppStore((s) => s.isAgentRunning);
@@ -109,7 +111,7 @@ export function AgentComposer({
             <span className="truncate">{activeFileName}</span>
           </span>
 
-          <button
+          {!multiBody && <button
             type="button"
             onClick={() => openTemplateStudio({ mode: "tune_active_doc" })}
             title="点击打开模板工作室"
@@ -117,7 +119,7 @@ export function AgentComposer({
           >
             <OneDocAiPrismIcon size={11} variant="plain" />
             <span className="truncate">{activeStyle.name}</span>
-          </button>
+          </button>}
 
           {selectedBlockIds.length > 0 && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#FEF3C7] text-[#B45309] tabular-nums">
@@ -134,7 +136,7 @@ export function AgentComposer({
             </span>
           )}
 
-          {attachedFiles.map((f) => (
+          {!multiBody && attachedFiles.map((f) => (
             <span
               key={f.path}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#EFF6FF] text-[#1D4ED8] max-w-[165px]"
@@ -159,7 +161,7 @@ export function AgentComposer({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               handleSend();
             }
@@ -170,6 +172,8 @@ export function AgentComposer({
               ? "生成中可输入纠偏指令，Enter 发送途中引导 (Steer)..."
               : selectedBlockIds.length > 0
               ? "输入针对已选区块的改写、扩写或润色要求..."
+              : multiBody
+              ? "描述要修改的段落或填写项，修改后可逐项审阅..."
               : "描述写作目标、文档大纲或排版调整..."
           }
           className="w-full resize-none px-0.5 pt-1 pb-0.5 text-[13px] leading-relaxed text-[#0F172A] placeholder:text-[#94A3B8] outline-none bg-transparent select-text"

@@ -23,7 +23,7 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const studioOpen = useAppStore((s) => s.styleStudioOpen);
   const multiBody = useAppStore(isMultiBodyWriting);
-  const agentPanelOpen = useAppStore((s) => s.agentPanelOpen) && !multiBody;
+  const agentPanelOpen = useAppStore((s) => s.agentPanelOpen);
   const setAgentPanelOpen = useAppStore((s) => s.setAgentPanelOpen);
   const [promptSignal, setPromptSignal] = useState<{
     nonce: number;

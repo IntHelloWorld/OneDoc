@@ -145,7 +145,10 @@ describe("checked multi-body writing sessions", () => {
       .toEqual(fields ? [true, false, true, true] : [true, false, true]);
     expect(await state().exportActiveRedlineDocx()).toBeNull();
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
-    const { container } = render(<><TitleBar /><MultiBodyReader /></>);
+    const toggleAgent = vi.fn();
+    const { container } = render(<><TitleBar onToggleAgentPanel={toggleAgent} /><MultiBodyReader /></>);
+    fireEvent.click(screen.getByRole("button", { name: "切换 AI 面板" }));
+    expect(toggleAgent).toHaveBeenCalledTimes(1);
     const sections = container.querySelectorAll("[data-owner-kind]");
     expect(Array.from(sections, el => el.getAttribute("data-owner-kind"))).toEqual(["writable", "fixed", "writable"]);
     expect(sections[1].textContent).toContain(fields ? "Alex" : "Fixed prompt");

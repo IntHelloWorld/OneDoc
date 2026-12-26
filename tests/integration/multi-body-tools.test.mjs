@@ -123,7 +123,9 @@ const unnumber = read => read.content.replace(/^\d+: /gm, "");
 
 test("one heading exposes distinct targets and searches resolved fields through the Sidecar", async () => {
   assert.equal(tools.length, 13);
+  useAppStore.setState({ selectedBlockIds: [child(3)] });
   const tree = await call("od_tree");
+  assert.deepEqual(tree.targets.filter(t => t.selected).map(t => t.blockId), [child(3)]);
   assert.equal(tree.sections.length, 1);
   const read = await call("od_read", { sectionId });
   assert.equal(read.docRevision, tree.docRevision);
