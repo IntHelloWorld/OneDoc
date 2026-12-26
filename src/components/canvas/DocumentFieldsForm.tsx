@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AlertCircle, ChevronDown, ChevronRight, FileInput, Pencil } from "lucide-react";
+import { AlertCircle, ChevronDown, ChevronRight, FileInput, Pencil, Plus } from "lucide-react";
 import {
   type DocumentFieldInput,
   collectFieldLocationBadges,
@@ -7,8 +7,11 @@ import {
   compareCodePoint,
   normalizeDocumentFields,
 } from "../../lib/templateFields";
+import { patternFields, patternIssue } from "../../lib/repeatRows";
+import { writingRevision } from "../../lib/writingPolicy";
+import { useAppStore } from "../../store/useAppStore";
 import { validSingleLine, writingFieldRows } from "../../lib/writingFields";
-import type { DocDocument } from "../../types/document";
+import type { DocDocument, RepeatRowRule } from "../../types/document";
 import type { DotxTemplateEntry, TemplateFieldDef, WritingFieldForm } from "../../types/style";
 import { UI_INPUT_CLS } from "../common/FormControls";
 
@@ -53,8 +56,9 @@ interface MergedFieldRow {
   fixedCell?: boolean;
 }
 
-function FixedCellInput({ id, value, readOnly, onValue }: {
+function FixedCellInput({ id, value, readOnly, onValue, repeatKey }: {
   id: string;
+  repeatKey?: string;
   value: string;
   readOnly: boolean;
   onValue(value: string): void;
@@ -66,7 +70,7 @@ function FixedCellInput({ id, value, readOnly, onValue }: {
     return true;
   }
   return <>
-    <textarea id={id} data-cell-field rows={2} value={value} readOnly={readOnly} disabled={readOnly}
+    <textarea id={id} data-cell-field data-field-key={repeatKey} data-testid={repeatKey && "document-repeat-value"} rows={2} value={value} readOnly={readOnly} disabled={readOnly}
       className={UI_INPUT_CLS + " min-h-14 resize-y break-words"} placeholder="在此填写，长文字自动换行"
       aria-invalid={!!issue} aria-describedby={issue ? id+"-error" : undefined}
       onPaste={event => {
@@ -298,6 +302,8 @@ export function DocumentFieldsForm({
             })}
           </div>
 
+          {policy?.form?.repeatRows?.map((rule,index) =>
+            <RepeatedFields key={rule.blockId} doc={doc} form={policy.form!} rule={rule} number={index+1} readOnly={readOnly} />)}
           {diagnostics.length > 0 && (
             <div className="rounded-lg bg-[#FFFBEB] border border-[#FDE68A] px-3 py-2 space-y-1">
               <div className="text-[11px] font-medium text-[#92400E]">
@@ -321,4 +327,70 @@ export function DocumentFieldsForm({
       )}
     </section>
   );
+}
+
+const groupSize = 6;
+
+function RepeatedFields({ doc,form,rule,number,readOnly }: {
+  doc: DocDocument;
+  form: WritingFieldForm;
+  rule: RepeatRowRule;
+  number: number;
+  readOnly: boolean;
+}) {
+  const revision = useAppStore(writingRevision);
+  const edit = useAppStore(s => s.editRepeatRow);
+  const live = useAppStore(s => s.document === doc && s.activeNativeTemplate?.writingPolicy?.form === form);
+  const [group,setGroup] = useState<number>();
+  const { blockId,patternRow,beforeRow } = rule;
+  const table = doc.blocks.find(b => b.id === blockId);
+  if (table?.type !== "table" || !table.grid) throw Error("无法确认重复行所属表格。");
+  const rows = table.grid.repeatRows ?? [];
+  const fields = patternFields(form.occurrences,blockId,patternRow);
+  const labels = new Map(writingFieldRows(form).map(f => [f.key,f.label]));
+  const keys = [...new Set(fields.map(f => f.key))];
+  const last = Math.max(0,Math.ceil(rows.length/groupSize) - 1);
+  const current = Math.min(group ?? last,last);
+  const start = current * groupSize;
+  const issue = patternIssue(table,patternRow,beforeRow,rows.length+1);
+  const disabled = readOnly || !revision || !live;
+  function append() {
+    if (revision && !disabled && edit(revision,{ type:"append", blockId })) setGroup(undefined);
+  }
+  return <section className="space-y-3 border-t border-slate-100 pt-3 text-xs" data-testid="document-repeat-table">
+    <div className="flex flex-wrap items-center gap-2">
+      <h3 className="font-medium text-slate-800">可增加行的表格 {number}</h3>
+      <span className="mr-auto text-slate-500">沿用第 {patternRow+1} 行 · 已增加 {rows.length} 行</span>
+      <button type="button" className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-1.5 text-blue-700 hover:bg-blue-100 disabled:opacity-40"
+        data-testid="document-repeat-add" disabled={disabled || !!issue} onClick={append}>
+        <Plus size={14} />添加一行
+      </button>
+    </div>
+    {issue && <p className="text-amber-800">{issue}</p>}
+    {rows.slice(start,start+groupSize).map((row,i) =>
+      <fieldset key={row.id} className="rounded-lg border border-slate-200 px-3 pb-3 pt-1.5"
+        data-testid="document-repeat-row" data-row-id={row.id}>
+        <legend className="px-1 font-medium text-slate-700">第 {beforeRow+start+i+1} 行</legend>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {keys.map(key => {
+            const count = fields.filter(f => f.key === key).length;
+            const id = row.id+"-"+key;
+            return <div key={key}>
+              <label className="mb-1 flex items-center gap-1 font-medium text-slate-800" htmlFor={id}>
+                {labels.get(key)}{count > 1 && <span className="text-blue-700">本行 {count} 处联动</span>}
+              </label>
+              <FixedCellInput id={id} repeatKey={key} value={row.values[key] ?? ""} readOnly={disabled}
+                onValue={value => {
+                  if (revision && !disabled) edit(revision,{ type:"value",blockId,rowId:row.id,key,value });
+                }} />
+            </div>;
+          })}
+        </div>
+      </fieldset>)}
+    {last > 0 && <div className="flex justify-center gap-3">
+      <button type="button" disabled={!current} onClick={() => setGroup(current-1)}>上一组</button>
+      <span>{current+1} / {last+1}</span>
+      <button type="button" disabled={current === last} onClick={() => setGroup(current+1)}>下一组</button>
+    </div>}
+  </section>;
 }

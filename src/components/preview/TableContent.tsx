@@ -7,6 +7,7 @@ import type { DocBlock, TableGridCell, TextRun } from "../../types/document";
 import type { TableBorder, TableBorders, TableCellStyle } from "../../types/layouts";
 import type { StyleProfile } from "../../types/style";
 import { renderHighlightedText, renderRuns } from "./InlineRenderers";
+import { RowValues, useRepeatRule } from "./WritingFields";
 import type { HighlightConfig } from "./previewHelpers";
 
 interface TableContentProps {
@@ -61,6 +62,7 @@ function cellBox(
 }
 
 export function TableContent({ block, style, highlight, renderInput }: TableContentProps) {
+  const rule = useRepeatRule(block.id);
   const layout = resolveTableGrid(block);
   const named = resolveTableLayout(block, style.tableLayouts);
   const styles = named && layout && resolveTableStyles(named, layout.rows.length, layout.cells[0].length);
@@ -105,7 +107,7 @@ export function TableContent({ block, style, highlight, renderInput }: TableCont
     ? style.typography.tableHeader.color
     : style.table.headerTextColor || "#FFFFFF";
 
-  function renderRow(values: string[], bodyIndex?: number) {
+  function renderRow(values: string[], bodyIndex?: number, instance?: string) {
     const header = bodyIndex === undefined;
     const index = header ? 0 : bodyIndex + Number(block.headers.length > 0);
     const spec = layout?.rows[index];
@@ -128,7 +130,7 @@ export function TableContent({ block, style, highlight, renderInput }: TableCont
       breakInside: row.cantSplit ? "avoid" : undefined,
     } : undefined;
     return (
-      <tr key={index} style={layout ? rowBox : rowStyle}>
+      <tr key={index} data-repeat-instance={instance} style={layout ? rowBox : rowStyle}>
         {gap(spec?.before)}
         {values.map((text, col) => {
           const origin = layout?.cells[index][col];
@@ -185,6 +187,17 @@ export function TableContent({ block, style, highlight, renderInput }: TableCont
   // in the body's row group, with their semantic th elements intact.
   const header = block.headers.length ? renderRow(block.headers) : undefined;
   const crossesHeader = layout?.cells[0].some((cell) => cell?.rowSpan);
+  const body = block.rows.map((row,index) => renderRow(row,index));
+  if (block.grid?.repeatRows) {
+    if (!rule || renderInput) throw Error("Unverified repeated table rows");
+    const offset = Number(!!header);
+    const row = rule.patternRow - offset;
+    const copies = block.grid.repeatRows.map(instance =>
+      <RowValues key={instance.id} row={instance} ids={rule.occurrenceIds}>
+        {renderRow(block.rows[row],row,instance.id)}
+      </RowValues>);
+    body.splice(rule.beforeRow - offset,0,...copies);
+  }
   return (
     <div className={named?.compactAfter ? "mt-2" : "my-2"}>
       {block.grid?.layoutRef && !named && !renderInput && (
@@ -210,7 +223,7 @@ export function TableContent({ block, style, highlight, renderInput }: TableCont
         )}
         <tbody>
           {crossesHeader && header}
-          {block.rows.map(renderRow)}
+          {body}
         </tbody>
       </table>
     </div>

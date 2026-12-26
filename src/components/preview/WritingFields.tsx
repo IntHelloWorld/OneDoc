@@ -1,16 +1,18 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { editTextRuns } from "../../lib/odxml/inlineRuns";
 import { writingFieldRows } from "../../lib/writingFields";
-import type { TextRun } from "../../types/document";
+import type { RepeatRow, TextRun } from "../../types/document";
 import type { WritingFieldForm } from "../../types/style";
 
 interface DisplayValue {
+  key: string;
   label: string;
   readOnly: boolean;
   current: string;
   proposed: string;
 }
 
+const Rules = createContext<WritingFieldForm["repeatRows"]>(undefined);
 const ValueMap = createContext<ReadonlyMap<string, DisplayValue> | undefined>(undefined);
 export const ShowOriginalFields = createContext(false);
 
@@ -29,11 +31,34 @@ export function WritingValues({
     const map = new Map<string, DisplayValue>();
     for (const { label, key, occurrences } of writingFieldRows(form)) {
       const current = fields?.[key] ?? "";
-      const value = { label, readOnly, current, proposed: proposed ? proposed[key] ?? "" : current };
+      const value = { key, label, readOnly, current, proposed: proposed ? proposed[key] ?? "" : current };
       for (const occurrence of occurrences) map.set(occurrence.occurrenceId, value);
     }
     return map;
   }, [form, fields, proposed, readOnly]);
+  return <Rules.Provider value={form?.repeatRows}>
+    <ValueMap.Provider value={values}>{children}</ValueMap.Provider>
+  </Rules.Provider>;
+}
+
+export function useRepeatRule(id: string) {
+  return useContext(Rules)?.find(rule => rule.blockId === id);
+}
+
+/** Reuse the printed paragraph runs and the immutable occurrence order,
+ * resolving each marker strictly inside this independent row. */
+export function RowValues({ row, ids, children }: {
+  row: RepeatRow;
+  ids: string[];
+  children: ReactNode;
+}) {
+  const base = useContext(ValueMap);
+  const values = useMemo(() => new Map(ids.map(id => {
+    const field = base?.get(id);
+    if (!field) throw Error("Missing repeat row field");
+    const value = row.values[field.key] ?? "";
+    return [id,{ ...field, current:value, proposed:value }] as const;
+  })),[base,ids,row]);
   return <ValueMap.Provider value={values}>{children}</ValueMap.Provider>;
 }
 

@@ -212,6 +212,80 @@ describe("inline field form and page editing", () => {
     expect(state().document.blocks).toEqual(blocks);
   });
 
+
+  it("adds independent merged rows before two totals with linked values scoped to each row", () => {
+    const form = {
+      definitions: nativeTemplate.writingPolicy!.form!.definitions,
+      occurrences:[first,second,third].map((occurrenceId,i) => ({
+        key:i === 2 ? other : key, occurrenceId,blockId:"table",cell:{ row:1,col:[1,3,4][i] },
+      })),
+      repeatRows:[{ blockId:"table", patternRow:1,beforeRow:2,occurrenceIds:[first,second,third] }],
+    };
+    const native = { ...nativeTemplate,writingPolicy:{ ...nativeTemplate.writingPolicy!,prefixIds:["table"],form } };
+    const ref = (fieldRef:string) => [{ text:"\ufffc",fieldRef,bold:true }];
+    const doc: DocDocument = {
+      ...document,fields:{ [key]:"Original",[other]:"Example" },
+      blocks:[
+        { id:"table",type:"table",headers:["Item","Entry","Unit","Copy","Price"],colWidths:[2,3,1,2,2],
+          rows:[["Fixed","\ufffc","","\ufffc","\ufffc"],["Subtotal","","","",""],["Total","","","",""]],
+          grid:{ cells:[{ row:1,col:1,colSpan:2 },{ row:2,col:0,colSpan:5 },{ row:3,col:0,colSpan:5 }] },
+          rowRuns:[
+            [[{ text:"Fixed" }],ref(first),[],ref(second),ref(third)],
+            [[{ text:"Subtotal" }],[],[],[],[]],[[{ text:"Total" }],[],[],[],[]],
+          ] },
+        { id:"body",type:"paragraph",runs:[{ text:"Body" }] },
+      ],
+    };
+    useAppStore.setState({
+      document:doc,activeFileName:"file.od",activeFileKind:"od",odDiskRevision:"disk",
+      activeNativeTemplate:native,templateSnapshot:profile,effectiveStyle:profile,docOverrides:{},
+      odManifest:{
+        format:FIXED_FORMAT,schemaVersion:1,requiredCapabilities:["fixed-edges-v1","inline-fields-v1","repeat-rows-v1"],
+        docId:doc.id,title:doc.title,updatedAt:"",templateId:profile.id,templateName:profile.name,templateHash:"profile",
+      },
+      selectedBlockIds:[],pendingDiff:null,undoStack:[],redoStack:[],
+    });
+    function Writer({ stale }: { stale?: boolean }) {
+      const live = useAppStore(s => s.document);
+      return <PagedPreview topSlot={<DocumentFieldsForm doc={stale ? doc : live} nativeTemplate={native}
+        onChangeField={state().updateDocumentField} />} />;
+    }
+    const { container,rerender } = render(<Writer />);
+    const add = () => fireEvent.click(screen.getByTestId("document-repeat-add"));
+    const rows = () => screen.getAllByTestId("document-repeat-row");
+    const inputs = (i:number) => within(rows()[i]).getAllByTestId("document-repeat-value") as HTMLTextAreaElement[];
+    const fill = (i:number,col:number,value:string) => fireEvent.change(inputs(i)[col],{ target:{ value } });
+    const printed = () => Array.from(container.querySelectorAll<HTMLTableRowElement>('[data-block-id="table"] tbody tr'));
+    add();
+    expect(inputs(0).map(el => el.value)).toEqual(["",""]);
+    expect(rows()[0].textContent).toContain("姓名（1）");
+    expect(rows()[0].textContent).toContain("姓名（2）");
+    fill(0,0,"Alpha");
+    fill(0,1,"100");
+    add();
+    expect(inputs(1).map(el => el.value)).toEqual(["",""]);
+    fill(1,0,"Beta");
+    fill(1,1,"200");
+    const output = printed();
+    expect(output.map(row => row.textContent)).toEqual([
+      "FixedOriginalOriginalExample","FixedAlphaAlpha100","FixedBetaBeta200","Subtotal","Total",
+    ]);
+    expect(output[1].dataset.repeatInstance).toBe(rows()[0].dataset.rowId);
+    expect(output[1].cells[1].colSpan).toBe(2);
+    expect(output[3].cells[0].colSpan).toBe(5);
+    expect(state().document.fields).toEqual(doc.fields);
+    expect(state().odDocXml).not.toContain("FixedAlpha");
+    for (let i = 0; i < 5; i++) add();
+    expect(rows()).toHaveLength(1);
+    expect(inputs(0).map(el => el.value)).toEqual(["",""]);
+    fireEvent.click(screen.getByRole("button",{ name:"上一组" }));
+    expect(rows()).toHaveLength(6);
+    expect(inputs(0)[0].value).toBe("Alpha");
+    expect(inputs(1)[0].value).toBe("Beta");
+    rerender(<Writer stale />);
+    expect(screen.getByTestId("document-repeat-add").hasAttribute("disabled")).toBe(true);
+  });
+
   it("renders original and proposed values separately before review and clears the suggestion on rejection", () => {
     const card = setup();
     act(() => {

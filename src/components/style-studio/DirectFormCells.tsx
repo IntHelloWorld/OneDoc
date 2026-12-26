@@ -117,9 +117,10 @@ function Permissions({ session, editor, close }: { session: Session; editor: Dir
       <div className="min-h-24 flex-1 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
         {cells.slice(index*pageSize,(index+1)*pageSize).map(cell => {
           const editable = cell.lines.filter(line => !line.locked).map(line => line.id);
-          const count = editable.filter(id => selected.has(id)).length;
-          const partial = count > 0 && count < editable.length;
-          const all = count > 0 && count === editable.length;
+          const visible = editable.length ? editable : cell.lines.map(line => line.id);
+          const count = visible.filter(id => selected.has(id)).length;
+          const partial = count > 0 && count < visible.length;
+          const all = count > 0 && count === visible.length;
           const hasPartial = cell.lines.some(line => line.partial) || partial;
           return <div key={cell.id} className={"px-3 py-2 " + (count ? "bg-blue-50/60" : "")}>
             <label className="flex cursor-pointer items-center gap-2 text-xs">

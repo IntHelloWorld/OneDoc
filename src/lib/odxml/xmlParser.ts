@@ -190,6 +190,7 @@ export function parseXmlTree(
   occurrences?: readonly { occurrenceId: string; blockId: string }[],
   mode: "legacy" | "multiBody" = "legacy",
   fixed?: ReadonlySet<string>,
+  rows?: ReadonlyMap<string,string>,
 ): XmlParseResult {
   const multiBody = mode === "multiBody";
   let markerIndex = 0;
@@ -517,6 +518,8 @@ export function parseXmlTree(
           };
         }
       }
+      if (attrName === "data-repeat-rows" && (!rows || !topLevelBlock || tagName !== "table" ||
+          attrs.has(attrName) || !hasValue)) return { error: FIELD_SOURCE_ERROR, errorLine: attrLine };
       if (attrName === "data-grid" && (
         tagName !== "table" || !topLevelBlock ||
         !hasValue || attrVal !== "true" || attrs.has(attrName)
@@ -566,6 +569,11 @@ export function parseXmlTree(
     if (preciseChild && attrs.has("data-width-mm")) invalidPictureAttr = "data-width-mm";
     if (invalidPictureAttr && (pictureLayout || preciseChild)) {
       return { error: `第 ${tagStartLine} 行图片属性 ${invalidPictureAttr} 重复或无效`, errorLine: tagStartLine };
+    }
+    // A source edit must retain exactly the checked instances. The fixed
+    // block comparison restores their typed values after parsing.
+    if (attrs.has("data-repeat-rows") && rows?.get(attrs.get("id")!) !== attrs.get("data-repeat-rows")) {
+      return { error: FIELD_SOURCE_ERROR, errorLine: tagStartLine };
     }
     if (tagName === "od-ref") {
       const id = attrs.get("id");

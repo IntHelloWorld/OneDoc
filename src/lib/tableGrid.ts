@@ -99,7 +99,7 @@ function checkRecord(value: object, allowed: string[]): void {
 }
 
 function resolveSparseGrid(grid: TableGrid, height: number, width: number): TableGridLayout {
-  checkRecord(grid, ["layoutRef", "rows", "cells"]);
+  checkRecord(grid, ["layoutRef", "rows", "cells", "repeatRows"]);
   if (grid.layoutRef !== undefined && !isLayoutId(grid.layoutRef)) {
     throw new TableGridError("的版式标识无效");
   }

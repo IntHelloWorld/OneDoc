@@ -20,6 +20,7 @@ import type {
   PendingDiff,
   RecoveryDraft,
   RenderEnginePreference,
+  RepeatRowChange,
 } from "../types/document";
 import type {
   DeleteDotxTemplateRequest,
@@ -350,6 +351,7 @@ export interface AppState {
   ) => Promise<boolean>;
   runMultiBodyCommand: (key: MultiBodyKey, command: MultiBodyCommand) => Promise<boolean>;
   updateDocument: (doc: DocDocument, pushUndo?: boolean) => boolean;
+  editRepeatRow: (revision: string, change: RepeatRowChange) => boolean;
   updateDocumentField: (key: string, value: DocumentFieldInput) => void;
   updateDocumentFields: (fields: Record<string, string>, pushUndo?: boolean) => void;
   updateRawText: (text: string) => void;

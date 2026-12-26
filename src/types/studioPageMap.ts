@@ -1,5 +1,5 @@
 import type { HeaderFooterConfig, PageSetup, PicturePlacementStyle, TemplateHeaderFooterLockInfo } from "./style";
-import type { DocBlock } from "./document";
+import type { DocBlock, RepeatRowRule } from "./document";
 import type { TableLayout } from "./layouts";
 
 /** CPs are half-open offsets in a Word story. They are never JavaScript
@@ -144,6 +144,7 @@ export interface StudioFieldOccurrence {
 }
 
 export interface StudioFieldForm {
+  repeatRows?: RepeatRowRule[];
   definitions: StudioFieldDefinition[];
   occurrences: StudioFieldOccurrence[];
 }
@@ -151,6 +152,8 @@ export interface StudioFieldForm {
 export type FixedEdge = "prefix" | "suffix";
 export type ExampleAction = "mark" | "restore" | "neutral" | "remove";
 export type StudioDirectOperation =
+  | ({ type: "setRepeatRow"; index: number; id: string } & Omit<RepeatRowRule, "blockId">)
+  | { type: "clearRepeatRow"; index: number; id: string }
   | { type: "setExamples"; action: ExampleAction; index: number; id: string; ids: string[]; unbindIds: string[]; unlockIds: string[] }
   | { type: "setPage"; page: PageSetup; headerFooter: HeaderFooterConfig }
   | { type: "layout"; index: number; id: string; insert: boolean; block?: Extract<DocBlock, { type: "section_break" | "toc" | "page_break" }> }

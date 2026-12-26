@@ -1,5 +1,5 @@
 import type { StudioDirectChanges } from "./studioPageMap";
-import type { DocBlock, MultiBodyPending, PictureLayout } from "./document";
+import type { DocBlock, MultiBodyPending, PictureLayout, RepeatRowRule } from "./document";
 import type { HeadingLayout, ParagraphLayout, TableLayout } from "./layouts";
 
 export interface PageSetup {
@@ -324,6 +324,7 @@ export interface DeleteDotxTemplateRequest {
 }
 
 export interface WritingFieldForm {
+  repeatRows?: RepeatRowRule[];
   definitions: { key: string; label: string }[];
   occurrences: { occurrenceId: string; key: string; blockId: string; cell?: { row: number; col: number } }[];
 }

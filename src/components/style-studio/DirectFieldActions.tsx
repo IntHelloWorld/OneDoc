@@ -33,7 +33,8 @@ export function DirectFieldActions({ editor, target, pageCurrent, canEdit, listT
   const [miss, setMiss] = useState<StudioDirectContent>();
   const fixedHeader = target?.block.type === "table" && !!target.block.headers.length &&
     target.cell?.row === 0 && isFixed(editor.content,target.block.id);
-  const addable = !fixedHeader && target?.text && !editor.content.exampleIds?.includes(target.block.id)
+  const pattern = editor.content.form?.repeatRows?.find(r => r.blockId === target?.block.id);
+  const addable = !fixedHeader && !(pattern && pattern.patternRow === target?.cell?.row) && target?.text && !editor.content.exampleIds?.includes(target.block.id)
     && (target.block.type === "paragraph" || target.cell);
   const count = editor.content.form?.definitions.length;
   function open(trigger: HTMLButtonElement, add: boolean) {
@@ -69,6 +70,10 @@ export function DirectFieldActions({ editor, target, pageCurrent, canEdit, listT
 type Screen = { mode: "list" | "add" } | {
   mode: "edit" | "unbind"; group: FieldGroup; row: FieldGroup["rows"][number];
 };
+
+function formPattern(content: StudioDirectContent, at: StudioFieldOccurrence) {
+  return content.form?.repeatRows?.some(r => r.blockId === at.blockId && r.patternRow === at.cell?.row);
+}
 
 function proof(value: string) {
   return value ? "「"+value+"」" : "空白位置";
@@ -229,8 +234,9 @@ function FieldDialog({ session, editor, close }: {
                 {here && <>
                   <button type="button" data-testid="studio-field-edit" className={UI_BTN_SECONDARY_CLS}
                     onClick={() => manage("edit",group,row)}>修改</button>
-                  <button type="button" data-testid="studio-field-unbind" className={UI_BTN_DANGER_CLS}
-                    onClick={() => manage("unbind",group,row)}>解除关联</button>
+                  {formPattern(content,row.at) ? <span className="text-indigo-700">请先取消重复行设置</span>
+                    : <button type="button" data-testid="studio-field-unbind" className={UI_BTN_DANGER_CLS}
+                        onClick={() => manage("unbind",group,row)}>解除关联</button>}
                 </>}
               </div>;
             })}

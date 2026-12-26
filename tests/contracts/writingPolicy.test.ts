@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writingFieldRows } from "../../src/lib/writingFields";
 import { executeTool } from "../../src/lib/agent/toolRegistry";
 import { blocksToOdXml, odXmlToBlocks } from "../../src/lib/odxml";
-import { FIXED_FORMAT, writingChangeIssue, writingContextIssue } from "../../src/lib/writingPolicy";
+import { FIXED_FORMAT, writingChangeIssue, writingContextIssue, writingRevision } from "../../src/lib/writingPolicy";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../src/presets/stylePresets";
 import { useAppStore } from "../../src/store/useAppStore";
 import type { DocBlock, DocDocument, OdPackagePayload } from "../../src/types/document";
@@ -689,5 +689,107 @@ describe("fixed form cell policy", () => {
       .toMatchObject({ ok:true,isError:false });
     expect(state().pendingDiff?.proposedFields).toEqual({ [key]:"Accepted" });
     expect(state().document).toEqual(guarded);
+  });
+
+  const repeat = {
+    ...data,
+    nativeTemplate:{ ...writing,writingPolicy:{ ...plan,form:{ ...form,repeatRows:[
+      { blockId:"fixed",patternRow:1,beforeRow:2,occurrenceIds:[first] },
+    ] } } },
+    manifest:{ ...data.manifest, requiredCapabilities:[...data.manifest.requiredCapabilities,"repeat-rows-v1"] },
+  };
+  const table = () => state().document.blocks[0] as typeof fixed;
+  const revision = () => writingRevision(state())!;
+  const append = { type:"append",blockId:"fixed" } as const;
+  const cell = (rowId:string,value:string) => ({ type:"value",blockId:"fixed",rowId,key,value } as const);
+
+  it("appends distinct blank rows, saves, reopens and protects the stored instances during recovery", async () => {
+    bridge.readOdFile.mockResolvedValue(repeat);
+    await state().openFileNode(node);
+    const stale = revision();
+    expect(state().editRepeatRow(stale,append)).toBe(true);
+    const id = table().grid!.repeatRows![0].id;
+    expect(id).toMatch(/^r_[a-f0-9]{32}$/);
+    expect(table().grid!.repeatRows).toEqual([{ id,values:{} }]);
+    expect(state().editRepeatRow(stale,append)).toBe(false);
+    expect(state().editRepeatRow(revision(),cell(id,"Hi"))).toBe(true);
+    expect(state().editRepeatRow(revision(),cell(id,"A&B's"))).toBe(true);
+    expect(state().editRepeatRow(revision(),append)).toBe(true);
+    const next = table().grid!.repeatRows![1].id;
+    expect(next).not.toBe(id);
+    state().undo();
+    expect(table().grid!.repeatRows).toEqual([{ id,values:{ [key]:"A&B's" } }]);
+    state().undo();
+    expect(table().grid!.repeatRows).toEqual([{ id,values:{} }]);
+    state().undo();
+    expect(table()).toEqual(fixed);
+    state().redo(); state().redo(); state().redo();
+    expect(state().editRepeatRow(revision(),cell(next,"Second"))).toBe(true);
+    const rows = [{ id,values:{ [key]:"A&B's" } },{ id:next,values:{ [key]:"Second" } }];
+    expect(table()).toEqual({ ...fixed,grid:{ ...fixed.grid,repeatRows:rows } });
+    expect(state().document.fields).toEqual(guarded.fields);
+    expect(state().odDocXml).toContain("A&amp;B&apos;s");
+    const document = state().document;
+    const saved = { ...repeat,document,diskRevision:"disk-2",docXml:blocksToOdXml(document.blocks,{ fields:document.fields }) };
+    bridge.writeOdFile.mockResolvedValueOnce({ ...saved,writingTemplate:saved.nativeTemplate,assetsRemoved:0,assetsWritten:0 });
+    expect(await state().saveActiveFile()).toBe(true);
+    expect(bridge.writeOdFile.mock.calls[0][1].blocks[0].grid.repeatRows).toEqual(rows);
+    bridge.readOdFile.mockResolvedValue(saved);
+    await state().openFileNode(node);
+    expect(table().grid!.repeatRows).toEqual(rows);
+    expect(bridge.saveRecoveryDraft).not.toHaveBeenCalled();
+    const recover = { docId:doc.id,path:node.path,diskRevision:saved.diskRevision,savedAt:doc.updatedAt,
+      xml:state().odDocXml.replace("Body two","Recovered") };
+    useAppStore.setState({ pendingOdRecoveryDraft:{ ...recover,xml:recover.xml.replace(next,id) } });
+    const before = draft();
+    await state().restoreOdRecoveryDraft();
+    expect(draft()).toEqual(before);
+    useAppStore.setState({ pendingOdRecoveryDraft:recover });
+    await state().restoreOdRecoveryDraft();
+    expect(state().odDocXml).toContain("Recovered");
+    expect(table().grid!.repeatRows).toEqual(rows);
+  });
+
+  it("checks escaped XML bytes before creating a row history entry", async () => {
+    const body = p("body","字".repeat(Math.floor((20*1024*1024 - 10_000)/3)));
+    const blocks = guarded.blocks.map(b => b.id === "body" ? body : b);
+    bridge.readOdFile.mockResolvedValue({ ...repeat,document:{ ...guarded,blocks },
+      docXml:blocksToOdXml(blocks,{ fields:guarded.fields }) });
+    await state().openFileNode(node);
+    expect(state().editRepeatRow(revision(),append)).toBe(true);
+    const id = table().grid!.repeatRows![0].id;
+    const before = draft();
+    expect(state().editRepeatRow(revision(),cell(id,"&".repeat(4096)))).toBe(false);
+    expect(state().toast?.text).toContain("20 MiB");
+    expect(draft()).toEqual(before);
+    state().undo();
+    expect(table()).toEqual(fixed);
+  });
+
+  it("rejects unapproved actions, arbitrary source, Agent and typed replacements atomically", async () => {
+    expect(state().editRepeatRow(revision(),append)).toBe(false);
+    bridge.readOdFile.mockResolvedValue(repeat);
+    await state().openFileNode(node);
+    expect(writingContextIssue({ ...state(),odManifest:data.manifest })).toContain("[OD_PROTECTED]");
+    expect(state().editRepeatRow(revision(),append)).toBe(true);
+    const id = table().grid!.repeatRows![0].id;
+    expect(state().editRepeatRow(revision(),cell(id,"Visible"))).toBe(true);
+    const tree = await tool("od_tree");
+    const before = draft();
+    for (const op of [cell(id,"X\tY"),cell(id,"X\nY"),cell(id,"A".repeat(4097)),cell("missing","X"),
+      { ...cell(id,"X"),key:other },{ ...append,blockId:"tail" },{ ...append,values:{ [key]:"X" } }]) {
+      expect(state().editRepeatRow(revision(),op)).toBe(false);
+    }
+    for (const xml of [before.xml.replace("Visible","Forged"),before.xml.replace(id,"r_"+"9".repeat(32)),
+      before.xml.replace(/ data-repeat-rows="[^"]+"/,""),before.xml.replace("Summary","Changed")]) {
+      expect(state().updateOdDocXml(xml)).toBe(false);
+      expect(await tool("od_write",{ expectedRevision:tree.docRevision,xml })).toMatchObject({ isError:true });
+    }
+    const forged = { ...fixed,grid:{ ...fixed.grid,repeatRows:[{ id,values:{} }] } };
+    expect(state().updateDocument({ ...before.doc,blocks:[forged,...before.doc.blocks.slice(1)] })).toBe(false);
+    expect(draft()).toEqual(before);
+    expect(await tool("od_write",{ expectedRevision:tree.docRevision,xml:before.xml.replace("Body two","Accepted") }))
+      .toMatchObject({ ok:true,isError:false });
+    expect(state().editRepeatRow(revision(),append)).toBe(false);
   });
 });

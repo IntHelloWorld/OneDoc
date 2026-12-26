@@ -1,5 +1,6 @@
 import type { DocBlock, DocDocument, OdManifest } from "../types/document";
 import type { DotxTemplateEntry, StyleProfile, WritingPolicy } from "../types/style";
+import { repeatIssue, sameFixedSkeleton } from "./repeatRows";
 import { validWritingForm, validSingleLine, writingMarkerIssue } from "./writingFields";
 import { deepEqual, UNSAFE_KEYS } from "./style/pointer";
 
@@ -96,7 +97,8 @@ function shapeIssue(policy: WritingPolicy, doc: DocDocument, baseline?: DocBlock
       return "[OD_PROTECTED] 正文不能新增分节符，以免改变模板的页面设置。";
     }
   }
-  return fieldIssue(policy, doc.fields) ?? writingMarkerIssue(doc.blocks, policy.form, baseline, policy);
+  return fieldIssue(policy, doc.fields) ?? writingMarkerIssue(doc.blocks, policy.form, baseline, policy)
+    ?? repeatIssue(doc.blocks,policy,policy.form);
 }
 
 /** The package, document, embedded snapshot and capabilities must agree before any editable state is published. */
@@ -117,12 +119,13 @@ export function writingContextIssue(state: WritingContext): string | null {
       !Array.isArray(policy.editableFieldKeys) || !policy.editableFieldKeys.every(validKey) ||
       new Set(policy.editableFieldKeys).size !== policy.editableFieldKeys.length ||
       !policy.prefixIds.every(validWritingId) || !policy.suffixIds.every(validWritingId) ||
-      (policy.form !== undefined && !validWritingForm(policy.form, policy.editableFieldKeys))) {
+      (policy.form !== undefined && !validWritingForm(policy.form, policy.editableFieldKeys, true))) {
     return "[OD_PROTECTED] 文档保护规则、版本或模板快照无效，已停止操作。";
   }
   const capabilities = [];
   if (policy.prefixIds.length || policy.suffixIds.length) capabilities.push("fixed-edges-v1");
   if (policy.form) capabilities.push("inline-fields-v1");
+  if (policy.form?.repeatRows) capabilities.push("repeat-rows-v1");
   if (!capabilities.length || !deepEqual(manifest.requiredCapabilities, capabilities)) {
     return "[OD_PROTECTED] 文档保护能力与模板规则不一致，已停止操作。";
   }
@@ -138,6 +141,15 @@ export function fixedBlocks(blocks: DocBlock[], policy: WritingPolicy): DocBlock
 
 /** Compare the complete proposed result before ID reconciliation, history, selection or asset changes. */
 export function writingChangeIssue(state: WritingContext, next: DocDocument): string | null {
+  return proposalIssue(state,next,false);
+}
+
+/** Only the Store's history restoration and checked row commands use this path. */
+export function writingHistoryIssue(state: WritingContext, next: DocDocument): string | null {
+  return proposalIssue(state,next,true);
+}
+
+function proposalIssue(state: WritingContext, next: DocDocument, local: boolean): string | null {
   if (!isProtectedWriting(state)) return writingMarkerIssue(next.blocks);
   const issue = writingContextIssue(state);
   if (issue) return issue;
@@ -148,7 +160,8 @@ export function writingChangeIssue(state: WritingContext, next: DocDocument): st
   if (current.blocks === next.blocks) return fieldIssue(policy, next.fields);
   const invalid = shapeIssue(policy, next, current.blocks);
   if (invalid) return invalid;
-  return deepEqual(fixedBlocks(current.blocks, policy), fixedBlocks(next.blocks, policy))
+  const compare = local && policy.form?.repeatRows ? sameFixedSkeleton : deepEqual;
+  return compare(fixedBlocks(current.blocks, policy), fixedBlocks(next.blocks, policy))
     ? null : "[OD_PROTECTED] 不能更改固定区的内容、格式、表格或图片。整次修改已取消。";
 }
 

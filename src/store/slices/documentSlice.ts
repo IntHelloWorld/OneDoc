@@ -13,11 +13,12 @@ import { markdownToAst } from "../../lib/markdown";
 import { pathsEqual } from "../../lib/pathUtils";
 import {
   fieldIssue, FIXED_SOURCE_ERROR, isMultiBodyWriting, isProtectedWriting, protectedSource,
-  STALE_WRITING_ERROR, writingChangeIssue, writingContextIssue, writingRevision,
+  STALE_WRITING_ERROR, writingChangeIssue, writingContextIssue, writingHistoryIssue, writingRevision,
 } from "../../lib/writingPolicy";
 import { readOdFile } from "../../lib/tauri";
 import { closeMultiBody, recoverMultiBody } from "../services/multiBodySession";
 import { editOrRestore } from "../services/multiBodyTransaction";
+import { commitRepeatRow } from "../services/repeatRowEdits";
 import { runMultiBodyCommand } from "../services/multiBodyCommands";
 import { documentLayoutIssue, textFileLayoutIssue } from "../../lib/style/paragraphLayouts";
 import { PictureLayoutError } from "../../lib/odxml/pictureLayout";
@@ -84,6 +85,7 @@ export type DocumentSlice = Pick<
   | "editMultiBody"
   | "runMultiBodyCommand"
   | "updateDocument"
+  | "editRepeatRow"
   | "updateDocumentField"
   | "updateDocumentFields"
   | "updateRawText"
@@ -117,7 +119,7 @@ export function createDocumentSlice(
     const { undoStack, redoStack } = ctx.historyManager.snapshot();
     const stack = direction === "undo" ? undoStack : redoStack;
     const target = stack[stack.length - 1];
-    if (!target || reject(writingChangeIssue(state, target))) return;
+    if (!target || reject(writingHistoryIssue(state, target))) return;
     // History snapshots contain blocks, while layout definitions live in the current style.
     // Validate before changing either stack or releasing any retained assets.
     const activeStyle = state.getActiveStyle();
@@ -139,7 +141,7 @@ export function createDocumentSlice(
       return;
     }
     const restored = norm.blocks === target.blocks ? target : { ...target, blocks: norm.blocks };
-    if (reject(writingChangeIssue(state, restored))) return;
+    if (reject(writingHistoryIssue(state, restored))) return;
     const repr = deriveDocumentRepresentations({
       includeIds: isProtectedWriting(state),
       doc: restored,
@@ -404,6 +406,8 @@ export function createDocumentSlice(
     scheduleAutoSaveIfNeeded(get);
     return true;
   },
+
+  editRepeatRow: (revision, change) => commitRepeatRow(set,get,ctx,revision,change),
 
   updateDocumentField: (key, value) => {
     const policy = protectedSource(get())?.policy;

@@ -1,6 +1,7 @@
 import type {
   StudioDirectContent, StudioDirectOperation, StudioFieldDefinition, StudioFieldOccurrence,
 } from "../../types/studioPageMap";
+import { repeatIssue } from "../../lib/repeatRows";
 import { resolveTableGrid, type TableGridLayout } from "../../lib/tableGrid";
 import { validOccurrenceId, validSingleLine, writingMarkerIssue } from "../../lib/writingFields";
 import { boundary, type EditTarget, STALE_TARGET, type TextPosition } from "./directEditTarget";
@@ -94,7 +95,7 @@ export function validateStudioFields({ blocks, protection, form }: StudioDirectC
   if (writingMarkerIssue(blocks)) throw Error(invalidForm);
   if (form === undefined) return;
   checkFieldScope({ blocks, protection });
-  if (!form || Object.keys(form).length !== 2 ||
+  if (!form || Object.keys(form).length !== (form.repeatRows === undefined ? 2 : 3) ||
       !Array.isArray(form.definitions) || !form.definitions.length || form.definitions.length > 256 ||
       !Array.isArray(form.occurrences) || !form.occurrences.length || form.occurrences.length > 1024) {
     throw Error(invalidForm);
@@ -153,6 +154,8 @@ export function validateStudioFields({ blocks, protection, form }: StudioDirectC
     ids.add(at.occurrenceId);
   }
   if (used.size !== keys.size) throw Error(invalidForm);
+  const issue = repeatIssue(blocks,protection,form);
+  if (issue) throw Error(issue);
 }
 
 export function bindField(
@@ -173,6 +176,9 @@ export function bindPosition(
 ): Extract<StudioDirectOperation, { type: "bind" }> {
   checkFieldScope(content);
   const block = content.blocks[index];
+  if (cell && content.form?.repeatRows?.some(r => r.blockId === block.id && r.patternRow === cell.row)) {
+    throw Error("请先取消重复行设置，再更改样板行的填写权限。");
+  }
   const { start, end } = position;
   const expected = proofAt(text,position);
   const { form } = content;

@@ -4,6 +4,7 @@ import type {
   XmlNormalizeWarning,
 } from "../../types/document";
 import type { HeadingNumbering, StyleProfile, WritingPolicy } from "../../types/style";
+import { repeatRowsJson } from "../repeatRows";
 import { writingMarkerIssue } from "../writingFields";
 import { fieldIssue, fixedBlocks, FIXED_SOURCE_ERROR } from "../writingPolicy";
 import {
@@ -521,7 +522,15 @@ export function parseOdXmlInternal(
   const warnings: XmlNormalizeWarning[] = [];
   const protection = opts?.protectedSource?.policy;
   const fixedIds = protection && new Set([...protection.prefixIds, ...protection.suffixIds]);
-  const parsed = parseXmlTree(xml, warnings, protection?.form?.occurrences, "legacy", fixedIds);
+  const rows = protection?.form?.repeatRows && new Map<string,string>();
+  if (rows && opts?.protectedSource) {
+    for (const block of opts.protectedSource.blocks) {
+      if (block.type === "table" && block.grid?.repeatRows && fixedIds?.has(block.id)) {
+        rows.set(block.id,repeatRowsJson(block.grid.repeatRows));
+      }
+    }
+  }
+  const parsed = parseXmlTree(xml, warnings, protection?.form?.occurrences, "legacy", fixedIds, rows);
   if (parsed.error || !parsed.root) {
     return {
       items: [],

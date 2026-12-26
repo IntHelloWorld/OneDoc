@@ -7,6 +7,7 @@ import { isSafeImageSrc } from "../imagePolicy";
 import { artworkJson, assertParagraphArtwork } from "../artwork/document";
 import { isSafeColorValue } from "../style/color";
 import { isLayoutId } from "../style/headingLayouts";
+import { repeatRowsJson } from "../repeatRows";
 import { resolveTableGrid, splitCellParagraphs } from "../tableGrid";
 import { compareCodePoint, normalizeDocumentFields } from "../templateFields";
 import { isFieldHost } from "../writingFields";
@@ -24,6 +25,13 @@ import { escapeCdata, escapeXmlAttr, escapeXmlText } from "./xmlParser";
 // ============================================================================
 // Serializer: DocBlock[] -> Canonical Pretty-Printed Restricted XHTML (doc.xml)
 // ============================================================================
+
+/** Mirror common::zip_guard::MAX_ENTRY_UNCOMPRESSED_BYTES after XML escaping.
+ * Each UTF-16 code unit produces at most three UTF-8 bytes. */
+export function exceedsDocXmlLimit(xml: string): boolean {
+  const limit = 20 * 1024 * 1024;
+  return xml.length > limit || (xml.length * 3 > limit && new TextEncoder().encode(xml).length > limit);
+}
 
 export interface SerializeOdXmlOptions {
   profile?: StyleProfile;
@@ -241,6 +249,7 @@ export function serializeBlock(
         idPair(block.id),
         ["data-layout-ref", block.grid?.layoutRef],
         ["data-grid", block.grid && !block.grid.layoutRef && !block.grid.rows && !block.grid.cells ? "true" : undefined],
+        ["data-repeat-rows", block.grid?.repeatRows && repeatRowsJson(block.grid.repeatRows)],
         [
           "data-col-widths",
           block.colWidths && block.colWidths.length > 0

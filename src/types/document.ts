@@ -33,8 +33,28 @@ export interface TextRun {
   typography?: RunTypography;
 }
 
+/** Zero-based logical rows, header included. A boundary equal to the row count means append at the end. */
+export interface RepeatRowRule {
+  blockId: string;
+  patternRow: number;
+  beforeRow: number;
+  occurrenceIds: string[];
+}
+
+/** Additional row values are scoped to one instance of an approved pattern. */
+export interface RepeatRow {
+  id: string;
+  values: Record<string, string>;
+}
+
+export type RepeatRowChange =
+  | { type: "append"; blockId: string }
+  | { type: "value"; blockId: string; rowId: string; key: string; value: string };
+
 /** Sparse exceptions to the dense table text and run matrices, in row-major order. */
 export interface TableGrid {
+  /** Ordered writer instances. The fixed grid itself stays unchanged. */
+  repeatRows?: RepeatRow[];
   /** Explicit reference to a named table layout in the effective style. */
   layoutRef?: string;
   rows?: TableGridRow[];

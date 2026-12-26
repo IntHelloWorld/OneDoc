@@ -85,6 +85,8 @@ export function fixedRangePlan(content: StudioDirectContent, range: RailRange): 
   }
   const choices: FixedChoice[] = [];
   const locked = new Set<string>();
+  const patterns = content.form?.repeatRows?.filter(r => affected.some(b => b.id === r.blockId));
+  for (const rule of patterns ?? []) locked.add(rule.blockId);
   if (size <= previous && content.form) {
     const tableCells = new Set(content.form.occurrences.filter(at => at.cell)
       .map(at => JSON.stringify([at.blockId, at.cell!.row, at.cell!.col])));
@@ -109,6 +111,7 @@ export function fixedRangePlan(content: StudioDirectContent, range: RailRange): 
     add(size, !previous ? "固定"+name : (size > previous ? "扩展" : "缩小")+name+"固定范围");
   }
   if (previous && size <= previous) add(0, "解除"+name+"固定");
+  if (!choices.length && patterns?.length) return fail("请先取消重复行设置，再解除表格固定。");
   if (!choices.length && locked.size) return fail("请先解除多段单元格的填写权限，再解除表格固定。");
   return { choices };
 }

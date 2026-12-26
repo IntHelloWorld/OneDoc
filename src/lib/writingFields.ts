@@ -16,8 +16,9 @@ export function validSingleLine(value: unknown, limit: number, strict = true): v
 }
 
 /** Only the immutable detached projection may describe bindings. Never accept proof text or master offsets. */
-export function validWritingForm(form: WritingFieldForm, editable: string[]): boolean {
-  if (!form || Object.keys(form).length !== 2 ||
+export function validWritingForm(form: WritingFieldForm, editable: string[], allowRepeat = false): boolean {
+  if (!form || Object.keys(form).length !== (allowRepeat && form.repeatRows !== undefined ? 3 : 2) ||
+      (!allowRepeat && form.repeatRows !== undefined) ||
       !Array.isArray(form.definitions) || !form.definitions.length || form.definitions.length > 256 ||
       !Array.isArray(form.occurrences) || !form.occurrences.length || form.occurrences.length > 1024) return false;
   const keys = new Set<string>();
@@ -74,6 +75,7 @@ function readMarkers(
   for (const block of blocks) {
     if (block.type === "heading" && block.runs?.some(hasMarker)) return;
     if (block.type === "list" && block.items.some(item => item.some(hasMarker))) return;
+    if (block.type === "table" && block.grid?.repeatRows !== undefined && !fixed?.has(block.id)) return;
     if (!isFieldHost(block)) continue;
     if (block.type === "paragraph") {
       if (block.artwork !== undefined || block.runs.some(run => run.math !== undefined) || !visit(block, block.runs)) return;

@@ -44,6 +44,7 @@ export function permissionCells(content: StudioDirectContent, target: EditTarget
   const { block, index } = target;
   if (block.type !== "table" || !fixedGrid(content, target)) throw Error(STALE_TARGET);
   const layout = resolveTableGrid(block)!;
+  const pattern = content.form?.repeatRows?.find(r => r.blockId === block.id)?.patternRow;
   const offset = Number(!!block.headers.length);
   const verified = new Map<string, PermissionCell>();
   const definitions = new Map(content.form?.definitions.map(d => [d.key, d.label]));
@@ -71,7 +72,7 @@ export function permissionCells(content: StudioDirectContent, target: EditTarget
         const bound = existing.length === 1 && existing[0].start === start && existing[0].end === end
           ? existing[0] : undefined;
         const partial = existing.length > 0 && !bound;
-        const locked = partial
+        const locked = row === pattern ? "重复行样板 · 请先取消重复行设置" : partial
           ? "局部填写项 · " + existing.map(at => definitions.get(at.key)).join("、")
           : !validSingleLine(part,part.length) ? "请用「设为填写项」选择单行范围" : undefined;
         const line = { id: id + "-" + (i+1), start, end, text: part, bound, locked, partial };
@@ -99,6 +100,9 @@ export function cellOperations(
   link: string, name: string, initial: string,
 ): CellOperation[] {
   if (!fixedGrid(content,target)) throw Error(STALE_TARGET);
+  if (content.form?.repeatRows?.some(r => r.blockId === target.block.id && changes.some(c => c.cell.row === r.patternRow))) {
+    throw Error("请先取消重复行设置，再更改样板行的填写权限。");
+  }
   if (!changes.length) throw Error("请先更改至少一处填写权限。");
   if (changes.length > 256) throw Error("本次更改超过 256 处，请分批设置。");
   const form = { definitions: [...(content.form?.definitions ?? [])], occurrences: [...(content.form?.occurrences ?? [])] };

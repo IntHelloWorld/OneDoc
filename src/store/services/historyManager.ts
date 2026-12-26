@@ -7,7 +7,8 @@ export type HistoryRecordKind =
   | "discrete"
   | "typing-raw"
   | "typing-xml"
-  | "typing-fields";
+  | "typing-fields"
+  | `typing-row:${string}:${string}`;
 type HistoryCoalesceKind = Exclude<HistoryRecordKind, "discrete">;
 
 export interface HistoryRecordOptions {

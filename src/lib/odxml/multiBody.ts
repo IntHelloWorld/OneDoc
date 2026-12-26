@@ -3,12 +3,11 @@ import type { MultiBodyPolicy } from "../../types/style";
 import { multiBodyIssue, multiBodyOwnerId, multiBodyPolicyIssue } from "../multiBodyPolicy";
 import { deepEqual } from "../style/pointer";
 import { convertTopLevelElementsToBlocks, extractFieldsFromSection } from "./converter";
-import { serializeBlock, serializeFieldsBlock } from "./serializer";
+import { exceedsDocXmlLimit, serializeBlock, serializeFieldsBlock } from "./serializer";
 import { parseXmlTree, type XmlElementNode } from "./xmlParser";
 
 const START = '<?xml version="1.0" encoding="UTF-8"?>\n<od-multibody version="1">';
 const END = "</od-multibody>\n";
-const LIMIT = 20 * 1024 * 1024;
 const BLOCK_TAGS = new Set([
   "od-title", "od-subtitle", "h1", "h2", "h3", "h4", "p", "ul", "ol", "blockquote", "pre", "table",
   "figure", "od-toc", "od-section-break", "hr", "od-page-break",
@@ -130,7 +129,7 @@ function serialize(policy: MultiBodyPolicy, doc: DocDocument, lineMap?: Map<stri
 export function multiBodyFromXml(policy: MultiBodyPolicy, base: DocDocument, xml: string): DocDocument {
   const invalid = multiBodyPolicyIssue(policy);
   if (invalid) throw new Error(invalid);
-  if (xml.length > LIMIT || new TextEncoder().encode(xml).length > LIMIT) reject(1, "正文超过 20 MiB");
+  if (exceedsDocXmlLimit(xml)) reject(1, "正文超过 20 MiB");
   if (!xml.startsWith(START + "\n") || !xml.endsWith(END) ||
       /[\u0000-\u0008\u000b-\u001f\ud800-\udfff\ufffe\uffff]/u.test(xml)) {
     reject(1, "多正文声明、根元素、字符或换行无效");

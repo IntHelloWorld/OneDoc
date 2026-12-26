@@ -9,6 +9,7 @@ import { getModalStackDepth, ModalDialog } from "../common/ModalDialog";
 import { DirectExampleActions } from "./DirectExampleActions";
 import { FixedRangeActions } from "./FixedRangeActions";
 import type { CellOperation } from "./directCellPlan";
+import { DirectRepeatRow } from "./DirectRepeatRow";
 import { DirectFormCells } from "./DirectFormCells";
 import type { RailWindow } from "./studioWordPages";
 import { DirectFieldActions } from "./DirectFieldActions";
@@ -143,6 +144,9 @@ export function DirectContentEditor({ editor, feedback, sheet, editTrigger, empt
       className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-slate-200 bg-white px-4 text-xs">
       {target && sheet && feedback.canEdit && <DirectFormCells editor={editor} target={target}
         key={target.block.id + "-" + target.cell?.row + "-" + target.cell?.col}
+        sheet={sheet} canEdit={feedback.canEdit} pageCurrent={emptyCurrent} />}
+      {target && sheet && feedback.canEdit && <DirectRepeatRow editor={editor} target={target}
+        key={"repeat-" + target.block.id + "-" + target.cell?.row + "-" + target.cell?.col}
         sheet={sheet} canEdit={feedback.canEdit} pageCurrent={emptyCurrent} />}
       {target && !bound && !target.wholeTable && !target.paragraphCell && <button ref={editTrigger} type="button" disabled={disabled || stale}
         data-testid="studio-edit-open" className={actionButton} onClick={e => open("update",e.currentTarget)}>

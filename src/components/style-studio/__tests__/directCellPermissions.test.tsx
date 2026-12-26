@@ -6,6 +6,7 @@ import type { PageFragment, TargetMap } from "../../../lib/studioPageMap/targets
 import type { DocBlock } from "../../../types/document";
 import type { StudioDirectContent, StudioWordOwner } from "../../../types/studioPageMap";
 import { resetModalStackForTests } from "../../common/ModalDialog";
+import { DirectRepeatRow } from "../DirectRepeatRow";
 import { DirectFormCells } from "../DirectFormCells";
 import { permissionCells, type CellOperation } from "../directCellPlan";
 import { resolveDirectTarget } from "../directEditTarget";
@@ -168,5 +169,78 @@ describe("cell permissions on a verified fixed table", () => {
     expect(screen.getByRole("alert").textContent).toContain("选区");
     fireEvent.click(screen.getByRole("button",{name:"取消"}));
     expect(commitCells).not.toHaveBeenCalled();
+  });
+});
+
+describe("repeat only a fixed, verified row with approved origins", () => {
+  const occurrence = {
+    ...bound.form!.occurrences[0],cell:{ row:1,col:1 },start:0,end:0,
+  };
+  const content = { ...bound,form:{ ...bound.form!,occurrences:[occurrence] } };
+  const rule = {
+    blockId:"form", patternRow:1,beforeRow:2,occurrenceIds:[occurrence.occurrenceId],
+  };
+  const configured = { ...content,form:{ ...content.form,repeatRows:[rule] } };
+  const repeat = (id: string) => screen.getByTestId("studio-repeat-"+id);
+  function open(value: StudioDirectContent) {
+    const { range,sheet,canEdit } = fixture(value);
+    const target = resolveDirectTarget(value,range());
+    const commit = vi.fn();
+    render(<DirectRepeatRow editor={{ content:value,disabled:false,commit }}
+      target={target} sheet={sheet} canEdit={canEdit} pageCurrent={() => true} />);
+    fireEvent.click(repeat("open"));
+    return { commit,canEdit };
+  }
+
+  it("excludes headers and disallows inserting across a vertical merge or duplicating its origin", () => {
+    const { commit } = open(content);
+    expect((repeat("pattern") as HTMLSelectElement).options).toHaveLength(3);
+    fireEvent.change(repeat("before"),{ target:{ value:"3" } });
+    expect(screen.getByRole("alert").textContent).toContain("纵向合并");
+    expect((repeat("confirm") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(repeat("pattern"),{ target:{ value:"2" } });
+    expect(screen.getByRole("alert").textContent).toContain("纵向合并");
+    fireEvent.change(repeat("pattern"),{ target:{ value:"1" } });
+    fireEvent.click(repeat("confirm"));
+    expect(commit).toHaveBeenCalledExactlyOnceWith({
+      type:"setRepeatRow",index:0,id:"form",patternRow:1,beforeRow:2,occurrenceIds:rule.occurrenceIds,
+    });
+    validateStudioFields(configured);
+  });
+
+  it("keeps row permissions and its fixed edge locked until explicitly cleared", () => {
+    const { range,sheet } = fixture(configured);
+    expect(fixedRangePlan(configured,range()).issue).toContain("重复行");
+    const target = resolveDirectTarget(configured,range());
+    const cells = permissionCells(configured,target,sheet);
+    expect(cells.find(c => c.row === 1 && c.col === 1)?.lines[0].locked).toContain("重复行");
+    const { commit } = open(configured);
+    expect((repeat("confirm") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(repeat("clear"));
+    expect(commit).toHaveBeenCalledExactlyOnceWith({ type:"clearRepeatRow",index:0,id:"form" });
+    expect(fixedRangePlan(content,range()).choices[0].action).toBe("release");
+  });
+
+  it("still shows an already granted permission on the locked pattern", () => {
+    fixture(configured).open();
+    expect(by("origin-2-2")).toMatchObject({ disabled:true,checked:true });
+    expect(by("origin-2-1")).toMatchObject({ disabled:true,checked:false });
+  });
+
+  it("validates every occurrence and refuses a stale selection without mutating the draft", () => {
+    for (const invalid of [{ ...rule, occurrenceIds:[] },{ ...rule,beforeRow:3 },{ ...rule,patternRow:0 }]) {
+      expect(() => validateStudioFields({ ...content,form:{ ...content.form,repeatRows:[invalid] } })).toThrow();
+    }
+    const { commit,canEdit } = open(content);
+    canEdit.mockReturnValue(false);
+    fireEvent.click(repeat("confirm"));
+    expect(screen.getByRole("alert").textContent).toContain("选区");
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it("guides the author to grant permissions on the row before permitting repetition", () => {
+    open(initial);
+    expect(screen.getByRole("alert").textContent).toContain("允许填写单元格");
+    expect((repeat("confirm") as HTMLButtonElement).disabled).toBe(true);
   });
 });

@@ -48,6 +48,9 @@ export function examplePlan(content: StudioDirectContent, range: RailRange): Exa
   const index = range.units[0]?.owner.unit?.ordinal;
   if (index === undefined || !hasAssignableHosts(range,content)) return { requests: [] };
   const ids = range.units.map(u => u.owner.blockId);
+  if (form?.repeatRows?.some(rule => ids.includes(rule.blockId))) {
+    return { requests:[], issue:"请先取消重复行设置，再将表格设为示例。" };
+  }
   const marked = new Set(exampleIds);
   const request: ExampleOperation = {
     type:"setExamples", index, id:ids[0], ids, action:"mark", unlockIds:[], unbindIds:[],
