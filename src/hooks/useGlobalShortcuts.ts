@@ -26,6 +26,7 @@ export function useGlobalShortcuts(): void {
         }
         if (["s", "p", "f", "h", "z", "y"].includes(key)) e.preventDefault();
         if (!session || session.recovery || session.recoveryIssue || session.pending) return;
+        if (key === "p") useAppStore.getState().requestMultiBodyOutput("print");
         if (key === "z" && !e.shiftKey && session.canUndo) void undo();
         if ((key === "y" || (key === "z" && e.shiftKey)) && session.canRedo) void redo();
         if (key === "s") void saveActiveFile({ saveAs: e.shiftKey });

@@ -180,11 +180,10 @@ impl RenderServiceInner {
 
         self.emit_step(job, RenderStage::CheckingCache, Some(engine_info.kind));
 
-        // Native time fields and printer changes make even identical input
-        // unsafe for a fresh Studio pagination. Never read or write that cache.
-        let hit = match &job.source {
-            RenderSourceInput::StudioPages { .. } => None,
-            _ => cache.lookup(&key_hash),
+        let hit = if job.source.fresh_output().is_some() {
+            None
+        } else {
+            cache.lookup(&key_hash)
         };
         if let Some(hit) = hit {
             let elapsed = started.elapsed().as_millis() as u64;
@@ -285,17 +284,22 @@ impl RenderServiceInner {
         self.emit_step(job, RenderStage::Rendering, Some(engine_info.kind));
 
         let worker_req_id = self.worker_req_seq.fetch_add(1, Ordering::Relaxed);
+        let op = match &job.source {
+            RenderSourceInput::StudioPages { .. } => WorkerOp::StudioPages,
+            RenderSourceInput::PrebuiltDocxBytes {
+                writing_pages: Some(_),
+                ..
+            } => WorkerOp::WritingPages,
+            _ => WorkerOp::Render,
+        };
         let req = WorkerRequest {
             map_pages: match &job.source {
                 RenderSourceInput::StudioPages { map_pages, .. } => map_pages.clone(),
                 _ => None,
             },
             id: worker_req_id,
-            op: if matches!(job.source, RenderSourceInput::StudioPages { .. }) {
-                WorkerOp::StudioPages
-            } else {
-                WorkerOp::Render
-            },
+            op,
+            expected_input_sha256: (op == WorkerOp::WritingPages).then(|| prepared.sha256.clone()),
             engine: Some(engine_info.kind),
             docx_path: Some(input_docx_path.to_string_lossy().to_string()),
             pdf_path: Some(staging_pdf.to_string_lossy().to_string()),
@@ -374,7 +378,7 @@ impl RenderServiceInner {
                         .office_pids
                         .clear();
                 }
-                if let RenderSourceInput::StudioPages { output, .. } = &job.source {
+                if let Some(output) = job.source.fresh_output() {
                     if resp.id != worker_req_id || resp.engine != engine_info.kind {
                         return Err("渲染进程未返回指定引擎的页面".into());
                     }

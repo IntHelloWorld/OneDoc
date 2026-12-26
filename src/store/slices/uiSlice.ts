@@ -1,3 +1,4 @@
+import { isMultiBodyWriting } from "../../lib/writingPolicy";
 import type {
   AppState,
   StoreGet,
@@ -162,8 +163,9 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
   requestScrollToBlock: (blockId) =>
     set({ scrollToBlockId: { id: blockId, nonce: Date.now() + Math.random() } }),
 
-  triggerPrintFallback: () =>
-    set((state) => ({ printRequestedNonce: state.printRequestedNonce + 1 })),
+  triggerPrintFallback: () => {
+    if (!isMultiBodyWriting(get())) set(state => ({ printRequestedNonce: state.printRequestedNonce + 1 }));
+  },
 
   setAutoSaveEnabled: (enabled) => {
     try {

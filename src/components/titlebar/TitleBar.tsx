@@ -445,10 +445,10 @@ export function TitleBar({
           ))}
 
         {/* Sole Luminous Cobalt Split Primary CTA */}
-        {!multiBody && <div ref={exportContainerRef} className="relative shrink-0">
+        <div ref={exportContainerRef} className="relative shrink-0">
           <div
             className={`onedoc-cobalt-cta inline-flex items-center rounded-lg overflow-hidden ${
-              isReadOnlyExternal ? "opacity-45 pointer-events-none" : ""
+              isReadOnlyExternal || awaitingDraft ? "opacity-45 pointer-events-none" : ""
             }`}
           >
             <button
@@ -457,7 +457,7 @@ export function TitleBar({
                 closeMenu();
                 void exportActiveDocx();
               }}
-              disabled={isReadOnlyExternal}
+              disabled={isReadOnlyExternal || awaitingDraft}
               title={
                 isReadOnlyExternal
                   ? "外部只读文件不支持此导出，请先转为 .od 文档"
@@ -470,7 +470,7 @@ export function TitleBar({
             <button
               ref={exportTriggerRef}
               type="button"
-              disabled={isReadOnlyExternal}
+              disabled={isReadOnlyExternal || awaitingDraft}
               aria-label="更多导出格式"
               aria-haspopup="menu"
               aria-expanded={activeMenu === "export"}
@@ -483,15 +483,15 @@ export function TitleBar({
           </div>
 
           <ExportMenuPopover
-            open={activeMenu === "export"}
+            open={activeMenu === "export" && !awaitingDraft}
             isReadOnlyExternal={isReadOnlyExternal}
-            hasPendingDiff={Boolean(pendingDiff)}
+            hasPendingDiff={!multiBody && Boolean(pendingDiff)}
             onExportDocx={() => void exportActiveDocx()}
             onExportPdf={() => void exportActivePdf()}
             onExportRedlineDocx={() => void exportActiveRedlineDocx()}
             onClose={closeMenu}
           />
-        </div>}
+        </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
           {!multiBody && <button

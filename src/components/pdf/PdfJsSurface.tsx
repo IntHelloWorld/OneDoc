@@ -62,6 +62,8 @@ if (typeof window !== "undefined" && pdfjsLib.GlobalWorkerOptions) {
 
 export interface PdfJsSurfaceProps {
   pdfPath: string | null;
+  /** Memory-only Word output. PDF.js can transfer its input buffer to a worker. */
+  pdfData?: Uint8Array;
   resetKey?: string;
   reloadNonce?: number;
   /** Leave background page initialization to the viewport and layout reader. */
@@ -91,6 +93,7 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
   function PdfJsSurface(
     {
       pdfPath,
+      pdfData,
       resetKey,
       reloadNonce = 0,
       loadPagesOnDemand = false,
@@ -307,11 +310,11 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
 
     // Keep parent sync hook informed of the currently active slot scroll container.
     useEffect(() => {
-      const container = pdfPath
+      const container = pdfPath || pdfData
         ? slotsRef.current[activeSlot]?.containerEl ?? null
         : null;
       callbacksRef.current.onActiveScrollContainerChange?.(container);
-    }, [activeSlot, pdfPath]);
+    }, [activeSlot, pdfPath, pdfData]);
 
     // Debounced ResizeObserver re-fits "page-width" / "auto" when pane width changes.
     useEffect(() => {
@@ -340,7 +343,7 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
         callbacksRef.current.onLayoutMapChange?.(null);
       }
 
-      if (!pdfPath) {
+      if (!pdfPath && !pdfData) {
         resetLoadedSlots();
         callbacksRef.current.onLayoutMapChange?.(null);
         callbacksRef.current.onLoadStateChange?.({
@@ -384,7 +387,7 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
         let candidate: pdfjsLib.PDFDocumentProxy | undefined;
         try {
           const task = pdfjsLib.getDocument({
-            url: resolvePdfSourceUrl(pdfPath),
+            ...(pdfData ? { data: pdfData.slice(), stopAtErrors: true } : { url: resolvePdfSourceUrl(pdfPath!) }),
             // PDFViewer otherwise starts its own eager getPage loop after the
             // first paint. That loop can outlive a superseded writing preview.
             ...(loadPagesOnDemand && { disableAutoFetch: true }),
@@ -401,6 +404,15 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
 
           clearSlotDocument(targetSlot);
           targetSlot.pdfDocument = pdfDoc;
+          if (pdfData) {
+            targetSlot.eventBus.on("pagerendered", (event: { error?: Error }) => {
+              if (event.error && !cancelled && loadGenRef.current === gen) {
+                callbacksRef.current.onLoadStateChange?.({
+                  loading: false, updating: false, error: "PDF 页面渲染失败：" + event.error.message,
+                });
+              }
+            }, { signal: paintController.signal });
+          }
           targetSlot.eventBus.on(
             "pagesinit",
             () => {
@@ -434,7 +446,23 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
               ).catch(() => null)
             : Promise.resolve(null);
 
-          await waitForViewerVisualReady(targetSlot, pdfDoc.numPages);
+          if (pdfData) {
+            // A verified in-memory projection cannot report readiness after a
+            // standby timeout. Wait for PDF.js to actually paint a page.
+            let timer: number | undefined;
+            try {
+              const failed = new Promise<never>((_, reject) => {
+                const abort = () => reject(new Error("PDF 首次绘制未完成。"));
+                timer = window.setTimeout(abort, 30_000);
+                paintController.signal.addEventListener("abort", abort, { once: true });
+              });
+              await Promise.race([targetSlot.viewer.onePageRendered, failed]);
+            } finally {
+              window.clearTimeout(timer);
+            }
+          } else {
+            await waitForViewerVisualReady(targetSlot, pdfDoc.numPages);
+          }
           let hasExtracted = wantsLayoutMap;
           let extractedOpts = initialOpts;
           let resolvedLayout = await initialLayoutPromise;
@@ -570,7 +598,7 @@ export const PdfJsSurface = forwardRef<PdfJsSurfaceHandle, PdfJsSurfaceProps>(
         cancelled = true;
         paintController.abort();
       };
-    }, [pdfPath, resetKey, reloadNonce, loadPagesOnDemand]);
+    }, [pdfPath, pdfData, resetKey, reloadNonce, loadPagesOnDemand]);
 
     // Re-extract LayoutMap when block IDs or external mode change for an already-loaded document.
     useEffect(() => {

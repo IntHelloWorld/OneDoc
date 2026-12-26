@@ -35,6 +35,26 @@ export async function multiBodySession(request: MultiBodyRequest): Promise<OdPac
   return invoke<OdPackagePayload | null>("multi_body_session", { request });
 }
 
+export type MultiBodyFormat = "preview" | "print" | "docx" | "pdf";
+export type MultiBodyOutputRequest = { key: MultiBodyKey } & (
+  | { action: "prepare"; format: MultiBodyFormat }
+  | { action: "publish"; renderId: string; target: string }
+  | { action: "confirm"; renderId: string }
+);
+
+export interface MultiBodyOutputReply {
+  key: MultiBodyKey;
+  format: MultiBodyFormat;
+  renderId: string;
+  pages?: number;
+  pdfBase64?: string;
+  path?: string;
+}
+
+export async function multiBodyOutput(request: MultiBodyOutputRequest): Promise<MultiBodyOutputReply> {
+  return invoke<MultiBodyOutputReply>("multi_body_output", { request });
+}
+
 export async function writeOdFile(
   path: string,
   doc: DocDocument,

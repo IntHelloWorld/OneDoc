@@ -172,6 +172,17 @@ impl WordProjection {
         names
     }
 
+    /// Permanent heading destinations survive the final compilation.
+    /// Section probes and preview-only bookmarks must stay private.
+    pub(super) fn linked_destinations(&self) -> BTreeSet<&str> {
+        match &self.current.origin {
+            NativeTocOrigin::Linked(rows) => {
+                rows.iter().map(|row| row.destination.as_str()).collect()
+            }
+            _ => BTreeSet::new(),
+        }
+    }
+
     pub fn measure(
         &mut self,
         render_id: &str,

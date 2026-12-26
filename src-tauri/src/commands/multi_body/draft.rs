@@ -259,6 +259,7 @@ impl Session {
         editor.commit(result.frame, None);
         self.key.generation += 1;
         self.editor = editor;
+        self.output = None;
         self.draft = State::Restored(result.info);
         Ok(())
     }

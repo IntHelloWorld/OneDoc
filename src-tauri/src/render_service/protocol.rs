@@ -18,6 +18,7 @@ pub(super) const REJECT_PASSWORD_SENTINEL: &str = "__onedoc_reject_pw__";
 pub(super) enum WorkerOp {
     Render,
     StudioPages,
+    WritingPages,
     ConvertDocToDocx,
     Shutdown,
 }
@@ -31,6 +32,8 @@ pub(super) struct WorkerRequest {
     pub(super) engine: Option<RenderEngineKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) docx_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) expected_input_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pdf_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

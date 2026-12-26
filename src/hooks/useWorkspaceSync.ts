@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { isMultiBodyWriting } from "../lib/writingPolicy";
 import { bindAgentStoreLifecycle, initPiSidecar } from "../lib/agent";
 import { isTauriRuntime } from "../lib/tauri/runtime";
 import {
@@ -148,7 +149,9 @@ export function useWorkspaceSync(): void {
 
   useEffect(() => {
     if (printRequestedNonce > 0 && !isTauriRuntime()) {
-      const timer = window.setTimeout(() => window.print(), 60);
+      const timer = window.setTimeout(() => {
+        if (!isMultiBodyWriting(useAppStore.getState())) window.print();
+      }, 60);
       return () => window.clearTimeout(timer);
     }
   }, [printRequestedNonce]);

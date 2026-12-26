@@ -80,6 +80,7 @@ pub fn run() {
             commands::template_studio_attach::align_attached_exemplar,
             commands::od::read_od_file,
             commands::multi_body::multi_body_session,
+            commands::multi_body::output::multi_body_output,
             commands::od::write_od_file,
             commands::od::create_od_file,
             commands::od::compile_od_preview_base64,

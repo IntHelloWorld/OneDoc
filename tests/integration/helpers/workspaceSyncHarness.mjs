@@ -157,6 +157,7 @@ if (!globalThis.__ONEDOC_WORKSPACE_SYNC_HOOKS__) {
             export const scanWorkspace = (...args) => b().scanWorkspace(...args);
             export const readOdFile = (...args) => b().readOdFile(...args);
             export const multiBodySession = (...args) => b().multiBodySession(...args);
+            export const multiBodyOutput = async () => { throw new Error("Unexpected multi-body output"); };
             export const readWorkspaceFile = (...args) => b().readWorkspaceFile(...args);
             export const writeOdFile = (...args) => b().writeOdFile(...args);
             export const writeTextFile = (...args) => b().writeTextFile(...args);

@@ -51,6 +51,7 @@ import type {
 } from "../lib/workspace";
 import type { HistoryManager } from "./services/historyManager";
 import type { MultiBodyCommand } from "./services/multiBodyCommands";
+import type { OutputTicket } from "./services/multiBodyOutput";
 
 export type OdRecoveryDraft = RecoveryDraft;
 
@@ -412,6 +413,9 @@ export interface AppState {
     saveAs?: boolean;
   }) => Promise<boolean>;
   exportActiveDocx: (explicitPath?: string) => Promise<string | null>;
+  multiBodyOutput: OutputTicket | null;
+  requestMultiBodyOutput: (format: "preview" | "print") => void;
+  closeMultiBodyOutput: (ticket: OutputTicket) => void;
   exportActivePdf: (explicitPath?: string) => Promise<PdfExportResult | null>;
   exportActiveRedlineDocx: (explicitPath?: string) => Promise<string | null>;
 

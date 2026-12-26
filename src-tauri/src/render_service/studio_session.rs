@@ -478,6 +478,7 @@ impl TemplateStudioSessionManager {
                 Some(request.revision),
                 RenderSourceInput::PrebuiltDocxBytes {
                     bytes: compiled_bytes,
+                    writing_pages: None,
                 },
                 preferred_engine,
                 RenderMarkupMode::Final,

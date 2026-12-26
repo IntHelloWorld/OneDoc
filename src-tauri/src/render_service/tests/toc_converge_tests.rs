@@ -3,6 +3,7 @@ use super::super::state::RenderServiceConfig;
 use super::super::toc_converge::compute_printed_heading_pages_with_origin;
 use super::super::transport::{BoxFuture, ShutdownHandler, WorkerSession, WorkerSpawner};
 use super::super::*;
+use super::helpers::build_pdf_with_outlines;
 use super::helpers::{word_prober, FakeProber};
 use crate::docx_compiler::{block_bookmark_name, collect_toc_heading_estimates, NativeTocOrigin};
 use crate::models::{
@@ -14,8 +15,6 @@ use crate::template_pkg::{
     write_sanitized_dotx_bytes, SlotExtractionRequest, ONEDOC_META_VERSION,
 };
 use crate::test_support::TempTestDir;
-use lopdf::dictionary;
-use lopdf::{Document as PdfDocument, Object, StringFormat};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Cursor, Read, Write};
@@ -24,6 +23,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+#[path = "writing_tests.rs"]
+mod writing_tests;
 
 fn run(text: &str) -> Vec<TextRun> {
     vec![TextRun {
@@ -87,77 +89,6 @@ fn make_section_break(id: &str, page_number_start: Option<u32>) -> DocBlock {
         footer_text: None,
         label: None,
     }
-}
-
-fn build_pdf_with_outlines(total_pages: usize, outlines: &[(&str, usize)]) -> Vec<u8> {
-    let mut doc = PdfDocument::with_version("1.5");
-    let pages_id = doc.new_object_id();
-    let mut page_ids = Vec::with_capacity(total_pages.max(1));
-    for _ in 0..total_pages.max(1) {
-        let page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
-        });
-        page_ids.push(page_id);
-    }
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Count" => page_ids.len() as i64,
-            "Kids" => page_ids.iter().map(|&id| Object::Reference(id)).collect::<Vec<_>>(),
-        }),
-    );
-
-    let outlines_root_id = doc.new_object_id();
-    let mut item_ids = Vec::with_capacity(outlines.len());
-    for _ in outlines {
-        item_ids.push(doc.new_object_id());
-    }
-    for (idx, &(title, page_1based)) in outlines.iter().enumerate() {
-        let page_idx = page_1based.saturating_sub(1).min(page_ids.len() - 1);
-        let mut dict = dictionary! {
-            "Title" => Object::String(title.as_bytes().to_vec(), StringFormat::Literal),
-            "Parent" => outlines_root_id,
-            "Dest" => vec![
-                Object::Reference(page_ids[page_idx]),
-                Object::Name(b"XYZ".to_vec()),
-                Object::Integer(0),
-                Object::Integer(800),
-                Object::Null,
-            ],
-        };
-        if idx + 1 < item_ids.len() {
-            dict.set("Next", item_ids[idx + 1]);
-        }
-        if idx > 0 {
-            dict.set("Prev", item_ids[idx - 1]);
-        }
-        doc.objects.insert(item_ids[idx], Object::Dictionary(dict));
-    }
-
-    let mut outlines_dict = dictionary! {
-        "Type" => "Outlines",
-        "Count" => item_ids.len() as i64,
-    };
-    if let (Some(&first), Some(&last)) = (item_ids.first(), item_ids.last()) {
-        outlines_dict.set("First", first);
-        outlines_dict.set("Last", last);
-    }
-    doc.objects
-        .insert(outlines_root_id, Object::Dictionary(outlines_dict));
-
-    let catalog_id = doc.add_object(dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-        "Outlines" => outlines_root_id,
-    });
-    doc.trailer.set("Root", catalog_id);
-
-    let mut out = Vec::new();
-    doc.save_to(&mut out).expect("save scripted pdf");
-    out
 }
 
 #[derive(Clone)]
@@ -249,6 +180,11 @@ impl WorkerSession for TocScriptedSession {
             let idx = spawner.call_count.fetch_add(1, Ordering::SeqCst);
             let docx_bytes = fs::read(req.docx_path.as_deref().expect("worker input docx_path"))
                 .expect("read staged worker docx");
+            assert_eq!(
+                req.expected_input_sha256,
+                (req.op == WorkerOp::WritingPages)
+                    .then(|| crate::common::crypto::sha256_hex(&docx_bytes))
+            );
             let mut zip = ZipArchive::new(Cursor::new(&docx_bytes)).expect("valid staged docx zip");
             let mut doc_xml = String::new();
             zip.by_name("word/document.xml")
@@ -286,7 +222,7 @@ impl WorkerSession for TocScriptedSession {
 
             Ok(WorkerResponse {
                 layout: None,
-                environment_sha256: None,
+                environment_sha256: (req.op == WorkerOp::WritingPages).then(|| "c".repeat(64)),
                 id: req.id,
                 ok: true,
                 pages: Some(script.total_pages as u32),

@@ -1,5 +1,5 @@
 use super::com_disp::{pump_sta_messages, ComVariant, DispObj, StaGuard};
-use super::protocol::{validate_docx_zip_output, REJECT_PASSWORD_SENTINEL};
+use super::protocol::{validate_docx_zip_output, WorkerOp, REJECT_PASSWORD_SENTINEL};
 use super::{RenderEngineKind, RenderFieldsMode, RenderMarkupMode};
 use crate::common::fs_io::strip_verbatim_prefix;
 use std::collections::HashSet;
@@ -326,9 +326,10 @@ impl OfficeComHost {
         pdf_path: &Path,
         markup: RenderMarkupMode,
         fields: RenderFieldsMode,
-        print: bool,
+        op: WorkerOp,
         map_pages: Option<&[u32]>,
     ) -> Result<Option<crate::models::StudioWordLayout>, String> {
+        let print = matches!(op, WorkerOp::StudioPages | WorkerOp::WritingPages);
         let doc_guard = self.open_readonly_document(uuid_docx_path, print)?;
         if print {
             doc_guard.0.call("Repaginate", &mut [])?;
@@ -372,7 +373,7 @@ impl OfficeComHost {
             ComVariant::from_i32(export_item),
             ComVariant::from_bool(false),
             ComVariant::from_bool(true),
-            ComVariant::from_i32(if print { 0 } else { 2 }),
+            ComVariant::from_i32(if op == WorkerOp::StudioPages { 0 } else { 2 }),
             ComVariant::from_bool(true),
             ComVariant::from_bool(true),
             ComVariant::from_bool(false),

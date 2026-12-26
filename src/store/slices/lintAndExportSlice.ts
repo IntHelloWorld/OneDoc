@@ -1,4 +1,5 @@
-import { isWritingSnapshot, writingChangeIssue, writingRevision, STALE_WRITING_ERROR } from "../../lib/writingPolicy";
+import { isMultiBodyWriting, isWritingSnapshot, writingChangeIssue, writingRevision, STALE_WRITING_ERROR } from "../../lib/writingPolicy";
+import { beginOutput, exportMultiBody } from "../services/multiBodyOutput";
 import { autoFixLintIssues, lintDocument } from "../../lib/docLinter";
 import {
   collectStyleFontList,
@@ -34,6 +35,9 @@ export type LintAndExportSlice = Pick<
   | "runDocumentLint"
   | "applyLintAutoFix"
   | "exportActiveDocx"
+  | "multiBodyOutput"
+  | "requestMultiBodyOutput"
+  | "closeMultiBodyOutput"
   | "exportActivePdf"
   | "exportActiveRedlineDocx"
 >;
@@ -115,6 +119,11 @@ export function createLintAndExportSlice(
   return {
     lintReport: null,
     lintRunning: false,
+    multiBodyOutput: null,
+    requestMultiBodyOutput: format => { beginOutput(set, get, format); },
+    closeMultiBodyOutput: ticket => {
+      if (get().multiBodyOutput === ticket) set({ multiBodyOutput: null });
+    },
 
   runDocumentLint: async () => {
     set({ lintRunning: true });
@@ -186,6 +195,7 @@ export function createLintAndExportSlice(
 
   exportActiveDocx: async (explicitPath) => {
     const state = get();
+    if (isMultiBodyWriting(state)) return exportMultiBody(set, get, "docx", explicitPath);
     if (!canExportLayouts(state, state.document.blocks)) return null;
     if (!isTauriRuntime()) {
       get().showToast("info", "请在 Tauri 桌面端中执行原生 .docx 编译导出");
@@ -230,6 +240,10 @@ export function createLintAndExportSlice(
   },
 
   exportActivePdf: async (explicitPath) => {
+    if (isMultiBodyWriting(get())) {
+      const path = await exportMultiBody(set, get, "pdf", explicitPath);
+      return path ? { ok: true, outputPath: path, message: "已导出 PDF 文档：" + path } : null;
+    }
     // A live review can display proposed values. Only the checked, captured
     // version may be used to print a document with inline references.
     const rejectLivePrint = () => {
@@ -288,13 +302,14 @@ export function createLintAndExportSlice(
           get().showToast("success", res.message || `已导出 PDF 文档：${res.outputPath}`);
         }
       } else if (res.fallbackPrint) {
+        if (isMultiBodyWriting(get())) return null;
         if (native?.writingPolicy?.form || get().activeNativeTemplate?.writingPolicy?.form) {
           return rejectLivePrint();
         }
         get().triggerPrintFallback();
         if (typeof window !== "undefined" && typeof window.print === "function") {
           window.setTimeout(() => {
-            if (!get().activeNativeTemplate?.writingPolicy?.form) window.print();
+            if (!isMultiBodyWriting(get()) && !get().activeNativeTemplate?.writingPolicy?.form) window.print();
           }, 60);
         }
         get().showToast("info", res.message);
@@ -313,6 +328,10 @@ export function createLintAndExportSlice(
 
   exportActiveRedlineDocx: async (explicitPath) => {
     const state = get();
+    if (isMultiBodyWriting(state)) {
+      state.showToast("error", "多正文文档不支持导出 Word 修订痕迹。");
+      return null;
+    }
     const diff = state.pendingDiff;
     if (!diff) {
       get().showToast("info", "当前没有待审核的修订对比 (Diff)");

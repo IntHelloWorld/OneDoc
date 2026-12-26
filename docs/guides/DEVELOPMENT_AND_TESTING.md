@@ -158,6 +158,8 @@ For [checked writing sessions](../specs/IPC_AND_SIDECAR_RPC.md#checked-writing-s
 
 For [multi-body Word assembly](../specs/STYLE_AND_OOXML.md#compiling-a-multi-body-document), run `cargo test --manifest-path src-tauri/Cargo.toml --lib word_tests` to inspect packaged XML, relationships, section carriers and controlled pagination feedback. Run `cargo test --manifest-path src-tauri/Cargo.toml --test multi_body_outline` and `npx vitest run tests/contracts/multiBodyOutline.golden.test.ts` against the shared `multi-body/outline.json` vector in addition to the five numbering fixtures. Measure real Word pages separately during desktop acceptance.
 
+For [checked output](../specs/IPC_AND_SIDECAR_RPC.md#checked-writing-output), run `cargo test --manifest-path src-tauri/Cargo.toml --lib -- commands::multi_body::output writing_tests pdf_reader::word`. Check missing Word, repeated targets, pagination drift and stale delivery. In the desktop, place two identical headings around a growing table. Compare the linked contents, field values, pictures and page order in preview, DOCX, PDF and the isolated print surface. Switch files before the deferred print and verify that no print dialog opens.
+
 The inline equation grammar shares accepted and rejected expressions under `src-tauri/tests/fixtures/odxml/inline-math.json`. Run `tests/contracts/inlineMath.test.ts` and the Rust `inline_math` tests together. For desktop changes, edit a variable between unchanged text and a number, reopen the saved document, export and verify native editing in Word. For legacy inputs verify the decoded structure and the absence of embedded parts and linked targets in addition to testing the layout warning.
 
 ### 3.1 Test Directory Layout & Engineering Constraints

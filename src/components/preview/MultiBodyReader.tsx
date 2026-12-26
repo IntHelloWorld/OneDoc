@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CodeXml, FilePlus2, LockKeyhole, Pencil, Plus, RotateCcw } from "lucide-react";
+import { CodeXml, FilePlus2, FileSearch, LockKeyhole, Pencil, Plus, Printer, RotateCcw } from "lucide-react";
 import { multiBodyOwnerId } from "../../lib/multiBodyPolicy";
 import { computeHeadingDisplay } from "../../lib/numbering";
 import { writingFieldRows } from "../../lib/writingFields";
@@ -20,6 +20,7 @@ export function MultiBodyReader() {
   const style = useAppStore(s => s.templateSnapshot);
   const assets = useAppStore(s => s.odAssets);
   const save = useAppStore(s => s.saveActiveFile);
+  const output = useAppStore(s => s.requestMultiBodyOutput);
   const restore = useAppStore(s => s.restoreOdRecoveryDraft);
   const discard = useAppStore(s => s.discardOdRecoveryDraft);
   const scroll = useAppStore(s => s.scrollToBlockId);
@@ -57,8 +58,16 @@ export function MultiBodyReader() {
   let fixedNumber = 0;
   return (
     <main data-testid="multi-body-reader" className="flex min-w-0 flex-1 flex-col bg-[var(--surface-canvas)]">
-      <div className="flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-2">
-        <span className="truncate text-xs text-slate-600">{style.name}</span>
+      <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-6 py-2">
+        <span className="mr-auto truncate text-xs text-slate-600">{style.name}</span>
+        <button type="button" data-testid="multi-body-preview-open" disabled={!editable} onClick={() => output("preview")}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:text-slate-400">
+          <FileSearch size={15} />Word 预览
+        </button>
+        <button type="button" data-testid="multi-body-print" disabled={!editable} onClick={() => output("print")}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:text-slate-400">
+          <Printer size={15} />打印
+        </button>
         <button type="button" disabled={!editable} onClick={() => void save({ saveAs: true })}
           className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 disabled:text-slate-400">
           <FilePlus2 size={15} />另存为…

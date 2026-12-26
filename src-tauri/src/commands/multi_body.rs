@@ -14,6 +14,7 @@ mod draft;
 mod edit;
 mod editor;
 mod journal;
+pub mod output;
 use draft::{Change, State};
 use edit::Operation;
 use editor::Editor;
@@ -174,8 +175,9 @@ impl Request {
 
 struct Session {
     key: Key,
-    base: CheckedDocument,
+    base: Arc<CheckedDocument>,
     editor: Editor,
+    output: Option<output::Ticket>,
     draft: State,
 }
 
@@ -192,7 +194,8 @@ impl Session {
         Self {
             key,
             editor: Editor::new(&base),
-            base,
+            output: None,
+            base: Arc::new(base),
             draft: State::Empty,
         }
     }
@@ -247,6 +250,7 @@ impl Session {
             Ok(reply)
         })?;
         self.editor = next;
+        self.output = None;
         self.key = key;
         self.draft = draft;
         Ok(reply)

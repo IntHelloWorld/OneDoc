@@ -25,6 +25,7 @@ fn test_magic_routing_prefers_leading_bytes_over_embedded_zip_footer_and_preserv
         op: WorkerOp::ConvertDocToDocx,
         engine: Some(RenderEngineKind::Wps),
         docx_path: None,
+        expected_input_sha256: None,
         pdf_path: None,
         input_path: Some("C:\\tmp\\in.doc".to_string()),
         output_docx_path: Some("C:\\tmp\\out.docx".to_string()),

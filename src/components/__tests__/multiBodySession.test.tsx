@@ -140,8 +140,6 @@ describe("checked multi-body writing sessions", () => {
     expect(state().updateOdDocXml(p.docXml)).toBe(false);
     expect(state().updateDocument({ ...p.document, blocks: [] })).toBe(false);
     expect((await executeTool("od_tree", "{}")).isError).toBe(true);
-    expect(await state().exportActiveDocx()).toBeNull();
-    expect(await state().exportActivePdf()).toBeNull();
     expect(await state().exportActiveRedlineDocx()).toBeNull();
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
     const { container } = render(<><TitleBar /><MultiBodyReader /></>);
@@ -153,7 +151,10 @@ describe("checked multi-body writing sessions", () => {
     expect(screen.getAllByLabelText("编辑段落")).toHaveLength(2);
     expect(sections[1].querySelector("button")).toBeNull();
     expect(screen.queryByRole("tablist")).toBeNull();
-    expect(screen.queryByLabelText("更多导出格式")).toBeNull();
+    fireEvent.click(screen.getByLabelText("更多导出格式"));
+    expect(screen.getByText("导出 .docx")).toBeTruthy();
+    expect(screen.getByText("导出 PDF")).toBeTruthy();
+    expect(screen.getAllByRole("menuitem")).toHaveLength(2);
   });
 
   it("refuses missing, forged and contradictory evidence before publishing state", async () => {

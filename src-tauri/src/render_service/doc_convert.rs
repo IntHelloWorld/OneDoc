@@ -234,6 +234,7 @@ impl RenderServiceInner {
             op: WorkerOp::ConvertDocToDocx,
             engine: Some(engine_info.kind),
             docx_path: None,
+            expected_input_sha256: None,
             pdf_path: None,
             input_path: Some(tmp_src_path.to_string_lossy().to_string()),
             output_docx_path: Some(tmp_dst_path.to_string_lossy().to_string()),

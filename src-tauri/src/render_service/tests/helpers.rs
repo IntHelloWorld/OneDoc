@@ -6,6 +6,8 @@ use super::super::*;
 use crate::docx_compiler::compile_docx_bytes;
 use crate::models::{DocBlock, DocDocument, TextRun};
 use crate::style_store::presets::preset_modern_report;
+use lopdf::dictionary;
+use lopdf::{Document as PdfDocument, Object, StringFormat};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -201,7 +203,7 @@ impl WorkerSession for ScriptedSession {
                             fs::write(&out_docx, minimal_docx_bytes("converted")).unwrap();
                             None
                         }
-                        WorkerOp::Render | WorkerOp::StudioPages => {
+                        WorkerOp::Render | WorkerOp::StudioPages | WorkerOp::WritingPages => {
                             let pdf_path = PathBuf::from(req.pdf_path.as_deref().unwrap());
                             fs::write(&pdf_path, minimal_pdf_bytes("ok")).unwrap();
                             Some(pages)
@@ -260,4 +262,91 @@ impl WorkerSession for ScriptedSession {
             .unwrap()
             .push(tracked_office_pids.to_vec());
     }
+}
+
+pub(super) fn build_pdf_with_outlines(total_pages: usize, outlines: &[(&str, usize)]) -> Vec<u8> {
+    let mut doc = PdfDocument::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let mut page_ids = Vec::with_capacity(total_pages.max(1));
+    let stream = doc.add_object(lopdf::Stream::new(
+        dictionary! {},
+        b"0 0 10 10 re f".to_vec(),
+    ));
+    for _ in 0..total_pages.max(1) {
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Contents" => stream,
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        });
+        page_ids.push(page_id);
+    }
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Count" => page_ids.len() as i64,
+            "Kids" => page_ids.iter().map(|&id| Object::Reference(id)).collect::<Vec<_>>(),
+        }),
+    );
+
+    let outlines_root_id = doc.new_object_id();
+    let mut links = Vec::new();
+    let mut item_ids = Vec::with_capacity(outlines.len());
+    for _ in outlines {
+        item_ids.push(doc.new_object_id());
+    }
+    for (idx, &(title, page_1based)) in outlines.iter().enumerate() {
+        let page_idx = page_1based.saturating_sub(1).min(page_ids.len() - 1);
+        links.push(Object::Dictionary(dictionary! {
+            "Subtype" => "Link",
+            "Rect" => vec![0.into(), (idx as i64 * 12).into(), 80.into(), (idx as i64 * 12 + 10).into()],
+            "Dest" => vec![Object::Reference(page_ids[page_idx]), Object::Name(b"Fit".to_vec())],
+        }));
+        let mut dict = dictionary! {
+            "Title" => Object::String(title.as_bytes().to_vec(), StringFormat::Literal),
+            "Parent" => outlines_root_id,
+            "Dest" => vec![
+                Object::Reference(page_ids[page_idx]),
+                Object::Name(b"XYZ".to_vec()),
+                Object::Integer(0),
+                Object::Integer(800),
+                Object::Null,
+            ],
+        };
+        if idx + 1 < item_ids.len() {
+            dict.set("Next", item_ids[idx + 1]);
+        }
+        if idx > 0 {
+            dict.set("Prev", item_ids[idx - 1]);
+        }
+        doc.objects.insert(item_ids[idx], Object::Dictionary(dict));
+    }
+
+    doc.get_object_mut(page_ids[0])
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("Annots", links);
+    let mut outlines_dict = dictionary! {
+        "Type" => "Outlines",
+        "Count" => item_ids.len() as i64,
+    };
+    if let (Some(&first), Some(&last)) = (item_ids.first(), item_ids.last()) {
+        outlines_dict.set("First", first);
+        outlines_dict.set("Last", last);
+    }
+    doc.objects
+        .insert(outlines_root_id, Object::Dictionary(outlines_dict));
+
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+        "Outlines" => outlines_root_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+
+    let mut out = Vec::new();
+    doc.save_to(&mut out).expect("save scripted pdf");
+    out
 }

@@ -1,4 +1,4 @@
-use super::{ComVariant, DispObj, OfficeComHost, RenderFieldsMode, RenderMarkupMode};
+use super::{ComVariant, DispObj, OfficeComHost, RenderFieldsMode, RenderMarkupMode, WorkerOp};
 use crate::common::crypto::sha256_hex;
 use std::path::Path;
 
@@ -36,11 +36,12 @@ fn environment(app: &DispObj) -> Result<String, String> {
 }
 
 impl OfficeComHost {
-    pub(in crate::render_service) fn render_studio_pages(
+    pub(in crate::render_service) fn render_print_pages(
         &self,
         path: &Path,
         pdf: &Path,
         map_pages: Option<&[u32]>,
+        op: WorkerOp,
     ) -> Result<(String, Option<crate::models::StudioWordLayout>), String> {
         let app = self.app.as_ref().ok_or("Word 进程已关闭")?;
         if app.get_prop("AutomationSecurity")?.as_i32() != Some(3) {
@@ -71,7 +72,7 @@ impl OfficeComHost {
                 pdf,
                 RenderMarkupMode::Final,
                 RenderFieldsMode::None,
-                true,
+                op,
                 map_pages,
             )?;
             for &(name, required) in PRINT_OPTIONS {

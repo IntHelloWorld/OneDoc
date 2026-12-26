@@ -12,6 +12,67 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+#[cfg(all(test, target_os = "windows"))]
+mod tests;
+
+#[cfg(target_os = "windows")]
+fn locked_writing_input(path: &Path) -> Result<fs::File, String> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+    };
+
+    let file = fs::File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ.0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(path)
+        .map_err(|e| format!("无法锁定 Word 排版输入: {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("无法检查 Word 排版输入: {e}"))?;
+    if !meta.is_file()
+        || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+        || meta.len() > crate::template_pkg::MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES
+    {
+        return Err("Word 排版输入无效或已替换".into());
+    }
+    Ok(file)
+}
+
+/// The request digest covers the in-memory projection before queuing. Re-read
+/// the actual UUID file under a read-only sharing lock held through COM retries.
+#[cfg(target_os = "windows")]
+fn stage_writing_input(
+    source: &Path,
+    copy: &Path,
+    expected: Option<&str>,
+) -> Result<fs::File, String> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let expected = expected.ok_or("缺少 Word 排版输入摘要")?;
+    let mut source = locked_writing_input(source)?;
+    let mut target = fs::File::options()
+        .create_new(true)
+        .write(true)
+        .share_mode(0)
+        .open(copy)
+        .map_err(|e| format!("无法创建 Word 排版副本: {e}"))?;
+    io::copy(&mut source, &mut target).map_err(|e| format!("复制 Word 排版输入失败: {e}"))?;
+    drop(target);
+
+    let mut pinned = locked_writing_input(copy)?;
+    let mut bytes = Vec::new();
+    pinned
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("读取 Word 排版副本失败: {e}"))?;
+    if crate::common::crypto::sha256_hex(&bytes) != expected {
+        return Err("[OD_REVISION_CONFLICT] Word 排版副本与写作内容不一致".into());
+    }
+    Ok(pinned)
+}
+
 struct TempDirGuard(PathBuf);
 
 impl Drop for TempDirGuard {
@@ -156,7 +217,7 @@ struct WorkerRenderOutcome {
 
 #[cfg(target_os = "windows")]
 struct ComRenderParams<'a> {
-    pages: bool,
+    op: WorkerOp,
     map_pages: Option<&'a [u32]>,
     engine: RenderEngineKind,
     req_id: u64,
@@ -260,11 +321,12 @@ impl WorkerComSession {
         let mut layout = None;
         let (engine_version, word_pid) =
             self.with_warm_com_retry(params.engine, params.req_id, out, |host| {
-                if params.pages {
-                    let (environment, geometry) = host.render_studio_pages(
+                if matches!(params.op, WorkerOp::StudioPages | WorkerOp::WritingPages) {
+                    let (environment, geometry) = host.render_print_pages(
                         params.uuid_docx_path,
                         params.pdf_path,
                         params.map_pages,
+                        params.op,
                     )?;
                     environment_sha256 = Some(environment);
                     layout = geometry;
@@ -275,13 +337,13 @@ impl WorkerComSession {
                     params.pdf_path,
                     params.markup,
                     params.fields,
-                    false,
+                    WorkerOp::Render,
                     None,
                 )
                 .map(|_| ())
             })?;
 
-        let pages = if params.pages {
+        let pages = if matches!(params.op, WorkerOp::StudioPages | WorkerOp::WritingPages) {
             None
         } else {
             read_and_validate_pdf(params.pdf_path)?.1
@@ -392,8 +454,8 @@ pub fn run_render_worker_from_stdio() -> i32 {
 
         let result: Result<WorkerRenderOutcome, String> = match req.op {
             WorkerOp::Shutdown => unreachable!("shutdown handled above"),
-            WorkerOp::Render | WorkerOp::StudioPages => (|| {
-                if req.op == WorkerOp::StudioPages
+            WorkerOp::Render | WorkerOp::StudioPages | WorkerOp::WritingPages => (|| {
+                if matches!(req.op, WorkerOp::StudioPages | WorkerOp::WritingPages)
                     && (engine != RenderEngineKind::Word
                         || fields != RenderFieldsMode::None
                         || markup != RenderMarkupMode::Final)
@@ -441,16 +503,24 @@ pub fn run_render_worker_from_stdio() -> i32 {
                     // Always copy to a fresh UUID temp path to evade Word Resiliency crash dialogs.
                     let tmp_dir =
                         std::env::temp_dir().join(format!("onedoc_rw_doc_{}", Uuid::new_v4()));
-                    fs::create_dir_all(&tmp_dir)
-                        .map_err(|e| format!("创建临时文档目录失败: {e}"))?;
+                    fs::create_dir(&tmp_dir).map_err(|e| format!("创建临时文档目录失败: {e}"))?;
                     let _guard = TempDirGuard(tmp_dir.clone());
                     let uuid_docx = tmp_dir.join(format!("{}.docx", Uuid::new_v4()));
-                    fs::copy(src_docx, &uuid_docx)
-                        .map_err(|e| format!("复制 UUID 临时 .docx 失败: {e}"))?;
+                    let _pinned = if req.op == WorkerOp::WritingPages {
+                        Some(stage_writing_input(
+                            src_docx,
+                            &uuid_docx,
+                            req.expected_input_sha256.as_deref(),
+                        )?)
+                    } else {
+                        fs::copy(src_docx, &uuid_docx)
+                            .map_err(|e| format!("复制 UUID 临时 .docx 失败: {e}"))?;
+                        None
+                    };
 
                     com_session.render(
                         ComRenderParams {
-                            pages: req.op == WorkerOp::StudioPages,
+                            op: req.op,
                             map_pages: req.map_pages.as_deref(),
                             engine,
                             req_id: req.id,

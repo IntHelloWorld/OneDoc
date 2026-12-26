@@ -285,7 +285,28 @@ pub(super) enum RenderSourceInput {
     OdCompiled(Box<OdCompileSource>),
     PrebuiltDocxBytes {
         bytes: Vec<u8>,
+        writing_pages: Option<Arc<OnceLock<StudioPageOutput>>>,
     },
+}
+
+impl RenderSourceInput {
+    /// Fresh Word measurements belong to one job only. A cache key cannot bind
+    /// the active printer, the current time or an in-flight observation.
+    pub(super) fn fresh_output(&self) -> Option<&OnceLock<StudioPageOutput>> {
+        match self {
+            Self::StudioPages { output, .. }
+            | Self::PrebuiltDocxBytes {
+                writing_pages: Some(output),
+                ..
+            } => Some(output),
+            Self::ExternalDocx { .. }
+            | Self::OdCompiled(_)
+            | Self::PrebuiltDocxBytes {
+                writing_pages: None,
+                ..
+            } => None,
+        }
+    }
 }
 
 pub(super) struct ValidatedRenderSpec {
@@ -476,7 +497,7 @@ pub(super) async fn prepare_docx_bytes_offloaded(
             .await
             .map_err(|e| format!("编译 .od 预览 .docx 任务失败: {e}"))?
         }
-        RenderSourceInput::PrebuiltDocxBytes { bytes }
+        RenderSourceInput::PrebuiltDocxBytes { bytes, .. }
         | RenderSourceInput::StudioPages { bytes, .. } => {
             let owned_bytes = bytes.clone();
             tokio::task::spawn_blocking(move || {

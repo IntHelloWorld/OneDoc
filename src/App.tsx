@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { AgentPanel } from "./components/agent/AgentPanel";
 import { DocumentCanvas } from "./components/canvas/DocumentCanvas";
 import { MultiBodyReader } from "./components/preview/MultiBodyReader";
+import { MultiBodyOutput } from "./components/canvas/MultiBodyOutput";
 import { isMultiBodyWriting } from "./lib/writingPolicy";
 import { PaneResizeHandle } from "./components/common/PaneResizeHandle";
 import { ToastViewport } from "./components/common/ToastViewport";
@@ -90,6 +91,7 @@ export default function App() {
             />
           )}
           {multiBody ? <MultiBodyReader /> : <DocumentCanvas onFocusPromptForBlock={handleFocusPromptForBlock} />}
+          <MultiBodyOutput />
           {agentPanelOpen && (
             <>
               <PaneResizeHandle
