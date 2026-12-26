@@ -37,7 +37,7 @@ export function TitleBar({
   const multiBody = useAppStore(isMultiBodyWriting);
   const awaitingDraft = useAppStore(s => {
     const session = s.activeNativeTemplate?.multiBody;
-    return Boolean(session?.recovery || session?.recoveryIssue);
+    return Boolean(session?.recovery || session?.recoveryIssue || session?.pending);
   });
   const workspaceScanError = useAppStore((s) => s.workspaceScanError);
   const workspaceWatchDegraded = useAppStore((s) => s.workspaceWatchDegraded);
@@ -55,6 +55,10 @@ export function TitleBar({
   const pendingDiff = useAppStore((s) => s.pendingDiff);
   const undoCount = useAppStore((s) => s.undoStack.length);
   const redoCount = useAppStore((s) => s.redoStack.length);
+  const nativeUndo = useAppStore(s => s.activeNativeTemplate?.multiBody?.canUndo);
+  const nativeRedo = useAppStore(s => s.activeNativeTemplate?.multiBody?.canRedo);
+  const canUndo = multiBody ? nativeUndo && !awaitingDraft : undoCount > 0;
+  const canRedo = multiBody ? nativeRedo && !awaitingDraft : redoCount > 0;
   const autoSaveEnabled = useAppStore((s) => s.autoSaveEnabled);
   const lastSavedAt = useAppStore((s) => s.lastSavedAt);
   const lintReport = useAppStore((s) => s.lintReport);
@@ -238,10 +242,10 @@ export function TitleBar({
           <button
             type="button"
             onClick={undo}
-            disabled={isReadOnlyExternal || undoCount === 0}
+            disabled={isReadOnlyExternal || !canUndo}
             title={
-              undoCount > 0
-                ? `撤销文档更改 (${undoCount}) · Ctrl+Z`
+              canUndo
+                ? multiBody ? "撤销文档更改 · Ctrl+Z" : `撤销文档更改 (${undoCount}) · Ctrl+Z`
                 : "暂无可撤销操作 (Ctrl+Z)"
             }
             aria-label="撤销"
@@ -252,10 +256,10 @@ export function TitleBar({
           <button
             type="button"
             onClick={redo}
-            disabled={isReadOnlyExternal || redoCount === 0}
+            disabled={isReadOnlyExternal || !canRedo}
             title={
-              redoCount > 0
-                ? `重做文档更改 (${redoCount}) · Ctrl+Y / Ctrl+Shift+Z`
+              canRedo
+                ? multiBody ? "重做文档更改 · Ctrl+Y / Ctrl+Shift+Z" : `重做文档更改 (${redoCount}) · Ctrl+Y / Ctrl+Shift+Z`
                 : "暂无可重做操作 (Ctrl+Y / Ctrl+Shift+Z)"
             }
             aria-label="重做"
@@ -269,7 +273,7 @@ export function TitleBar({
       {/* Cluster 3: Centered Segmented View Switcher */}
       <div className="flex items-center shrink-0">
         {multiBody ? (
-          <span className="text-xs text-slate-600">多正文 · 只读</span>
+          <span className="text-xs text-slate-600">多正文 · {awaitingDraft ? "只读" : "分区编辑"}</span>
         ) : isReadOnlyExternal ? (
           <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#EEF1F5] text-[#475569] text-xs font-medium whitespace-nowrap">
             外部只读预览

@@ -27,7 +27,7 @@ fn asset_path(hash: &str, ext: &str) -> String {
     format!("assets/{}.{ext}", &hash[..16])
 }
 
-fn embed(src: &mut String, assets: &mut Assets) -> Result<(), String> {
+pub(crate) fn embed(src: &mut String, assets: &mut Assets) -> Result<(), String> {
     if !src.starts_with("data:image/") {
         return Err("多正文模板图片必须内嵌".into());
     }
@@ -60,7 +60,7 @@ fn material(block: &DocBlock) -> bool {
 
 // Keep the paragraph style at the original insertion site, without copying
 // the example's runs, artwork, or ID. Other examples use the body role.
-fn blank(id: String, source: &DocBlock) -> DocBlock {
+pub(crate) fn blank(id: String, source: &DocBlock) -> DocBlock {
     let (layout_ref, indent, align) = if let DocBlock::Paragraph {
         layout_ref,
         indent,

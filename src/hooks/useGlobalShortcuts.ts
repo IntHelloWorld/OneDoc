@@ -19,7 +19,15 @@ export function useGlobalShortcuts(): void {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       if (isMultiBodyWriting(useAppStore.getState())) {
+        const session = useAppStore.getState().activeNativeTemplate?.multiBody;
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+          if (key === "s" || key === "p") e.preventDefault();
+          return;
+        }
         if (["s", "p", "f", "h", "z", "y"].includes(key)) e.preventDefault();
+        if (!session || session.recovery || session.recoveryIssue || session.pending) return;
+        if (key === "z" && !e.shiftKey && session.canUndo) void undo();
+        if ((key === "y" || (key === "z" && e.shiftKey)) && session.canRedo) void redo();
         if (key === "s") void saveActiveFile({ saveAs: e.shiftKey });
         return;
       }

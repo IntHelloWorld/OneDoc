@@ -3,12 +3,13 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeTool } from "../../lib/agent/toolRegistry";
 import { multiBodyToXml } from "../../lib/odxml/multiBody";
+import { useGlobalShortcuts } from "../../hooks/useGlobalShortcuts";
 import type { MultiBodyRequest } from "../../lib/tauri";
 import { MULTI_BODY_FORMAT } from "../../lib/writingPolicy";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { enqueueRecoveryOp } from "../../store/services/odRecoveryStorage";
 import { useAppStore } from "../../store/useAppStore";
-import type { DocBlock, DocDocument, OdPackagePayload } from "../../types/document";
+import type { DocBlock, DocDocument, MultiBodyOperation, OdPackagePayload } from "../../types/document";
 import type { MultiBodyPolicy, MultiBodySession } from "../../types/style";
 import { MultiBodyReader } from "../preview/MultiBodyReader";
 import { TitleBar } from "../titlebar/TitleBar";
@@ -80,7 +81,7 @@ function reply({ fields = false, generation = 0, fork = false, dirty = false, ch
   };
   return {
     path: key.path, document: doc, docXml: multiBodyToXml(policy, doc),
-    multiBody: { key, dirty, policy },
+    multiBody: { key, dirty, policy, canUndo: false, canRedo: false, selection: [] },
     diskRevision: key.diskRevision,
     manifest: {
       format: MULTI_BODY_FORMAT, schemaVersion: 1, docId: id, updatedAt: doc.updatedAt, title: doc.title,
@@ -128,7 +129,7 @@ afterEach(async () => {
 });
 
 describe("checked multi-body writing sessions", () => {
-  it.each([false, true])("restores checked XML and identities without an editor, fields=%s", async fields => {
+  it.each([false, true])("restores checked XML and only offers targeted editors, fields=%s", async fields => {
     const p = reply({ fields });
     await open(p);
     expect(state().document).toEqual(p.document);
@@ -149,6 +150,8 @@ describe("checked multi-body writing sessions", () => {
     expect(sections[1].textContent).toContain(fields ? "Alex" : "Fixed prompt");
     expect(container.querySelectorAll("[data-block-id]")).toHaveLength(p.document.blocks.length);
     expect(container.querySelector("textarea,[contenteditable=true]")).toBeNull();
+    expect(screen.getAllByLabelText("编辑段落")).toHaveLength(2);
+    expect(sections[1].querySelector("button")).toBeNull();
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.queryByLabelText("更多导出格式")).toBeNull();
   });
@@ -306,5 +309,299 @@ describe("checked multi-body writing sessions", () => {
     expect(state().isDirty).toBe(true);
     expect(state().document).toEqual(draft.document);
     expect(state().odDiskRevision).toBe(disk.diskRevision);
+  });
+});
+
+function step(p: Reply, change: (copy: Reply) => void) {
+  const next = structuredClone(p);
+  next.multiBody.key.generation++;
+  next.multiBody.canUndo = true;
+  next.multiBody.dirty = true;
+  change(next);
+  next.docXml = multiBodyToXml(next.multiBody.policy, next.document);
+  return next;
+}
+
+// Precompute each native response independently. No caller postimage is
+// accepted by the bridge, and every dirty acknowledgement is checkpointed.
+function respond(...frames: Reply[]) {
+  let frame: Reply;
+  bridge.session.mockImplementation(async (req: MultiBodyRequest) => {
+    if (req.action === "checkpoint") {
+      expect(req.key).toEqual(frame.multiBody.key);
+      expect(req.changes).toEqual([]);
+      return frame;
+    }
+    frame = frames.shift()!;
+    return frame;
+  });
+}
+
+function snapshot() {
+  const s = state();
+  return structuredClone({
+    doc: s.document, xml: s.odDocXml, assets: s.odAssets, selection: s.selectedBlockIds,
+    instance: s.activeNativeTemplate?.multiBody, path: s.activeFilePath, disk: s.odDiskRevision,
+    dirty: s.isDirty, edits: s.editRevision, content: s.docContentVersion,
+    review: s.pendingDiff, undo: s.undoStack, redo: s.redoStack,
+  });
+}
+
+function Writer() {
+  useGlobalShortcuts();
+  return <><TitleBar /><MultiBodyReader /></>;
+}
+
+const paragraph = (id: string, text: string): DocBlock => ({ id, type: "paragraph", runs: [{ text }] });
+
+function changeText(p: Reply, index: number, text: string) {
+  return step(p, copy => {
+    const id = copy.document.blocks[index].id;
+    copy.document.blocks[index] = paragraph(id, text);
+    copy.multiBody.selection = [id];
+  });
+}
+
+const current = () => state().activeNativeTemplate!.multiBody!;
+async function click(button: HTMLElement) {
+  await act(async () => { fireEvent.click(button); await drain(); });
+}
+
+describe("native multi-body editing", () => {
+  it("edits opposite owners, restores the exact selection and refuses the stale equal-text key", async () => {
+    const start = reply();
+    const left = changeText(start, 0, "First");
+    const both = changeText(left, 2, "Last");
+    const undo = step(both, p => {
+      p.document = left.document;
+      p.multiBody.selection = left.multiBody.selection;
+      p.multiBody.canRedo = true;
+    });
+    const redo = step(undo, p => {
+      p.document = both.document;
+      p.multiBody.selection = both.multiBody.selection;
+      p.multiBody.canRedo = false;
+    });
+    await open(start);
+    respond(left, both, undo, redo);
+    render(<Writer />);
+    for (const [i, value] of [[0, "First"], [1, "Last"]] as const) {
+      await click(screen.getAllByLabelText("编辑段落")[i]);
+      fireEvent.change(screen.getByRole("textbox"), { target: { value } });
+      await click(screen.getByText("应用修改"));
+      expect(screen.getByText(value)).toBeTruthy();
+    }
+    const edits = bridge.session.mock.calls.map(c => c[0]).filter(req => req.action === "edit");
+    expect(edits).toHaveLength(2);
+    for (const [i, frame] of [start, left].entries()) {
+      const before = frame.document.blocks[2 * i];
+      expect(edits[i]).toEqual({ action: "edit", key: frame.multiBody.key, selection: frame.multiBody.selection,
+        typing: true, operations: [{ kind: "replace", ownerId: frame.multiBody.policy.owners[2 * i].id, before,
+          after: both.document.blocks[2 * i] }] });
+    }
+    await click(screen.getByLabelText("撤销"));
+    expect(state().document).toEqual(left.document);
+    expect(state().selectedBlockIds).toEqual(left.multiBody.selection);
+    const stable = snapshot();
+    const calls = bridge.session.mock.calls.length;
+    await act(async () => expect(await state().editMultiBody(left.multiBody.key, edits[1].operations)).toBe(false));
+    expect(snapshot()).toEqual(stable);
+    expect(bridge.session.mock.calls.length).toBe(calls);
+    await act(async () => { fireEvent.keyDown(window, { ctrlKey: true, key: "y" }); await drain(); });
+    expect(current().key).toEqual(redo.multiBody.key);
+    expect(state().document).toEqual(both.document);
+    expect(state().selectedBlockIds).toEqual(both.multiBody.selection);
+    expect(state().undoStack).toEqual([]);
+    expect(state().redoStack).toEqual([]);
+  });
+
+  it("retains invalid source for correction and keeps block identities on success", async () => {
+    const p = reply();
+    await open(p);
+    const revised = changeText(p, 2, "Revised");
+    respond(revised);
+    render(<Writer />);
+    await click(screen.getAllByLabelText("编辑区域源码")[1]);
+    const input = screen.getByLabelText("区域源码") as HTMLTextAreaElement;
+    const stable = snapshot();
+    for (const xml of [p.docXml.slice(0, -5), p.docXml.replace("Before", "Forbidden"),
+        p.docXml.replace("Fixed prompt", "Modified"), p.docXml.replace(p.document.blocks[2].id, p.document.blocks[0].id)]) {
+      fireEvent.change(input, { target: { value: xml } });
+      await click(screen.getByText("应用修改"));
+      expect(input.value).toBe(xml);
+      const error = screen.getByRole("alert").textContent;
+      expect(error).toBeTruthy();
+      expect(error).not.toMatch(/Error:|OD_PROTECTED|[0-9a-f]{32}/);
+      if (xml.includes("Modified")) expect(error).toContain("固定内容 1 · 第 1 块");
+      expect(state().toast).toBeNull();
+      expect(snapshot()).toEqual(stable);
+    }
+    expect(bridge.session).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: revised.docXml } });
+    await click(screen.getByText("应用修改"));
+    expect(screen.queryByLabelText("区域源码")).toBeNull();
+    expect(state().toast).toBeNull();
+    expect(state().document).toEqual(revised.document);
+    expect(state().document.blocks.map(b => b.id)).toEqual(p.document.blocks.map(b => b.id));
+    expect(bridge.session.mock.calls[0][0].operations).toEqual([
+      { kind: "source", xml: revised.docXml, ownerId: p.multiBody.policy.owners[2].id },
+    ]);
+  });
+
+  it("projects field values through a fixed paragraph, copies plain text and pastes independent blocks", async () => {
+    const p = reply({ fields: true });
+    const key = p.multiBody.policy.editableFieldKeys[0];
+    const revised = step(p, r => { r.document.fields = { [key]: "Sam" }; });
+    const inserted = step(revised, r => {
+      const id = r.document.blocks[2].id.slice(0, -1) + "3";
+      r.document.blocks.splice(2, 0, paragraph(id, "Assigned to Sam"));
+      r.multiBody.selection = [id];
+    });
+    await open(p);
+    respond(revised, inserted);
+    const { container } = render(<Writer />);
+    await click(container.querySelector("[data-field-key]")!);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Sam" } });
+    await click(screen.getByText("应用修改"));
+    expect(state().document.fields).toEqual(revised.document.fields);
+    expect(state().document.blocks).toEqual(p.document.blocks);
+    const copy = vi.fn(async (_value: string) => {});
+    const [left, prompt, right] = p.document.blocks;
+    const actions = state().runMultiBodyCommand;
+    await actions(current().key, { action: "copy", blockIds: [left.id, prompt.id, right.id], write: copy });
+    expect(copy).toHaveBeenCalledWith("Before\nAssigned to Sam\nAfter");
+    const gap = { ownerId: current().policy.owners[2].id, anchorId: right.id, side: "before" } as const;
+    await act(async () => {
+      expect(await actions(current().key, { action: "paste", gap, read: async () => "Assigned to Sam" })).toBe(true);
+    });
+    expect(bridge.session.mock.calls[2][0].operations).toEqual([
+      { kind: "insert", ...gap, block: paragraph("", "Assigned to Sam") },
+    ]);
+    expect(state().document).toEqual(inserted.document);
+  });
+
+  it("rejects cross-lock intent before IPC and preserves all state on disk conflict", async () => {
+    const p = reply({ fields: true });
+    const { key, policy } = p.multiBody;
+    const [left, fixed, right] = p.document.blocks;
+    const ownerId = policy.owners[0].id;
+    const rightOwner = policy.owners[2].id;
+    const after = paragraph(left.id, "Replaced");
+    const good: MultiBodyOperation = { kind: "replace", ownerId, before: left, after };
+    const invalid: MultiBodyOperation[] = [
+      { kind: "replace", ownerId, before: right, after },
+      { kind: "replace", ownerId: policy.owners[1].id, before: fixed, after: { ...fixed, id: fixed.id } },
+      { kind: "replace", ownerId, before: left, after: { ...fixed, id: left.id } },
+      { kind: "insert", ownerId, anchorId: right.id, side: "before", block: paragraph("", "Wrong side") },
+      { kind: "insert", ownerId, anchorId: left.id, side: "after", block: right },
+      { kind: "field", fieldKey: "undeclared", after: "new" },
+      { kind: "title", before: "wrong", after: "new" },
+    ];
+    await open(p);
+    const stable = snapshot();
+    for (const bad of invalid) {
+      expect(await state().editMultiBody(key, [bad, good])).toBe(false);
+      expect(snapshot()).toEqual(stable);
+    }
+    const write = vi.fn();
+    expect(await state().runMultiBodyCommand(key, { action: "cut", ownerId,
+      blockIds: [left.id, fixed.id, right.id], write })).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    expect(await state().runMultiBodyCommand(key, { action: "move", blockId: left.id,
+      gap: { ownerId: rightOwner, anchorId: right.id, side: "before" } })).toBe(false);
+    expect(state().replaceAllInDocument("e", "E")).toBe(0);
+    expect(bridge.session).not.toHaveBeenCalled();
+    bridge.session.mockRejectedValueOnce("Disk revision conflict");
+    expect(await state().editMultiBody(key, [good])).toBe(false);
+    expect(state().toast?.text).toContain("Disk revision conflict");
+    expect(snapshot()).toEqual(stable);
+    expect(bridge.session).toHaveBeenCalledOnce();
+  });
+
+  it("requests a same-owner move, edits only that region and restores asset reachability from native history", async () => {
+    const p = reply({ fields: true });
+    const ownerId = p.multiBody.policy.owners[2].id;
+    const [, , right, img] = p.document.blocks;
+    const moved = step(p, r => {
+      r.document.blocks.splice(2, 2, img, right);
+      r.multiBody.selection = [img.id];
+    });
+    const revised = changeText(moved, 3, "Revised");
+    const removed = step(revised, r => {
+      r.document.blocks.splice(2, 1);
+      r.multiBody.selection = [right.id];
+      r.assets = {};
+    });
+    const undo = step(removed, r => {
+      r.document = revised.document;
+      r.multiBody.selection = revised.multiBody.selection;
+      r.multiBody.canRedo = true;
+      r.assets = revised.assets;
+    });
+    await open(p);
+    respond(moved, revised, removed, undo);
+    const actions = state().runMultiBodyCommand;
+    expect(await actions(current().key, { action: "move", blockId: img.id,
+      gap: { ownerId, anchorId: right.id, side: "before" } })).toBe(true);
+    expect(await actions(current().key, { action: "replaceAll", ownerId, find: "After", replace: "Revised" })).toBe(true);
+    expect(bridge.session.mock.calls[2][0].operations).toEqual([
+      { kind: "replace", ownerId, before: right, after: revised.document.blocks[3] },
+    ]);
+    expect(await actions(current().key, { action: "remove", ownerId, blockIds: [img.id] })).toBe(true);
+    expect(state().odAssets).toEqual({});
+    await state().undo();
+    expect(state().odAssets).toEqual(p.assets);
+    expect(state().document).toEqual(revised.document);
+    expect(state().selectedBlockIds).toEqual(undo.multiBody.selection);
+  });
+
+  it("targets the empty side of a lock, ignores snippet IDs and allocates every insertion natively", async () => {
+    const p = reply();
+    const [left] = p.document.blocks;
+    const ownerId = p.multiBody.policy.owners[0].id;
+    const blank = step(p, r => {
+      const id = left.id.slice(0, -1) + "2";
+      r.document.blocks[0] = { type: "paragraph", id, runs: [] };
+      r.multiBody.selection = [id];
+    });
+    const anchorId = blank.document.blocks[0].id;
+    const inserted = step(blank, r => {
+      const one = paragraph(left.id.slice(0, -1) + "3", "One");
+      const two = paragraph(left.id.slice(0, -1) + "4", "Two");
+      r.document.blocks.splice(1, 0, one, two);
+      r.multiBody.selection = [one.id];
+    });
+    await open(p);
+    respond(blank, inserted);
+    const write = vi.fn(async () => {});
+    expect(await state().runMultiBodyCommand(current().key, { action: "cut", ownerId,
+      blockIds: [left.id], write })).toBe(true);
+    expect(write).toHaveBeenCalledWith("Before");
+    expect(state().selectedBlockIds).toEqual([anchorId]);
+    const gap = { ownerId, anchorId, side: "after" } as const;
+    expect(await state().insertMultiBodySnippet(current().key, gap, {
+      id: "snippet", title: "Pair", blocks: [paragraph("snip1", "One"), paragraph("snip2", "Two")],
+    })).toBe(true);
+    expect(bridge.session.mock.calls[2][0].operations).toEqual([
+      { kind: "insert", ...gap, block: paragraph("", "Two") },
+      { kind: "insert", ...gap, block: paragraph("", "One") },
+    ]);
+    expect(state().document.blocks[3]).toEqual(p.document.blocks[1]);
+  });
+
+  it.each(["image", "paste"] as const)("discards delayed %s reads after a file switch", async action => {
+    const p = reply();
+    await open(p);
+    let done!: (data: string) => void;
+    const read = vi.fn(() => new Promise<string>(resolve => { done = resolve; }));
+    const gap = { ownerId: p.multiBody.policy.owners[0].id, anchorId: p.document.blocks[0].id, side: "after" } as const;
+    const pending = state().runMultiBodyCommand(current().key, { action, gap, read, alt: "Logo" });
+    expect(read).toHaveBeenCalledOnce();
+    await state().openFileNode(nextFile);
+    const stable = snapshot();
+    done(action === "image" ? uri : "Late text");
+    expect(await pending).toBe(false);
+    expect(snapshot()).toEqual(stable);
+    expect(bridge.session).not.toHaveBeenCalled();
   });
 });

@@ -17,6 +17,8 @@ import {
 } from "../../lib/writingPolicy";
 import { readOdFile } from "../../lib/tauri";
 import { closeMultiBody, recoverMultiBody } from "../services/multiBodySession";
+import { editOrRestore } from "../services/multiBodyTransaction";
+import { runMultiBodyCommand } from "../services/multiBodyCommands";
 import { documentLayoutIssue, textFileLayoutIssue } from "../../lib/style/paragraphLayouts";
 import { PictureLayoutError } from "../../lib/odxml/pictureLayout";
 import {
@@ -78,6 +80,8 @@ export type DocumentSlice = Pick<
   | "toggleBlockSelection"
   | "clearSelection"
   | "insertBlockAfterSelected"
+  | "editMultiBody"
+  | "runMultiBodyCommand"
   | "updateDocument"
   | "updateDocumentField"
   | "updateDocumentFields"
@@ -104,6 +108,11 @@ export function createDocumentSlice(
 
   function restoreHistory(direction: "undo" | "redo") {
     const state = get();
+    if (isMultiBodyWriting(state)) {
+      const key = state.activeNativeTemplate?.multiBody?.key;
+      if (!key) return state.showToast("error", STALE_WRITING_ERROR);
+      return editOrRestore(set, get, { action: direction, key }).then(() => {});
+    }
     const { undoStack, redoStack } = ctx.historyManager.snapshot();
     const stack = direction === "undo" ? undoStack : redoStack;
     const target = stack[stack.length - 1];
@@ -187,6 +196,10 @@ export function createDocumentSlice(
     selectedBlockIds: [],
 
   replaceAllInDocument: (find, replace, caseSensitive = false) => {
+    if (isMultiBodyWriting(get())) {
+      get().showToast("error", "请指定一个可写区域后再替换，不能跨越固定内容。");
+      return 0;
+    }
     if (!find) return 0;
     let result;
     try {
@@ -277,6 +290,10 @@ export function createDocumentSlice(
   clearSelection: () => set({ selectedBlockIds: [] }),
 
   insertBlockAfterSelected: (block) => {
+    if (isMultiBodyWriting(get())) {
+      get().showToast("error", "请在可写区域中选择明确的插入位置。");
+      return;
+    }
     const cur = get().document;
     const selected = get().selectedBlockIds;
     let insertIdx = cur.blocks.length - (protectedSource(get())?.policy.suffixIds.length ?? 0);
@@ -297,6 +314,12 @@ export function createDocumentSlice(
     set({ selectedBlockIds: [insertedId] });
     get().requestScrollToBlock(insertedId);
   },
+
+  editMultiBody: (key, operations, typing = false, onError) => editOrRestore(set, get, {
+    action: "edit", key, operations, typing, selection: get().selectedBlockIds,
+  }, onError),
+
+  runMultiBodyCommand: (key, command) => runMultiBodyCommand(get, key, command),
 
   updateDocument: (nextDoc, pushUndo = true) => {
     const state = get();

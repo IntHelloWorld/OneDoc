@@ -16,6 +16,14 @@ pub mod workspace;
 
 #[cfg(test)]
 fn seed_multi_body(path: &std::path::Path) {
+    seed_custom_body(path, |_| {});
+}
+
+#[cfg(test)]
+fn seed_custom_body(
+    path: &std::path::Path,
+    prepare: impl FnOnce(&mut crate::render_service::multi_body::MasterBody),
+) {
     use crate::models::DocBlock;
     use crate::render_service::multi_body::{build_master, open_master, MasterBody, MasterOwner};
     use crate::style_store::presets::preset_modern_report;
@@ -41,11 +49,12 @@ fn seed_multi_body(path: &std::path::Path) {
             }],
         })
         .collect();
-    let body = MasterBody {
+    let mut body = MasterBody {
         owners,
         form: None,
         example_ids: vec![],
     };
+    prepare(&mut body);
     let bytes = build_master(&shell, &body).unwrap();
     let master = open_master(&bytes, &compute_template_revision(&bytes)).unwrap();
     let a = master

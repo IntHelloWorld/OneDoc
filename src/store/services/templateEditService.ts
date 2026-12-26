@@ -1,4 +1,5 @@
-import { FIXED_STYLE_ERROR, isProtectedWriting, isWritingSnapshot, protectedSource } from "../../lib/writingPolicy";
+import { FIXED_STYLE_ERROR, isMultiBodyWriting, isProtectedWriting, isWritingSnapshot, protectedSource } from "../../lib/writingPolicy";
+import { insertions } from "./multiBodyCommands";
 import { tableGridIssue } from "../../lib/tableGrid";
 import { cloneStyleProfile } from "../../presets/stylePresets";
 import {
@@ -76,6 +77,7 @@ export type TemplateEditActions = Pick<
   | "commitStudioTemplateSave"
   | "exportStudioOdtplTemplate"
   | "insertTemplateSnippet"
+  | "insertMultiBodySnippet"
 >;
 
 function canPublishEntry(before: AppState, latest: AppState, entry: DotxTemplateEntry) {
@@ -703,7 +705,21 @@ export function createTemplateEditActions(
       }
     },
 
+    insertMultiBodySnippet: async (key, gap, snippet) => {
+      const state = get();
+      const issue = validateBlocksForTemplatePayload(snippet.blocks, "常用内容", state.effectiveStyle);
+      if (issue || !snippet.blocks.length) {
+        state.showToast("error", issue ?? "常用内容为空。");
+        return false;
+      }
+      return state.editMultiBody(key, insertions(gap, snippet.blocks.map(block => ({ ...block, id: "" }))));
+    },
+
     insertTemplateSnippet: (snippet) => {
+      if (isMultiBodyWriting(get())) {
+        get().showToast("error", "请先选择常用内容的插入区域和位置。");
+        return false;
+      }
       const err = validateBlocksForTemplatePayload(
         snippet.blocks,
         `常用内容「${snippet.title}」`,

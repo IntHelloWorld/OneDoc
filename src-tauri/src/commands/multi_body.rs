@@ -11,7 +11,12 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 mod draft;
+mod edit;
+mod editor;
+mod journal;
 use draft::{Change, State};
+use edit::Operation;
+use editor::Editor;
 #[cfg(test)]
 mod tests;
 
@@ -36,6 +41,11 @@ struct View {
     key: Key,
     policy: MultiBodyPolicy,
     dirty: bool,
+    can_undo: bool,
+    can_redo: bool,
+    selection: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending: Option<editor::Pending>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recovery: Option<draft::Info>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -52,14 +62,82 @@ pub struct DesktopPayload {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 enum Request {
-    Save { key: Key },
-    SaveAs { key: Key, target: String },
-    Checkpoint { key: Key, changes: Vec<Change> },
-    Restore { key: Key, revision: String },
-    Discard { key: Key, revision: String },
-    Close { key: Key },
+    Edit {
+        key: Key,
+        operations: Vec<Operation>,
+        selection: Vec<String>,
+        typing: bool,
+    },
+    Undo {
+        key: Key,
+    },
+    Redo {
+        key: Key,
+    },
+    Propose {
+        key: Key,
+        summary: String,
+        operations: Vec<Operation>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parent_token: Option<String>,
+    },
+    Decide {
+        key: Key,
+        token: String,
+        unit_ids: Vec<String>,
+        accept: bool,
+    },
+    Save {
+        key: Key,
+    },
+    SaveAs {
+        key: Key,
+        target: String,
+    },
+    Checkpoint {
+        key: Key,
+        changes: Vec<Change>,
+    },
+    Restore {
+        key: Key,
+        revision: String,
+    },
+    Discard {
+        key: Key,
+        revision: String,
+    },
+    Close {
+        key: Key,
+    },
+}
+
+// JavaScript serializes integral dimensions without a fractional part.
+// Admit that precise numeric spelling only, never missing or extra keys.
+fn same_wire(actual: &serde_json::Value, input: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (actual, input) {
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, v)| b.get(k).is_some_and(|other| same_wire(v, other)))
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_wire(x, y))
+        }
+        (Value::Number(a), Value::Number(b)) if a.is_f64() && !b.is_f64() => {
+            b.as_i64().is_some_and(|n| {
+                n.unsigned_abs() <= 9_007_199_254_740_991 && Some(n as f64) == a.as_f64()
+            })
+        }
+        _ => actual == input,
+    }
 }
 
 impl Request {
@@ -68,7 +146,10 @@ impl Request {
             serde_json::from_value(value.clone()).map_err(|e| format!("{INVALID}: {e}"))?;
         // Legacy nested run decoders can normalize nulls, tuple records and
         // unknown members. A recovery intent must survive decoding exactly.
-        if serde_json::to_value(&request).map_err(|e| e.to_string())? != value {
+        if !same_wire(
+            &serde_json::to_value(&request).map_err(|e| e.to_string())?,
+            &value,
+        ) {
             return Err(INVALID.into());
         }
         Ok(request)
@@ -77,6 +158,11 @@ impl Request {
     fn key(&self) -> &Key {
         match self {
             Self::Save { key }
+            | Self::Edit { key, .. }
+            | Self::Undo { key }
+            | Self::Redo { key }
+            | Self::Propose { key, .. }
+            | Self::Decide { key, .. }
             | Self::SaveAs { key, .. }
             | Self::Checkpoint { key, .. }
             | Self::Restore { key, .. }
@@ -89,8 +175,7 @@ impl Request {
 struct Session {
     key: Key,
     base: CheckedDocument,
-    document: DocDocument,
-    changes: Vec<Change>,
+    editor: Editor,
     draft: State,
 }
 
@@ -106,16 +191,22 @@ impl Session {
         };
         Self {
             key,
-            document: base.doc().clone(),
+            editor: Editor::new(&base),
             base,
-            changes: Vec::new(),
             draft: State::Empty,
         }
     }
 
     fn response(&self) -> Result<DesktopPayload, String> {
-        let payload = self.base.editor_payload(&self.key.path, &self.document)?;
-        let (recovery, recovery_issue) = match &self.draft {
+        self.preview(&self.key, &self.editor, &self.draft)
+    }
+
+    fn preview(&self, key: &Key, editor: &Editor, draft: &State) -> Result<DesktopPayload, String> {
+        let live = &editor.live;
+        let payload = self
+            .base
+            .editor_payload(&key.path, &live.doc, &live.assets)?;
+        let (recovery, recovery_issue) = match draft {
             State::Empty | State::Restored(_) => (None, None),
             State::Pending(info) => (Some(info.clone()), None),
             State::Invalid(reason) => (None, Some(reason.clone())),
@@ -123,16 +214,46 @@ impl Session {
         Ok(DesktopPayload {
             payload,
             multi_body: Some(View {
-                key: self.key.clone(),
+                key: key.clone(),
                 policy: self.base.policy().clone(),
-                dirty: !self.changes.is_empty(),
+                dirty: live.dirty(&self.base),
+                selection: live.selection.clone(),
+                can_undo: editor.can_undo(),
+                can_redo: editor.can_redo(),
+                pending: editor.pending(),
                 recovery,
                 recovery_issue,
             }),
         })
     }
 
+    fn transact(&mut self, slot: &Slot, request: Request) -> Result<DesktopPayload, String> {
+        let revision = self.draft.publishable()?;
+        let mut next = self.editor.clone();
+        let mut key = self.key.clone();
+        key.generation += 1;
+        let mut draft = self.draft.clone();
+        let reply = self.base.with_current(|_| {
+            slot.check(revision)?;
+            next.execute(&self.base, request)?;
+            let retire = revision.filter(|_| !next.live.dirty(&self.base));
+            if retire.is_some() {
+                draft = State::Empty;
+            }
+            let reply = self.preview(&key, &next, &draft)?;
+            if let Some(rev) = retire {
+                slot.retire(rev)?;
+            }
+            Ok(reply)
+        })?;
+        self.editor = next;
+        self.key = key;
+        self.draft = draft;
+        Ok(reply)
+    }
+
     fn publish(&self, dir: &Path, target: Option<&str>) -> Result<Self, String> {
+        self.editor.require_idle()?;
         let source = Path::new(&self.key.path);
         let slot = Slot::new(dir, &self.key.path);
         let expected = self.draft.publishable()?;
@@ -152,25 +273,17 @@ impl Session {
             }
             None => source,
         };
-        let (checked, scope) = draft::replay(&self.base, &self.changes)?;
-        if checked.blocks != self.document.blocks
-            || checked.fields != self.document.fields
-            || checked.title != self.document.title
-        {
-            return Err(INVALID.into());
-        }
+        let live = &self.editor.live;
+        let scope = journal::verify_live(&self.base, live, &self.editor.issued)?;
         slot.check(expected)?;
-        let saved = self.base.save(
-            source,
-            destination,
-            &self.document,
-            self.base.assets(),
-            &scope,
-        )?;
+        let saved = self
+            .base
+            .save(source, destination, &live.doc, &live.assets, &scope)?;
         if let Some(path) = target {
             return Ok(Self::new(path.into(), saved));
         }
         let mut next = Self::new(self.key.path.clone(), saved);
+        next.editor = self.editor.saved(&next.base);
         next.key.session_id.clone_from(&self.key.session_id);
         next.key.generation = self.key.generation + 1;
         if let Some(revision) = expected {
@@ -248,6 +361,11 @@ impl Sessions {
             .ok_or(STALE)?;
         let slot = Slot::new(dir, &key.path);
         match request {
+            Request::Edit { .. }
+            | Request::Undo { .. }
+            | Request::Redo { .. }
+            | Request::Propose { .. }
+            | Request::Decide { .. } => return session.transact(&slot, request).map(Some),
             Request::Save { .. } => *session = session.publish(dir, None)?,
             Request::SaveAs { target, .. } => {
                 let copy = session.publish(dir, Some(&target))?;

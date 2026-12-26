@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   DocDocument,
   FontCheckResult,
+  MultiBodyOperation,
   OdPackagePayload,
   OdSaveResult,
   PdfExportResult,
@@ -14,14 +15,21 @@ export async function readOdFile(path: string): Promise<OdPackagePayload> {
   return invoke<OdPackagePayload>("read_od_file", { path });
 }
 
-export type MultiBodyRequest = { key: MultiBodyKey } & (
+export type MultiBodyTransaction = { key: MultiBodyKey } & (
+  | { action: "edit"; operations: MultiBodyOperation[]; selection: string[]; typing: boolean }
+  | { action: "undo" | "redo" }
+  | { action: "propose"; summary: string; operations: MultiBodyOperation[]; parentToken?: string }
+  | { action: "decide"; token: string; unitIds: string[]; accept: boolean }
+);
+
+export type MultiBodyRequest = MultiBodyTransaction | ({ key: MultiBodyKey } & (
   | { action: "save" | "close" }
   | { action: "saveAs"; target: string }
   | { action: "restore" | "discard"; revision: string }
   | { action: "checkpoint"; changes: {
       ownerId: string; blockId: string; before: TextRun[]; after: TextRun[];
     }[] }
-);
+));
 
 export async function multiBodySession(request: MultiBodyRequest): Promise<OdPackagePayload | null> {
   return invoke<OdPackagePayload | null>("multi_body_session", { request });

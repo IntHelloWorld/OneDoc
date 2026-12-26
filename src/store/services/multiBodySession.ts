@@ -1,11 +1,12 @@
 import { isSafeRasterDataUri } from "../../lib/imagePolicy";
+import { multiBodyChangeIssue } from "../../lib/multiBodyPolicy";
 import { multiBodyFromXml } from "../../lib/odxml/multiBody";
 import { getBaseName, pathsEqual } from "../../lib/pathUtils";
 import { deepEqual, isPlainObject } from "../../lib/style/pointer";
 import { isTauriRuntime, multiBodySession, pickSaveOdPath, type MultiBodyRequest } from "../../lib/tauri";
 import { canExecuteQueuedAutoSave } from "../../lib/workspace";
 import { isMultiBodyWriting, MULTI_BODY_FORMAT, STALE_WRITING_ERROR } from "../../lib/writingPolicy";
-import type { OdPackagePayload } from "../../types/document";
+import type { DocDocument, OdPackagePayload } from "../../types/document";
 import type { DotxTemplateEntry, MultiBodyKey, MultiBodySession } from "../../types/style";
 import type { AppState, StoreGet, StoreSet, WorkspaceRuntimeContext } from "../types";
 import { collectReferencedAssetPaths, transitionOdAssets } from "./assetManager";
@@ -22,10 +23,10 @@ const INVALID = "[OD_PROTECTED] 多正文文档、版本或写作快照无效，
 
 // The IPC result is a mirror of a native instance. Never derive a policy,
 // restore missing IDs or borrow a library template from the same family.
-function check(payload: OdPackagePayload | null, path: string): asserts payload is Checked {
+export function check(payload: OdPackagePayload | null, path: string): asserts payload is Checked {
   if (!payload?.multiBody || !payload.nativeTemplate || !payload.diskRevision) throw new Error(INVALID);
   const { nativeTemplate: native, document: doc, manifest, templateSnapshot, assets } = payload;
-  const { policy, key, dirty, recovery, recoveryIssue } = payload.multiBody;
+  const { policy, key, dirty, recovery, recoveryIssue, canUndo, canRedo, selection, pending } = payload.multiBody;
   const capabilities = ["multi-body-v1"];
   if (policy?.form) capabilities.push("inline-fields-v1");
   if (manifest.format !== MULTI_BODY_FORMAT || manifest.schemaVersion !== 1 ||
@@ -40,12 +41,32 @@ function check(payload: OdPackagePayload | null, path: string): asserts payload 
       native.id !== doc.styleProfileId || native.id !== manifest.templateId ||
       native.id !== templateSnapshot.id || !deepEqual(native.profile, templateSnapshot) ||
       typeof dirty !== "boolean" || payload.error !== undefined || payload.warnings.length ||
+      typeof canUndo !== "boolean" || typeof canRedo !== "boolean" || !Array.isArray(selection) ||
+      new Set(selection).size !== selection.length || selection.some(id => !doc.blocks.some(b => b.id === id)) ||
       !isPlainObject(payload.docOverrides) || Object.keys(payload.docOverrides).length ||
       (recovery !== undefined && (!recovery?.revision || !recovery.savedAt || dirty)) ||
       (recoveryIssue !== undefined && (!recoveryIssue || recovery)) ||
       !deepEqual(multiBodyFromXml(policy, doc, payload.docXml), doc)) {
     throw new Error(INVALID);
   }
+  checkAssets(doc, assets);
+  if (pending !== undefined) {
+    if (!pending?.token || typeof pending.summary !== "string" || !pending.document ||
+        !Array.isArray(pending.units) || !pending.units.length ||
+        pending.units.some(u => !u?.id || !u.kind || !Array.isArray(u.blockIds)) ||
+        new Set(pending.units.map(u => u.id)).size !== pending.units.length) throw new Error(INVALID);
+    const ids = new Set(doc.blocks.map(b => b.id));
+    const problem = multiBodyChangeIssue(policy, doc, pending.document, {
+      ownerIds: policy.owners.filter(o => o.kind === "writable").map(o => o.id),
+      freshIds: pending.document.blocks.filter(b => !ids.has(b.id)).map(b => b.id),
+      fieldKeys: policy.editableFieldKeys, allowTitle: true,
+    });
+    if (problem) throw new Error(problem);
+    checkAssets(pending.document, pending.assets);
+  }
+}
+
+function checkAssets(doc: DocDocument, assets: Record<string, string>): void {
   const live = collectReferencedAssetPaths([doc.blocks]);
   if (!isPlainObject(assets) || live.size !== Object.keys(assets).length ||
       Object.entries(assets).some(([k, data]) => !live.has(k) || !isSafeRasterDataUri(data))) {
@@ -67,7 +88,7 @@ export function retireMultiBody(state: AppState, previous: AppState): void {
 
 // A pending save or restore can advance a retired session's generation. Close
 // its acknowledged key before the FIFO processes the earlier retirement.
-async function closeLateReply(get: StoreGet, payload: OdPackagePayload | null) {
+export async function closeLateReply(get: StoreGet, payload: OdPackagePayload | null) {
   const key = payload?.multiBody?.key;
   if (key && get().activeNativeTemplate?.multiBody?.key.sessionId !== key.sessionId) {
     await multiBodySession({ action: "close", key });
@@ -101,7 +122,7 @@ function activate(set: StoreSet, ctx: WorkspaceRuntimeContext, payload: Checked)
     lastRenumberRefHits: [],
     pendingDiff: null,
     pendingSwitchNode: null,
-    selectedBlockIds: [],
+    selectedBlockIds: multiBody.selection,
     undoStack: history.undoStack, redoStack: history.redoStack,
     lintReport: null,
     docContentVersion: state.docContentVersion + 1,
@@ -119,7 +140,8 @@ export function openMultiBody(
 ): void {
   try {
     check(payload, path);
-    if (payload.multiBody.dirty || payload.multiBody.key.generation !== 0) throw new Error(INVALID);
+    if (payload.multiBody.dirty || payload.multiBody.pending || payload.multiBody.canUndo ||
+        payload.multiBody.canRedo || payload.multiBody.key.generation !== 0) throw new Error(INVALID);
     if (ready()) activate(set, ctx, payload);
   } finally {
     const key = payload.multiBody?.key;
@@ -127,7 +149,7 @@ export function openMultiBody(
   }
 }
 
-function sessionFor(state: AppState): MultiBodySession {
+export function sessionFor(state: AppState): MultiBodySession {
   const native = state.activeNativeTemplate;
   const session = native?.multiBody;
   if (!session || !state.activeFilePath || !state.odManifest || state.pendingDiff ||
@@ -146,7 +168,7 @@ function sessionFor(state: AppState): MultiBodySession {
   return session;
 }
 
-function stillActive(current: AppState, start: AppState): boolean {
+export function stillActive(current: AppState, start: AppState): boolean {
   return isMultiBodyWriting(current) && current.editRevision === start.editRevision &&
     current.activeFilePath === start.activeFilePath && current.document === start.document &&
     current.activeNativeTemplate?.multiBody === start.activeNativeTemplate?.multiBody &&
@@ -172,6 +194,7 @@ function acceptReply(
       !deepEqual(next.policy, session.policy) ||
       (action !== "save" && next.key.diskRevision !== key.diskRevision) ||
       next.dirty !== (action === "restore" || action === "checkpoint") ||
+      (action === "checkpoint" ? !deepEqual(next.pending, session.pending) : next.pending !== undefined) ||
       next.recovery !== undefined) throw new Error(STALE_WRITING_ERROR);
 }
 
@@ -213,6 +236,7 @@ export async function saveMultiBody(
   try {
     if (!isTauriRuntime() || (saveAs && intent === "auto")) return false;
     const session = sessionFor(start);
+    if (session.pending) throw new Error("请先完成待审阅的修改。");
     if (session.recovery) throw new Error("请先恢复或丢弃现有草稿。");
     if (session.recoveryIssue) throw new Error("恢复草稿校验失败，暂时无法保存或另存为。");
     const { key } = session;

@@ -1,7 +1,7 @@
 import { artworkIssue } from "../../lib/artwork/document";
 import { tableGridIssue, TableGridError } from "../../lib/tableGrid";
 import { isEditableDocumentKind } from "../../lib/docUtils";
-import { isProtectedWriting, protectedSource, STALE_WRITING_ERROR, writingChangeIssue, writingRevision } from "../../lib/writingPolicy";
+import { isMultiBodyWriting, isProtectedWriting, protectedSource, STALE_WRITING_ERROR, writingChangeIssue, writingRevision } from "../../lib/writingPolicy";
 import { deepEqual } from "../../lib/style/pointer";
 import {
   acceptAllDiffs as resolveAcceptAllDiffs,
@@ -23,6 +23,7 @@ import {
 import type { DocDocument, PendingDiff } from "../../types/document";
 import type {
   AppState,
+  MultiBodyProposal,
   StoreGet,
   StoreSet,
   WorkspaceRuntimeContext,
@@ -33,11 +34,13 @@ import {
 } from "../services/assetManager";
 import { scheduleAutoSaveIfNeeded } from "../services/autoSaveController";
 import { deriveDocumentRepresentations } from "../services/documentHelpers";
+import { transactMultiBody } from "../services/multiBodyTransaction";
 
 export type DiffSlice = Pick<
   AppState,
   | "pendingDiff"
   | "applyAgentProposal"
+  | "decideMultiBodyReview"
   | "acceptDiffEntry"
   | "rejectDiffEntry"
   | "acceptAllDiffs"
@@ -67,6 +70,7 @@ function validArtworkChange(
 }
 
 function reviewIssue(state: AppState, diff: PendingDiff): string | null {
+  if (isMultiBodyWriting(state)) return STALE_WRITING_ERROR;
   if (diff.writingRevision !== writingRevision(state)) return STALE_WRITING_ERROR;
   if (!diff.writingRevision) return null;
   const doc = state.document;
@@ -92,11 +96,28 @@ export function createDiffSlice(
   get: StoreGet,
   ctx: WorkspaceRuntimeContext
 ): DiffSlice {
-  return {
-    pendingDiff: null,
-
-  applyAgentProposal: (summary, proposedBlocks, newTitle, proposedFields) => {
+  function applyAgentProposal(summary: string, proposal: MultiBodyProposal): Promise<string | null>;
+  function applyAgentProposal(
+    summary: string, blocks: DocDocument["blocks"], title?: string, fields?: Record<string, string>
+  ): string | null;
+  function applyAgentProposal(
+    summary: string, proposedBlocks: DocDocument["blocks"] | MultiBodyProposal,
+    newTitle?: string, proposedFields?: Record<string, string>
+  ) {
     const state = get();
+    if (!Array.isArray(proposedBlocks)) {
+      // A session proposal carries its original pins, even for an append. Never
+      // substitute the most recent key or turn legacy positional arguments into scope.
+      if (!isMultiBodyWriting(state) || newTitle !== undefined || proposedFields !== undefined) {
+        return Promise.resolve(STALE_WRITING_ERROR);
+      }
+      const { key, parentToken, operations } = proposedBlocks;
+      return transactMultiBody(set, get, {
+        action: "propose", key, operations, summary,
+        ...(parentToken === undefined ? {} : { parentToken }),
+      }).then(() => null, (error: unknown) => error instanceof Error ? error.message : String(error));
+    }
+    if (isMultiBodyWriting(state)) return "[OD_PROTECTED] 多正文修改需要原始版本、目标区域和操作清单。";
     const cur = state.document;
     const activeStyle = state.getActiveStyle();
     const nextTitle = newTitle?.trim() || cur.title;
@@ -184,7 +205,13 @@ export function createDiffSlice(
       viewMode: state.viewMode === "source" ? "preview" : state.viewMode,
     });
     return null;
-  },
+  }
+
+  return {
+    pendingDiff: null,
+    applyAgentProposal,
+    decideMultiBodyReview: (key, token, unitIds, accept) =>
+      transactMultiBody(set, get, { action: "decide", key, token, unitIds, accept }),
 
   acceptDiffEntry: (key) => {
     const state = get();
@@ -402,6 +429,7 @@ export function createDiffSlice(
 
   rejectAllDiffs: () => {
     const state = get();
+    if (isMultiBodyWriting(state)) return;
     const diff = state.pendingDiff;
     if (diff && !diff.writingRevision && !isProtectedWriting(state)) {
       const keptBlocks = resolveRejectAllDiffs(diff);

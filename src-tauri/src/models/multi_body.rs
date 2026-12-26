@@ -145,7 +145,7 @@ impl MultiBodyPolicy {
         Ok(())
     }
 
-    fn groups<'d>(&self, blocks: &'d [DocBlock]) -> Result<Vec<&'d [DocBlock]>, String> {
+    pub(crate) fn groups<'d>(&self, blocks: &'d [DocBlock]) -> Result<Vec<&'d [DocBlock]>, String> {
         self.validate_owners()?;
         let mut seen = HashSet::new();
         let mut groups = Vec::with_capacity(self.owners.len());

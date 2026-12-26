@@ -1,6 +1,10 @@
 //! Only the writer owns a recovery record. The client's checkpoint consists
 //! of scoped before/after operations on an already acknowledged session.
-use super::{Key, Session, INVALID, STALE};
+use super::{
+    edit::Frame,
+    journal::{remap, Journal},
+    Key, Session, INVALID, STALE,
+};
 use crate::common::crypto::{current_iso_utc, sha256_hex};
 use crate::models::{DocBlock, DocDocument, MultiBodyScope, TextRun};
 use crate::od_format::{multi_body_to_xml, CheckedDocument};
@@ -37,6 +41,8 @@ struct Record {
     title: String,
     xml: String,
     changes: Vec<Change>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    journal: Option<Journal>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -46,6 +52,7 @@ pub(super) struct Info {
     saved_at: String,
 }
 
+#[derive(Clone)]
 pub(super) enum State {
     Empty,
     Pending(Info),
@@ -127,8 +134,7 @@ pub(super) fn replay(
 
 pub(super) struct Verified {
     pub(super) info: Info,
-    pub(super) document: DocDocument,
-    pub(super) changes: Vec<Change>,
+    pub(super) frame: Frame,
 }
 
 fn verify(
@@ -146,15 +152,27 @@ fn verify(
         || record.doc_id != key.doc_id
         || record.disk_revision != key.disk_revision
         || record.writing_revision != key.writing_revision
-        || record.changes.is_empty()
+        || (record.changes.is_empty() != record.journal.is_some())
         || record.saved_at.is_empty()
         || record.xml.len() > MAX_RECOVERY_XML_BYTES
         || serde_json::to_vec(&record).map_err(|e| e.to_string())? != bytes
     {
         return Err("[OD_REVISION_CONFLICT] 恢复草稿与当前文档或写作版式不符，已保留原草稿".into());
     }
-    let (document, _) = replay(base, &record.changes)?;
-    if record.title != document.title || record.xml != multi_body_to_xml(base.policy(), &document)?
+    let frame = match record.journal {
+        Some(journal) => journal.replay(base)?,
+        None => {
+            let (doc, _) = replay(base, &record.changes)?;
+            let mut frame = Frame::initial(base);
+            frame.doc = doc;
+            if !frame.dirty(base) {
+                return Err(INVALID.into());
+            }
+            frame
+        }
+    };
+    if record.title != frame.doc.title
+        || record.xml != multi_body_to_xml(base.policy(), &frame.doc)?
     {
         return Err(format!("{INVALID} 草稿与操作记录不一致"));
     }
@@ -163,8 +181,7 @@ fn verify(
             revision: sha256_hex(bytes),
             saved_at: record.saved_at,
         },
-        changes: record.changes,
-        document,
+        frame,
     })
 }
 
@@ -183,15 +200,19 @@ impl Session {
     pub(super) fn checkpoint(&mut self, slot: &Slot, changes: Vec<Change>) -> Result<(), String> {
         let revision = self.draft.publishable()?;
         let staged = !changes.is_empty();
-        if staged && !self.changes.is_empty() {
-            return Err("已有未保存的修改，不能用另一份草稿替换".into());
-        }
-        let mut log = self.changes.clone();
-        log.extend(changes);
-        if log.is_empty() {
-            return Err("当前文档没有可恢复的修改".into());
-        }
-        let (doc, _) = replay(&self.base, &log)?;
+        let live = &self.editor.live;
+        let (doc, journal) = if staged {
+            self.editor.require_idle()?;
+            if live.dirty(&self.base) {
+                return Err("已有未保存的修改，不能用另一份草稿替换".into());
+            }
+            (replay(&self.base, &changes)?.0, None)
+        } else {
+            if !live.dirty(&self.base) {
+                return Err("当前文档没有可恢复的修改".into());
+            }
+            (live.doc.clone(), Some(Journal::capture(&self.base, live)?))
+        };
         let xml = multi_body_to_xml(self.base.policy(), &doc)?;
         let info = self.base.with_current(|identity| {
             let record = Record {
@@ -204,11 +225,15 @@ impl Session {
                 writing_revision: self.key.writing_revision.clone(),
                 title: doc.title,
                 xml,
-                changes: log,
+                changes,
+                journal,
                 saved_at: current_iso_utc(),
             };
             let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
             let checked = verify(&bytes, &self.base, &self.key, &identity)?;
+            if !staged && !checked.frame.same_content(live) {
+                return Err(INVALID.into());
+            }
             slot.publish(&bytes, revision)?;
             Ok(checked.info)
         })?;
@@ -222,16 +247,18 @@ impl Session {
 
     pub(super) fn restore(&mut self, slot: &Slot, revision: &str) -> Result<(), String> {
         self.draft.require_pending(revision)?;
-        let result = self.base.with_current(|identity| {
+        let mut result = self.base.with_current(|identity| {
             let bytes = slot.read()?.ok_or(STALE)?;
             if sha256_hex(&bytes) != revision {
                 return Err(STALE.into());
             }
             verify(&bytes, &self.base, &self.key, &identity)
         })?;
+        let mut editor = self.editor.clone();
+        remap(&self.base, &mut result.frame, &mut editor.issued)?;
+        editor.commit(result.frame, None);
         self.key.generation += 1;
-        self.document = result.document;
-        self.changes = result.changes;
+        self.editor = editor;
         self.draft = State::Restored(result.info);
         Ok(())
     }

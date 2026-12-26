@@ -90,6 +90,7 @@ export type StyleSlice = Pick<
   | "commitStudioTemplateSave"
   | "exportStudioOdtplTemplate"
   | "insertTemplateSnippet"
+  | "insertMultiBodySnippet"
   | "extractStyleFromDocxDialog"
   | "startAnalyzeDocxForStyle"
   | "startAnalyzeDocxForConvert"

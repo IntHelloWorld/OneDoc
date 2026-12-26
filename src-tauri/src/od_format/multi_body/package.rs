@@ -321,12 +321,19 @@ impl CheckedDocument {
         action(binding.identity()?)
     }
 
+    pub(crate) fn verify_editor(&self, doc: &DocDocument, assets: &Assets) -> Result<(), String> {
+        self.writing.verify(doc, assets)?;
+        multi_body_to_xml(self.policy(), doc)?;
+        Ok(())
+    }
+
     pub(crate) fn editor_payload(
         &self,
         path: &str,
         doc: &DocDocument,
+        assets: &Assets,
     ) -> Result<OdPackagePayload, String> {
-        self.writing.verify(doc, self.assets())?;
+        self.writing.verify(doc, assets)?;
         let mut entry =
             crate::template_pkg::read_dotx_entry_from_bytes(self.writing.shell_bytes())?;
         entry.template_revision = Some(self.writing_revision.clone());
@@ -350,8 +357,7 @@ impl CheckedDocument {
             doc_xml: multi_body_to_xml(self.policy(), doc)?,
             template_snapshot: profile.clone(),
             doc_overrides: BTreeMap::new(),
-            assets: self
-                .assets
+            assets: assets
                 .iter()
                 .map(|(name, bytes)| {
                     (

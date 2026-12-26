@@ -14,9 +14,9 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
 mod projection;
-pub(crate) use projection::project;
 pub use projection::Projection;
 use projection::{bindings, Bindings};
+pub(crate) use projection::{blank, embed, project};
 
 pub(crate) const MASTER: &str = "multibody_master";
 pub(crate) const WRITING: &str = "multibody_writing";

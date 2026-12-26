@@ -1,11 +1,16 @@
 import type {
   BlockDiffEntry,
   DocBlock,
+  DocDocument,
   HeadingRenumberChange,
   InlineDiffSpan,
+  MultiBodyPending,
   PendingDiff,
 } from "../types/document";
+import type { MultiBodyPolicy } from "../types/style";
 import { assertNever } from "./assertNever";
+import { multiBodyOwnerId } from "./multiBodyPolicy";
+import { deepEqual } from "./style/pointer";
 import {
   findMonotonicIdAnchors,
   pairSimilarityScore,
@@ -319,6 +324,114 @@ export function computeBlockDiff(
 ): BlockDiffEntry[] {
   const alignedProposed = reconcileBlockIds(baseBlocks, proposedBlocks);
   return computeBlockDiffCore(baseBlocks, alignedProposed);
+}
+
+type ReviewUnit = MultiBodyPending["units"][number];
+
+function reviewLocations(blocks: DocBlock[], labels: Map<string, string>) {
+  const positions = new Map<string, number>();
+  return new Map(blocks.map(block => {
+    const ownerId = multiBodyOwnerId(block.id);
+    if (!ownerId || !labels.has(ownerId)) throw new Error("审阅目标缺少有效的区域标识。");
+    const position = (positions.get(ownerId) ?? 0) + 1;
+    positions.set(ownerId, position);
+    return [block.id, { block, ownerId, owner: labels.get(ownerId)!, position }] as const;
+  }));
+}
+
+// Consecutive proposals can revise the same object more than once. Only the
+// endpoints are visible, so offer one combined decision for connected changes.
+function reviewGroups(units: ReviewUnit[]) {
+  const groups = new Map<string, Set<string>>();
+  const keys = units.map(unit => {
+    const targets = unit.fieldKey ? [unit.fieldKey] : unit.kind === "title" ? ["title"] : unit.blockIds;
+    const group = groups.get(targets[0]) ?? new Set<string>();
+    for (const target of targets) {
+      const other = groups.get(target);
+      if (other === group) continue;
+      for (const key of other ?? [target]) {
+        group.add(key);
+        groups.set(key, group);
+      }
+    }
+    return targets[0];
+  });
+  const rows = new Map<Set<string>, ReviewUnit[]>();
+  units.forEach((unit, i) => {
+    const group = groups.get(keys[i])!;
+    const row = rows.get(group);
+    if (row) row.push(unit);
+    else rows.set(group, [unit]);
+  });
+  return [...rows.values()].map(row => ({
+    units: row,
+    blockIds: [...new Set(row.flatMap(unit => unit.blockIds))],
+  }));
+}
+
+/** Both snapshots have already passed the ownership validator. Check that the
+ * native review units account for their differences without text alignment. */
+export function indexMultiBodyReview(base: DocDocument, pending: MultiBodyPending, policy: MultiBodyPolicy) {
+  const { units, document: next } = pending;
+  const labels = new Map<string, string>();
+  const writable = new Set<string>();
+  for (const owner of policy.owners) {
+    if (owner.kind === "writable") {
+      writable.add(owner.id);
+      labels.set(owner.id, "正文 " + writable.size);
+    } else labels.set(owner.id, "固定内容 " + (labels.size - writable.size + 1));
+  }
+  const before = reviewLocations(base.blocks, labels);
+  const after = reviewLocations(next.blocks, labels);
+  const present = new Set(before.keys());
+  const issued = new Set(before.keys());
+  const changed = new Set<string>();
+  const moved = new Set<string>();
+  const fields = new Set<string>();
+  let title = false;
+  function requireUnit(valid: boolean): void {
+    if (!valid) throw new Error("[OD_PROTECTED] 待审阅的修改与文档、区域或填写项不一致。");
+  }
+  requireUnit(typeof pending.token === "string" && !!pending.token && units.length > 0 &&
+    new Set(units.map(unit => unit.id)).size === units.length);
+  for (const { id, kind, ownerId, fieldKey, blockIds } of units) {
+    requireUnit(typeof id === "string" && !!id && new Set(blockIds).size === blockIds.length);
+    if (kind === "title") {
+      requireUnit(!blockIds.length && ownerId === undefined && fieldKey === undefined);
+      title = true;
+    } else if (kind === "field") {
+      const hosts = new Set(policy.form?.occurrences.filter(o => o.key === fieldKey).map(o => o.blockId));
+      requireUnit(ownerId === undefined && hosts.size > 0 && hosts.size === blockIds.length &&
+        blockIds.every(key => hosts.has(key)));
+      fields.add(fieldKey!);
+    } else {
+      requireUnit(!!ownerId && writable.has(ownerId) && fieldKey === undefined &&
+        blockIds.length > 0 && blockIds.every(key => multiBodyOwnerId(key) === ownerId));
+      const [first, blank] = blockIds;
+      if (kind === "insert" || kind === "remove") {
+        if (kind === "remove") requireUnit(blockIds.length <= 2 && present.delete(first));
+        else requireUnit(blockIds.length === 1);
+        const fresh = kind === "insert" ? first : blank;
+        if (fresh) {
+          requireUnit(!issued.has(fresh));
+          issued.add(fresh);
+          present.add(fresh);
+        }
+      } else {
+        requireUnit((kind === "source" || ((kind === "replace" || kind === "move") && blockIds.length === 1)) &&
+          blockIds.every(key => present.has(key)));
+        if (kind === "move") moved.add(first);
+        else for (const key of blockIds) changed.add(key);
+      }
+    }
+  }
+  requireUnit((title || base.title === next.title) && policy.editableFieldKeys.every(key =>
+    fields.has(key) || base.fields?.[key] === next.fields?.[key]));
+  requireUnit(present.size === after.size && next.blocks.every(block => present.has(block.id) &&
+    (!before.has(block.id) || changed.has(block.id) || deepEqual(block, before.get(block.id)!.block))));
+  const stationary = (id: string) => before.has(id) && after.has(id) && !moved.has(id);
+  requireUnit(deepEqual([...before.keys()].filter(stationary), [...after.keys()].filter(stationary)));
+  return { before, after, rows: reviewGroups(units) };
 }
 
 /**

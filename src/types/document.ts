@@ -178,6 +178,36 @@ export interface DocDocument {
   updatedAt: string;
 }
 
+/** Only a native insertion can replace the empty draft ID with an instance identity. */
+export interface MultiBodyGap {
+  ownerId: string;
+  anchorId: string;
+  side: "before" | "after";
+}
+
+export type MultiBodyOperation =
+  | { kind: "replace"; ownerId: string; before: DocBlock; after: DocBlock }
+  | ({ kind: "insert"; block: DocBlock } & MultiBodyGap)
+  | { kind: "remove"; ownerId: string; before: DocBlock }
+  | ({ kind: "move"; before: DocBlock } & MultiBodyGap)
+  | { kind: "field"; fieldKey: string; before?: string; after?: string }
+  | { kind: "title"; before: string; after: string }
+  | { kind: "source"; ownerId: string; xml: string };
+
+export interface MultiBodyPending {
+  token: string;
+  summary: string;
+  document: DocDocument;
+  assets: Record<string, string>;
+  units: {
+    id: string;
+    kind: string;
+    ownerId?: string;
+    blockIds: string[];
+    fieldKey?: string;
+  }[];
+}
+
 export interface FieldCacheHints {
   headingPages: Record<string, number>;
   totalPages?: number;

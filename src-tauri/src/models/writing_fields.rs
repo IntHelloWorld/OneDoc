@@ -24,6 +24,15 @@ struct Definition {
     label: String,
 }
 
+impl WritingFieldForm {
+    pub(crate) fn hosts<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
+        self.occurrences
+            .iter()
+            .filter(move |o| o.key == key)
+            .map(|o| o.block_id.as_str())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Occurrence {

@@ -4,6 +4,8 @@ use crate::test_support::TempTestDir;
 use serde_json::{json, Value};
 use std::fs;
 
+mod editing_tests;
+
 fn open(reg: &Sessions, dir: &Path, path: &Path) -> Value {
     let result = reg.open(dir, path.to_str().unwrap().into()).unwrap();
     serde_json::to_value(result).unwrap()

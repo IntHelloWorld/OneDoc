@@ -12,6 +12,8 @@ import type {
   DocBlock,
   DocDocument,
   LintReport,
+  MultiBodyGap,
+  MultiBodyOperation,
   OdManifest,
   OdSaveResult,
   PdfExportResult,
@@ -24,6 +26,7 @@ import type {
   DocStyleOverrides,
   DotxTemplateEntry,
   DocxStyleAnalysis,
+  MultiBodyKey,
   SaveAsTemplateRequest,
   StudioTemplateSaveRequest,
   StudioTemplateSaveResult,
@@ -47,6 +50,7 @@ import type {
   WorkspaceWatchDegraded,
 } from "../lib/workspace";
 import type { HistoryManager } from "./services/historyManager";
+import type { MultiBodyCommand } from "./services/multiBodyCommands";
 
 export type OdRecoveryDraft = RecoveryDraft;
 
@@ -121,6 +125,12 @@ export interface OpenFileNodeOptions {
     path: string | null;
     editRevision: number;
   };
+}
+
+export interface MultiBodyProposal {
+  key: MultiBodyKey;
+  parentToken?: string;
+  operations: MultiBodyOperation[];
 }
 
 export interface AppState {
@@ -309,6 +319,7 @@ export interface AppState {
     explicitOutputPath?: string;
   }) => Promise<string | null>;
   insertTemplateSnippet: (snippet: TemplateSnippet) => boolean;
+  insertMultiBodySnippet: (key: MultiBodyKey, gap: MultiBodyGap, snippet: TemplateSnippet) => Promise<boolean>;
   extractStyleFromDocxDialog: (explicitPath?: string) => Promise<StyleProfile | null>;
   startAnalyzeDocxForStyle: (docxPath?: string) => Promise<DocxStyleAnalysis | null>;
   startAnalyzeDocxForConvert: (docxPath: string) => Promise<DocxStyleAnalysis | null>;
@@ -332,6 +343,10 @@ export interface AppState {
   toggleBlockSelection: (blockId: string, multi?: boolean) => void;
   clearSelection: () => void;
   insertBlockAfterSelected: (block: DocBlock) => void;
+  editMultiBody: (
+    key: MultiBodyKey, operations: MultiBodyOperation[], typing?: boolean, onError?: (message: string) => void
+  ) => Promise<boolean>;
+  runMultiBodyCommand: (key: MultiBodyKey, command: MultiBodyCommand) => Promise<boolean>;
   updateDocument: (doc: DocDocument, pushUndo?: boolean) => boolean;
   updateDocumentField: (key: string, value: DocumentFieldInput) => void;
   updateDocumentFields: (fields: Record<string, string>, pushUndo?: boolean) => void;
@@ -340,15 +355,14 @@ export interface AppState {
   flushOdRecoveryDraft: () => void;
   restoreOdRecoveryDraft: () => Promise<void>;
   discardOdRecoveryDraft: () => void;
-  undo: () => void;
-  redo: () => void;
+  undo: () => void | Promise<void>;
+  redo: () => void | Promise<void>;
 
-  applyAgentProposal: (
-    summary: string,
-    proposedBlocks: DocBlock[],
-    newTitle?: string,
-    proposedFields?: Record<string, string>
-  ) => string | null;
+  applyAgentProposal: {
+    (summary: string, proposedBlocks: DocBlock[], newTitle?: string, proposedFields?: Record<string, string>): string | null;
+    (summary: string, proposal: MultiBodyProposal): Promise<string | null>;
+  };
+  decideMultiBodyReview: (key: MultiBodyKey, token: string, unitIds: string[], accept: boolean) => Promise<void>;
   acceptDiffEntry: (key: string) => void;
   rejectDiffEntry: (key: string) => void;
   acceptAllDiffs: () => void;

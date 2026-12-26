@@ -112,6 +112,8 @@ Both [native](../../src-tauri/src/od_format/multi_body.rs) and [frontend](../../
 
 **Edit check.** Compare the entire proposal against a trusted document and a scope derived from the requested operations. The scope names writable owners, exact fresh IDs, field keys and any explicit title permission. Reject any unauthorized change, unused allocation, altered anchor, displaced section or broken marker, including its formatting. A source change is limited to one owner or one field and must preserve every block ID, position and kind. Reject the entire batch on the first violation. The codec takes document metadata from the caller. Package verification, allocation history, before-image replay and publication remain separate responsibilities.
 
+The [native session](./IPC_AND_SIDECAR_RPC.md#checked-writing-sessions) checks both sides of each move in a single owner. An independent copy gets a new ID. Removing the last material child creates an empty paragraph in the same owner and preserves paragraph layout when available. Edits accept only current embedded pictures or checked raster data converted to content-addressed assets. Dropping the final live reference removes the asset from the next package. Undo and redo keep the bytes reachable through their own history frames. Reviewing and recovering changes preserve these same rules.
+
 ## 2. All 13 `DocBlock` Variants & ODXML Mapping
 
 `DocBlock` is the sole block-level AST shared across the frontend canvas, ODXML codecs, Agent tools, and Rust compilation/export engines (Rust uses `#[serde(tag = "type", rename_all = "snake_case")]` with `camelCase` and `snake_case` field aliases; TypeScript defines a discriminated union keyed on literal `type`).

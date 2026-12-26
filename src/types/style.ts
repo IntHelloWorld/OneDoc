@@ -1,5 +1,5 @@
 import type { StudioDirectChanges } from "./studioPageMap";
-import type { DocBlock, PictureLayout } from "./document";
+import type { DocBlock, MultiBodyPending, PictureLayout } from "./document";
 import type { HeadingLayout, ParagraphLayout, TableLayout } from "./layouts";
 
 export interface PageSetup {
@@ -363,6 +363,10 @@ export interface MultiBodySession {
   key: MultiBodyKey;
   policy: MultiBodyPolicy;
   dirty: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  selection: string[];
+  pending?: MultiBodyPending;
   recovery?: { revision: string; savedAt: string };
   recoveryIssue?: string;
 }
