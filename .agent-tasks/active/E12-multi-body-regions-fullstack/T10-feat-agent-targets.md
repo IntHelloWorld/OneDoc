@@ -1,6 +1,6 @@
 # E12-T10 · [feat] Bind Agent discovery, edits and batches to the allowed writing target
 
-[E12](./EPIC.md) · [Cases](./EPIC.md#shared-acceptance-cases) · Depends on `E12-T06`, `E12-T08`, `E12-T09` · `task/E12-T10-agent-targets`
+[E12](./EPIC.md) · [Cases](./EPIC.md#shared-acceptance-cases) · Depends on `E12-T06`, `E12-T08` · `task/E12-T10-agent-targets`
 
 ## Outcome and scope
 

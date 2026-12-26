@@ -6,7 +6,7 @@
 
 Use the [verified case](../E14-direct-template-authoring/T02-spike-authoring-cases.md#decision-on-protected-interior-writing) and [ADR-0015](../../../docs/adr/0015-direct-template-authoring.md) with [ADR-0016](../../../docs/adr/0016-inline-writing-fields.md). Write a dedicated decision under the next available number in the [ADR index](../../../docs/adr/README.md). Identify exactly which clauses change and preserve prior text. Keep the current format reference accurate until each implementation lands.
 
-Compare at least two ways to represent ownership. Trace a split, extension, release, merge, empty span, undo and reflow with repeated text. Specify authoritative ordering, stable IDs and their lifetimes, insertion affinity, last-block deletion, fresh copies versus moves, field hosts, whole tables, anchors, section inheritance and upgrade conflicts. Define how a writer and an Agent distinguish two targets within one heading. Specify source, proposal, history, recovery, Word, PDF and tracked output obligations.
+Compare at least two ways to represent ownership. Trace a split, extension, release, merge, empty span, undo and reflow with repeated text. Specify authoritative ordering, stable IDs and their lifetimes, insertion affinity, last-block deletion, fresh copies versus moves, field hosts, whole tables, anchors, section inheritance and upgrade conflicts. Define how a writer and an Agent distinguish two targets within one heading. Specify source, proposal, history, recovery, ordinary Word and PDF output obligations. Defer multi-body Word Track Changes export.
 
 ## Acceptance
 
@@ -31,3 +31,4 @@ Tier 0. Run `npm run verify` and record the result. Keep the earlier-reader prob
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T01.
 - `2026-12-20` — Linked the earlier-reader replay to the persistence checks in T04.
+- `2026-12-26` — Deferred multi-body Word Track Changes at the user's request. Removed T09 from the active scope and T10 prerequisites. Kept T10 through T13 IDs, ordinary exports, in-app review and single-body regression checks. The deferred spec remains in Git at `5cd07c2`.

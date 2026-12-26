@@ -10,7 +10,7 @@ Use unique sample text and assets plus a shared live asset. Verify fixed ranges 
 
 ## Acceptance
 
-- Cover changed pagination, independent documents from one master, style reuse after sample removal, safe unknown-feature refusal, protected boundaries and tracked-export compatibility. Use independent fixture expectations. Preserve all existing Golden files.
+- Cover changed pagination, independent documents from one master, style reuse after sample removal, safe unknown-feature refusal, protected boundaries and existing single-body tracked-export compatibility. Use independent fixture expectations. Preserve all existing Golden files.
 - Run the full repository gate. Test failures require focused owning fixes and a rerun. Automated results alone cannot close the desktop and Word acceptance task.
 
 Tier 0. Run `npm run verify` and record the results. Keep any private test inputs and evidence local.

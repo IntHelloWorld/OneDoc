@@ -11,7 +11,7 @@ Run the [desktop protocol](../../../docs/guides/DEVELOPMENT_AND_TESTING.md#4-des
 ## Acceptance
 
 - Create two documents through desktop controls. Grow the first narrative with a table and picture, then revise and reorder the later headings and entries. Exercise boundary deletion, mixed paste, source, recovery, save, reopen and the Agent with a stale proposal. Check the second instance and original bytes.
-- Inspect Word, WPS, PDF and tracked output. Verify owner order, unchanged directions, printed numbers and links after reflow. Accept and reject tracked changes on separate copies. Verify legacy controls and document every unsupported case.
+- Inspect ordinary DOCX output in Word and WPS and check PDF output. Verify owner order, unchanged directions, printed numbers and links after reflow. Run the Track Changes smoke check on the existing single-body control only. Verify legacy controls and document every unsupported case.
 - Complete all twelve smoke journeys, console and IPC checks, a continuous recording or frame sequence and lossless key screenshots. Present highlights before archival. Record Go only after all checks pass. Otherwise name the failing case, schedule focused follow-up and rerun on the corrected candidate. Provide E14-T21 with the tested contract and evidence location.
 
 Tier 2. Run `npm run verify` on the candidate and store the full desktop evidence under `.agent-acceptance/<YYYY-MM-DD>-E12/`.

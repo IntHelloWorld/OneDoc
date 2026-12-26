@@ -4,7 +4,7 @@
 
 ## Outcome and scope
 
-Use the checked input in `docx_compiler/{slot_plan,body_emitter,sections,native_shell}.rs`. Emit each protected run and writable sequence once in document order. Preserve `w:body` emission order and associate each logical owner with its physical children for linked contents and tracked export. Keep format orchestration outside the compiler.
+Use the checked input in `docx_compiler/{slot_plan,body_emitter,sections,native_shell}.rs`. Emit each protected run and writable sequence once in document order. Preserve `w:body` emission order and associate each logical owner with its physical children for linked contents and layout checks. Keep format orchestration outside the compiler.
 
 Preserve inherited section geometry, header and footer links, restart settings, fixed relationships and anchored objects. A lock adds no section, page break, counter reset or target. Test compilation before enabling export.
 

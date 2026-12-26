@@ -20,7 +20,7 @@ Consolidate the tests shipped with each feature and fill cross-module gaps using
 
 ### Cross-module regression coverage
 
-- Cover two detached instances and a three-span control. Edit each side, undo, partially accept an Agent proposal, recover, reopen, export and compare fixed units, fields, assets and tracked locations. Exercise duplicate text, changed IDs and rapid switches.
+- Cover two detached instances and a three-span control. Edit each side, undo, partially accept an Agent proposal, recover, reopen, export and compare fixed units, fields, assets and printed locations. Exercise duplicate text, changed IDs and rapid switches.
 - Assert atomic failures for corrupt capability data, stale writes and proposals, cross-lock operations, unsupported migration and bad output correspondence. Verify no master-only leak across indexing, recovery or serialized artifacts.
 - Run unmodified legacy fixtures and single-body controls. Exercise both accepting and refusing paths. Preserve deterministic outputs, typed protocol parity and regression coverage for the T04 matrix. Leave actual Word and earlier-binary replay to T13.
 

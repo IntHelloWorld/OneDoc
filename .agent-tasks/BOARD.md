@@ -38,8 +38,7 @@
 | `E12-T06` | `编辑保护、撤销与差异审阅` | `[feat]` | `TODO` | `E12-T05` | - | [T06](./active/E12-multi-body-regions-fullstack/T06-feat-editing-review.md) |
 | `E12-T07` | `Word 编译、编号与目录` | `[feat]` | `TODO` | `E12-T04` | - | [T07](./active/E12-multi-body-regions-fullstack/T07-feat-word-assembly.md) |
 | `E12-T08` | `预览、PDF 与普通导出` | `[feat]` | `TODO` | `E12-T06`, `E12-T07` | - | [T08](./active/E12-multi-body-regions-fullstack/T08-feat-preview-export.md) |
-| `E12-T09` | `Word 修订导出` | `[feat]` | `TODO` | `E12-T06`, `E12-T07` | - | [T09](./active/E12-multi-body-regions-fullstack/T09-feat-tracked-export.md) |
-| `E12-T10` | `Agent 多正文读写` | `[feat]` | `TODO` | `E12-T06`, `E12-T08`, `E12-T09` | - | [T10](./active/E12-multi-body-regions-fullstack/T10-feat-agent-targets.md) |
+| `E12-T10` | `Agent 多正文读写` | `[feat]` | `TODO` | `E12-T06`, `E12-T08` | - | [T10](./active/E12-multi-body-regions-fullstack/T10-feat-agent-targets.md) |
 | `E12-T11` | `连续正文编辑体验` | `[feat]` | `TODO` | `E12-T06`, `E12-T08` | - | [T11](./active/E12-multi-body-regions-fullstack/T11-feat-continuous-writer.md) |
 | `E12-T12` | `模板复用与跨模块回归` | `[feat]` | `TODO` | `E12-T04`, `E12-T10`, `E12-T11` | - | [T12](./active/E12-multi-body-regions-fullstack/T12-feat-template-reuse.md) |
 | `E12-T13` | `桌面实机与 Word 验收` | `[spike]` | `TODO` | `E12-T12` | - | [T13](./active/E12-multi-body-regions-fullstack/T13-spike-desktop-acceptance.md) |

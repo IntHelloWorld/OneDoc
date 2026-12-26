@@ -6,7 +6,7 @@
 
 Route preview, DOCX, PDF and print through the validated writing instance and current output mapping. Inspect `commands/document.rs`, `render_service`, `pdf_exporter/engines.rs` and `lintAndExportSlice.ts`. Bind asynchronous results to document, writing snapshot, content revision and render generation. Discard late results after edits or a file switch.
 
-Show a clearly identified approximation only if it preserves all authorized content. Refuse incomplete output. Handle a deferred browser print distinctly from a saved file. Update [IPC and rendering](../../../docs/specs/IPC_AND_SIDECAR_RPC.md) and [frontend state](../../../docs/architecture/FRONTEND_AND_STATE.md).
+Show a clearly identified approximation only if it preserves all authorized content. Refuse incomplete output. Handle a deferred browser print distinctly from a saved file. Keep Word Track Changes export unavailable for multi-body inputs, including direct native requests. Preserve single-body exports. Update [IPC and rendering](../../../docs/specs/IPC_AND_SIDECAR_RPC.md) and [frontend state](../../../docs/architecture/FRONTEND_AND_STATE.md).
 
 ## Acceptance
 

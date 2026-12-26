@@ -10,7 +10,7 @@ In one section of a proposal, a writer explains how work packages relate, reads 
 
 1. **Decide before coding.** T01 is the sole entry point. Obtain independent approval of a dedicated ADR and record it before implementing anything. The review must resolve alternatives, identity, ordering, boundaries, migration, rollback, authorization and output. A plan or a feasibility verdict cannot substitute for approval.
 2. **Prove persistence and compatibility.** T02 binds ownership to the ODXML model. T03 derives the writing snapshot. T04 must prove that earlier readers refuse incompatible packages and preserve the original bytes before desktop integration. Record the compatibility decision with the persistence results.
-3. **Prove writing and output.** After T04, the save and recovery work in T05 can proceed alongside Word compilation in T07. T06 covers editing and review. T08 and T09 depend on both T06 and T07. Use validated synthetic documents and refuse unsupported operations without flattening content, guessing targets or stripping protection.
+3. **Prove writing and output.** After T04, the save and recovery work in T05 can proceed alongside Word compilation in T07. T06 covers editing and review. T08 depends on T06 and T07. Use validated synthetic documents and refuse unsupported operations without flattening content, guessing targets or stripping protection.
 4. **Deliver the independent workflow.** T10 covers Agent operations and T11 the continuous writer. T12 connects template reuse and closes gaps in cross-module regression tests. T13 repeats the compatibility checks and verifies the desktop and Word workflow. Coordinate shared files with E14-T14 through E14-T20. Their page controls, examples, proofs, form and table actions remain in E14. E12 can finish independently.
 
 | Task | Depends on | Deliverable |
@@ -23,11 +23,14 @@ In one section of a proposal, a writer explains how work packages relate, reads 
 | [E12-T06](./T06-feat-editing-review.md) | `E12-T05` | `[feat]` Validate edits, undo and proposed changes against the same writing boundaries |
 | [E12-T07](./T07-feat-word-assembly.md) | `E12-T04` | `[feat]` Compile Word content, numbering and linked contents in document order |
 | [E12-T08](./T08-feat-preview-export.md) | `E12-T06`, `E12-T07` | `[feat]` Use the verified projection for preview, Word export, PDF and printing |
-| [E12-T09](./T09-feat-tracked-export.md) | `E12-T06`, `E12-T07` | `[feat]` Align tracked revisions within each verified owner |
-| [E12-T10](./T10-feat-agent-targets.md) | `E12-T06`, `E12-T08`, `E12-T09` | `[feat]` Bind Agent discovery, edits and batches to the allowed writing target |
+| [E12-T10](./T10-feat-agent-targets.md) | `E12-T06`, `E12-T08` | `[feat]` Bind Agent discovery, edits and batches to the allowed writing target |
 | [E12-T11](./T11-feat-continuous-writer.md) | `E12-T06`, `E12-T08` | `[feat]` Make protected boundaries usable in one continuous writer |
 | [E12-T12](./T12-feat-template-reuse.md) | `E12-T04`, `E12-T10`, `E12-T11` | `[feat]` Create independent documents and test the full template workflow |
 | [E12-T13](./T13-spike-desktop-acceptance.md) | `E12-T12` | `[spike]` Verify detached writing and Word output on the release candidate |
+
+## Deferred scope
+
+Word Track Changes export for multiple writable spans is deferred. Keep T09 reserved and preserve the other task IDs. Ordinary Word and PDF output, undo and in-app review of Agent proposals remain in scope. Preserve the existing single-body revision export.
 
 ## Shared acceptance cases
 
@@ -51,5 +54,5 @@ Use synthetic, reproducible fixtures built through the approved contract. Keep a
 ## Exit criteria
 
 1. Complete all tasks and replay the matrix on the verified candidate. Use the desktop with a seeded master through ordinary document creation, editing, source, undo, mixed paste, Agent proposal and acceptance, recovery, save and reopen. No new authoring gesture is needed.
-2. Confirm both sides and the fixed instructions in preview, Word, PDF and tracked Word output. Inspect actual printed references, section numbering and correspondence when accepting and rejecting revisions. Recheck earlier readers and preserve the original files.
+2. Confirm both sides and the fixed instructions in preview, ordinary Word output and PDF. Inspect printed references and section numbering. Use a supported single-body document for the existing Track Changes smoke check. Recheck earlier readers and preserve the original files.
 3. Require independent review, `npm run verify`, targeted Tier 1 for affected flows and [Tier 2](../../../docs/guides/DEVELOPMENT_AND_TESTING.md#4-desktop-functional--visual-acceptance-npm-run-tauri-dev) with the twelve smoke journeys, Word and WPS, recording and lossless PNGs. Present highlights before archival. At archival retarget task links, preserve the tested contract for E14-T21 and keep its other prerequisites intact.
