@@ -34,7 +34,7 @@
 | `E12-T02` | `正文数据模型与 ODXML 编解码` | `[feat]` | `DONE` | `E12-T01` | `0f454b2 [feat] Validate multi-body ownership and preserve identities in ODXML` | [T02](./active/E12-multi-body-regions-fullstack/T02-feat-ownership-odxml.md) |
 | `E12-T03` | `模板存储与写作快照` | `[feat]` | `DONE` | `E12-T02` | `4bdbe50 [feat] Validate multi-body masters and derive detached writing snapshots` | [T03](./active/E12-multi-body-regions-fullstack/T03-feat-master-projection.md) |
 | `E12-T04` | `文档持久化与旧版兼容验证` | `[feat]` | `DONE` | `E12-T02`, `E12-T03` | `e315311 [feat] Bind multi-body documents to checked snapshots and guarded publication` | [T04](./active/E12-multi-body-regions-fullstack/T04-feat-document-compatibility.md) |
-| `E12-T05` | `保存、另存与崩溃恢复` | `[feat]` | `BLOCKED` | `E12-T04` | `Codex / task/E12-T05-save-recovery` | [T05](./active/E12-multi-body-regions-fullstack/T05-feat-save-recovery.md) |
+| `E12-T05` | `保存、另存与崩溃恢复` | `[feat]` | `DONE` | `E12-T04` | `b46d74c [feat] Bind desktop saving and draft recovery to checked multi-body sessions` | [T05](./active/E12-multi-body-regions-fullstack/T05-feat-save-recovery.md) |
 | `E12-T06` | `编辑保护、撤销与差异审阅` | `[feat]` | `IN_REVIEW` | `E12-T05` | `Codex / task/E12-T06-editing-review` | [T06](./active/E12-multi-body-regions-fullstack/T06-feat-editing-review.md) |
 | `E12-T07` | `Word 编译、编号与目录` | `[feat]` | `IN_REVIEW` | `E12-T04` | `Codex / task/E12-T07-word-assembly` | [T07](./active/E12-multi-body-regions-fullstack/T07-feat-word-assembly.md) |
 | `E12-T08` | `预览、PDF 与普通导出` | `[feat]` | `IN_REVIEW` | `E12-T06`, `E12-T07` | `Codex / task/E12-T08-preview-export` | [T08](./active/E12-multi-body-regions-fullstack/T08-feat-preview-export.md) |

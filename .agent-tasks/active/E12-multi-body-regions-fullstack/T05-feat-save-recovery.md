@@ -20,11 +20,11 @@ Tier 1. Run `npm run verify` and exercise this path in `npm run tauri dev` using
 
 - **Claimant / Session** — Codex / E12 core
 - **Claimed At** — `2026-12-26T18:07:46+08:00`
-- **Branch / Base SHA / Worktree** — `task/E12-T05-save-recovery` / `69b4d09` / `E:/Projects/OneDoc`
-- **Modified / Uncommitted** — Verified on local main and the retained task branch. The E12-core worktree now contains T06.
-- **Last Green Command** — `npm run verify` on `b46d74c`. Independent review passed.
-- **Blocker** — T05 publication stopped after the SSH connection closed on port 22. Resume remote operations when connectivity is restored. Keep all local task branches until the corresponding main push succeeds.
-- **Next First Action** — Before a new push attempt check the current remote ancestry and rerun the gate on the exact clean main commit. Keep the branch until publication is confirmed.
+- **Branch / Base SHA / Worktree** — `main` / `b46d74c` / main checkout.
+- **Modified / Uncommitted** — None. The code is on the published main branch.
+- **Last Green Command** — `npm run verify` and `npm run verify -- --reuse` on the published revision.
+- **Blocker** — None.
+- **Next First Action** — Retain the evidence for the final E12 review.
 - **Decisions** — Desktop replay covered cancellation, stale substitution, independent Save As, linked values, explicit and timer saves, and retained drafts. The ordinary recovery namespace stays independent.
 
 ## 进度日志（追加写）
@@ -34,3 +34,4 @@ Original planning entries at `5413f88` use the previous task numbers.
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T07.
 - `2026-12-20` — Renumbered this scope as E12-T05 in the revised plan.
 - `2026-12-26` — Reviewed local revision `b46d74c`. Tier 1 `desktop-KfSTm1` passed 26 checks, 12 expected refusals, 13 unchanged files, 11 PNGs and 282 frames. Evidence in `.agent-acceptance/2026-12-26-E12-T05/`. Publication pending.
+- `2026-12-26` — Landed `b46d74c [feat] Bind desktop saving and draft recovery to checked multi-body sessions`. Verified the clean revision and published by fast-forward. See `.agent-acceptance/2026-12-26-E12/landing/` for the final checks.
