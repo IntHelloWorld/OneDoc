@@ -24,7 +24,7 @@
 | `E14-T17` | `在固定表格中开放指定单元格填写` | `[feat]` | `DONE` | `E14-T12`, `E14-T16` | `899933f [feat] Set and enforce fill permissions for fixed form cells` | [T17](./active/E14-direct-template-authoring/T17-feat-form-cells.md) |
 | `E14-T18` | `按指定样板行新增数据行，保留表头与固定列` | `[feat]` | `DONE` | `E14-T17` | `54cc729 [feat] Append independent rows from an approved fixed table pattern` | [T18](./active/E14-direct-template-authoring/T18-feat-repeat-rows.md) |
 | `E14-T19` | `提取可复用表格样式，以新数据从零建表` | `[feat]` | `DONE` | `E14-T13`, `E14-T16` | `62e3173 [feat] Capture reusable table layouts and build fresh tables from new data` | [T19](./active/E14-direct-template-authoring/T19-feat-new-tables.md) |
-| `E14-T20` | `让写作 Agent 按模板权限填写、增行和生成新表` | `[feat]` | `TODO` | `E14-T18`, `E14-T19` | - | [T20](./active/E14-direct-template-authoring/T20-feat-agent-writing.md) |
+| `E14-T20` | `让写作 Agent 按模板权限填写、增行和生成新表` | `[feat]` | `DONE` | `E14-T18`, `E14-T19` | `9b810bf [feat] Review permitted Agent field and table actions as one batch` | [T20](./active/E14-direct-template-authoring/T20-feat-agent-writing.md) |
 | `E14-T21` | `验证固定段落前后独立写作，按专项契约接入` | `[feat]` | `TODO` | `E14-T02`, `E14-T11`, `E14-T20`, `E12` | - | [T21](./active/E14-direct-template-authoring/T21-feat-interior-locks.md) |
 | `E14-T22` | `实测并优化长文档首屏、悬停、跨页拖选和重排` | `[perf]` | `TODO` | `E14-T09`, `E14-T16`, `E14-T18`, `E14-T19` | - | [T22](./active/E14-direct-template-authoring/T22-perf-long-documents.md) |
 | `E14-T23` | `锁定制模、复用、示例隔离与 Agent 编辑回归` | `[test]` | `TODO` | `E14-T21`, `E14-T22` | - | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
