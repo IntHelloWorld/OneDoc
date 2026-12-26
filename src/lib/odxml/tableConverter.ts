@@ -129,7 +129,8 @@ function readTableRows(
   source: SourceRow[],
   id: string,
   warnings: XmlNormalizeWarning[],
-  gridMode: boolean
+  gridMode: boolean,
+  exact: boolean
 ): TableBlock {
   const parsed = gridMode ? readGrid(source) : undefined;
   const block: TableBlock = { type: "table", id, headers: [], rows: [] };
@@ -150,7 +151,7 @@ function readTableRows(
         continue;
       }
       const runs = readCell(cells[physical++], warnings, id);
-      rich.push(parsed || runs.length ? runs : [{ text: "" }]);
+      rich.push(exact || parsed || runs.length ? runs : [{ text: "" }]);
     }
     if (physical !== cells.length) throw new TableXmlError(tr.startLine, "表格网格单元格过多");
     const text = rich.map((runs) => runs.map((r) => r.text).join(""));
@@ -171,7 +172,8 @@ function readTableRows(
 export function convertTableElement(
   el: XmlElementNode,
   id: string,
-  warnings: XmlNormalizeWarning[]
+  warnings: XmlNormalizeWarning[],
+  exact = false
 ): TableBlock {
   let caption: string | undefined;
   const source: SourceRow[] = [];
@@ -189,7 +191,8 @@ export function convertTableElement(
     if (child.tag === "caption") {
       if (caption !== undefined) misplacedLine ??= child.startLine;
       checkInlineContent(child.children, true);
-      caption = collectPlainText(child.children).trim();
+      caption = collectPlainText(child.children);
+      if (!exact) caption = caption.trim();
       continue;
     }
     const trs = child.tag === "tr" ? [child] : children(child, ["tr"]);
@@ -207,7 +210,7 @@ export function convertTableElement(
   }
   let tBlock: TableBlock;
   try {
-    tBlock = readTableRows(source, id, warnings, gridMode);
+    tBlock = readTableRows(source, id, warnings, gridMode, exact);
     if (tBlock.grid && layoutRef !== undefined) tBlock.grid.layoutRef = layoutRef;
   } catch (error) {
     if (!(error instanceof TableGridError)) throw error;

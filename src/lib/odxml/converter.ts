@@ -26,7 +26,7 @@ import {
   type XmlNode,
 } from "./xmlParser";
 
-function extractFieldsFromSection(
+export function extractFieldsFromSection(
   fieldsEl: XmlElementNode,
   fieldsMap: Map<string, string>,
   warnings: XmlNormalizeWarning[]
@@ -157,11 +157,16 @@ export interface ParsedBlockWithLines {
   endLine: number;
 }
 
-function convertTopLevelElementsToBlocks(
+export function convertTopLevelElementsToBlocks(
   elements: XmlElementNode[],
   opts: OdXmlParseOptions | undefined,
-  warnings: XmlNormalizeWarning[]
+  warnings: XmlNormalizeWarning[],
+  mode: "legacy" | "multiBody" = "legacy"
 ): ParsedBlockWithLines[] {
+  // Strict documents retain native whitespace and empty run vectors, including inside tables.
+  const exact = mode === "multiBody";
+  const literal = (value: string) => exact ? value : value.trim();
+  const withPlaceholder = (runs: TextRun[]) => exact || runs.length ? runs : [{ text: "" }];
   const declaredIds = elements
     .map((el) => el.attrs.get("id")?.trim() ?? "")
     .filter(Boolean);
@@ -185,7 +190,7 @@ function convertTopLevelElementsToBlocks(
     if (tag === "od-title" || tag === "title") {
       const id = idAlloc.resolve(el.attrs.get("id"), "title", el.startLine, warnings);
       checkElementAttributes(el, warnings, id);
-      const text = collectPlainText(el.children).trim();
+      const text = literal(collectPlainText(el.children));
       results.push({
         block: { type: "title", id, text },
         startLine: el.startLine,
@@ -202,7 +207,7 @@ function convertTopLevelElementsToBlocks(
         warnings
       );
       checkElementAttributes(el, warnings, id);
-      const text = collectPlainText(el.children).trim();
+      const text = literal(collectPlainText(el.children));
       results.push({
         block: { type: "subtitle", id, text },
         startLine: el.startLine,
@@ -262,7 +267,7 @@ function convertTopLevelElementsToBlocks(
       const pBlock: Extract<DocBlock, { type: "paragraph" }> = {
         type: "paragraph",
         id,
-        runs: runs.length > 0 ? runs : [{ text: "" }],
+        runs: withPlaceholder(runs),
       };
       if (el.artwork !== undefined) pBlock.artwork = el.artwork;
       if (indent !== undefined) pBlock.indent = indent;
@@ -280,7 +285,7 @@ function convertTopLevelElementsToBlocks(
         if (child.kind === "element" && child.tag === "li") {
           checkElementAttributes(child, warnings, id);
           const itemRuns = extractInlineRuns(child.children, warnings, id);
-          items.push(itemRuns.length > 0 ? itemRuns : [{ text: "" }]);
+          items.push(withPlaceholder(itemRuns));
         }
       }
       results.push({
@@ -355,7 +360,7 @@ function convertTopLevelElementsToBlocks(
         warnings
       );
       checkElementAttributes(el, warnings, id);
-      const tBlock = convertTableElement(el, id, warnings);
+      const tBlock = convertTableElement(el, id, warnings, exact);
       if (opts?.profile && tBlock.grid?.layoutRef) {
         const issue = tableLayoutIssue([tBlock], opts.profile.tableLayouts);
         if (issue) warnings.push({
@@ -375,7 +380,7 @@ function convertTopLevelElementsToBlocks(
         warnings
       );
       checkElementAttributes(el, warnings, id);
-      const imgBlock = convertImageElement(el, id, warnings);
+      const imgBlock = convertImageElement(el, id, warnings, exact);
       const host = imgBlock.layout?.paragraphLayoutRef;
       if (opts?.profile && host !== undefined) {
         const issue = paragraphLayoutIssue([imgBlock], opts.profile.paragraphLayouts);

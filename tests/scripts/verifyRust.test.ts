@@ -38,6 +38,8 @@ describe("native test selection", () => {
         "numbering_fixtures_contract", "headingNumbering.golden"],
       ["od_format/xml_writer.rs", "odxml/serializer.ts", "odxml/doc/03-empty-fields-omitted.in.xml",
         "odxml_fixtures", "odxmlFixtures.golden"],
+      ["od_format/multi_body.rs", "multiBodyPolicy.ts", "odxml/multi-body/canonical.xml",
+        "multi_body", "multiBody.golden"],
       ["recovery.rs", "tauri/recoveryApi.ts", "ipc/recovery_draft.json",
         "ipc_contract", "ipcContract.golden"],
     ]) {

@@ -187,7 +187,9 @@ export function parseXmlTree(
   rawXml: string,
   warnings: XmlNormalizeWarning[],
   occurrences?: readonly { occurrenceId: string; blockId: string }[],
+  mode: "legacy" | "multiBody" = "legacy",
 ): XmlParseResult {
+  const multiBody = mode === "multiBody";
   let markerIndex = 0;
   const xml = rawXml.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const len = xml.length;
@@ -248,6 +250,13 @@ export function parseXmlTree(
     if (parent?.tag === "od-page-break" && parent.attrs.has("layoutref") &&
         /^<(?:!doctype|\?xml(?:\s|\?))/i.test(xml.slice(pos, pos + 9))) {
       return { error: `第 ${line} 行带 layoutRef 的分页符内不能包含声明`, errorLine: line };
+    }
+
+    // In the canonical grammar only the initial declaration and CDATA inside code may survive.
+    // Check at token boundaries so tag-like code remains literal.
+    if (multiBody && ((xml.startsWith("<?", pos) && pos !== 0) ||
+        (xml.startsWith("<!", pos) && !xml.startsWith("<![CDATA[", pos)))) {
+      return { error: `第 ${line} 行不能包含注释、DTD 或其他声明`, errorLine: line };
     }
 
     // Comments: <!-- ... -->
@@ -369,6 +378,12 @@ export function parseXmlTree(
     }
 
     // Opening or self-closing tag: <tag attr="val" ...>
+    if (multiBody && stack.length >= 16) {
+      return { error: `第 ${line} 行超出多正文允许的嵌套深度`, errorLine: line };
+    }
+    // A validated owner replaces od-doc as the root of each block's formatting and marker context.
+    const context = multiBody ? stack.slice(1) : stack;
+    const topLevelBlock = context.length === 1 && context[0].tag === (multiBody ? "od-owner" : "od-doc");
     const tagStartLine = line;
     advance(); // consume '<'
     const nameStart = pos;
@@ -462,10 +477,13 @@ export function parseXmlTree(
         // Boolean attribute shorthand
         attrVal = "true";
       }
+      if (multiBody && (!hasValue || attrs.has(attrName))) {
+        return { error: `第 ${attrLine} 行属性 ${attrName} 缺值或重复`, errorLine: attrLine };
+      }
       if (occurrences && (!hasValue || attrs.has(attrName))) {
         return { error: FIELD_SOURCE_ERROR, errorLine: attrLine };
       }
-      if (pictureAttr && (tagName !== "figure" || stack.length !== 1 || stack[0].tag !== "od-doc" ||
+      if (pictureAttr && (tagName !== "figure" || !topLevelBlock ||
           !hasValue || attrs.has(attrName))) {
         return {
           error: `第 ${attrLine} 行 ${attrName} 仅可用于顶层 <figure>，须提供值且不能重复`,
@@ -474,7 +492,7 @@ export function parseXmlTree(
       }
       if (!hasValue || attrs.has(attrName)) invalidPictureAttr = attrName;
       if (attrName === "artwork") {
-        if (tagName !== "p" || stack.length !== 1 || stack[0].tag !== "od-doc" ||
+        if (tagName !== "p" || !topLevelBlock ||
             !hasValue || attrs.has(attrName)) {
           return { error: `第 ${attrLine} 行 artwork 仅可在顶层段落中使用一次`, errorLine: attrLine };
         }
@@ -488,7 +506,7 @@ export function parseXmlTree(
       if (attrName === "layoutref" || attrName === "data-layout-ref") {
         const tableRef = attrName === "data-layout-ref";
         const validTag = tableRef ? tagName === "table" : /^(?:h[1-4]|p|od-page-break)$/.test(tagName);
-        if (!validTag || stack.length !== 1 || stack[0].tag !== "od-doc" ||
+        if (!validTag || !topLevelBlock ||
             !hasValue || !isLayoutId(attrVal) || attrs.has(attrName)) {
           const target = tableRef ? "data-layout-ref 仅可在顶层表格" : "layoutRef 仅可在顶层标题、段落或分页符";
           return {
@@ -498,7 +516,7 @@ export function parseXmlTree(
         }
       }
       if (attrName === "data-grid" && (
-        tagName !== "table" || stack.length !== 1 || stack[0].tag !== "od-doc" ||
+        tagName !== "table" || !topLevelBlock ||
         !hasValue || attrVal !== "true" || attrs.has(attrName)
       )) {
         return { error: `第 ${attrLine} 行 data-grid 仅可在顶层表格使用一次，且值须为 true`, errorLine: attrLine };
@@ -506,7 +524,7 @@ export function parseXmlTree(
       const span = attrName === "colspan" || attrName === "rowspan";
       if (span || attrName === "data-grid-before" || attrName === "data-grid-after") {
         if (
-          attrs.has(attrName) || !validGridAttributeLocation(stack, tagName, span) ||
+          attrs.has(attrName) || !validGridAttributeLocation(context, tagName, span) ||
           !/^[1-9][0-9]{0,3}$/.test(attrVal) || (span && attrVal === "1")
         ) {
           return {
@@ -516,7 +534,7 @@ export function parseXmlTree(
         }
       }
       if (field) {
-        if (tagName !== "span" || !hasValue || attrs.has(attrName) || !inRunContext(stack)) {
+        if (tagName !== "span" || !hasValue || attrs.has(attrName) || !inRunContext(context)) {
           return {
             error: `第 ${attrLine} 行 ${attrName} 仅可用于文字中的 <span>，须提供值且不能重复`,
             errorLine: attrLine,
@@ -551,16 +569,16 @@ export function parseXmlTree(
       const id = attrs.get("id");
       const expected = occurrences?.[markerIndex];
       if (!expected || !selfClosing || !validOccurrenceId(id) || id !== expected.occurrenceId ||
-          stack[1]?.attrs.get("id") !== expected.blockId ||
-          !inRunContext(stack, true) || !/^od-ref\s+id\s*=\s*(["'])o_[a-f0-9]{32}\1\s*\/>$/.test(xml.slice(nameStart, pos))) {
+          context[1]?.attrs.get("id") !== expected.blockId ||
+          !inRunContext(context, true) || !/^od-ref\s+id\s*=\s*(["'])o_[a-f0-9]{32}\1\s*\/>$/.test(xml.slice(nameStart, pos))) {
         return { error: FIELD_SOURCE_ERROR, errorLine: tagStartLine };
       }
       markerIndex++;
     }
     if (tagName === "math") {
-      const inParagraph = stack.length === 2 && stack[1].tag === "p";
-      const inList = stack.length === 3 && stack[2].tag === "li" &&
-        (stack[1].tag === "ol" || stack[1].tag === "ul");
+      const inParagraph = context.length === 2 && context[1].tag === "p";
+      const inList = context.length === 3 && context[2].tag === "li" &&
+        (context[1].tag === "ol" || context[1].tag === "ul");
       if ((!inParagraph && !inList) || attrs.size || selfClosing) {
         return {
           error: `第 ${tagStartLine} 行 <math> 必须是 <p> 或 <li> 的直接子元素，不能有属性或为空`,

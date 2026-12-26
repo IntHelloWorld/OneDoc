@@ -1,0 +1,889 @@
+[
+  {
+    "name": "grow left up to fixed instruction",
+    "start": 6,
+    "count": 0,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000015",
+        "runs": [
+          {
+            "text": "L"
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000002"
+    ],
+    "freshIds": [
+      "b_00000000000000000000000000000002_00000000000000000000000000000015"
+    ],
+    "valid": true,
+    "source": false
+  },
+  {
+    "name": "grow right from its start",
+    "start": 8,
+    "count": 0,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000004_00000000000000000000000000000016",
+        "runs": [
+          {
+            "text": "R"
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [
+      "b_00000000000000000000000000000004_00000000000000000000000000000016"
+    ],
+    "valid": true,
+    "source": false
+  },
+  {
+    "name": "same-owner reorder",
+    "start": 3,
+    "count": 2,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000005",
+        "runs": [
+          {
+            "text": "By "
+          },
+          {
+            "text": "￼",
+            "fieldRef": "o_00000000000000000000000000000003",
+            "italic": true
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000004",
+        "runs": [
+          {
+            "text": "  Plan  "
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000002"
+    ],
+    "freshIds": [],
+    "valid": true,
+    "source": false
+  },
+  {
+    "name": "edit the second Plan only",
+    "start": 8,
+    "count": 1,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000004_00000000000000000000000000000009",
+        "runs": [
+          {
+            "text": "Updated"
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": true,
+    "source": true
+  },
+  {
+    "name": "split significant text",
+    "start": 3,
+    "count": 1,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000004",
+        "runs": [
+          {
+            "text": "  Pl"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000017",
+        "runs": [
+          {
+            "text": "an  "
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000002"
+    ],
+    "freshIds": [
+      "b_00000000000000000000000000000002_00000000000000000000000000000017"
+    ],
+    "valid": true,
+    "source": false
+  },
+  {
+    "name": "retain empty start after deleting last block",
+    "start": 17,
+    "count": 1,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000006_00000000000000000000000000000018",
+        "runs": []
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000006"
+    ],
+    "freshIds": [
+      "b_00000000000000000000000000000006_00000000000000000000000000000018"
+    ],
+    "valid": true,
+    "source": false
+  },
+  {
+    "name": "new copy in different owner",
+    "start": 17,
+    "count": 1,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000006_00000000000000000000000000000019",
+        "runs": [
+          {
+            "text": "  Plan  "
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000006"
+    ],
+    "freshIds": [
+      "b_00000000000000000000000000000006_00000000000000000000000000000019"
+    ],
+    "valid": true,
+    "source": false
+  },
+  {
+    "name": "fresh but unissued identity",
+    "start": 8,
+    "count": 1,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000001a",
+        "runs": [
+          {
+            "text": "copy"
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "wrong owner scope",
+    "start": 8,
+    "count": 1,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000004_00000000000000000000000000000009",
+        "runs": [
+          {
+            "text": "Updated"
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000002"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "mixed batch rewrites lock and both ends",
+    "start": 5,
+    "count": 4,
+    "insert": [
+      {
+        "type": "list",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000006",
+        "ordered": true,
+        "items": [
+          [
+            {
+              "text": "A"
+            }
+          ],
+          [
+            {
+              "text": "B"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000003_00000000000000000000000000000007",
+        "runs": [
+          {
+            "text": "Instructions"
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "id": "b_00000000000000000000000000000003_00000000000000000000000000000008",
+        "grid": {},
+        "headers": [
+          "Item"
+        ],
+        "rows": [
+          [
+            "￼"
+          ]
+        ],
+        "rowRuns": [
+          [
+            [
+              {
+                "text": "￼",
+                "fieldRef": "o_00000000000000000000000000000002"
+              }
+            ]
+          ]
+        ]
+      },
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000004_00000000000000000000000000000009",
+        "runs": [
+          {
+            "text": "R"
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000002",
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "swap identical paragraphs across lock",
+    "start": 3,
+    "count": 6,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000004_00000000000000000000000000000009",
+        "runs": [
+          {
+            "text": "  Plan  "
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000005",
+        "runs": [
+          {
+            "text": "By "
+          },
+          {
+            "text": "￼",
+            "fieldRef": "o_00000000000000000000000000000003",
+            "italic": true
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000006",
+        "ordered": true,
+        "items": [
+          [
+            {
+              "text": "A"
+            }
+          ],
+          [
+            {
+              "text": "B"
+            }
+          ]
+        ]
+      },
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000003_00000000000000000000000000000007",
+        "runs": [
+          {
+            "text": "Instructions "
+          },
+          {
+            "text": "￼",
+            "fieldRef": "o_00000000000000000000000000000001",
+            "bold": true
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "id": "b_00000000000000000000000000000003_00000000000000000000000000000008",
+        "grid": {},
+        "headers": [
+          "Item"
+        ],
+        "rows": [
+          [
+            "￼"
+          ]
+        ],
+        "rowRuns": [
+          [
+            [
+              {
+                "text": "￼",
+                "fieldRef": "o_00000000000000000000000000000002"
+              }
+            ]
+          ]
+        ]
+      },
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000004",
+        "runs": [
+          {
+            "text": "  Plan  "
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000002",
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "granting a fixed owner is invalid",
+    "start": 16,
+    "count": 1,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000005_00000000000000000000000000000011",
+        "runs": [
+          {
+            "text": "Changed"
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000005"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "delete last block without start",
+    "start": 17,
+    "count": 1,
+    "insert": [],
+    "ownerIds": [
+      "r_00000000000000000000000000000006"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "section cannot move past a survivor",
+    "start": 13,
+    "count": 2,
+    "insert": [
+      {
+        "type": "toc",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000000f",
+        "maxLevel": 3
+      },
+      {
+        "type": "section_break",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000000e",
+        "orientation": "landscape"
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "moving across a section is not a local reorder",
+    "start": 12,
+    "count": 3,
+    "insert": [
+      {
+        "type": "toc",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000000f",
+        "maxLevel": 3
+      },
+      {
+        "type": "section_break",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000000e",
+        "orientation": "landscape"
+      },
+      {
+        "type": "table",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000000d",
+        "headers": [
+          "Step"
+        ],
+        "rows": [
+          [
+            "One"
+          ],
+          [
+            "Two"
+          ]
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "duplicate a living identity",
+    "start": 8,
+    "count": 0,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000004_00000000000000000000000000000009",
+        "runs": [
+          {
+            "text": "  Plan  "
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [
+      "b_00000000000000000000000000000004_00000000000000000000000000000009"
+    ],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "fresh block homed on wrong side",
+    "start": 8,
+    "count": 0,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000002_0000000000000000000000000000001b",
+        "runs": [
+          {
+            "text": "forged"
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000002",
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [
+      "b_00000000000000000000000000000002_0000000000000000000000000000001b"
+    ],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "indirect layout edit to fixed paragraph",
+    "start": 16,
+    "count": 1,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000005_00000000000000000000000000000011",
+        "runs": [
+          {
+            "text": "Instructions"
+          }
+        ],
+        "layoutRef": "modified"
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "cannot erase a marker from a fixed origin",
+    "start": 7,
+    "count": 1,
+    "insert": [
+      {
+        "type": "table",
+        "id": "b_00000000000000000000000000000003_00000000000000000000000000000008",
+        "headers": [
+          "Item"
+        ],
+        "rows": [
+          [
+            "Text"
+          ]
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "reject unused allocation even when source edit itself is legal",
+    "start": 3,
+    "count": 1,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000004",
+        "runs": [
+          {
+            "text": "OK"
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000002"
+    ],
+    "freshIds": [
+      "b_00000000000000000000000000000002_0000000000000000000000000000001c"
+    ],
+    "valid": false,
+    "source": true
+  },
+  {
+    "name": "edit prose beside a writable reference",
+    "start": 4,
+    "count": 1,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000005",
+        "runs": [
+          {
+            "text": "Author "
+          },
+          {
+            "text": "￼",
+            "fieldRef": "o_00000000000000000000000000000003",
+            "italic": true
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000002"
+    ],
+    "freshIds": [],
+    "valid": true,
+    "source": true
+  },
+  {
+    "name": "remove marker in writable material",
+    "start": 4,
+    "count": 1,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000005",
+        "runs": [
+          {
+            "text": "By"
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000002"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "restyle marker in writable material",
+    "start": 4,
+    "count": 1,
+    "insert": [
+      {
+        "type": "paragraph",
+        "id": "b_00000000000000000000000000000002_00000000000000000000000000000005",
+        "runs": [
+          {
+            "text": "By "
+          },
+          {
+            "text": "￼",
+            "fieldRef": "o_00000000000000000000000000000003",
+            "italic": true,
+            "bold": true
+          }
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000002"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "move artwork with its anchor",
+    "start": 10,
+    "count": 2,
+    "insert": [
+      {
+        "type": "image",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000000c",
+        "src": "assets/0123456789abcdef.png",
+        "alt": "chart",
+        "layout": {
+          "widthEmu": 400,
+          "heightEmu": 300,
+          "anchor": {
+            "xEmu": 1,
+            "yEmu": 2,
+            "zIndex": 5,
+            "horizontal": "page",
+            "vertical": "page",
+            "wrap": "none"
+          }
+        }
+      },
+      {
+        "type": "code_block",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000000b",
+        "language": "xml",
+        "code": "if (x) {\n  </od-owner>\n  <od-owner id=\"test\">\n}\n]]>"
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": true,
+    "source": false
+  },
+  {
+    "name": "detach an anchor",
+    "start": 11,
+    "count": 1,
+    "insert": [
+      {
+        "type": "image",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000000c",
+        "src": "assets/0123456789abcdef.png",
+        "alt": "chart"
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "erase anchored object",
+    "start": 11,
+    "count": 1,
+    "insert": [],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "reject image source https://",
+    "start": 12,
+    "count": 0,
+    "insert": [
+      {
+        "type": "image",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000001d",
+        "src": "https://"
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [
+      "b_00000000000000000000000000000004_0000000000000000000000000000001d"
+    ],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "reject image source data:image/png;charset=utf8;base64,AAAA",
+    "start": 12,
+    "count": 0,
+    "insert": [
+      {
+        "type": "image",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000001d",
+        "src": "data:image/png;charset=utf8;base64,AAAA"
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [
+      "b_00000000000000000000000000000004_0000000000000000000000000000001d"
+    ],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "reject image source assets/a/b.png",
+    "start": 12,
+    "count": 0,
+    "insert": [
+      {
+        "type": "image",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000001d",
+        "src": "assets/a/b.png"
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [
+      "b_00000000000000000000000000000004_0000000000000000000000000000001d"
+    ],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "reject image source file:///secret",
+    "start": 12,
+    "count": 0,
+    "insert": [
+      {
+        "type": "image",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000001d",
+        "src": "file:///secret"
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [
+      "b_00000000000000000000000000000004_0000000000000000000000000000001d"
+    ],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "reject invalid table shape []",
+    "start": 12,
+    "count": 1,
+    "insert": [
+      {
+        "type": "table",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000000d",
+        "headers": [],
+        "rows": [
+          []
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  },
+  {
+    "name": "reject invalid table shape ['x', 'y']",
+    "start": 12,
+    "count": 1,
+    "insert": [
+      {
+        "type": "table",
+        "id": "b_00000000000000000000000000000004_0000000000000000000000000000000d",
+        "headers": [
+          "x",
+          "y"
+        ],
+        "rows": [
+          [
+            "x"
+          ]
+        ]
+      }
+    ],
+    "ownerIds": [
+      "r_00000000000000000000000000000004"
+    ],
+    "freshIds": [],
+    "valid": false,
+    "source": false
+  }
+]

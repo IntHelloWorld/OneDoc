@@ -1,5 +1,6 @@
 mod assets;
 mod container;
+mod multi_body;
 mod picture;
 mod protection;
 mod revision;
@@ -27,6 +28,9 @@ pub use container::{
     extract_od_plain_lines, extract_od_text, load_od_template_dotx, read_od_file, write_od_file,
     write_od_file_with_options, write_od_file_with_source, write_od_file_with_template,
     OdTemplateDotxWrite, OdWriteOptions,
+};
+pub use multi_body::{
+    multi_body_from_xml, multi_body_to_xml, validate_multi_body_source, MultiBodySource,
 };
 pub use xml_parser::{od_xml_to_blocks, od_xml_to_document, ParsedOdDocument};
 pub(crate) use xml_writer::try_document_to_od_xml;

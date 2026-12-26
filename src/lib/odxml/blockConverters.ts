@@ -205,7 +205,8 @@ export function convertHeadingElement(
 export function convertImageElement(
   el: XmlElementNode,
   id: string,
-  warnings: XmlNormalizeWarning[]
+  warnings: XmlNormalizeWarning[],
+  exact = false
 ): Extract<DocBlock, { type: "image" }> {
   const tag = el.tag;
   const imgElem =
@@ -255,7 +256,7 @@ export function convertImageElement(
     src,
   };
   if (alt !== undefined && alt.trim().length > 0) imgBlock.alt = alt;
-  if (caption?.trim()) imgBlock.caption = el.pictureLayout ? caption : caption.trim();
+  if (caption?.trim()) imgBlock.caption = exact || el.pictureLayout ? caption : caption.trim();
   if (widthMm !== undefined) imgBlock.widthMm = widthMm;
   if (el.pictureLayout) imgBlock.layout = el.pictureLayout;
   if (align !== undefined) imgBlock.align = align;

@@ -38,6 +38,46 @@ struct Occurrence {
     cell: Option<StudioFieldCell>,
 }
 
+// V2 requires object records throughout the form. Flatten the existing field
+// schema into map-only readers and check the optional cell as a named record.
+// V1 retains its original decoder.
+pub(super) fn read_named_form<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<WritingFieldForm>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Form {
+        definitions: Vec<NamedDefinition>,
+        occurrences: Vec<NamedOccurrence>,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct NamedDefinition {
+        #[serde(flatten)]
+        definition: Definition,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct NamedOccurrence {
+        #[serde(default, deserialize_with = "super::table_layout::present_record")]
+        cell: Option<StudioFieldCell>,
+        #[serde(flatten)]
+        occurrence: Occurrence,
+    }
+    let named: Option<Form> = super::table_layout::present_record(d)?;
+    Ok(named.map(|form| WritingFieldForm {
+        definitions: form.definitions.into_iter().map(|d| d.definition).collect(),
+        occurrences: form
+            .occurrences
+            .into_iter()
+            .map(|o| Occurrence {
+                cell: o.cell,
+                ..o.occurrence
+            })
+            .collect(),
+    }))
+}
+
 struct Marker<'a> {
     index: usize,
     cell: Option<StudioFieldCell>,

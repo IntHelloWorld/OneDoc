@@ -37,7 +37,7 @@ export function protectedSource(state: WritingContext): { policy: WritingPolicy;
 }
 
 const encoder = new TextEncoder();
-function validId(id: string): boolean {
+export function validWritingId(id: string): boolean {
   return typeof id === "string" && !!id && id.trim() === id && encoder.encode(id).length <= 128;
 }
 
@@ -46,7 +46,9 @@ function validKey(key: string): boolean {
     key !== "body" && key !== "title" && !UNSAFE_KEYS.has(key);
 }
 
-export function fieldIssue(policy: WritingPolicy, fields?: DocDocument["fields"]): string | null {
+export function fieldIssue(
+  policy: Pick<WritingPolicy, "editableFieldKeys" | "form">, fields?: DocDocument["fields"]
+): string | null {
   if (fields !== undefined && (!fields || typeof fields !== "object" || Array.isArray(fields))) {
     return "[OD_PROTECTED] 填写值格式无效。";
   }
@@ -66,7 +68,7 @@ function shapeIssue(policy: WritingPolicy, doc: DocDocument, baseline?: DocBlock
   if (prefixIds.length >= end) return "[OD_PROTECTED] 至少需要保留一个可编辑的正文块。";
   const seen = new Set<string>();
   for (const [index, block] of doc.blocks.entries()) {
-    if (!validId(block.id) || seen.has(block.id)) return "[OD_PROTECTED] 文档块标识无效或重复。";
+    if (!validWritingId(block.id) || seen.has(block.id)) return "[OD_PROTECTED] 文档块标识无效或重复。";
     seen.add(block.id);
     const expected = index < prefixIds.length ? prefixIds[index] : index >= end ? suffixIds[index - end] : undefined;
     if (expected !== undefined && block.id !== expected) return FIXED_SOURCE_ERROR;
@@ -87,13 +89,13 @@ export function writingContextIssue(state: WritingContext): string | null {
       native?.sourceKind !== "protected_writing" || !native.templateRevision || !native.shellHash ||
       native.id !== native.profile.id || native.id !== state.templateSnapshot.id ||
       native.id !== manifest.templateId || native.id !== doc.styleProfileId ||
-      !state.docOverrides || Object.keys(state.docOverrides).length !== 0 || !validId(doc.id) ||
+      !state.docOverrides || Object.keys(state.docOverrides).length !== 0 || !validWritingId(doc.id) ||
       manifest.docId !== doc.id || policy?.version !== 1 || policy.docId !== doc.id ||
       Object.keys(policy).length !== (policy.form === undefined ? 5 : 6) ||
       !Array.isArray(policy.prefixIds) || !Array.isArray(policy.suffixIds) ||
       !Array.isArray(policy.editableFieldKeys) || !policy.editableFieldKeys.every(validKey) ||
       new Set(policy.editableFieldKeys).size !== policy.editableFieldKeys.length ||
-      !policy.prefixIds.every(validId) || !policy.suffixIds.every(validId) ||
+      !policy.prefixIds.every(validWritingId) || !policy.suffixIds.every(validWritingId) ||
       (policy.form !== undefined && !validWritingForm(policy.form, policy.editableFieldKeys))) {
     return "[OD_PROTECTED] 文档保护规则、版本或模板快照无效，已停止操作。";
   }

@@ -41,7 +41,7 @@ pub struct StudioFieldOccurrence {
     pub end: usize,
 }
 
-fn valid_id(value: &str, prefix: &str) -> bool {
+pub(super) fn valid_id(value: &str, prefix: &str) -> bool {
     value.strip_prefix(prefix).is_some_and(|s| {
         s.len() == 32
             && s.bytes()

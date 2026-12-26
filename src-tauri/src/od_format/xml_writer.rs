@@ -50,11 +50,13 @@ fn serialize_runs_xml(runs: &[TextRun]) -> Result<String, String> {
 
 fn write_grid_row(
     out: &mut String,
+    extra_indent: &str,
     row: &ExpandedTableRow,
     tag: &str,
     text: &[String],
     rich: Option<&[Vec<TextRun>]>,
 ) -> Result<(), String> {
+    out.push_str(extra_indent);
     out.push_str("      <tr");
     if row.before > 0 {
         out.push_str(&format!(" data-grid-before=\"{}\"", row.before));
@@ -123,6 +125,16 @@ pub(crate) fn try_document_to_od_xml(
     blocks: &[DocBlock],
     fields: Option<&BTreeMap<String, String>>,
 ) -> Result<String, String> {
+    write_document(blocks, fields, None)
+}
+
+// Shared block grammar. The protected codec supplies a checked policy and
+// requests explicit identities. Ordinary documents keep the original bytes.
+pub(super) fn write_document(
+    blocks: &[DocBlock],
+    fields: Option<&BTreeMap<String, String>>,
+    policy: Option<&crate::models::MultiBodyPolicy>,
+) -> Result<String, String> {
     let mut normalized_fields: BTreeMap<&str, &str> = BTreeMap::new();
     if let Some(raw) = fields {
         for (k, v) in raw {
@@ -136,7 +148,12 @@ pub(crate) fn try_document_to_od_xml(
     crate::models::validate_paragraph_artwork(blocks)?;
     let mut out = String::with_capacity(blocks.len() * 128 + normalized_fields.len() * 64 + 64);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    out.push_str("<od-doc version=\"1\">\n");
+    let indent = if policy.is_some() { "  " } else { "" };
+    if policy.is_some() {
+        out.push_str("<od-multibody version=\"1\">\n");
+    } else {
+        out.push_str("<od-doc version=\"1\">\n");
+    }
 
     if !normalized_fields.is_empty() {
         out.push_str("  <od-fields>\n");
@@ -150,17 +167,32 @@ pub(crate) fn try_document_to_od_xml(
         out.push_str("  </od-fields>\n");
     }
 
+    let mut current_owner = None;
     for block in blocks {
+        let id = if let Some(policy) = policy {
+            let owner = policy.block_owner_id(block.id())?;
+            if current_owner.as_ref() != Some(&owner) {
+                if current_owner.is_some() {
+                    out.push_str("  </od-owner>\n");
+                }
+                out.push_str(&format!("  <od-owner id=\"{owner}\">\n"));
+                current_owner = Some(owner);
+            }
+            format!(" id=\"{}\"", block.id())
+        } else {
+            String::new()
+        };
+        out.push_str(indent);
         match block {
             DocBlock::Title { text, .. } => {
                 out.push_str(&format!(
-                    "  <od-title>{}</od-title>\n",
+                    "  <od-title{id}>{}</od-title>\n",
                     escape_xml_text(text)
                 ));
             }
             DocBlock::Subtitle { text, .. } => {
                 out.push_str(&format!(
-                    "  <od-subtitle>{}</od-subtitle>\n",
+                    "  <od-subtitle{id}>{}</od-subtitle>\n",
                     escape_xml_text(text)
                 ));
             }
@@ -179,7 +211,7 @@ pub(crate) fn try_document_to_od_xml(
                     Some(false) => " numbered=\"false\"",
                     None => "",
                 };
-                out.push_str(&format!("  <h{lvl}{num_attr}"));
+                out.push_str(&format!("  <h{lvl}{id}{num_attr}"));
                 write_layout_ref(&mut out, layout_ref.as_deref())?;
                 out.push('>');
                 if let Some(prefix) = num_prefix.as_deref().filter(|p| !p.trim().is_empty()) {
@@ -202,6 +234,7 @@ pub(crate) fn try_document_to_od_xml(
                 ..
             } => {
                 out.push_str("  <p");
+                out.push_str(&id);
                 if let Some(a) = align.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" align=\"{}\"", escape_xml_attr(a)));
                 }
@@ -222,13 +255,14 @@ pub(crate) fn try_document_to_od_xml(
             }
             DocBlock::List { ordered, items, .. } => {
                 let tag = if *ordered { "ol" } else { "ul" };
-                out.push_str(&format!("  <{}>\n", tag));
+                out.push_str(&format!("  <{}{id}>\n", tag));
                 for item in items {
+                    out.push_str(indent);
                     out.push_str("    <li>");
                     out.push_str(&serialize_runs_xml(item)?);
                     out.push_str("</li>\n");
                 }
-                out.push_str(&format!("  </{}>\n", tag));
+                out.push_str(&format!("{indent}  </{}>\n", tag));
             }
             DocBlock::Quote {
                 title,
@@ -237,6 +271,7 @@ pub(crate) fn try_document_to_od_xml(
                 ..
             } => {
                 out.push_str("  <blockquote");
+                out.push_str(&id);
                 if let Some(v) = variant.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" data-variant=\"{}\"", escape_xml_attr(v)));
                 }
@@ -249,6 +284,7 @@ pub(crate) fn try_document_to_od_xml(
             }
             DocBlock::CodeBlock { language, code, .. } => {
                 out.push_str("  <pre");
+                out.push_str(&id);
                 if let Some(lang) = language.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" data-lang=\"{}\"", escape_xml_attr(lang)));
                 }
@@ -268,6 +304,7 @@ pub(crate) fn try_document_to_od_xml(
                 ..
             } => {
                 out.push_str("  <table");
+                out.push_str(&id);
                 if let Some(grid) = grid {
                     if let Some(id) = &grid.layout_ref {
                         out.push_str(&format!(" data-layout-ref=\"{}\"", escape_xml_attr(id)));
@@ -291,7 +328,7 @@ pub(crate) fn try_document_to_od_xml(
                 out.push_str(">\n");
                 if let Some(cap) = caption.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(
-                        "    <caption>{}</caption>\n",
+                        "{indent}    <caption>{}</caption>\n",
                         escape_xml_text(cap)
                     ));
                 }
@@ -301,35 +338,37 @@ pub(crate) fn try_document_to_od_xml(
                         grid.expand(headers, rows, header_runs.as_deref(), row_runs.as_deref())?;
                     let has_header = !headers.is_empty();
                     if has_header {
-                        out.push_str("    <thead>\n");
+                        out.push_str(&format!("{indent}    <thead>\n"));
                         write_grid_row(
                             &mut out,
+                            indent,
                             &layout[0],
                             "th",
                             headers,
                             header_runs.as_deref(),
                         )?;
-                        out.push_str("    </thead>\n");
+                        out.push_str(&format!("{indent}    </thead>\n"));
                     }
-                    out.push_str("    <tbody>\n");
+                    out.push_str(&format!("{indent}    <tbody>\n"));
                     for (index, text) in rows.iter().enumerate() {
                         let rich = row_runs.as_ref().map(|matrix| matrix[index].as_slice());
                         write_grid_row(
                             &mut out,
+                            indent,
                             &layout[index + usize::from(has_header)],
                             "td",
                             text,
                             rich,
                         )?;
                     }
-                    out.push_str("    </tbody>\n  </table>\n");
+                    out.push_str(&format!("{indent}    </tbody>\n{indent}  </table>\n"));
                     continue;
                 }
                 let header_cols = headers
                     .len()
                     .max(header_runs.as_ref().map(|h| h.len()).unwrap_or(0));
                 if header_cols > 0 {
-                    out.push_str("    <thead>\n      <tr>");
+                    out.push_str(&format!("{indent}    <thead>\n{indent}      <tr>"));
                     for c in 0..header_cols {
                         let cell_xml = header_runs
                             .as_ref()
@@ -344,13 +383,13 @@ pub(crate) fn try_document_to_od_xml(
                             });
                         out.push_str(&format!("<th>{}</th>", cell_xml));
                     }
-                    out.push_str("</tr>\n    </thead>\n");
+                    out.push_str(&format!("</tr>\n{indent}    </thead>\n"));
                 }
 
                 let row_count = rows
                     .len()
                     .max(row_runs.as_ref().map(|rr| rr.len()).unwrap_or(0));
-                out.push_str("    <tbody>\n");
+                out.push_str(&format!("{indent}    <tbody>\n"));
                 for r in 0..row_count {
                     let cols = rows
                         .get(r)
@@ -364,7 +403,7 @@ pub(crate) fn try_document_to_od_xml(
                                 .unwrap_or(0),
                         )
                         .max(header_cols);
-                    out.push_str("      <tr>");
+                    out.push_str(&format!("{indent}      <tr>"));
                     for c in 0..cols {
                         let cell_xml = row_runs
                             .as_ref()
@@ -385,7 +424,7 @@ pub(crate) fn try_document_to_od_xml(
                     }
                     out.push_str("</tr>\n");
                 }
-                out.push_str("    </tbody>\n  </table>\n");
+                out.push_str(&format!("{indent}    </tbody>\n{indent}  </table>\n"));
             }
             DocBlock::Image {
                 src,
@@ -397,6 +436,7 @@ pub(crate) fn try_document_to_od_xml(
                 ..
             } => {
                 out.push_str("  <figure");
+                out.push_str(&id);
                 if let Some(a) = align.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" data-align=\"{}\"", escape_xml_attr(a)));
                 }
@@ -434,6 +474,7 @@ pub(crate) fn try_document_to_od_xml(
                 title, max_level, ..
             } => {
                 out.push_str("  <od-toc");
+                out.push_str(&id);
                 if let Some(t) = title.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" title=\"{}\"", escape_xml_attr(t)));
                 }
@@ -454,6 +495,7 @@ pub(crate) fn try_document_to_od_xml(
                 ..
             } => {
                 out.push_str("  <od-section-break");
+                out.push_str(&id);
                 if let Some(v) = break_type.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" break-type=\"{}\"", escape_xml_attr(v)));
                 }
@@ -488,6 +530,7 @@ pub(crate) fn try_document_to_od_xml(
             }
             DocBlock::Divider { style, .. } => {
                 out.push_str("  <hr");
+                out.push_str(&id);
                 if let Some(st) = style.as_deref().filter(|s| !s.trim().is_empty()) {
                     out.push_str(&format!(" data-style=\"{}\"", escape_xml_attr(st)));
                 }
@@ -495,12 +538,17 @@ pub(crate) fn try_document_to_od_xml(
             }
             DocBlock::PageBreak { layout_ref, .. } => {
                 out.push_str("  <od-page-break");
+                out.push_str(&id);
                 write_layout_ref(&mut out, layout_ref.as_deref())?;
                 out.push_str(" />\n");
             }
         }
     }
 
-    out.push_str("</od-doc>\n");
+    if policy.is_some() {
+        out.push_str("  </od-owner>\n</od-multibody>\n");
+    } else {
+        out.push_str("</od-doc>\n");
+    }
     Ok(out)
 }

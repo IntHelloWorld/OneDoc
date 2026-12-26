@@ -148,6 +148,8 @@ The runner invalidates a reusable result before rechecking, verifies inputs agai
 
 ## 3. Test Directory Layout, Constraints & Automated Matrix
 
+The [multi-body contract](../specs/OD_FORMAT_AND_ODXML.md#18-multiple-writable-spans) has its own fixtures under `src-tauri/tests/fixtures/odxml/multi-body/`. Run `npx vitest run tests/contracts/multiBody.golden.test.ts` and `cargo test --manifest-path src-tauri/Cargo.toml --test multi_body` together. Both compare canonical bytes, reject malformed inputs and check the same changes against trusted scopes and source-edit permissions. Keep the sixteen profile-less fixture pairs independent.
+
 The inline equation grammar shares accepted and rejected expressions under `src-tauri/tests/fixtures/odxml/inline-math.json`. Run `tests/contracts/inlineMath.test.ts` and the Rust `inline_math` tests together. For desktop changes, edit a variable between unchanged text and a number, reopen the saved document, export and verify native editing in Word. For legacy inputs verify the decoded structure and the absence of embedded parts and linked targets in addition to testing the layout warning.
 
 ### 3.1 Test Directory Layout & Engineering Constraints

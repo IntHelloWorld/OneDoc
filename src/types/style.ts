@@ -337,6 +337,19 @@ export interface WritingPolicy {
   editableFieldKeys: string[];
 }
 
+/** The snapshot fixes owner order and permissions. Writable membership lives only in ODXML. */
+export type MultiBodyOwner =
+  | { id: string; lineageKey: string; kind: "writable" }
+  | { id: string; lineageKey: string; kind: "fixed"; blockIds: string[] };
+
+export interface MultiBodyPolicy {
+  version: 2;
+  docId: string;
+  owners: MultiBodyOwner[];
+  editableFieldKeys: string[];
+  form?: WritingFieldForm;
+}
+
 export interface DotxTemplateEntry {
   id: string;
   writingPolicy?: WritingPolicy;

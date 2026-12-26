@@ -1,0 +1,182 @@
+[
+  {
+    "name": "unsupported version",
+    "before": "version=\"1\">",
+    "after": "version=\"2\">"
+  },
+  {
+    "name": "wrong root",
+    "before": "<od-multibody",
+    "after": "<od-doc"
+  },
+  {
+    "name": "no owner evidence",
+    "before": " id=\"r_00000000000000000000000000000001\"",
+    "after": ""
+  },
+  {
+    "name": "repeated owner",
+    "before": "r_00000000000000000000000000000002",
+    "after": "r_00000000000000000000000000000001"
+  },
+  {
+    "name": "unknown owner",
+    "before": "r_00000000000000000000000000000002",
+    "after": "r_0000000000000000000000000000000c"
+  },
+  {
+    "name": "missing block identity",
+    "before": " id=\"b_00000000000000000000000000000002_00000000000000000000000000000004\"",
+    "after": ""
+  },
+  {
+    "name": "duplicate block identity",
+    "before": "b_00000000000000000000000000000002_00000000000000000000000000000004",
+    "after": "b_00000000000000000000000000000002_00000000000000000000000000000005"
+  },
+  {
+    "name": "duplicate attribute",
+    "before": "id=\"b_00000000000000000000000000000002_00000000000000000000000000000004\"",
+    "after": "id=\"b_00000000000000000000000000000002_00000000000000000000000000000004\" id=\"x\""
+  },
+  {
+    "name": "wrong membership",
+    "before": "b_00000000000000000000000000000002_00000000000000000000000000000004",
+    "after": "b_00000000000000000000000000000004_00000000000000000000000000000020"
+  },
+  {
+    "name": "changed fixed identity",
+    "before": "b_00000000000000000000000000000003_00000000000000000000000000000007",
+    "after": "b_00000000000000000000000000000003_00000000000000000000000000000015"
+  },
+  {
+    "name": "broken binding",
+    "before": "o_00000000000000000000000000000001",
+    "after": "o_00000000000000000000000000000002"
+  },
+  {
+    "name": "foreign field",
+    "before": "f_0000000000000000000000000000000f",
+    "after": "f_00000000000000000000000000000003"
+  },
+  {
+    "name": "empty span",
+    "before": "    <p id=\"b_00000000000000000000000000000006_00000000000000000000000000000012\"></p>\n",
+    "after": ""
+  },
+  {
+    "name": "loose text",
+    "before": "  <od-owner id=\"r_00000000000000000000000000000006\">",
+    "after": "  <od-owner id=\"r_00000000000000000000000000000006\">extra"
+  },
+  {
+    "name": "nested structural markup",
+    "before": "  Plan  </p>\n    <p",
+    "after": "  <od-owner>Plan</od-owner>  </p>\n    <p"
+  },
+  {
+    "name": "discarded markup",
+    "before": "Work plan",
+    "after": "<x>Work plan</x>"
+  },
+  {
+    "name": "bare ampersand",
+    "before": "A &amp; B",
+    "after": "A & B"
+  },
+  {
+    "name": "unexpected declaration",
+    "before": "<od-multibody",
+    "after": "<!DOCTYPE doc>\n<od-multibody"
+  },
+  {
+    "name": "noncanonical tag",
+    "before": "<li>A</li>",
+    "after": "<li >A</li>"
+  },
+  {
+    "name": "invalid section orientation",
+    "before": "orientation=\"landscape\"",
+    "after": "orientation=\"diagonal\""
+  },
+  {
+    "name": "invalid section break",
+    "before": "orientation=\"landscape\"",
+    "after": "break-type=\"maybe\" orientation=\"landscape\""
+  },
+  {
+    "name": "invalid page style",
+    "before": "orientation=\"landscape\"",
+    "after": "orientation=\"landscape\" page-number-style=\"binary\""
+  },
+  {
+    "name": "page start overflows u32",
+    "before": "orientation=\"landscape\"",
+    "after": "orientation=\"landscape\" page-number-start=\"4294967296\""
+  },
+  {
+    "name": "invalid paragraph alignment",
+    "before": "id=\"b_00000000000000000000000000000002_00000000000000000000000000000004\"",
+    "after": "id=\"b_00000000000000000000000000000002_00000000000000000000000000000004\" align=\"unknown\""
+  },
+  {
+    "name": "invalid picture alignment",
+    "before": "id=\"b_00000000000000000000000000000004_0000000000000000000000000000000c\"",
+    "after": "id=\"b_00000000000000000000000000000004_0000000000000000000000000000000c\" data-align=\"justify\""
+  },
+  {
+    "name": "unknown divider style",
+    "before": "id=\"b_00000000000000000000000000000005_00000000000000000000000000000010\"",
+    "after": "id=\"b_00000000000000000000000000000005_00000000000000000000000000000010\" data-style=\"legacy\""
+  },
+  {
+    "name": "unknown quote variant",
+    "before": "id=\"b_00000000000000000000000000000004_0000000000000000000000000000000a\"",
+    "after": "id=\"b_00000000000000000000000000000004_0000000000000000000000000000000a\" data-variant=\"unknown\""
+  },
+  {
+    "name": "invalid column alignment",
+    "before": "id=\"b_00000000000000000000000000000004_0000000000000000000000000000000d\"",
+    "after": "id=\"b_00000000000000000000000000000004_0000000000000000000000000000000d\" data-col-aligns=\"justify\""
+  },
+  {
+    "name": "unrepresentable picture width",
+    "before": "id=\"b_00000000000000000000000000000004_0000000000000000000000000000000c\"",
+    "after": "id=\"b_00000000000000000000000000000004_0000000000000000000000000000000c\" data-width-mm=\"10.1234\""
+  },
+  {
+    "name": "unrepresentable column width",
+    "before": "id=\"b_00000000000000000000000000000004_0000000000000000000000000000000d\"",
+    "after": "id=\"b_00000000000000000000000000000004_0000000000000000000000000000000d\" data-col-widths=\"10.1234\""
+  },
+  {
+    "name": "deep structure",
+    "before": "Work plan",
+    "after": "<b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b><b>Work plan</b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b></b>"
+  },
+  {
+    "name": "noncanonical line ending in CDATA",
+    "before": "if (x) {\n",
+    "after": "if (x) {\r\n"
+  },
+  {
+    "name": "extra owner attribute",
+    "before": "id=\"r_00000000000000000000000000000002\"",
+    "after": "id=\"r_00000000000000000000000000000002\" kind=\"fixed\""
+  },
+  {
+    "name": "invalid attribute entity",
+    "before": "alt=\"chart\"",
+    "after": "alt=\"chart&\""
+  },
+  {
+    "name": "hidden identity",
+    "before": "<li>A",
+    "after": "<li id=\"x\">A"
+  },
+  {
+    "name": "noncanonical source",
+    "before": "</od-multibody>",
+    "after": "</od-multibody>\n"
+  }
+]

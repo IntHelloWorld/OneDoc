@@ -31,7 +31,7 @@ export interface SerializeOdXmlOptions {
   fields?: Record<string, string>;
 }
 
-function serializeFieldsBlock(fields?: Record<string, string>): string | null {
+export function serializeFieldsBlock(fields?: Record<string, string>): string | null {
   const normalized = normalizeDocumentFields(fields);
   if (!normalized) {
     return null;
@@ -117,9 +117,10 @@ function attrsToString(attrs: [string, string | undefined][]): string {
   return parts.length > 0 ? " " + parts.join(" ") : "";
 }
 
-function serializeBlock(
+export function serializeBlock(
   block: DocBlock,
-  options?: SerializeOdXmlOptions
+  options?: SerializeOdXmlOptions,
+  indent = "  "
 ): string {
   const includeIds = options?.includeIds ?? false;
   const profile = options?.profile;
@@ -136,12 +137,12 @@ function serializeBlock(
   switch (block.type) {
     case "title": {
       const attrs = attrsToString([idPair(block.id)]);
-      return `  <od-title${attrs}>${escapeXmlText(block.text)}</od-title>`;
+      return `${indent}<od-title${attrs}>${escapeXmlText(block.text)}</od-title>`;
     }
 
     case "subtitle": {
       const attrs = attrsToString([idPair(block.id)]);
-      return `  <od-subtitle${attrs}>${escapeXmlText(block.text)}</od-subtitle>`;
+      return `${indent}<od-subtitle${attrs}>${escapeXmlText(block.text)}</od-subtitle>`;
     }
 
     case "heading": {
@@ -167,7 +168,7 @@ function serializeBlock(
       const title = block.runs
         ? serializeRuns(block.runs, profile?.typography[tag].color, stripDefaults)
         : escapeXmlText(block.text);
-      return `  <${tag}${attrs}>${prefixXml}${title}</${tag}>`;
+      return `${indent}<${tag}${attrs}>${prefixXml}${title}</${tag}>`;
     }
 
     case "paragraph": {
@@ -185,7 +186,7 @@ function serializeBlock(
         ["layoutRef", block.layoutRef],
         ["artwork", block.artwork === undefined ? undefined : artworkJson(block.artwork)],
       ]);
-      return `  <p${attrs}>${serializeRuns(
+      return `${indent}<p${attrs}>${serializeRuns(
         block.runs,
         profile?.typography.body.color,
         stripDefaults,
@@ -197,12 +198,12 @@ function serializeBlock(
       const tag = block.ordered ? "ol" : "ul";
       const attrs = attrsToString([idPair(block.id)]);
       if (block.items.length === 0) {
-        return `  <${tag}${attrs}>\n  </${tag}>`;
+        return `${indent}<${tag}${attrs}>\n${indent}</${tag}>`;
       }
       const itemsXml = block.items
         .map(
           (runs) =>
-            `    <li>${serializeRuns(
+            `${indent}  <li>${serializeRuns(
               runs,
               profile?.typography.body.color,
               stripDefaults,
@@ -210,7 +211,7 @@ function serializeBlock(
             )}</li>`
         )
         .join("\n");
-      return `  <${tag}${attrs}>\n${itemsXml}\n  </${tag}>`;
+      return `${indent}<${tag}${attrs}>\n${itemsXml}\n${indent}</${tag}>`;
     }
 
     case "quote": {
@@ -219,7 +220,7 @@ function serializeBlock(
         ["data-variant", nonEmptyAttr(block.variant)],
         ["data-title", nonEmptyAttr(block.title)],
       ]);
-      return `  <blockquote${attrs}>${serializeInlineTextWithBreaks(
+      return `${indent}<blockquote${attrs}>${serializeInlineTextWithBreaks(
         block.text
       )}</blockquote>`;
     }
@@ -229,7 +230,7 @@ function serializeBlock(
         idPair(block.id),
         ["data-lang", nonEmptyAttr(block.language)],
       ]);
-      return `  <pre${attrs}><code><![CDATA[${escapeCdata(
+      return `${indent}<pre${attrs}><code><![CDATA[${escapeCdata(
         block.code
       )}]]></code></pre>`;
     }
@@ -253,9 +254,9 @@ function serializeBlock(
             : undefined,
         ],
       ]);
-      const lines: string[] = [`  <table${attrs}>`];
+      const lines: string[] = [`${indent}<table${attrs}>`];
       if (block.caption !== undefined && block.caption.trim() !== "") {
-        lines.push(`    <caption>${escapeXmlText(block.caption)}</caption>`);
+        lines.push(`${indent}  <caption>${escapeXmlText(block.caption)}</caption>`);
       }
       const headerCols = Math.max(
         block.headers.length,
@@ -297,22 +298,22 @@ function serializeBlock(
           }
           parts.push(`<${tag}${cellAttrs}>${inner}</${tag}>`);
         }
-        return `      <tr${rowAttrs}>${parts.join("")}</tr>`;
+        return `${indent}    <tr${rowAttrs}>${parts.join("")}</tr>`;
       };
 
       if (headerCols > 0) {
-        lines.push(`    <thead>`);
+        lines.push(`${indent}  <thead>`);
         lines.push(serializeRow(0, "th", block.headers, block.headerRuns));
-        lines.push(`    </thead>`);
+        lines.push(`${indent}  </thead>`);
       }
       const rowCount = Math.max(block.rows.length, block.rowRuns?.length ?? 0);
-      lines.push(`    <tbody>`);
+      lines.push(`${indent}  <tbody>`);
       for (let r = 0; r < rowCount; r++) {
         const index = headerCols ? r + 1 : r;
         lines.push(serializeRow(index, "td", block.rows[r] ?? [], block.rowRuns?.[r]));
       }
-      lines.push(`    </tbody>`);
-      lines.push(`  </table>`);
+      lines.push(`${indent}  </tbody>`);
+      lines.push(`${indent}</table>`);
       return lines.join("\n");
     }
 
@@ -340,7 +341,7 @@ function serializeBlock(
         block.caption !== undefined && block.caption.trim() !== ""
           ? `<figcaption>${escapeXmlText(block.caption)}</figcaption>`
           : "";
-      return `  <figure${figAttrs}><img${imgAttrs} />${capXml}</figure>`;
+      return `${indent}<figure${figAttrs}><img${imgAttrs} />${capXml}</figure>`;
     }
 
     case "toc": {
@@ -352,7 +353,7 @@ function serializeBlock(
           block.maxLevel !== undefined ? String(block.maxLevel) : undefined,
         ],
       ]);
-      return `  <od-toc${attrs} />`;
+      return `${indent}<od-toc${attrs} />`;
     }
 
     case "section_break": {
@@ -377,7 +378,7 @@ function serializeBlock(
         ["footer-text", block.footerText],
         ["label", nonEmptyAttr(block.label)],
       ]);
-      return `  <od-section-break${attrs} />`;
+      return `${indent}<od-section-break${attrs} />`;
     }
 
     case "divider": {
@@ -385,12 +386,12 @@ function serializeBlock(
         idPair(block.id),
         ["data-style", nonEmptyAttr(block.style)],
       ]);
-      return `  <hr${attrs} />`;
+      return `${indent}<hr${attrs} />`;
     }
 
     case "page_break": {
       const attrs = attrsToString([idPair(block.id), ["layoutRef", block.layoutRef]]);
-      return `  <od-page-break${attrs} />`;
+      return `${indent}<od-page-break${attrs} />`;
     }
 
     default:

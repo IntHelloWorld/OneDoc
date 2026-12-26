@@ -42,12 +42,14 @@ const binaries = {
   inline_math: ["docx_compiler", "docx_inspector", "od_format", "style_store"],
   ipc_contract: ["commands", "docx_inspector", "font_checker", "pdf_exporter", "pi_sidecar",
     "recovery", "render_service", "workspace"],
+  multi_body: ["od_format"],
   numbering_fixtures_contract: ["numbering"],
   odxml_fixtures: ["od_format", "workspace", "style_store"],
   superscript: ["docx_compiler", "docx_inspector", "od_format", "style_store"],
 };
 
 const pairs = {
+  multi_body: "tests/contracts/multiBody.golden.test.ts",
   ipc_contract: "tests/contracts/ipcContract.golden.test.ts",
   numbering_fixtures_contract: "tests/contracts/headingNumbering.golden.test.ts",
   odxml_fixtures: "tests/contracts/odxmlFixtures.golden.test.ts",
@@ -95,7 +97,9 @@ export function selectRust(paths, root = process.cwd()) {
     } else if (path.startsWith("src-tauri/tests/fixtures/numbering/")) {
       targets.add("numbering_fixtures_contract");
     } else if (path.startsWith("src-tauri/tests/fixtures/odxml/")) {
-      if (path.endsWith("/inline-math.json")) {
+      if (path.includes("/odxml/multi-body/")) {
+        targets.add("multi_body");
+      } else if (path.endsWith("/inline-math.json")) {
         targets.add("inline_math");
         filters.add("models::inline_math::");
       } else targets.add("odxml_fixtures");
@@ -110,6 +114,10 @@ export function selectRust(paths, root = process.cwd()) {
     if (path.startsWith("src/lib/numbering/")) targets.add("numbering_fixtures_contract");
     if (/^src\/lib\/(odxml\/|imagePolicy\.ts$|headingRuns\.ts$|tableGrid\.ts$)/.test(path)) {
       targets.add("odxml_fixtures");
+      targets.add("multi_body");
+    }
+    if (/^src\/lib\/(multiBodyPolicy|writingFields|writingPolicy)\.ts$/.test(path)) {
+      targets.add("multi_body");
     }
     if (path === "src/lib/inlineMath.ts" || path === pairs.inline_math) {
       targets.add("inline_math");
