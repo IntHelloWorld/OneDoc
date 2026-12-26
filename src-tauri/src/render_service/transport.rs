@@ -275,7 +275,9 @@ pub(super) struct StudioPageOutput {
 
 pub(super) enum RenderSourceInput {
     StudioPages {
+        page_ticket: std::sync::Weak<uuid::Uuid>,
         map_pages: Option<Vec<u32>>,
+        window: Option<super::studio_window::WindowJob>,
         bytes: Vec<u8>,
         output: Arc<OnceLock<StudioPageOutput>>,
     },
@@ -284,12 +286,24 @@ pub(super) enum RenderSourceInput {
     },
     OdCompiled(Box<OdCompileSource>),
     PrebuiltDocxBytes {
+        page_ticket: Option<std::sync::Weak<uuid::Uuid>>,
         bytes: Vec<u8>,
         writing_pages: Option<Arc<OnceLock<StudioPageOutput>>>,
     },
 }
 
 impl RenderSourceInput {
+    pub(super) fn page_retired(&self) -> bool {
+        match self {
+            Self::StudioPages { page_ticket, .. }
+            | Self::PrebuiltDocxBytes {
+                page_ticket: Some(page_ticket),
+                ..
+            } => page_ticket.strong_count() == 0,
+            _ => false,
+        }
+    }
+
     /// Fresh Word measurements belong to one job only. A cache key cannot bind
     /// the active printer, the current time or an in-flight observation.
     pub(super) fn fresh_output(&self) -> Option<&OnceLock<StudioPageOutput>> {

@@ -16,7 +16,7 @@ use uuid::Uuid;
 mod tests;
 
 #[cfg(target_os = "windows")]
-fn locked_writing_input(path: &Path) -> Result<fs::File, String> {
+pub(super) fn locked_writing_input(path: &Path) -> Result<fs::File, String> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use windows::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
@@ -217,6 +217,7 @@ struct WorkerRenderOutcome {
 
 #[cfg(target_os = "windows")]
 struct ComRenderParams<'a> {
+    window: Option<(crate::models::StudioPageWindowRequest, &'a str)>,
     op: WorkerOp,
     map_pages: Option<&'a [u32]>,
     engine: RenderEngineKind,
@@ -318,6 +319,7 @@ impl WorkerComSession {
                         params.pdf_path,
                         params.map_pages,
                         params.op,
+                        params.window,
                     )?;
                     environment_sha256 = Some(environment);
                     layout = geometry;
@@ -417,6 +419,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
                 write_json_line(
                     &mut out,
                     &WorkerResponse {
+                        window_pdf_sha256: None,
                         environment_sha256: None,
                         layout: None,
                         id: 0,
@@ -438,6 +441,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
             write_json_line(
                 &mut out,
                 &WorkerResponse {
+                    window_pdf_sha256: None,
                     environment_sha256: None,
                     layout: None,
                     id: req.id,
@@ -454,6 +458,10 @@ pub fn run_render_worker_from_stdio() -> i32 {
         }
 
         let started = Instant::now();
+        #[cfg(target_os = "windows")]
+        if let Some(host) = &com_session.host {
+            host.retain_window_for(&req);
+        }
         let engine = req.engine.unwrap_or(RenderEngineKind::Word);
         let markup = req.markup.unwrap_or_default();
         let fields = req.fields.unwrap_or_default();
@@ -470,7 +478,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
                     return Err("页面排版仅接受 Word 最终稿".into());
                 }
                 if let Some(pages) = &req.map_pages {
-                    if req.op != WorkerOp::StudioPages {
+                    if req.op != WorkerOp::StudioPages || req.window.is_some() {
                         return Err("页面映射必须使用 Word 页面输出".into());
                     }
                     super::word_layout::validate_requested_pages(pages)?;
@@ -507,6 +515,30 @@ pub fn run_render_worker_from_stdio() -> i32 {
 
                 #[cfg(target_os = "windows")]
                 {
+                    if let Some(window) = req.window {
+                        if req.op != WorkerOp::StudioPages {
+                            return Err("局部页面必须使用 Word 制模输出".into());
+                        }
+                        window.validate()?;
+                        let digest = req
+                            .expected_input_sha256
+                            .as_deref()
+                            .ok_or("缺少页面输入摘要")?;
+                        return com_session.render(
+                            ComRenderParams {
+                                window: Some((window, digest)),
+                                op: req.op,
+                                map_pages: None,
+                                engine,
+                                req_id: req.id,
+                                uuid_docx_path: src_docx,
+                                pdf_path: dst_pdf,
+                                markup,
+                                fields,
+                            },
+                            &mut out,
+                        );
+                    }
                     // Always copy to a fresh UUID temp path to evade Word Resiliency crash dialogs.
                     let tmp_dir =
                         std::env::temp_dir().join(format!("onedoc_rw_doc_{}", Uuid::new_v4()));
@@ -527,6 +559,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
 
                     com_session.render(
                         ComRenderParams {
+                            window: None,
                             op: req.op,
                             map_pages: req.map_pages.as_deref(),
                             engine,
@@ -614,8 +647,20 @@ pub fn run_render_worker_from_stdio() -> i32 {
         };
 
         let elapsed = started.elapsed().as_millis() as u64;
+        #[cfg(target_os = "windows")]
+        if result.is_err() {
+            if let Some(host) = &com_session.host {
+                host.clear_window();
+            }
+        }
         let resp = match result {
             Ok(meta) => WorkerResponse {
+                #[cfg(target_os = "windows")]
+                window_pdf_sha256: req
+                    .window
+                    .and_then(|_| com_session.host.as_ref()?.window_pdf_sha256()),
+                #[cfg(not(target_os = "windows"))]
+                window_pdf_sha256: None,
                 environment_sha256: meta.environment_sha256,
                 layout: meta.layout,
                 id: req.id,
@@ -628,6 +673,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
                 error: None,
             },
             Err(err) => WorkerResponse {
+                window_pdf_sha256: None,
                 environment_sha256: None,
                 layout: None,
                 id: req.id,

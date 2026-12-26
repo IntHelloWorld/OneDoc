@@ -323,6 +323,7 @@ async fn cancel_during_activation(reconnect: bool, pid: Option<u32>, withhold: b
     );
     let output = Arc::new(std::sync::OnceLock::new());
     let source = RenderSourceInput::PrebuiltDocxBytes {
+        page_ticket: None,
         bytes: minimal_docx_bytes("activation"),
         writing_pages: Some(output.clone()),
     };
@@ -409,6 +410,7 @@ async fn cancellation_in_the_reply_poll_wins_before_publication_or_failure() {
                 "od:reply".into(),
                 Some(1),
                 super::super::transport::RenderSourceInput::PrebuiltDocxBytes {
+                    page_ticket: None,
                     bytes: minimal_docx_bytes("cancelled reply"),
                     writing_pages: Some(output.clone()),
                 },
@@ -455,6 +457,7 @@ async fn cancellation_before_dispatch_never_polls_worker_request() {
             "od:notdispatched".into(),
             Some(1),
             super::super::transport::RenderSourceInput::PrebuiltDocxBytes {
+                page_ticket: None,
                 bytes: minimal_docx_bytes("never sent"),
                 writing_pages: None,
             },
@@ -500,6 +503,7 @@ async fn shutdown_preserves_owned_pids_until_concurrent_cancellation_takes_them(
             "od:after-stop".into(),
             Some(2),
             super::super::transport::RenderSourceInput::PrebuiltDocxBytes {
+                page_ticket: None,
                 bytes: minimal_docx_bytes("after shutdown"),
                 writing_pages: None,
             },

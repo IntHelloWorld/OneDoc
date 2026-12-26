@@ -288,6 +288,7 @@ impl TemplateStudioSessionManager {
                 double_numbering: entry.double_numbering,
                 page_request: None,
                 direct_print: None,
+                window: None,
                 highest_revision: 0,
                 completed_revision: 0,
                 last_engine: None,

@@ -71,7 +71,9 @@ impl DispObj {
         .ok_or_else(|| "无法读取 Word 文档范围".into())
     }
     fn measured_range(&self) -> Result<StudioWordRange, String> {
-        let cp = self.cp()?;
+        self.measured_range_at(self.cp()?)
+    }
+    fn measured_range_at(&self, cp: Range<i32>) -> Result<StudioWordRange, String> {
         Ok(StudioWordRange {
             start: cp.start,
             end: cp.end,
@@ -83,27 +85,29 @@ impl DispObj {
     }
 }
 
-struct Segment {
+struct Segment<'a> {
     cp: Range<i32>,
-    paragraphs: Vec<Paragraph>,
+    paragraphs: &'a [Paragraph],
     text: Vec<u16>,
     linear: bool,
 }
 
-impl Segment {
-    fn read(doc: &DispObj, cp: Range<i32>, mut paragraphs: Vec<Paragraph>) -> Result<Self, String> {
+impl<'a> Segment<'a> {
+    fn read(
+        doc: &DispObj,
+        cp: Range<i32>,
+        paragraphs: &'a mut [Paragraph],
+    ) -> Result<Self, String> {
         let text: Vec<_> = doc
             .range(cp.start, cp.end)?
             .word_text()?
             .encode_utf16()
             .collect();
-        if !align(&mut paragraphs, &text) {
-            paragraphs.clear();
-        }
+        let aligned = align(paragraphs, &text);
         Ok(Self {
             linear: cp.len() == text.len(),
             cp,
-            paragraphs,
+            paragraphs: if aligned { paragraphs } else { &[] },
             text,
         })
     }
@@ -268,110 +272,167 @@ fn read_lines(page: &DispObj) -> Result<Vec<StudioWordLine>, String> {
     Ok(lines)
 }
 
+pub(in crate::render_service) fn physical_page_count(doc: &DispObj) -> Result<u32, String> {
+    let count = doc
+        .object("ActiveWindow")?
+        .object("Panes")?
+        .item(1)?
+        .object("Pages")?
+        .number("Count")?;
+    if count < 1 {
+        return Err("Word 页面总数无效".into());
+    }
+    Ok(count as u32)
+}
+
 pub(in crate::render_service) fn measure(
     doc: &DispObj,
     path: &Path,
     requested: &[u32],
 ) -> Result<StudioWordLayout, String> {
-    let mut package = DocxPackage::from_snapshot(&std::fs::read(path).map_err(|e| e.to_string())?)?;
-    let xml = package
-        .read_xml("word/document.xml")?
-        .ok_or("缺少正文 XML")?;
-    let mut source = Source::parse(&xml)?;
-    if let Some(styles) = package.read_xml("word/styles.xml")? {
-        super::grid::check_inherited(&styles, &mut source.tables)?;
-    }
-    let pages = doc
-        .object("ActiveWindow")?
-        .object("Panes")?
-        .item(1)?
-        .object("Pages")?;
-    let page_count = pages.number("Count")?;
-    if page_count <= 0 || requested.iter().any(|&n| n > page_count as u32) {
-        return Err("所选页不在当前 Word 排版范围内".into());
-    }
-    let mut layout = StudioWordLayout {
-        page_count: page_count as u32,
-        pages: Vec::new(),
-    };
-    for &number in requested {
-        let lines = read_lines(&pages.item(number as usize)?)?;
-        layout.pages.push(StudioWordMapPage {
-            page_number: number,
-            lines,
-            cells: Vec::new(),
-            pictures: Vec::new(),
-        });
-    }
-    let tables = doc.object("Tables")?;
-    if tables.count()? != source.tables.len() {
-        return Err("正文表格结构与 Word 不一致，无法确认页面映射".into());
-    }
-    // Wrapping duplicates the full paragraph's marks on each visible line.
-    // Limit the expansion before encoding or crossing the worker pipe.
-    let mut remaining_marks = super::MAX_LAYOUT_BYTES / 24;
-    let mut offset = 0;
-    let mut spans = Vec::new();
-    for (idx, table) in source.tables.iter().enumerate() {
-        let range = tables.item(idx + 1)?.object("Range")?;
-        let cp = range.cp()?;
-        if cp.start < offset {
-            return Err("Word 表格范围相互重叠".into());
+    LayoutIndex::open(doc, path)?.measure(doc, requested)
+}
+
+/// Static evidence belongs to a single locked document. Keep no COM
+/// objects, per-page geometry or borrowed Word ranges across calls.
+pub(in crate::render_service) struct LayoutIndex {
+    source: Source,
+    tables: Vec<Range<i32>>,
+    end: i32,
+    grid: objects::LastGrid,
+}
+
+impl LayoutIndex {
+    pub(in crate::render_service) fn open(doc: &DispObj, path: &Path) -> Result<Self, String> {
+        let mut package =
+            DocxPackage::from_snapshot(&std::fs::read(path).map_err(|e| e.to_string())?)?;
+        let xml = package
+            .read_xml("word/document.xml")?
+            .ok_or("缺少正文 XML")?;
+        let mut source = Source::parse(&xml)?;
+        if let Some(styles) = package.read_xml("word/styles.xml")? {
+            super::grid::check_inherited(&styles, &mut source.tables)?;
         }
-        spans.push(offset..cp.start);
-        offset = cp.end;
-        let mut found = false;
-        for line in layout.pages.iter_mut().flat_map(|p| p.lines.iter_mut()) {
-            if line.line_type == 1
-                && line.range.story == MAIN_STORY
-                && cp.contains(&line.range.start)
-                && line.range.end <= cp.end
-            {
-                line.range.owner = Some(table.owner(cp.start, cp.end));
-                found = true;
+        let tables = doc.object("Tables")?;
+        if tables.count()? != source.tables.len() {
+            return Err("正文表格结构与 Word 不一致，无法确认页面映射".into());
+        }
+        let mut spans = Vec::with_capacity(source.tables.len());
+        let mut offset = 0;
+        for i in 1..=source.tables.len() {
+            let cp = tables.item(i)?.object("Range")?.cp()?;
+            if cp.start < offset {
+                return Err("Word 表格范围相互重叠".into());
             }
+            offset = cp.end;
+            spans.push(cp);
         }
-        if found && !table.unsupported {
-            objects::cells(
-                doc,
-                table,
-                idx + 1,
-                &range,
-                &mut layout.pages,
-                &mut remaining_marks,
-            )?;
-        }
+        let end = doc.object("Content")?.number("End")?;
+        Ok(Self {
+            source,
+            tables: spans,
+            end,
+            grid: objects::LastGrid::default(),
+        })
     }
-    spans.push(offset..doc.object("Content")?.number("End")?);
-    for (cp, paragraphs) in spans.into_iter().zip(source.segments.drain(..)) {
-        let lines = layout
-            .pages
-            .iter_mut()
-            .flat_map(|p| p.lines.iter_mut())
-            .filter(|line| {
-                let r = &line.range;
-                line.line_type == 0
-                    && r.story == MAIN_STORY
-                    && cp.contains(&r.start)
-                    && r.end > r.start
+
+    pub(in crate::render_service) fn measure(
+        &mut self,
+        doc: &DispObj,
+        requested: &[u32],
+    ) -> Result<StudioWordLayout, String> {
+        let pages = doc
+            .object("ActiveWindow")?
+            .object("Panes")?
+            .item(1)?
+            .object("Pages")?;
+        let page_count = pages.number("Count")?;
+        if page_count <= 0 || requested.iter().any(|&n| n > page_count as u32) {
+            return Err("所选页不在当前 Word 排版范围内".into());
+        }
+        let mut layout = StudioWordLayout {
+            page_count: page_count as u32,
+            pages: Vec::new(),
+        };
+        for &number in requested {
+            let lines = read_lines(&pages.item(number as usize)?)?;
+            layout.pages.push(StudioWordMapPage {
+                page_number: number,
+                lines,
+                cells: Vec::new(),
+                pictures: Vec::new(),
             });
-        let mut lines = lines.peekable();
-        if lines.peek().is_none() {
-            continue;
         }
-        let segment = Segment::read(doc, cp.clone(), paragraphs)?;
-        for line in lines {
-            let range = &mut line.range;
-            range.positions = measure_positions(doc, range, false)?;
-            range.owner = segment.find(doc, range)?;
-            if let Some(owner) = &range.owner {
-                remaining_marks = remaining_marks
-                    .checked_sub(owner.marks.len())
-                    .ok_or(TOO_LARGE)?;
+        let tables = doc.object("Tables")?;
+        if tables.count()? != self.tables.len() || doc.object("Content")?.number("End")? != self.end
+        {
+            return Err("正文表格结构与 Word 不一致，无法确认页面映射".into());
+        }
+        // Wrapping duplicates the full paragraph's marks on each visible line.
+        // Limit the expansion before encoding or crossing the worker pipe.
+        let mut remaining_marks = super::MAX_LAYOUT_BYTES / 24;
+        let mut offset = 0;
+        let mut spans = Vec::new();
+        for (idx, (table, cp)) in self.source.tables.iter().zip(&self.tables).enumerate() {
+            spans.push(offset..cp.start);
+            offset = cp.end;
+            let mut found = false;
+            for line in layout.pages.iter_mut().flat_map(|p| p.lines.iter_mut()) {
+                if line.line_type == 1
+                    && line.range.story == MAIN_STORY
+                    && cp.contains(&line.range.start)
+                    && line.range.end <= cp.end
+                {
+                    line.range.owner = Some(table.owner(cp.start, cp.end));
+                    found = true;
+                }
+            }
+            if found && !table.unsupported {
+                let range = tables.item(idx + 1)?.object("Range")?;
+                if range.cp()? != *cp {
+                    return Err("Word 表格范围已改变，请重新排版".into());
+                }
+                self.grid.cells(
+                    doc,
+                    table,
+                    idx + 1,
+                    &range,
+                    &mut layout.pages,
+                    &mut remaining_marks,
+                )?;
             }
         }
-        objects::pictures(doc, &segment, &mut layout.pages, &mut remaining_marks)?;
+        spans.push(offset..self.end);
+        for (cp, paragraphs) in spans.into_iter().zip(&mut self.source.segments) {
+            let lines = layout
+                .pages
+                .iter_mut()
+                .flat_map(|p| p.lines.iter_mut())
+                .filter(|line| {
+                    let r = &line.range;
+                    line.line_type == 0
+                        && r.story == MAIN_STORY
+                        && cp.contains(&r.start)
+                        && r.end > r.start
+                });
+            let mut lines = lines.peekable();
+            if lines.peek().is_none() {
+                continue;
+            }
+            let segment = Segment::read(doc, cp.clone(), paragraphs)?;
+            for line in lines {
+                let range = &mut line.range;
+                range.positions = measure_positions(doc, range, false)?;
+                range.owner = segment.find(doc, range)?;
+                if let Some(owner) = &range.owner {
+                    remaining_marks = remaining_marks
+                        .checked_sub(owner.marks.len())
+                        .ok_or(TOO_LARGE)?;
+                }
+            }
+            objects::pictures(doc, &segment, &mut layout.pages, &mut remaining_marks)?;
+        }
+        super::check_size(&layout)?;
+        Ok(layout)
     }
-    super::check_size(&layout)?;
-    Ok(layout)
 }

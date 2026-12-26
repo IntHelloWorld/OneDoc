@@ -7,6 +7,7 @@ use crate::models::{
     SourceFormatTarget, StudioDirectContent, StudioDirectDraft, StudioPageDraft, StudioPageMode,
     StudioPagination,
 };
+use crate::render_service::studio_window::WindowJob;
 use crate::render_service::{studio_authoring, word_layout::Projection};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::collections::BTreeMap;
@@ -21,6 +22,19 @@ pub(super) struct DirectPrint {
 
 #[path = "studio_range.rs"]
 mod range;
+
+// A successful window authorizes further requests over this exact source.
+// Its lease is local to the owning session. Volatile IPC request numbers
+// never serve as document identities.
+pub(super) struct WindowSource {
+    scope: Uuid,
+    revision: u64,
+    draft: Option<String>,
+    environment: String,
+    hints: Option<FieldCacheHints>,
+    master: Option<Arc<studio_authoring::CompiledMaster>>,
+    projection: Option<Arc<Projection>>,
+}
 
 const STALE: &str = "[STUDIO_PAGE_STALE] 页面预览已关闭或被更新的请求替代";
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -56,8 +70,10 @@ impl TemplateStudioSessionManager {
         if let Some(entry) = guard.sessions.get_mut(session) {
             if let Some((revision, generation)) = &mut entry.page_request {
                 if request_id.is_none_or(|id| id == *revision) {
-                    *generation = Uuid::new_v4();
+                    *generation = Arc::new(Uuid::new_v4());
                     entry.direct_print = None;
+                    entry.window = None;
+                    manager.release_window(key);
                 }
             }
         }
@@ -97,7 +113,7 @@ impl TemplateStudioSessionManager {
             }
             (
                 entry.fields.clone(),
-                entry.page_request.ok_or(STALE)?.1,
+                *entry.page_request.as_ref().ok_or(STALE)?.1,
                 printed.hints.clone(),
             )
         };
@@ -199,7 +215,7 @@ impl TemplateStudioSessionManager {
         .map_err(|e| format!("生成模板页面失败: {e}"))??;
         let mut previous: Option<FieldCacheHints> = None;
         for round in 0..3 {
-            self.check_page_ticket(fields, generation)?;
+            let page_ticket = self.check_page_ticket(fields, generation)?;
             let NativeTocOrigin::Linked(rows) = &master.origin else {
                 if previous.is_some() {
                     return Err(STALE.into());
@@ -209,7 +225,7 @@ impl TemplateStudioSessionManager {
             let pdf = manager
                 .writing_pages(
                     &page_key(&fields.session_id),
-                    Some(revision),
+                    Some((revision, page_ticket)),
                     master.bytes.clone(),
                     environment,
                     || self.check_page_ticket(fields, generation).is_ok(),
@@ -285,16 +301,18 @@ impl TemplateStudioSessionManager {
         Err("目录页码未收敛，请检查分节并重新排版".into())
     }
 
-    fn check_page_ticket(&self, fields: &StudioFields, generation: Uuid) -> Result<(), String> {
+    fn check_page_ticket(
+        &self,
+        fields: &StudioFields,
+        generation: Uuid,
+    ) -> Result<std::sync::Weak<Uuid>, String> {
         let guard = self.inner.lock().map_err(|_| "Studio 会话锁已损坏")?;
-        let current = guard.sessions.get(&fields.session_id).is_some_and(|entry| {
-            fields.matches(&entry.fields)
-                && entry.page_request.is_some_and(|(_, id)| generation == id)
-        });
-        if !current {
+        let entry = guard.sessions.get(&fields.session_id).ok_or(STALE)?;
+        let (_, id) = entry.page_request.as_ref().ok_or(STALE)?;
+        if !fields.matches(&entry.fields) || generation != **id {
             return Err(STALE.into());
         }
-        Ok(())
+        Ok(Arc::downgrade(id))
     }
 
     /// Each refresh gets a fresh pagination even at the same logical revision.
@@ -342,6 +360,15 @@ impl TemplateStudioSessionManager {
         };
 
         let authoring = request.mode == StudioPageMode::Authoring;
+        if let Some(window) = request.window {
+            window.validate()?;
+            if request.map_pages.is_some()
+                || !(matches!(source, PageSource::Reference)
+                    || authoring && matches!(source, PageSource::Direct(_)))
+            {
+                return Err("局部页面只用于 Word 原文或直接制模，不能同时请求全篇映射".into());
+            }
+        }
         if let Some(pages) = &request.map_pages {
             if !authoring && matches!(source, PageSource::Direct(_)) {
                 return Err("模板预览不允许请求编辑定位".into());
@@ -349,7 +376,7 @@ impl TemplateStudioSessionManager {
             crate::render_service::word_layout::validate_requested_pages(pages)?;
         }
         let generation = Uuid::new_v4();
-        let (fields, base, roles, numbering) = {
+        let (fields, base, roles, numbering, prior) = {
             let mut guard = self.inner.lock().map_err(|_| "Studio 会话锁已损坏")?;
             let entry = guard.sessions.get_mut(&session_id).ok_or(STALE)?;
             entry
@@ -377,28 +404,43 @@ impl TemplateStudioSessionManager {
                 }
                 PageSource::Reference => {}
             }
-            if entry
-                .page_request
-                .is_some_and(|(revision, _)| request.revision < revision)
-            {
+            let previous = entry.page_request.as_ref().map(|(revision, _)| *revision);
+            if previous.is_some_and(|revision| request.revision < revision) {
                 return Err(STALE.into());
             }
-            if let Some((revision, _)) = entry.page_request {
+            entry.page_request = Some((request.revision, Arc::new(generation)));
+            if let Some(revision) = previous {
                 render_mgr.cancel_render(&page_key(&session_id), Some(revision));
             }
-            entry.page_request = Some((request.revision, generation));
             entry.direct_print = None;
             (
                 entry.fields.clone(),
                 entry.base_profile.clone(),
                 entry.base_role_map.clone(),
                 entry.double_numbering.clone(),
+                entry.window.take(),
             )
         };
 
         let snapshot = fields.clone();
-        let mut environment = None;
-        let (direct, hints) = if let PageSource::Direct(draft) = &source {
+        let direct_hash = if let PageSource::Direct(draft) = &source {
+            authoring.then(|| draft_hash(draft)).transpose()?
+        } else {
+            None
+        };
+        let prior = prior.filter(|p| {
+            request.window.is_some_and(|w| w.refresh != Some(true))
+                && p.revision == fields.revision
+                && p.draft == direct_hash
+        });
+        let window_job = request.window.map(|request| WindowJob {
+            request,
+            scope: prior.as_ref().map_or(generation, |p| p.scope),
+        });
+        let mut environment = prior.as_ref().map(|p| p.environment.clone());
+        let (direct, hints) = if let Some(p) = &prior {
+            (p.master.clone(), p.hints.clone())
+        } else if let PageSource::Direct(draft) = &source {
             let (master, hints) = self
                 .measure_contents(
                     render_mgr,
@@ -409,77 +451,72 @@ impl TemplateStudioSessionManager {
                     &mut environment,
                 )
                 .await?;
-            (Some(master), hints)
+            (Some(Arc::new(master)), hints)
         } else {
             (None, None)
         };
         self.check_page_ticket(&fields, generation)?;
-        let map_requested = request.map_pages.is_some();
-        let (bytes, projection, direct_content, direct_hash) =
-            tokio::task::spawn_blocking(move || {
-                snapshot.check_disk()?;
-                let direct_hash = if let PageSource::Direct(draft) = &source {
-                    authoring.then(|| draft_hash(draft)).transpose()?
-                } else {
-                    None
-                };
-                let (bytes, projection, direct_content) = match source {
-                    PageSource::Reference => ((*snapshot.bytes).clone(), None, None),
-                    PageSource::Direct(_) => {
-                        let master = direct.ok_or(STALE)?;
-                        let projection = map_requested
-                            .then(|| {
-                                Projection::new_direct(
-                                    &master.bytes,
-                                    &master.doc,
-                                    master.ledger,
-                                    &master.effective_profile,
-                                )
-                            })
-                            .transpose()?;
-                        (
-                            master.bytes,
-                            projection,
-                            authoring.then_some(StudioDirectContent {
-                                owners: master.owners,
-                                table_layouts: master.effective_profile.table_layouts,
-                                settings: master.settings,
-                                base_hash: master.base_hash,
-                                blocks: master.doc.blocks,
-                                protection: master.protection,
-                                form: master.form,
-                                example_ids: master.example_ids,
-                            }),
-                        )
+        let map_requested = request.map_pages.is_some() || request.window.is_some_and(|w| w.map);
+        let keep = window_job.and(direct.clone());
+        let (bytes, projection, direct_content) = tokio::task::spawn_blocking(move || {
+            snapshot.check_disk()?;
+            let (bytes, projection, direct_content) = match source {
+                PageSource::Reference => ((*snapshot.bytes).clone(), None, None),
+                PageSource::Direct(_) => {
+                    let master = direct.ok_or(STALE)?;
+                    let mut projection = prior.as_ref().and_then(|p| p.projection.clone());
+                    if map_requested && projection.is_none() {
+                        projection = Some(Arc::new(Projection::new_direct(
+                            &master.bytes,
+                            &master.doc,
+                            master.ledger.clone(),
+                            &master.effective_profile,
+                        )?));
                     }
-                    PageSource::Explicit(draft) => {
-                        crate::style_store::validate_style_profile(&draft.effective_profile)?;
-                        let mode = parse_validated_numbering_mode(
-                            draft.heading_numbering_mode.as_deref(),
-                        )?;
-                        let compiled = compile_studio_draft_docx_bytes(
-                            snapshot.current(draft.zone_selection.as_ref())?,
-                            &snapshot.session_id,
-                            &base,
-                            &roles,
-                            numbering.as_ref(),
-                            &draft.effective_profile,
-                            draft.role_map.as_ref(),
-                            mode.as_deref(),
-                            &draft.doc,
-                        )?;
-                        let projection = map_requested
-                            .then(|| Projection::new(&compiled.bytes, &draft.doc, compiled.ledger))
-                            .transpose()?;
-                        (compiled.bytes, projection, None)
-                    }
-                };
+                    (
+                        master.bytes.clone(),
+                        projection,
+                        authoring.then(|| StudioDirectContent {
+                            owners: master.owners.clone(),
+                            table_layouts: master.effective_profile.table_layouts.clone(),
+                            settings: master.settings.clone(),
+                            base_hash: master.base_hash.clone(),
+                            blocks: master.doc.blocks.clone(),
+                            protection: master.protection.clone(),
+                            form: master.form.clone(),
+                            example_ids: master.example_ids.clone(),
+                        }),
+                    )
+                }
+                PageSource::Explicit(draft) => {
+                    crate::style_store::validate_style_profile(&draft.effective_profile)?;
+                    let mode =
+                        parse_validated_numbering_mode(draft.heading_numbering_mode.as_deref())?;
+                    let compiled = compile_studio_draft_docx_bytes(
+                        snapshot.current(draft.zone_selection.as_ref())?,
+                        &snapshot.session_id,
+                        &base,
+                        &roles,
+                        numbering.as_ref(),
+                        &draft.effective_profile,
+                        draft.role_map.as_ref(),
+                        mode.as_deref(),
+                        &draft.doc,
+                    )?;
+                    let projection = map_requested
+                        .then(|| Projection::new(&compiled.bytes, &draft.doc, compiled.ledger))
+                        .transpose()?;
+                    (compiled.bytes, projection.map(Arc::new), None)
+                }
+            };
+            if prior.is_none() {
                 crate::render_service::check_print_source(&bytes)?;
-                Ok::<_, String>((bytes, projection, direct_content, direct_hash))
-            })
-            .await
-            .map_err(|e| format!("生成页面输入失败: {e}"))??;
-        self.check_page_ticket(&fields, generation)?;
+            }
+            Ok::<_, String>((bytes, projection, direct_content))
+        })
+        .await
+        .map_err(|e| format!("生成页面输入失败: {e}"))??;
+        let page_ticket = self.check_page_ticket(&fields, generation)?;
 
         let output = Arc::new(OnceLock::new());
         let result = render_mgr
@@ -488,6 +525,8 @@ impl TemplateStudioSessionManager {
                 Some(request.revision),
                 RenderSourceInput::StudioPages {
                     bytes,
+                    page_ticket,
+                    window: window_job,
                     map_pages: request.map_pages.clone(),
                     output: output.clone(),
                 },
@@ -513,15 +552,24 @@ impl TemplateStudioSessionManager {
                 .unwrap_or_else(|| "Microsoft Word 页面排版已取消".into()));
         }
         let snapshot = fields.clone();
+        let keep_projection = projection.clone();
         let pagination = tokio::task::spawn_blocking(move || {
             let rendered = output.get().ok_or("未收到 Word 页面")?;
             if environment.is_some_and(|expected| rendered.environment_sha256 != expected) {
                 return Err("目录测量与最终页面的 Word 环境不一致，请重新排版".to_string());
             }
+            let (window, requested, measured) = if let Some(plan) = window_job {
+                let (window, pages) = plan
+                    .request
+                    .verify(rendered.layout.as_ref(), &rendered.pdf)?;
+                (Some(window), pages, plan.request.map)
+            } else {
+                (None, request.map_pages, true)
+            };
             let layout = crate::render_service::word_layout::bind_layout(
-                request.map_pages.as_deref(),
-                rendered.layout.clone(),
-                projection.as_ref(),
+                requested.as_deref(),
+                rendered.layout.clone().filter(|_| measured),
+                projection.as_deref(),
             )?;
             let pdf_sha256 = sha256_hex(&rendered.pdf);
             let pdf_base64 = STANDARD.encode(&rendered.pdf);
@@ -539,6 +587,7 @@ impl TemplateStudioSessionManager {
                 environment_sha256: rendered.environment_sha256.clone(),
                 pdf_sha256,
                 pdf_base64,
+                window,
                 layout,
                 direct_content,
             })
@@ -548,10 +597,22 @@ impl TemplateStudioSessionManager {
         let mut guard = self.inner.lock().map_err(|_| "Studio 会话锁已损坏")?;
         let entry = guard.sessions.get_mut(&fields.session_id).ok_or(STALE)?;
         if !fields.matches(&entry.fields)
-            || entry.page_request.is_none_or(|(_, id)| generation != id)
+            || entry
+                .page_request
+                .as_ref()
+                .is_none_or(|(_, id)| generation != **id)
         {
             return Err(STALE.into());
         }
+        entry.window = window_job.map(|job| WindowSource {
+            scope: job.scope,
+            revision: fields.revision,
+            draft: direct_hash.clone(),
+            environment: pagination.environment_sha256.clone(),
+            master: keep,
+            projection: keep_projection,
+            hints: hints.clone(),
+        });
         entry.direct_print = direct_hash.map(|draft| DirectPrint {
             pending: None,
             input: pagination.input_sha256.clone(),

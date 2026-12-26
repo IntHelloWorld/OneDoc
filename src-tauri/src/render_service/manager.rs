@@ -252,7 +252,10 @@ impl RenderServiceManager {
 
         let superseded_job = {
             let mut q = self.inner.queue.lock().unwrap_or_else(|e| e.into_inner());
-            if self.inner.is_shutting_down() {
+            // Check under the queue lock. Retirement drops the session's
+            // only strong reference before cancelling under this same lock.
+            // No delayed job can displace a newer request after that point.
+            if self.inner.is_shutting_down() || job.source.page_retired() {
                 return Ok(cancelled_result(request_id, false, None));
             }
             let prev = q.pending_by_key.insert(doc_key.clone(), job);
@@ -345,7 +348,7 @@ impl RenderServiceManager {
         let mut session: Option<Box<dyn WorkerSession>> = None;
 
         loop {
-            let next_job = {
+            let (next_job, warm, retire) = {
                 let mut q = self.inner.queue.lock().unwrap_or_else(|e| e.into_inner());
                 if self.inner.is_shutting_down() {
                     break;
@@ -366,14 +369,28 @@ impl RenderServiceManager {
                         cancel_notify: Arc::new(Notify::new()),
                     });
                 }
-                popped
+                let retire = q.window.as_ref().is_some_and(|w| w.retire);
+                (popped, q.window.is_some(), retire)
             };
+            if retire {
+                self.inner.close_window_worker(&mut session).await;
+            }
 
             let Some(job) = next_job else {
                 if self.inner.is_shutting_down() {
                     break;
                 }
-                self.inner.work_notify.notified().await;
+                let wait = self.inner.work_notify.notified();
+                if warm && !retire {
+                    if tokio::time::timeout(std::time::Duration::from_secs(300), wait)
+                        .await
+                        .is_err()
+                    {
+                        self.inner.close_window_worker(&mut session).await;
+                    }
+                } else {
+                    wait.await;
+                }
                 continue;
             };
 
@@ -390,11 +407,22 @@ impl RenderServiceManager {
 
             {
                 let mut q = self.inner.queue.lock().unwrap_or_else(|e| e.into_inner());
+                if !res.as_ref().is_ok_and(|out| out.ok) {
+                    if let Some(lease) = q.window.as_mut() {
+                        lease.retire = true;
+                    }
+                }
                 q.active = None;
             }
             let _ = job.reply_tx.send(res);
         }
 
         self.inner.kill_and_clear_session(&mut session);
+        self.inner
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .window
+            .take();
     }
 }

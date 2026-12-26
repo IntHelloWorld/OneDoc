@@ -11,7 +11,7 @@ pub(super) use projection::Projection;
 #[cfg(test)]
 mod tests;
 #[cfg(target_os = "windows")]
-pub(super) use measure::measure;
+pub(super) use measure::{measure, physical_page_count, LayoutIndex};
 
 const MAX_PAGES: usize = 5;
 const MAX_LAYOUT_BYTES: usize = 8 * 1024 * 1024;

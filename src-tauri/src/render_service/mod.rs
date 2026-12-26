@@ -19,6 +19,7 @@ mod studio_page_input;
 pub(crate) use studio_page_input::check_print_source;
 mod studio_session;
 mod studio_session_compile;
+mod studio_window;
 mod toc_converge;
 mod transport;
 mod word_layout;

@@ -47,6 +47,8 @@ pub(super) struct WorkerRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) map_pages: Option<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) window: Option<crate::models::StudioPageWindowRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) timeout_ms: Option<u64>,
 }
 
@@ -65,6 +67,8 @@ pub(super) struct WorkerPidsEvent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct WorkerResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) window_pdf_sha256: Option<String>,
     pub(super) id: u64,
     pub(super) ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

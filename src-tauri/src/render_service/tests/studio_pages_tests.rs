@@ -14,6 +14,9 @@ use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[path = "studio_window_tests.rs"]
+mod window_tests;
+
 struct Fixture {
     tmp: TempTestDir,
     render: RenderServiceManager,
@@ -65,6 +68,7 @@ async fn setup(behaviors: Vec<Behavior>, missing_word: bool) -> Fixture {
         draft: None,
         direct_draft: None,
         map_pages: None,
+        window: None,
         engine: "word".into(),
         timeout_ms: None,
     };

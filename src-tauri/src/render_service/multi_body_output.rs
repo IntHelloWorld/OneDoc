@@ -23,7 +23,7 @@ impl RenderServiceManager {
     pub(super) async fn writing_pages(
         &self,
         doc_key: &str,
-        request_id: Option<u64>,
+        studio_request: Option<(u64, std::sync::Weak<uuid::Uuid>)>,
         bytes: Vec<u8>,
         expected_environment: &mut Option<String>,
         is_current: impl FnOnce() -> bool,
@@ -39,12 +39,14 @@ impl RenderServiceManager {
             return Err(STALE.into());
         }
         let output = Arc::new(OnceLock::new());
+        let (request_id, page_ticket) = studio_request.unzip();
         let result = self
             .enqueue_render_job(
                 doc_key.to_owned(),
                 request_id,
                 RenderSourceInput::PrebuiltDocxBytes {
                     bytes,
+                    page_ticket,
                     writing_pages: Some(output.clone()),
                 },
                 Some(RenderEngineKind::Word),

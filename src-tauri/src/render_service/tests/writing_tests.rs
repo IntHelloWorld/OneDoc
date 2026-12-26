@@ -253,6 +253,7 @@ async fn direct_contents_reinspect_the_verified_pagination_and_discard_stale_inp
         engine: "word".into(),
         timeout_ms: None,
         map_pages: None,
+        window: None,
         mode: StudioPageMode::Authoring,
         draft: None,
         direct_draft: Some(Box::new(StudioDirectDraft {
@@ -360,6 +361,7 @@ async fn direct_proof_toc_keeps_the_same_destination_during_each_fresh_measureme
         engine: "word".into(),
         timeout_ms: None,
         map_pages: None,
+        window: None,
         mode: StudioPageMode::Complete,
         draft: None,
         direct_draft: Some(Box::new(StudioDirectDraft {

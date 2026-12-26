@@ -22,6 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProces
 
 #[path = "word_page_options.rs"]
 mod word_page_options;
+#[path = "word_window.rs"]
+mod word_window;
 
 const GRACEFUL_QUIT_WAIT_MS: u64 = 3_800;
 
@@ -146,6 +148,7 @@ pub(super) fn force_terminate_pids(pids: &[u32]) {
 }
 
 pub(super) struct OfficeComHost {
+    window: std::cell::RefCell<Option<word_window::WordWindow>>,
     _sta: StaGuard,
     app: Option<DispObj>,
     pub(super) engine: RenderEngineKind,
@@ -235,6 +238,7 @@ impl OfficeComHost {
         let version = app.get_prop("Version").ok().and_then(|v| v.as_string());
 
         Ok(Self {
+            window: std::cell::RefCell::new(None),
             _sta: sta,
             app: Some(app),
             engine,
@@ -253,7 +257,8 @@ impl OfficeComHost {
         let Some(docs) = docs_v.as_dispatch() else {
             return false;
         };
-        docs.get_prop("Count").ok().and_then(|v| v.as_i32()) == Some(0)
+        let expected = i32::from(self.window.borrow().is_some());
+        docs.get_prop("Count").ok().and_then(|v| v.as_i32()) == Some(expected)
     }
 
     pub(super) fn primary_pid(&self) -> Option<u32> {
@@ -334,9 +339,6 @@ impl OfficeComHost {
         if print {
             doc_guard.0.call("Repaginate", &mut [])?;
         }
-        let pdf_clean = strip_verbatim_prefix(pdf_path);
-        let pdf_str = pdf_clean.to_string_lossy().to_string();
-
         if fields == RenderFieldsMode::Toc {
             if let Ok(tocs_v) = doc_guard.0.get_prop("TablesOfContents") {
                 if let Some(tocs) = tocs_v.as_dispatch() {
@@ -357,6 +359,23 @@ impl OfficeComHost {
             }
         }
 
+        Self::export(&doc_guard.0, pdf_path, markup, op, None)?;
+        // Resolve before close, with no new document or edit.
+        map_pages
+            .map(|pages| super::word_layout::measure(&doc_guard.0, uuid_docx_path, pages))
+            .transpose()
+    }
+
+    fn export(
+        doc: &DispObj,
+        pdf_path: &Path,
+        markup: RenderMarkupMode,
+        op: WorkerOp,
+        range: Option<&std::ops::RangeInclusive<u32>>,
+    ) -> Result<(), String> {
+        let print = matches!(op, WorkerOp::StudioPages | WorkerOp::WritingPages);
+        let pdf_clean = strip_verbatim_prefix(pdf_path);
+        let pdf_str = pdf_clean.to_string_lossy().to_string();
         let export_item = if markup == RenderMarkupMode::All {
             7
         } else {
@@ -367,9 +386,9 @@ impl OfficeComHost {
             ComVariant::from_i32(17),
             ComVariant::from_bool(false),
             ComVariant::from_i32(if print { 0 } else { 1 }),
-            ComVariant::from_i32(0),
-            ComVariant::from_i32(1),
-            ComVariant::from_i32(1),
+            ComVariant::from_i32(if range.is_some() { 3 } else { 0 }), // wdExportFromTo
+            ComVariant::from_i32(range.map_or(1, |r| *r.start() as i32)),
+            ComVariant::from_i32(range.map_or(1, |r| *r.end() as i32)),
             ComVariant::from_i32(export_item),
             ComVariant::from_bool(false),
             ComVariant::from_bool(true),
@@ -378,13 +397,9 @@ impl OfficeComHost {
             ComVariant::from_bool(true),
             ComVariant::from_bool(false),
         ];
-        let _ = doc_guard.0.call("ExportAsFixedFormat", &mut export_args)?;
+        let _ = doc.call("ExportAsFixedFormat", &mut export_args)?;
         pump_sta_messages();
-        // Both coordinates and PDF must describe this exact pagination. Resolve
-        // before the close guard is dropped, with no new document or edit.
-        map_pages
-            .map(|pages| super::word_layout::measure(&doc_guard.0, uuid_docx_path, pages))
-            .transpose()
+        Ok(())
     }
 
     pub(super) fn convert_doc_to_docx(
@@ -422,6 +437,7 @@ impl OfficeComHost {
     }
 
     pub(super) fn shutdown(&mut self) {
+        self.clear_window();
         if let Some(app) = self.app.take() {
             if !self.owned_pids.is_empty() {
                 let mut save_changes = ComVariant::from_i32(0);

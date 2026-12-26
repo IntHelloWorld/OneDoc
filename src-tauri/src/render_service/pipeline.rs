@@ -293,12 +293,6 @@ impl RenderServiceInner {
     ) -> Result<RenderDocxPdfResult, String> {
         let tmp_dir = cache.dir().join("tmp");
         fs::create_dir_all(&tmp_dir).map_err(|e| format!("创建临时渲染输入目录失败: {e}"))?;
-        let tmp_in = tmp_dir.join(format!("onedoc_rs_in_{}.docx", Uuid::new_v4()));
-        fs::write(&tmp_in, &prepared.bytes)
-            .map_err(|e| format!("写入临时渲染输入 .docx 失败: {e}"))?;
-        let input_docx_path = tmp_in.clone();
-        let _temp_input_guard = TempFileCleanup(tmp_in);
-
         let staging_pdf =
             std::env::temp_dir().join(format!("onedoc_rs_out_{}.pdf", Uuid::new_v4()));
         let _temp_out_guard = TempFileCleanup(staging_pdf.clone());
@@ -318,6 +312,8 @@ impl RenderServiceInner {
         self.emit_step(job, RenderStage::Rendering, Some(engine_info.kind));
 
         let worker_req_id = self.worker_req_seq.fetch_add(1, Ordering::Relaxed);
+        let (input, _prior) = self.stage_input(job, prepared, &tmp_dir)?;
+        let window = job.source.window_job().map(|job| job.request);
         let op = match &job.source {
             RenderSourceInput::StudioPages { .. } => WorkerOp::StudioPages,
             RenderSourceInput::PrebuiltDocxBytes {
@@ -327,15 +323,17 @@ impl RenderServiceInner {
             _ => WorkerOp::Render,
         };
         let req = WorkerRequest {
+            window,
             map_pages: match &job.source {
                 RenderSourceInput::StudioPages { map_pages, .. } => map_pages.clone(),
                 _ => None,
             },
             id: worker_req_id,
             op,
-            expected_input_sha256: (op == WorkerOp::WritingPages).then(|| prepared.sha256.clone()),
+            expected_input_sha256: (op == WorkerOp::WritingPages || window.is_some())
+                .then(|| prepared.sha256.clone()),
             engine: Some(engine_info.kind),
-            docx_path: Some(input_docx_path.to_string_lossy().to_string()),
+            docx_path: Some(input.0.to_string_lossy().to_string()),
             pdf_path: Some(staging_pdf.to_string_lossy().to_string()),
             input_path: None,
             output_docx_path: None,
@@ -450,7 +448,14 @@ impl RenderServiceInner {
                     }
                     let environment_sha256 = resp.environment_sha256.ok_or("缺少页面渲染环境")?;
                     let pdf = tokio::task::spawn_blocking(move || {
-                        super::protocol::read_studio_pdf(&staging_pdf)
+                        let pdf = super::protocol::read_studio_pdf(&staging_pdf)?;
+                        if window.is_some()
+                            && resp.window_pdf_sha256.as_ref()
+                                != Some(&crate::common::crypto::sha256_hex(&pdf))
+                        {
+                            return Err("Word 页面输出与当前映射不一致".to_owned());
+                        }
+                        Ok::<_, String>(pdf)
                     })
                     .await;
                     if let Some(cancelled) = self.claim_publication(job, resp.engine, started) {

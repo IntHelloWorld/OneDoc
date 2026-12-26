@@ -42,6 +42,7 @@ impl OfficeComHost {
         pdf: &Path,
         map_pages: Option<&[u32]>,
         op: WorkerOp,
+        window: Option<(crate::models::StudioPageWindowRequest, &str)>,
     ) -> Result<(String, Option<crate::models::StudioWordLayout>), String> {
         let app = self.app.as_ref().ok_or("Word 进程已关闭")?;
         if app.get_prop("AutomationSecurity")?.as_i32() != Some(3) {
@@ -67,14 +68,18 @@ impl OfficeComHost {
                 }
             }
             let before = environment(app)?;
-            let layout = self.render_docx_to_pdf(
-                path,
-                pdf,
-                RenderMarkupMode::Final,
-                RenderFieldsMode::None,
-                op,
-                map_pages,
-            )?;
+            let layout = if let Some((request, digest)) = window {
+                Some(self.render_window(path, pdf, request, digest, &before)?)
+            } else {
+                self.render_docx_to_pdf(
+                    path,
+                    pdf,
+                    RenderMarkupMode::Final,
+                    RenderFieldsMode::None,
+                    op,
+                    map_pages,
+                )?
+            };
             for &(name, required) in PRINT_OPTIONS {
                 if options.get_prop(name)?.as_bool() != Some(required) {
                     return Err(format!("Word 排版期间设置 {name} 已改变，请重试"));

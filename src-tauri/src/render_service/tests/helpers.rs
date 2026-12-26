@@ -236,6 +236,8 @@ impl WorkerSession for ScriptedSession {
                     if delay_ms > 0 {
                         tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                     }
+                    let window = req.window.map(|request| request.range(pages).unwrap());
+                    let mut window_pdf_sha256 = None;
                     let pages_out = match req.op {
                         WorkerOp::ConvertDocToDocx => {
                             let out_docx = PathBuf::from(req.output_docx_path.as_deref().unwrap());
@@ -247,13 +249,32 @@ impl WorkerSession for ScriptedSession {
                         }
                         WorkerOp::Render | WorkerOp::StudioPages | WorkerOp::WritingPages => {
                             let pdf_path = PathBuf::from(req.pdf_path.as_deref().unwrap());
-                            fs::write(&pdf_path, minimal_pdf_bytes("ok")).unwrap();
+                            let pdf = match &window {
+                                Some(range) => build_pdf_with_outlines(range.clone().count(), &[]),
+                                None => minimal_pdf_bytes("ok"),
+                            };
+                            window_pdf_sha256 = window
+                                .as_ref()
+                                .map(|_| crate::common::crypto::sha256_hex(&pdf));
+                            fs::write(&pdf_path, pdf).unwrap();
                             Some(pages)
                         }
                         WorkerOp::Shutdown => None,
                     };
                     Ok(WorkerResponse {
-                        layout: None,
+                        window_pdf_sha256,
+                        layout: window.map(|range| crate::models::StudioWordLayout {
+                            page_count: pages,
+                            pages: range
+                                .filter(|_| req.window.unwrap().map)
+                                .map(|page_number| crate::models::StudioWordMapPage {
+                                    page_number,
+                                    lines: vec![],
+                                    cells: vec![],
+                                    pictures: vec![],
+                                })
+                                .collect(),
+                        }),
                         environment_sha256: Some("a".repeat(64)),
                         id: req.id,
                         ok: true,
@@ -280,6 +301,7 @@ impl WorkerSession for ScriptedSession {
                     Err("unexpected wake from simulated hang".to_string())
                 }
                 Behavior::Fail(msg) => Ok(WorkerResponse {
+                    window_pdf_sha256: None,
                     layout: None,
                     environment_sha256: None,
                     id: req.id,

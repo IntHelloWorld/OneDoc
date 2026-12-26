@@ -39,6 +39,7 @@ pub(super) struct ActiveJobMeta {
 
 #[derive(Default)]
 pub(super) struct QueueState {
+    pub(super) window: Option<super::studio_window::ActiveWindow>,
     pub(super) pending_order: VecDeque<String>,
     pub(super) pending_by_key: HashMap<String, QueuedJob>,
     pub(super) active: Option<ActiveJobMeta>,

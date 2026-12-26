@@ -41,6 +41,7 @@ fn test_g1_studio_pagination() {
         environment_sha256: "b".repeat(64),
         pdf_sha256: "38523c087796e5d5dd1cf9bad1fb026781a838dd9dd2cf8af58b9f6502a46778".into(),
         pdf_base64: "JVBERi0=".into(),
+        window: None,
         direct_content: None,
         layout: None,
     };

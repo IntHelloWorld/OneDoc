@@ -50,6 +50,28 @@ fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     T::deserialize(deserializer).map(Some)
 }
 
+/// One contiguous slice of a reference or direct authoring document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioPageWindowRequest {
+    pub start_page: u32,
+    pub count: u32,
+    pub map: bool,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub refresh: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioPageWindow {
+    pub start_page: u32,
+    pub page_count: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RenderStudioPagesRequest {
@@ -77,6 +99,12 @@ pub struct RenderStudioPagesRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub map_pages: Option<Vec<u32>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub window: Option<StudioPageWindowRequest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
 }
@@ -99,6 +127,8 @@ pub struct StudioPagination {
     pub environment_sha256: String,
     pub pdf_sha256: String,
     pub pdf_base64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<StudioPageWindow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_content: Option<super::StudioDirectContent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

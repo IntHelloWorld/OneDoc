@@ -37,8 +37,11 @@ struct StudioSessionEntry {
     base_profile: StyleProfile,
     base_role_map: DotxRoleMap,
     double_numbering: Option<DoubleNumberingReport>,
-    page_request: Option<(u64, Uuid)>,
+    // Sole strong owner. A queued or preparing job must never keep the
+    // generation live after cancellation, replacement or session close.
+    page_request: Option<(u64, Arc<Uuid>)>,
     direct_print: Option<pages::DirectPrint>,
+    window: Option<pages::WindowSource>,
     highest_revision: u64,
     completed_revision: u64,
     last_engine: Option<RenderEngineKind>,
@@ -342,6 +345,7 @@ impl TemplateStudioSessionManager {
                     double_numbering: double_numbering.clone(),
                     page_request: None,
                     direct_print: None,
+                    window: None,
                     highest_revision: 0,
                     completed_revision: 0,
                     last_engine: None,
@@ -488,6 +492,7 @@ impl TemplateStudioSessionManager {
                 Some(request.revision),
                 RenderSourceInput::PrebuiltDocxBytes {
                     bytes: compiled_bytes,
+                    page_ticket: None,
                     writing_pages: None,
                 },
                 preferred_engine,
@@ -561,13 +566,19 @@ impl TemplateStudioSessionManager {
         let valid_id = validate_session_id(session_id)?;
         let src_key = studio_source_doc_key(&valid_id);
         let draft_key = studio_draft_doc_key(&valid_id);
-        render_mgr.cancel_render(&pages::page_key(&valid_id), None);
-        render_mgr.cancel_render(&src_key, None);
-        render_mgr.cancel_render(&draft_key, None);
-
         let removed = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            guard.sessions.remove(&valid_id)
+            let mut removed = guard.sessions.remove(&valid_id);
+            // Expire the ticket before taking the queue lock. Keep a new
+            // session with the same public ID out until cancellation ends.
+            if let Some(entry) = &mut removed {
+                entry.page_request = None;
+            }
+            render_mgr.cancel_render(&pages::page_key(&valid_id), None);
+            render_mgr.release_window(&pages::page_key(&valid_id));
+            render_mgr.cancel_render(&src_key, None);
+            render_mgr.cancel_render(&draft_key, None);
+            removed
         };
         if let Some(entry) = removed {
             if let Some(dir) = entry.session_dir {
