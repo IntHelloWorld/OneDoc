@@ -28,14 +28,14 @@ Tier 0. Run `npm run verify` and record the result. If a change affects live UI,
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Read the approved decision and pair the current prefix and suffix checks in both validators with the shared acceptance matrix.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E12 core
+- **Claimed At** — `2026-12-26T16:59:45+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `e0f47d0` / main checkout. Integration and worker branches removed.
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `0f454b2`, then `npm run verify -- --reuse` on main.
+- **Blocker** — None for T03. No change to the live desktop, IPC or storage routes.
+- **Next First Action** — Build a detached instance with fresh owner, block and occurrence IDs from a verified master. Keep `runs: []` for an empty paragraph and preserve the exact XML. Resume only after the requested pause following T02.
+- **Decisions** — Use the separate [version 2 policy and codecs](../../../docs/specs/OD_FORMAT_AND_ODXML.md#18-multiple-writable-spans). The operation scope is internal to replay. Opening canonical XML cannot authorize the instance or its edits.
 
 ## 进度日志（追加写）
 
@@ -44,3 +44,4 @@ Original planning entries at `5413f88` use the previous task numbers.
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T02.
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T04.
 - `2026-12-20` — Consolidated both scopes and their acceptance criteria under E12-T02 in the revised plan.
+- `2026-12-26` — Landed `0f454b2 [feat] Validate multi-body ownership and preserve identities in ODXML`. Tier 0 and independent review passed. The shared suite covers two blank starts without fields, the 13 block variants with three writable owners, 36 malformed encodings and 32 transactions. The 16 legacy pairs remain unchanged. Final verification passed 1,333 Vitest, 34 Sidecar, RPC smoke, 53 integration and 702 Rust tests. Local results in `.agent-acceptance/2026-12-26-E12-T02/`. Paused at the user's request with T03 unclaimed.
