@@ -19,7 +19,7 @@ This directory stores OneDoc's architectural, formatting, and security trade-off
 | **ADR-0004** | [0004-isomorphic-deterministic-heading-numbering.md](./0004-isomorphic-deterministic-heading-numbering.md) | Isomorphic deterministic multi-level heading numbering | Accepted (Amended) | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 | **ADR-0005** | [0005-block-diff-review-and-workspace-sandbox.md](./0005-block-diff-review-and-workspace-sandbox.md) | Block-level Diff review queue & workspace security boundaries | Accepted (Partially Superseded) | [AGENT_TOOLS_AND_LINTER.md](../specs/AGENT_TOOLS_AND_LINTER.md) |
 | **ADR-0006** | [0006-pi-sidecar-and-three-channel-auth.md](./0006-pi-sidecar-and-three-channel-auth.md) | Agent backend selection, Pi Agent Sidecar & three-channel authentication | Accepted (Amended) | [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md) |
-| **ADR-0007** | [0007-od-zip-container-and-odxml.md](./0007-od-zip-container-and-odxml.md) | `.od` ZIP container, constrained XHTML (ODXML) & native crash recovery | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
+| **ADR-0007** | [0007-od-zip-container-and-odxml.md](./0007-od-zip-container-and-odxml.md) | `.od` ZIP container, constrained XHTML (ODXML) & native crash recovery | Accepted (Partially Superseded) | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
 | **ADR-0008** | [0008-global-ods-style-library-overrides.md](./0008-global-ods-style-library-overrides.md) | Global `.ods` style library & document-scoped RFC 6901 overrides | Accepted (Partially Superseded) | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 | **ADR-0009** | [0009-lossless-docx-patcher-and-redline.md](./0009-lossless-docx-patcher-and-redline.md) | Byte-preserving lossless `.docx` patching & AST redline export | Accepted (Amended) | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 | **ADR-0010** | [0010-security-boundaries-and-image-policy.md](./0010-security-boundaries-and-image-policy.md) | Security boundaries, image whitelist policy, Known Limitations & local gates | Accepted | [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md) |
@@ -27,8 +27,9 @@ This directory stores OneDoc's architectural, formatting, and security trade-off
 | **ADR-0012** | [0012-native-word-drawings.md](./0012-native-word-drawings.md) | Validated native vector drawings in retained Word template stories | Accepted | [STYLE_AND_OOXML.md](../specs/STYLE_AND_OOXML.md) |
 | **ADR-0013** | [0013-inline-office-math.md](./0013-inline-office-math.md) | Editable equations in ordered text runs | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
 | **ADR-0014** | [0014-passive-body-artwork.md](./0014-passive-body-artwork.md) | Passive artwork and paragraph wrapping | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
-| **ADR-0015** | [0015-direct-template-authoring.md](./0015-direct-template-authoring.md) | Editable template masters, isolated writing documents and Word page selection | Accepted | [TEMPLATE_AUTHORING.md](../specs/TEMPLATE_AUTHORING.md) |
-| **ADR-0016** | [0016-inline-writing-fields.md](./0016-inline-writing-fields.md) | Typed inline fields in detached writing documents | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
+| **ADR-0015** | [0015-direct-template-authoring.md](./0015-direct-template-authoring.md) | Editable template masters, isolated writing documents and Word page selection | Accepted (Partially Superseded) | [TEMPLATE_AUTHORING.md](../specs/TEMPLATE_AUTHORING.md) |
+| **ADR-0016** | [0016-inline-writing-fields.md](./0016-inline-writing-fields.md) | Typed inline fields in detached writing documents | Accepted (Partially Superseded) | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
+| **ADR-0017** | [0017-multi-body-writing.md](./0017-multi-body-writing.md) | Independent writing on both sides of fixed instructions | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
 
 ---
 

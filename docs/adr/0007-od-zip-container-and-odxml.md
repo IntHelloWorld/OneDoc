@@ -1,6 +1,7 @@
 # ADR-0007: `.od` ZIP Container, Constrained XHTML (ODXML) & Native Crash Recovery
 
 - **Status:** Accepted (2026-11)
+- **Superseded by ADR-0017** in part. Decision 2 on ID omission and tolerant XML reads changes only for [multi-body writing](./0017-multi-body-writing.md).
 - **Related Specifications:** [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) · [IPC_AND_SIDECAR_RPC.md](../specs/IPC_AND_SIDECAR_RPC.md)
 
 ---

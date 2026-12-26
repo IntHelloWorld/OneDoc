@@ -1,6 +1,7 @@
 # ADR-0016 · Typed inline fields in detached writing documents
 
 **Status** Accepted
+- **Superseded by ADR-0017** in part. The envelope in Decision paragraph 2 and the first consequence change only for [multi-body writing](./0017-multi-body-writing.md).
 
 ## Context
 

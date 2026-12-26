@@ -1,6 +1,7 @@
 # ADR-0015 · Editable template masters and selection on Word pages
 
 - **Status** Accepted
+- **Superseded by ADR-0017** in part. Authoring item 4, per-owner empty starts, the single-body restriction and the v3 envelope change only for [multi-body writing](./0017-multi-body-writing.md).
 - **Date** 2026-12
 - **Partially supersedes** [ADR-0011](./0011-odtpl-unified-template-and-studio.md) for direct authoring only. The new master version, content retention and proof choices replace the corresponding assumptions in sections 1, 4 and 6.
 - **Related decisions** [Document storage](./0007-od-zip-container-and-odxml.md), [tracked export](./0009-lossless-docx-patcher-and-redline.md), [file safety](./0010-security-boundaries-and-image-policy.md), [template packaging](./0011-odtpl-unified-template-and-studio.md) and [passive artwork](./0014-passive-body-artwork.md)
