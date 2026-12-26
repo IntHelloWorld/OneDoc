@@ -18,15 +18,16 @@ Tier 1. Run `npm run verify` and exercise the affected path in `npm run tauri de
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Follow one sample paragraph and one unique image from template storage into each writing and Agent read path.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E14
+- **Claimed At** — `2026-12-26T22:19:43+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `7d426bd` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `7d426bd`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Keep ordered example IDs in the master only. Remove affected bindings and clear linked defaults on confirmation. Resolve writing references through the active document, workspace or explicit attachments, excluding Studio artifacts.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T15.
+- `2026-12-26` — Landed `7d426bd [feat] Isolate Studio proofs and private references from writing tools`. Includes `aea8166` for the master and writing projection. Independent review, Windows full verification and Tier 1 passed. Reopened without the original and checked five samples, cancellation, restore, neutral replacement, deletion and undo. Inspected the master, new `.od`, independent DOCX and neutral share for private markers, initial values and both image hashes. Three known private paths were denied, while a public control file was readable and searchable. See `.agent-acceptance/2026-12-26-E14-T15/exampleVerified/` for 8 screenshots, 592 frames and local audits.
