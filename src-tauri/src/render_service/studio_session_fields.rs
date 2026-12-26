@@ -15,6 +15,7 @@ const STALE_FIELDS: &str =
 pub(crate) struct LibrarySource {
     templates_dir: PathBuf,
     pub(crate) info: StudioLibrarySessionInfo,
+    pub(crate) multi_body: bool,
     shell: SanitizedDotxShell,
 }
 
@@ -38,6 +39,7 @@ pub(crate) struct StudioFields {
     pub(crate) revision: u64,
     pub(crate) bytes: Arc<Vec<u8>>,
     pub(crate) library: Option<Arc<LibrarySource>>,
+    pub(crate) receipts: Arc<crate::render_service::studio_authoring::ownership::Receipts>,
     // Pinned once per unassigned source, independently of a caller-supplied session ID.
     fresh_authoring_seed: Option<Uuid>,
     transaction: Arc<Mutex<()>>,
@@ -57,6 +59,7 @@ impl StudioFields {
             bytes: Arc::new(bytes),
             fresh_authoring_seed: (library.is_none() && zone.is_none()).then(Uuid::new_v4),
             library: library.map(Arc::new),
+            receipts: Arc::default(),
             transaction: Arc::new(Mutex::new(())),
             projection: None,
         }
@@ -79,6 +82,16 @@ impl StudioFields {
 
     pub(super) fn check_disk(&self) -> Result<(), String> {
         if let Some(library) = &self.library {
+            if library.multi_body {
+                return template_pkg::with_template_write_lock(&library.info.template_id, || {
+                    template_pkg::authoring::multi_body::library::open(
+                        &library.templates_dir,
+                        &library.info.template_id,
+                        &library.info.template_revision,
+                    )
+                    .map(|_| ())
+                });
+            }
             template_pkg::verify_disk_template_cas(
                 &library.templates_dir,
                 &library.info.template_id,
@@ -182,22 +195,32 @@ impl TemplateStudioSessionManager {
         })?;
         use template_pkg::authoring::{master_kind, MasterKind};
         let kind = master_kind(&bytes)?;
-        if kind == Some(MasterKind::MultiBody) {
-            return Err("多正文模板暂不支持在模板工作室编辑，请通过模板库新建文档".into());
-        }
-        let (mut shell, entry, ordinary_blocks, example_ids) = if kind == Some(MasterKind::Direct) {
-            let master = template_pkg::authoring::open(&bytes)?;
-            crate::style_store::validate_style_profile(&master.entry.profile)?;
-            (
-                master.shell,
-                master.entry,
-                Some(master.blocks),
-                master.example_ids,
-            )
-        } else {
-            let (shell, entry) = template_pkg::validate_managed_odtpl_bytes(&bytes)?;
-            (shell, entry, None, vec![])
-        };
+        let multi_body = kind == Some(MasterKind::MultiBody);
+        let (mut shell, entry, ordinary_blocks, example_ids) =
+            if multi_body || kind == Some(MasterKind::Direct) {
+                let master = if multi_body {
+                    template_pkg::with_template_write_lock(id, || {
+                        let pinned = template_pkg::authoring::multi_body::library::open(
+                            &templates_dir,
+                            id,
+                            &request.expected_revision,
+                        )?;
+                        crate::render_service::studio_authoring::checked_partition(pinned)
+                    })?
+                } else {
+                    template_pkg::authoring::open(&bytes)?
+                };
+                crate::style_store::validate_style_profile(&master.entry.profile)?;
+                (
+                    master.shell,
+                    master.entry,
+                    Some(master.blocks),
+                    master.example_ids,
+                )
+            } else {
+                let (shell, entry) = template_pkg::validate_managed_odtpl_bytes(&bytes)?;
+                (shell, entry, None, vec![])
+            };
         if entry.id != id
             || !entry
                 .shell_hash
@@ -223,6 +246,7 @@ impl TemplateStudioSessionManager {
             field_revision: 0,
         };
         let source = LibrarySource {
+            multi_body,
             templates_dir,
             info: info.clone(),
             shell,

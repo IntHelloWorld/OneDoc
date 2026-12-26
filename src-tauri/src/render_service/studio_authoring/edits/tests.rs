@@ -21,7 +21,11 @@ fn replay(baseline: Value, operations: Value) -> Result<Value, String> {
     let changes = decode(json!({"baseHash":HASH,"operations":operations}))?;
     apply(
         &mut blocks,
-        HASH,
+        Replay {
+            base: HASH,
+            receipts: &Default::default(),
+            owners: &mut None,
+        },
         changes,
         &mut None,
         &mut None,
@@ -53,7 +57,11 @@ fn assign_role_replays_one_occurrence_preserving_runs_layout_and_fixed_membershi
     ]);
     apply(
         &mut blocks,
-        HASH,
+        Replay {
+            base: HASH,
+            receipts: &Default::default(),
+            owners: &mut None,
+        },
         decode(json!({"baseHash":HASH,"operations":ops})).unwrap(),
         &mut protection,
         &mut None,

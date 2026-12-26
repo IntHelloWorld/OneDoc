@@ -725,6 +725,17 @@ pub async fn render_studio_pages(
 }
 
 #[tauri::command]
+pub(crate) async fn review_studio_range(
+    studio_mgr: State<'_, TemplateStudioSessionManager>,
+    request: crate::render_service::studio_authoring::ranges::StudioRangeRequest,
+) -> Result<crate::render_service::studio_authoring::ranges::StudioRangeResult, String> {
+    let manager = studio_mgr.inner().clone();
+    tokio::task::spawn_blocking(move || manager.review_studio_range(request))
+        .await
+        .map_err(|e| format!("固定范围校验任务失败: {e}"))?
+}
+
+#[tauri::command]
 pub async fn close_studio_draft_session(
     render_mgr: State<'_, RenderServiceManager>,
     studio_mgr: State<'_, TemplateStudioSessionManager>,

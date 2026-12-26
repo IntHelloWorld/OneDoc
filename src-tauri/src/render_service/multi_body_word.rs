@@ -45,7 +45,7 @@ impl Input {
         hints: Option<&FieldCacheHints>,
     ) -> Result<Round, String> {
         let probe = OnceLock::new();
-        let (docx, placement) = compile_multi_body(
+        let (docx, placement, _) = compile_multi_body(
             &self.writing,
             &self.doc,
             &self.assets,
@@ -229,7 +229,7 @@ impl WordProjection {
             Pagination::Converged(h) => Some(h),
             Pagination::Failed | Pagination::Pending(_) => return Err(UNSTABLE.into()),
         };
-        let (docx, placement) = compile_multi_body(
+        let (docx, placement, _) = compile_multi_body(
             &self.input.writing,
             &self.input.doc,
             &self.input.assets,

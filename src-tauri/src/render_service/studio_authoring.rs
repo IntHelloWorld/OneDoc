@@ -17,11 +17,13 @@ use std::collections::BTreeMap;
 
 mod edits;
 pub mod multi_body;
+pub(crate) mod ownership;
 pub mod ranges;
 
 pub(crate) struct PreparedMaster {
     pub(crate) bytes: Vec<u8>,
-    base_hash: String,
+    pub(crate) base_hash: String,
+    pub(crate) owners: Option<ownership::Ownership>,
     pub(crate) master: authoring::OpenMaster,
     pub(crate) outcome: TemplateBakeOutcome,
     settings: crate::models::StudioPageSettings,
@@ -100,7 +102,9 @@ pub(crate) fn prepare(
     changes: Option<StudioDirectChanges>,
 ) -> Result<PreparedMaster, String> {
     let prepared = build_master(fields, profile, mode, changes)?;
-    validate_master(&prepared.master)?;
+    if prepared.owners.is_none() {
+        validate_master(&prepared.master)?;
+    }
     Ok(prepared)
 }
 
@@ -116,9 +120,17 @@ fn build_master(
     }
     style_store::validate_style_profile(&profile)?;
     let mut caches = BTreeMap::new();
+    let mut owners = None;
     let (shell, mut blocks, mut protection, mut form, mut example_ids) = match &fields.library {
-        Some(_) => {
-            let master = authoring::open(&fields.bytes)?;
+        Some(source) => {
+            let master = if source.multi_body {
+                let (view, partition) =
+                    open_partition(&fields.bytes, &source.info.template_revision)?;
+                owners = Some(partition);
+                view
+            } else {
+                authoring::open(&fields.bytes)?
+            };
             (
                 master.shell,
                 master.blocks,
@@ -173,7 +185,11 @@ fn build_master(
     if let Some(changes) = changes {
         edits::apply(
             &mut blocks,
-            &base_hash,
+            ownership::Replay {
+                base: &base_hash,
+                receipts: &fields.receipts,
+                owners: &mut owners,
+            },
             changes,
             &mut protection,
             &mut form,
@@ -235,8 +251,20 @@ fn build_master(
     // Verify both the canonical content and the exact fixed identities.
     let canonical = serde_json::to_vec(&(&blocks, &protection, &form, &example_ids))
         .map_err(|e| e.to_string())?;
-    let bytes = authoring::encode_master(&writing, blocks, protection, form, example_ids)?;
-    let prospective = authoring::open(&bytes)?;
+    let (bytes, prospective) = if let Some(plan) = &owners {
+        let body = plan.body(&blocks, &form, &example_ids)?;
+        let bytes = multi_body::build_master(&writing, &body)?;
+        let reopened = authoring::multi_body::open_master(
+            &bytes,
+            &template_pkg::compute_template_revision(&bytes),
+        )?;
+        let (view, _) = partition_view(reopened)?;
+        (bytes, view)
+    } else {
+        let bytes = authoring::encode_master(&writing, blocks, protection, form, example_ids)?;
+        let prospective = authoring::open(&bytes)?;
+        (bytes, prospective)
+    };
     let entry = &prospective.entry;
     if entry.id != profile.id
         || serde_json::to_vec(&(
@@ -254,12 +282,51 @@ fn build_master(
     }
 
     Ok(PreparedMaster {
+        owners,
         bytes,
         settings,
         base_hash,
         master: prospective,
         outcome,
     })
+}
+
+pub(crate) fn checked_partition(
+    package: authoring::multi_body::OpenMaster,
+) -> Result<authoring::OpenMaster, String> {
+    partition_view(multi_body::check_master(package)?.into_package()).map(|(view, _)| view)
+}
+
+fn open_partition(
+    bytes: &[u8],
+    revision: &str,
+) -> Result<(authoring::OpenMaster, ownership::Ownership), String> {
+    partition_view(multi_body::open_master(bytes, revision)?.into_package())
+}
+
+// A flat view is used only to address ordinary Studio operations and compile
+// author pages. It must never be passed to single-span writing creation.
+fn partition_view(
+    package: authoring::multi_body::OpenMaster,
+) -> Result<(authoring::OpenMaster, ownership::Ownership), String> {
+    let ownership = ownership::Ownership::from_body(&package.body);
+    let blocks: Vec<_> = package
+        .body
+        .owners
+        .into_iter()
+        .flat_map(|o| o.blocks)
+        .collect();
+    let (shell, _) = template_pkg::validate_managed_odtpl_bytes(&package.shell_bytes)?;
+    let view = authoring::OpenMaster {
+        entry: package.entry,
+        protection: ownership.edges(&blocks),
+        blocks,
+        shell,
+        writing_bytes: package.shell_bytes,
+        form: package.body.form,
+        example_ids: package.body.example_ids,
+    };
+    Ok((view, ownership))
 }
 
 fn representative_values(doc: &mut DocDocument, form: StudioFieldForm) -> Result<(), String> {
@@ -277,6 +344,8 @@ fn representative_values(doc: &mut DocDocument, form: StudioFieldForm) -> Result
 }
 
 pub(crate) struct CompiledMaster {
+    starting: Option<StartingProof>,
+    pub owners: Option<Vec<crate::models::StudioRangeOwner>>,
     shell: template_pkg::SanitizedDotxShell,
     numbering_mode: Option<String>,
     pub effective_profile: StyleProfile,
@@ -291,7 +360,13 @@ pub(crate) struct CompiledMaster {
     pub example_ids: Vec<String>,
 }
 
+struct StartingProof {
+    writing: multi_body::OpenWriting,
+    assets: std::collections::HashMap<String, Vec<u8>>,
+}
+
 fn print(
+    starting: Option<&StartingProof>,
     doc: &DocDocument,
     profile: &StyleProfile,
     shell: &template_pkg::SanitizedDotxShell,
@@ -306,7 +381,22 @@ fn print(
     String,
 > {
     let probe = std::sync::OnceLock::new();
-    let (bytes, ledger) = compile_read_only_native_docx(doc, profile, shell, mode, hints, &probe)?;
+    let (bytes, ledger) = if let Some(proof) = starting {
+        let outline =
+            crate::numbering::multi_body_outline(proof.writing.policy(), doc, &profile.numbering)?;
+        let (bytes, _, ledger) = crate::docx_compiler::compile_multi_body(
+            &proof.writing,
+            doc,
+            &proof.assets,
+            &outline,
+            hints,
+            crate::docx_compiler::BookmarkInjectionMode::Preview,
+            Some(&probe),
+        )?;
+        (bytes, ledger)
+    } else {
+        compile_read_only_native_docx(doc, profile, shell, mode, hints, &probe)?
+    };
     Ok((
         bytes,
         ledger,
@@ -322,6 +412,7 @@ impl CompiledMaster {
         hints: &crate::models::FieldCacheHints,
     ) -> Result<(), String> {
         (self.bytes, self.ledger, self.origin) = print(
+            self.starting.as_ref(),
             &self.doc,
             &self.effective_profile,
             &self.shell,
@@ -342,6 +433,8 @@ pub(crate) fn compile(
     let mode = draft.heading_numbering_mode.as_deref();
     let PreparedMaster {
         master,
+        owners,
+        bytes: master_bytes,
         base_hash,
         mut settings,
         ..
@@ -382,7 +475,30 @@ pub(crate) fn compile(
         fields: None,
         updated_at: String::new(),
     };
-    if view == StudioPageMode::Starting {
+    let authoring = view == StudioPageMode::Authoring;
+    let mut starting = None;
+    let visible = owners
+        .as_ref()
+        .filter(|_| authoring)
+        .map(|p| p.visible(&master.blocks));
+    if view == StudioPageMode::Starting && owners.is_some() {
+        let checked = multi_body::open_master(
+            &master_bytes,
+            &template_pkg::compute_template_revision(&master_bytes),
+        )?;
+        let instance = checked.initialize_writing(&doc.title, "")?;
+        doc = instance.initial.doc;
+        let writing = multi_body::verify_writing(
+            &instance.snapshot,
+            &instance.revision,
+            &doc,
+            &instance.initial.assets,
+        )?;
+        starting = Some(StartingProof {
+            writing,
+            assets: instance.initial.assets.into_iter().collect(),
+        });
+    } else if view == StudioPageMode::Starting {
         let policy = initialize_writing(&mut doc, &master)?;
         if let Some(form) = policy.and_then(|p| p.form) {
             form.project(&mut doc)?;
@@ -395,12 +511,20 @@ pub(crate) fn compile(
             }
         }
     }
-    let authoring = view == StudioPageMode::Authoring;
     if !authoring {
         settings.prior_contents.clear();
     }
-    let (bytes, ledger, origin) = print(&doc, &master.entry.profile, &master.shell, mode, hints)?;
+    let (bytes, ledger, origin) = print(
+        starting.as_ref(),
+        &doc,
+        &master.entry.profile,
+        &master.shell,
+        mode,
+        hints,
+    )?;
     Ok(CompiledMaster {
+        owners: visible,
+        starting,
         shell: master.shell,
         numbering_mode: draft.heading_numbering_mode,
         origin,

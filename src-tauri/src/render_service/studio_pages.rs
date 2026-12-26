@@ -13,10 +13,14 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 pub(super) struct DirectPrint {
+    pending: Option<range::Pending>,
     input: String,
     draft: String,
     hints: Option<FieldCacheHints>,
 }
+
+#[path = "studio_range.rs"]
+mod range;
 
 const STALE: &str = "[STUDIO_PAGE_STALE] 页面预览已关闭或被更新的请求替代";
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -437,6 +441,7 @@ impl TemplateStudioSessionManager {
                             master.bytes,
                             projection,
                             authoring.then_some(StudioDirectContent {
+                                owners: master.owners,
                                 table_layouts: master.effective_profile.table_layouts,
                                 settings: master.settings,
                                 base_hash: master.base_hash,
@@ -548,6 +553,7 @@ impl TemplateStudioSessionManager {
             return Err(STALE.into());
         }
         entry.direct_print = direct_hash.map(|draft| DirectPrint {
+            pending: None,
             input: pagination.input_sha256.clone(),
             draft,
             hints,

@@ -446,6 +446,9 @@ async fn direct_edits_use_the_pinned_word_baseline_and_never_queue_a_stale_plan(
 #[path = "studio_proof_tests.rs"]
 mod proof_tests;
 
+#[path = "studio_range_tests.rs"]
+mod range_tests;
+
 #[tokio::test]
 async fn inspect_direct_print_checks_revision_draft_logical_owner_and_child_without_word() {
     use crate::models::SourceFormatRequest;

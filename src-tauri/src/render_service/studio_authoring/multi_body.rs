@@ -1,5 +1,4 @@
-//! Native-only authoring and detached projection. None of these functions
-//! registers a desktop command or changes Studio's supported selections.
+//! Checked multi-body authoring and detached projection.
 pub use super::ranges;
 use crate::models::{DocBlock, DocDocument, DotxTemplateEntry};
 use crate::template_pkg::{authoring::multi_body as package, compute_template_revision};
@@ -19,6 +18,10 @@ pub struct WritingInstance {
 }
 
 impl CheckedMaster {
+    pub(super) fn into_package(self) -> package::OpenMaster {
+        self.0
+    }
+
     pub(crate) fn entry(&self) -> &DotxTemplateEntry {
         &self.0.entry
     }

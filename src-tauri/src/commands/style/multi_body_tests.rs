@@ -99,6 +99,57 @@ async fn field_free_master_requires_explicit_portable_import_and_issues_no_form(
 }
 
 #[test]
+fn studio_reopens_the_full_master_and_only_publishes_an_independently_pinned_copy() {
+    let temp = TempTestDir::new("studio-multi-body");
+    let dir = temp.path().join("library");
+    let bytes = master(ID, NAME);
+    let original = import(&dir, &bytes);
+    let rev = original.template_revision.as_deref().unwrap();
+    let studio = TemplateStudioSessionManager::default();
+    let session = studio
+        .open_library_session(
+            dir.clone(),
+            OpenStudioLibrarySessionRequest {
+                template_id: ID.into(),
+                expected_revision: rev.into(),
+                expected_shell_hash: original.shell_hash.clone(),
+            },
+        )
+        .unwrap();
+    let publish = |overwrite: bool| {
+        let mut request = json!({
+            "directAuthoring":true, "name":"Copy", "category":"Normal", "effectiveProfile":original.profile,
+            "applyToLibrary":true, "upgradeCurrentDocument":false
+        });
+        if overwrite {
+            request["templateId"] = json!(ID);
+            request["expectedRevision"] = json!(rev);
+        }
+        studio.with_fields(&session.session_id, 0, |fields| {
+            authoring::save(&dir, fields, serde_json::from_value(request).unwrap())
+        })
+    };
+    assert!(publish(true).unwrap_err().contains("OD_PROTECTED"));
+    let copy = publish(false).unwrap().entry;
+    assert_ne!(copy.id, ID);
+    assert_eq!(copy.name, "Copy");
+    assert_eq!(copy.source_kind, "multibody_master");
+    let duplicate =
+        authoring::checked_multi_body(&dir, &copy.id, copy.template_revision.as_deref().unwrap())
+            .unwrap();
+    assert_eq!(
+        duplicate.body(),
+        multi_body::open_master(&bytes, rev).unwrap().body()
+    );
+    let file = temp.path().join("duplicate.od");
+    let saved = create(&dir, &file, &copy).unwrap();
+    assert_eq!(saved.doc_xml.matches("<od-owner ").count(), 3);
+    assert_eq!(saved.doc_xml.matches("<od-ref ").count(), 2);
+    assert_eq!(fs::read(pin(&dir, rev)).unwrap(), bytes);
+    assert_eq!(fs::read(dir.join(format!("{ID}.dotx"))).unwrap(), bytes);
+}
+
+#[test]
 fn independent_creations_reopen_without_the_library_and_exclude_proofs_and_examples() {
     let temp = TempTestDir::new("multi-body-library");
     let dir = temp.path().join("library");
@@ -315,17 +366,24 @@ fn mismatched_profiles_missing_or_modified_pins_and_legacy_paths_fail_closed() {
         .is_err());
     }
     let studio = TemplateStudioSessionManager::default();
-    let refused = studio.open_library_session(
-        dir.clone(),
-        OpenStudioLibrarySessionRequest {
-            template_id: ID.into(),
-            expected_revision: rev.into(),
-            expected_shell_hash: entry.shell_hash.clone(),
-        },
-    );
-    assert!(refused.unwrap_err().contains("多正文"));
+    let open = || {
+        studio.open_library_session(
+            dir.clone(),
+            OpenStudioLibrarySessionRequest {
+                template_id: ID.into(),
+                expected_revision: rev.into(),
+                expected_shell_hash: entry.shell_hash.clone(),
+            },
+        )
+    };
+    let session = open().unwrap();
+    assert_eq!(session.ordinary_blocks.unwrap().len(), 5);
     let history = pin(&dir, rev);
     fs::remove_file(&history).unwrap();
+    assert!(open().is_err());
+    assert!(studio
+        .with_fields(&session.session_id, 0, |_| Ok(()))
+        .is_err());
     assert!(create(&dir, &target, &entry).is_err());
     assert!(list_dotx_templates_inner(&dir).unwrap().is_empty());
     assert!(!history.exists());

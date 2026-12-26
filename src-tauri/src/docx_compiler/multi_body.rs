@@ -59,7 +59,7 @@ pub(crate) fn compile_multi_body(
     hints: Option<&FieldCacheHints>,
     mode: BookmarkInjectionMode,
     probe: Option<&OnceLock<NativeTocOrigin>>,
-) -> Result<(Vec<u8>, BodyPlacement), String> {
+) -> Result<(Vec<u8>, BodyPlacement, EmissionLedger), String> {
     let policy = writing.policy();
     let (shell, _) = validate_managed_odtpl_bytes(writing.shell_bytes())?;
     let mut printable = doc.clone();
@@ -91,7 +91,7 @@ pub(crate) fn compile_multi_body(
     let mut pictures = pictures::PictureLinks::new(assets);
     let placement = map_body(policy, doc, &ledger, &xml, mode, &mut pictures)?;
     pictures.verify(zip)?;
-    Ok((bytes, placement))
+    Ok((bytes, placement, ledger))
 }
 
 fn map_body(

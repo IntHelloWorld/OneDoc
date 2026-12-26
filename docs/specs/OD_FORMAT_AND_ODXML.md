@@ -111,6 +111,8 @@ Validate the entire proposed state before publishing a save, preview or export. 
 
 Create through the [verified library projection](./STYLE_AND_OOXML.md#creating-and-upgrading-independent-copies). Each new package has fresh document, owner, block and occurrence IDs, plus its own current field values and live media. An [Agent request](./AGENT_TOOLS_AND_LINTER.md#37-checked-multi-body-writing) can address only the open instance. Save As forks the current snapshot without consulting the library. A reviewed upgrade checks a new library revision before forking the written content under that layout. Neither path embeds authoring bytes or changes the source. Opening an older document never initiates an upgrade.
 
+[Studio interior lock review](./IPC_AND_SIDECAR_RPC.md#reviewing-an-interior-fixed-range) and its `applyRange` receipts belong to the authoring session. They never enter an `.od` package or authorize a writing edit. Independent writing targets come only from the verified v4 projection. Existing single-span documents retain their format and write routing.
+
 **Container.** Require `format: "onedoc-multibody-document"`, `schemaVersion: 1` and exactly `requiredCapabilities: ["multi-body-v1"]`. Append `"inline-fields-v1"` exactly when the embedded form exists. Keep the document and template metadata from section 1.1. Require three additional manifest fields.
 
 | Field | Verification |

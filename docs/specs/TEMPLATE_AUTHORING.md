@@ -66,6 +66,8 @@ The editor holds input locally until confirmation. A confirmed operation becomes
 
 A range follows the document as it reflows. It has no fixed page number or screen coordinates. Authors can change or release a range by selecting it again. The first version needs no nested locks, arbitrary rectangles, start/end handles, block IDs or named body regions.
 
+To keep directions fixed between a narrative and a series of entries, select the directions in the margin. Review the [affected content and linked fields](./IPC_AND_SIDECAR_RPC.md#reviewing-an-interior-fixed-range) before confirming. Leave writable content on both sides. The author can resize or release the selection and undo the change. Save a new master so existing documents keep their original rules. A new document lets the writer grow each side independently while the directions stay in order.
+
 ## 3. What a template contains
 
 | Purpose | Authoring and complete proof | New document and writing |
@@ -95,7 +97,7 @@ In the direct editor, use the margin to select a whole numbered heading. Review 
 
 ### Page settings and linked contents
 
-Open page settings from the editable print's properties. The whole-template controls own paper size, margins and default stories. Choose the starting content for a section or a page break. Leaving a setting inherited preserves the preceding value. Empty header text clears that default story. A section may change orientation, start type, first-page treatment or page numbering. A direct master with a fixed range or inline fields requires one continuous writing body and still supports page breaks.
+Open page settings from the editable print's properties. The whole-template controls own paper size, margins and default stories. Choose the starting content for a section or a page break. Leaving a setting inherited preserves the preceding value. Empty header text clears that default story. A section may change orientation, start type, first-page treatment or page numbering. A single-span v3 master with fixed edges or inline fields requires one continuous writing body and still supports page breaks. A [multi-body master](./STYLE_AND_OOXML.md#multi-body-masters-and-snapshots) can contain sections. A new section alone never creates a writing target.
 
 Review numbering changes against the actual heading list. The author can extend automatic numbering to imported headings and decide how to handle existing textual prefixes. Review old contents rows next to current headings, choose the depth and title, then rebuild the links. Apply refreshes Word pages and records a single undo step. Cancelling preserves the current print. Compare a saved, unchanged master separately from a fresh import whose source margins replace a preset-derived contents width.
 

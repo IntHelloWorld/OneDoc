@@ -20,6 +20,16 @@ use std::path::Path;
 use uuid::Uuid;
 
 fn validate_source(fields: &StudioFields, req: &StudioTemplateSaveRequest) -> Result<(), String> {
+    let has_range = req
+        .direct_changes
+        .iter()
+        .flat_map(|c| &c.operations)
+        .any(|op| matches!(op, crate::models::StudioDirectOperation::ApplyRange { .. }));
+    if (has_range || fields.library.as_ref().is_some_and(|lib| lib.multi_body))
+        && (req.template_id.is_some() || req.expected_revision.is_some())
+    {
+        return Err("[OD_PROTECTED] 调整中间固定范围或编辑多正文模板后请另存为新模板".into());
+    }
     if req.name.trim().is_empty()
         || !req.apply_to_library
         || req.upgrade_current_document
@@ -81,6 +91,7 @@ pub(super) fn save(
     let PreparedMaster {
         bytes,
         master,
+        owners,
         outcome,
         ..
     } = prepare(fields, profile, mode, req.direct_changes)?;
@@ -88,6 +99,10 @@ pub(super) fn save(
 
     let publish = || {
         template_pkg::with_template_write_lock(&id, || {
+            if owners.is_some() {
+                validate_multi_body_entry(&entry)?;
+                return authoring::multi_body::library::install(dir, &id, &bytes);
+            }
             let path = dir.join(format!("{id}.dotx"));
             if let Some(expected) = &req.expected_revision {
                 let previous = template_pkg::verify_disk_template_cas(dir, &id, Some(expected))?
@@ -118,6 +133,14 @@ pub(super) fn save(
             return Err(TEMPLATE_CAS_CONFLICT_MSG.into());
         }
         template_pkg::with_template_write_lock(&source.info.template_id, || {
+            if source.multi_body {
+                let _pinned = checked_multi_body(
+                    dir,
+                    &source.info.template_id,
+                    &source.info.template_revision,
+                )?;
+                return publish();
+            }
             template_pkg::verify_disk_template_cas(
                 dir,
                 &source.info.template_id,

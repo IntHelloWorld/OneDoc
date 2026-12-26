@@ -1,5 +1,6 @@
 //! Replay against session-owned content. Each operation modifies a single
 //! verified block or one complete outer edge of the existing master.
+use super::ownership::{digest, Replay};
 use crate::models::{
     DocBlock, StudioDirectChanges, StudioDirectOperation, StudioFieldForm, StudioInsertSide,
     TableGrid, TextRun,
@@ -24,14 +25,14 @@ const FORMAT: &str = "请仅修改选中文字或图片，保留原有样式、�
 
 pub(super) fn apply(
     blocks: &mut Vec<DocBlock>,
-    base_hash: &str,
+    replay: Replay<'_>,
     changes: StudioDirectChanges,
     protection: &mut Option<Protection>,
     form: &mut Option<StudioFieldForm>,
     profile: &mut crate::models::StyleProfile,
     example_ids: &mut Vec<String>,
 ) -> Result<(), String> {
-    if changes.base_hash != base_hash {
+    if changes.base_hash != replay.base {
         return Err(STALE.into());
     }
     // Keep retired IDs reserved too. A removed target must never come back
@@ -42,9 +43,30 @@ pub(super) fn apply(
     // removal permanently retires the ID.
     let mut checked_pictures = HashSet::new();
     fields::reserve(form, &mut issued);
-    for op in changes.operations {
+    let mut replay = replay;
+    let mut prefix = changes.base_hash;
+    let last = changes
+        .operations
+        .iter()
+        .rposition(|op| matches!(op, StudioDirectOperation::ApplyRange { .. }));
+    for (index, op) in changes.operations.into_iter().enumerate() {
         fields::guard_patterns(form.as_ref(), &op)?;
+        let target_owner = replay
+            .owners
+            .as_ref()
+            .map(|p| p.structural_target(&op))
+            .transpose()?
+            .flatten();
+        let before = blocks.len();
+        let next = if last.is_some_and(|last| index < last) {
+            Some(digest(&(&prefix, &op))?)
+        } else {
+            None
+        };
         match op {
+            StudioDirectOperation::ApplyRange { receipt } => {
+                replay.restore(&receipt, &prefix, blocks, protection, form, example_ids)?;
+            }
             StudioDirectOperation::SetPage {
                 page,
                 header_footer,
@@ -231,6 +253,17 @@ pub(super) fn apply(
                 fields::check_update(form.as_ref(), current, &block)?;
                 update(current, &block)?;
             }
+        }
+        if let Some(hash) = next {
+            prefix = hash;
+        }
+        if let Some(owners) = replay.owners.as_mut() {
+            if let Some(i) = target_owner {
+                owners.resize_writable(i, before, blocks)?;
+            }
+            // V4 validates its own fixed units, examples and field graph
+            // together when rebuilding the complete master.
+            continue;
         }
         if let Some(fixed) = protection.as_ref() {
             fixed.validate(blocks)?;

@@ -1,7 +1,8 @@
 //! Interior changes work only on whole units of an already resolved logical
-//! selection. The Studio gesture stays closed until its separate integration.
+//! selection. The Studio session keeps the complete review until confirmation.
 use crate::models::DocBlock;
 use crate::template_pkg::authoring::multi_body::{MasterBody, MasterOwner};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::ops::Range;
 use uuid::Uuid;
@@ -12,9 +13,66 @@ mod tests;
 const STALE: &str = "[STUDIO_PAGE_STALE] 模板、选区或固定范围已变化，请重新选择";
 const INVALID: &str = "[OD_PROTECTED] 请在相邻正文区内选择连续的完整内容";
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct StudioRangeRequest {
+    pub session_id: String,
+    pub revision: u64,
+    pub generation: String,
+    pub input_sha256: String,
+    pub direct_draft: crate::models::StudioDirectDraft,
+    pub action: StudioRangeAction,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum StudioRangeAction {
+    Fix {
+        ids: Vec<String>,
+    },
+    Resize {
+        owner_id: String,
+        ids: Vec<String>,
+    },
+    Release {
+        owner_id: String,
+        ids: Vec<String>,
+    },
+    Confirm {
+        review_id: String,
+        impact: Box<RangeImpact>,
+    },
+    Cancel {
+        review_id: String,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum StudioRangeResult {
+    Review {
+        review_id: String,
+        impact: Box<RangeImpact>,
+    },
+    Confirmed {
+        receipt: String,
+    },
+    Cancelled,
+}
+
 /// Both parts come from native state. Reverting the visible content does not
 /// roll back the generation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RangeRevision {
     pub master_revision: String,
     pub generation: u64,
@@ -34,7 +92,8 @@ pub struct RangeEdit {
     pub blocks: Vec<DocBlock>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OwnershipChange {
     pub block_id: String,
     pub from_owner: String,
@@ -45,7 +104,8 @@ pub struct OwnershipChange {
 
 /// Include all linked occurrences, even if only one host changes owner.
 /// Retiring a span and merging locks both require review of this exact list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RangeImpact {
     pub revision: RangeRevision,
     pub moves: Vec<OwnershipChange>,

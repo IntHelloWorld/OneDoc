@@ -142,6 +142,14 @@ impl<'a> Builder<'a> {
             }
             let mut block = source.clone();
             *block.id_mut() = self.fresh(&prefix)?;
+            // Direct master editing represents a blank line as one plain,
+            // empty run. Its canonical ODXML paragraph has no runs. Preserve
+            // all paragraph properties and never strip a styled run.
+            if let DocBlock::Paragraph { runs, .. } = &mut block {
+                if matches!(runs.as_slice(), [r] if r == &crate::models::TextRun::plain("")) {
+                    runs.clear();
+                }
+            }
             if let DocBlock::Image { src, .. } = &mut block {
                 embed(src, &mut self.assets)?;
             }
