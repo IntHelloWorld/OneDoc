@@ -32,7 +32,7 @@
 | `E12` | **`多正文区全栈升级`** · `固定说明前后可独立写作，先评审专项 ADR，验证旧版拒读后接入写作端` | Epic | `TODO` | `E11`, `E14-T02` | - | [EPIC.md](./active/E12-multi-body-regions-fullstack/EPIC.md) |
 | `E12-T01` | `多正文架构设计与评审` | `[docs]` | `DONE` | `E11`, `E14-T02` | `99e4782 [docs] Define ownership and persistence for independent writing spans` | [T01](./active/E12-multi-body-regions-fullstack/T01-docs-writing-contract.md) |
 | `E12-T02` | `正文数据模型与 ODXML 编解码` | `[feat]` | `DONE` | `E12-T01` | `0f454b2 [feat] Validate multi-body ownership and preserve identities in ODXML` | [T02](./active/E12-multi-body-regions-fullstack/T02-feat-ownership-odxml.md) |
-| `E12-T03` | `模板存储与写作快照` | `[feat]` | `TODO` | `E12-T02` | - | [T03](./active/E12-multi-body-regions-fullstack/T03-feat-master-projection.md) |
+| `E12-T03` | `模板存储与写作快照` | `[feat]` | `DONE` | `E12-T02` | `4bdbe50 [feat] Validate multi-body masters and derive detached writing snapshots` | [T03](./active/E12-multi-body-regions-fullstack/T03-feat-master-projection.md) |
 | `E12-T04` | `文档持久化与旧版兼容验证` | `[feat]` | `TODO` | `E12-T02`, `E12-T03` | - | [T04](./active/E12-multi-body-regions-fullstack/T04-feat-document-compatibility.md) |
 | `E12-T05` | `保存、另存与崩溃恢复` | `[feat]` | `TODO` | `E12-T04` | - | [T05](./active/E12-multi-body-regions-fullstack/T05-feat-save-recovery.md) |
 | `E12-T06` | `编辑保护、撤销与差异审阅` | `[feat]` | `TODO` | `E12-T05` | - | [T06](./active/E12-multi-body-regions-fullstack/T06-feat-editing-review.md) |

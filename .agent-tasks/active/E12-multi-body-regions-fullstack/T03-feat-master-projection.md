@@ -18,16 +18,17 @@ Tier 0. Run `npm run verify` and record the result. If a change affects live UI,
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Trace how authoring bytes are reopened and how writing block IDs and field hosts are regenerated. Construct the smallest valid case through those paths.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E12 core
+- **Claimed At** — `2026-12-26T17:22:40+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `e2326af` / main checkout. Task and worker branches removed.
+- **Modified / Uncommitted** — None. Local evidence under `.agent-acceptance/2026-12-26-E12-T03/`.
+- **Last Green Command** — `npm run verify` on `4bdbe50` and `npm run verify -- --reuse` on main.
+- **Blocker** — None.
+- **Next First Action** — Use both synthetic masters in `workspace/` with `render_service::multi_body::open_master` and the pinned revision. Repeat all three readers on the actual document bytes in T04.
+- **Decisions** — The v4 authoring and writing APIs are native only. The layout revision binds the canonical compiler shell. Reject loss of section content when removing examples. Keep desktop activation closed.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T03.
 - `2026-12-20` — Routed the synthetic master to T04 for package and compatibility checks.
+- `2026-12-26` — Landed `4bdbe50 [feat] Validate multi-body masters and derive detached writing snapshots`. Independent review and Tier 0 passed with 1,333 Vitest, 34 Sidecar, RPC smoke, 53 integration and 717 Rust tests. Checked split, resize, release, linked table cells, artwork, detached instances and rejected substitutions. Readers `76b6789`, `771f139` and `f0a6ecb` refused both generated masters on direct open, lookup and import, left the libraries empty and preserved all input bytes. The earlier document probes still require replacement with T04 output.
