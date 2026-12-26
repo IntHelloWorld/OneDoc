@@ -119,7 +119,7 @@ impl WritingPolicy {
             return Err("[OD_PROTECTED] 必须保留固定区域的位置、标识和一个可编辑正文区".into());
         }
         if let Some(form) = &self.form {
-            form.checked_runs(blocks)?;
+            form.checked_runs_with_body(blocks, start..end)?;
         } else if blocks.iter().any(DocBlock::has_field_refs) {
             return Err("[OD_PROTECTED] 文档缺少填写项定义".into());
         }

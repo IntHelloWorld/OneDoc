@@ -221,11 +221,16 @@ fn write_parts(
         {
             return Err("填写项需要一个连续的正文区，请先处理分节符".into());
         }
-        let reserved = master
-            .protection
-            .as_ref()
-            .map_or(&[][..], |p| p.editable_field_keys.as_slice());
-        form.validate(&master.ordinary_blocks, reserved)?;
+        if let Some(protection) = &master.protection {
+            let end = master.ordinary_blocks.len() - protection.suffix_ids.len();
+            form.validate_with_body(
+                &master.ordinary_blocks,
+                &protection.editable_field_keys,
+                protection.prefix_ids.len()..end,
+            )?;
+        } else {
+            form.validate(&master.ordinary_blocks, &[])?;
+        }
     }
     examples::validate(
         &master.ordinary_blocks,

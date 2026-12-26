@@ -118,10 +118,7 @@ fn bind_cells(block: &mut DocBlock, items: &[StudioFieldOccurrence]) -> Result<(
         let StudioFieldCell { row, col } = *group[0].cell.as_ref().ok_or(INVALID)?;
         if !matches!(
             slots.get(row).and_then(|r| r.slots.get(col)),
-            Some(TableSlot::Origin {
-                paragraphs: false,
-                ..
-            })
+            Some(TableSlot::Origin { .. })
         ) {
             return Err(INVALID.into());
         }

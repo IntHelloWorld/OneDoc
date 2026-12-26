@@ -111,10 +111,7 @@ pub(crate) fn host_text<'a>(
             let layout = layout.as_ref().ok_or(HOST)?;
             if !matches!(
                 layout.get(row).and_then(|r| r.slots.get(col)),
-                Some(TableSlot::Origin {
-                    paragraphs: false,
-                    ..
-                })
+                Some(TableSlot::Origin { .. })
             ) {
                 return Err(HOST.into());
             }
@@ -172,6 +169,8 @@ fn check_spans<'a>(
         let start = boundary(item.start)?;
         let end = boundary(item.end)?;
         proof = &text[start..end];
+        // A cell's logical text includes one LF per paragraph boundary.
+        // Either side is a valid caret, but the separator cannot be bound.
         if proof.contains(invalid_char) {
             return Err(RANGE.into());
         }
@@ -227,6 +226,15 @@ impl StudioFieldForm {
     }
 
     pub(crate) fn validate(&self, blocks: &[DocBlock], reserved: &[String]) -> Result<(), String> {
+        self.validate_with_body(blocks, reserved, 0..blocks.len())
+    }
+
+    pub(crate) fn validate_with_body(
+        &self,
+        blocks: &[DocBlock],
+        reserved: &[String],
+        body: std::ops::Range<usize>,
+    ) -> Result<(), String> {
         self.check_size()?;
         let mut keys = HashSet::new();
         for d in &self.definitions {
@@ -249,12 +257,13 @@ impl StudioFieldForm {
         if keys != used {
             return Err(LINK.into());
         }
-        self.visit_spans(blocks, |_, _| {})
+        self.visit_spans(blocks, body, |_, _| {})
     }
 
     fn visit_spans(
         &self,
         blocks: &[DocBlock],
+        body: std::ops::Range<usize>,
         mut visit: impl FnMut(&StudioFieldOccurrence, &str),
     ) -> Result<(), String> {
         let hosts: HashMap<_, _> = blocks
@@ -265,13 +274,30 @@ impl StudioFieldForm {
         let mut ordered: Vec<_> = self.occurrences.iter().collect();
         ordered.sort_unstable_by_key(|o| (hosts.get(o.block_id.as_str()), &o.cell, o.start, o.end));
         for group in ordered.chunk_by(|a, b| a.block_id == b.block_id) {
-            let block = &blocks[*hosts.get(group[0].block_id.as_str()).ok_or(HOST)?];
+            let index = *hosts.get(group[0].block_id.as_str()).ok_or(HOST)?;
+            let block = &blocks[index];
             let mut layout = None;
             for spans in group.chunk_by(|a, b| a.cell == b.cell) {
                 if spans.windows(2).any(|pair| pair[0].conflicts(pair[1])) {
                     return Err(LINK.into());
                 }
-                let text = host_text(block, spans[0].cell.as_ref(), &mut layout)?;
+                let cell = spans[0].cell.as_ref();
+                let text = host_text(block, cell, &mut layout)?;
+                // The fixed edge digest pins the paragraph boundaries as well
+                // as the marker. A freely writable middle has no such witness.
+                if let (Some(cell), Some(rows)) = (cell, &layout) {
+                    if body.contains(&index)
+                        && matches!(
+                            rows[cell.row].slots[cell.col],
+                            TableSlot::Origin {
+                                paragraphs: true,
+                                ..
+                            }
+                        )
+                    {
+                        return Err("请先固定表格，再设置多段落单元格的填写项".into());
+                    }
+                }
                 check_spans(&text, spans, &mut visit)?;
             }
         }
@@ -287,7 +313,8 @@ impl StudioFieldForm {
         }
         let mut values = HashMap::new();
         let mut unchanged = HashSet::new();
-        self.visit_spans(blocks, |at, text| {
+        // The master has already passed validation against its real edges.
+        self.visit_spans(blocks, 0..0, |at, text| {
             if text.trim().is_empty() {
                 return;
             }

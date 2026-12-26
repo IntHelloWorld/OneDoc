@@ -1,6 +1,9 @@
 use super::*;
 use crate::models::OdPackagePayload;
 
+#[path = "template_studio_form_cells_tests.rs"]
+mod form_cells_tests;
+
 const FIRST: &str = "f_0123456789abcdef0123456789abcdef";
 const SECOND: &str = "f_0123456789abcdef0123456789abcdea";
 const O1: &str = "o_00000000000000000000000000000001";

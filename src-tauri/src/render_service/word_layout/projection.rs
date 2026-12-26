@@ -34,7 +34,7 @@ pub(in crate::render_service) struct Projection {
 enum Claim<'a> {
     Line(i32, i32, &'a str, Option<&'a [i32]>),
     Table(i32, i32),
-    Cell(CellKey, &'a str),
+    Cell(CellKey, i32, i32, &'a str),
     Picture(i32, i32, StudioWordPictureKind),
     Uncertain,
 }
@@ -83,10 +83,14 @@ impl Object {
             (Self::Table(_), Claim::Table(start, end)) => {
                 *start >= owner.paragraph_start && *end <= owner.paragraph_end && start < end
             }
-            (Self::Table(cells), Claim::Cell(key, text)) => cells.get(key).is_some_and(|logical| {
-                logical.encode_utf16().count() + 1 == length
-                    && text.strip_suffix("\r\x07") == Some(logical.as_str())
-            }),
+            (Self::Table(cells), Claim::Cell(key, start, end, text)) => {
+                *start == owner.paragraph_start
+                    && *end == owner.paragraph_end
+                    && cells.get(key).is_some_and(|logical| {
+                        logical.encode_utf16().count() + 1 == length
+                            && text.strip_suffix("\r\x07") == Some(logical.as_str())
+                    })
+            }
             _ => false,
         }
     }
@@ -198,21 +202,35 @@ fn table(t: &Table, block: &DocBlock) -> Result<Option<Object>, String> {
         let Some(text) = text else {
             continue;
         };
-        let (width, height) = match &slots {
-            None => (1, 1),
+        let (width, height, paragraphs) = match &slots {
+            None => (1, 1, false),
             Some(layout) => match layout.get(row).and_then(|r| r.slots.get(col)) {
                 Some(TableSlot::Origin {
-                    col_span, row_span, ..
-                }) => (*col_span, *row_span),
+                    col_span,
+                    row_span,
+                    paragraphs,
+                }) => (*col_span, *row_span, *paragraphs),
                 _ => continue,
             },
         };
-        if width == cell.span
-            && height == cell.row_span
-            && cell.paragraphs.len() == 1
-            && exact(&cell.paragraphs[0], text)
-        {
-            verified.insert((cell.row, cell.col, width, height), text.clone());
+        if width != cell.span || height != cell.row_span {
+            continue;
+        }
+        let key = (cell.row, cell.col, width, height);
+        if paragraphs {
+            // Prove every physical paragraph, including trailing empty ones,
+            // before translating the grid's LF separators to Word's CRs.
+            let mut parts = text.split('\n');
+            if cell
+                .paragraphs
+                .iter()
+                .all(|p| parts.next().is_some_and(|s| exact(p, s)))
+                && parts.next().is_none()
+            {
+                verified.insert(key, text.replace('\n', "\r"));
+            }
+        } else if cell.paragraphs.len() == 1 && exact(&cell.paragraphs[0], text) {
+            verified.insert(key, text.clone());
         }
     }
     Ok(Some(Object::Table(verified)))
@@ -452,9 +470,11 @@ impl Projection {
             for cell in &mut page.cells {
                 self.bind_owner(
                     &mut cell.range.owner,
-                    if cell.range.positions.is_none() {
+                    if cell.range.story == 1 && cell.range.positions.is_none() {
                         Claim::Cell(
                             (cell.row, cell.col, cell.span, cell.row_span),
+                            cell.range.start,
+                            cell.range.end,
                             &cell.range.text,
                         )
                     } else {

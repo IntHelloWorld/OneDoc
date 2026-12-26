@@ -239,7 +239,8 @@ impl MultiBodyPolicy {
         }
         let markers = if let Some(form) = &self.form {
             form.validate(&keys)?;
-            form.checked_runs(&doc.blocks)?
+            // Paragraph-spanning grid hosts require a v3 fixed edge.
+            form.checked_runs_with_body(&doc.blocks, 0..doc.blocks.len())?
         } else {
             if let Some(i) = doc.blocks.iter().position(DocBlock::has_field_refs) {
                 return Err(format!("[OD_PROTECTED] blocks[{i}] 填写项缺少定义"));

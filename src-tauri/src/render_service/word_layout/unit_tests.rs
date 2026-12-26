@@ -122,6 +122,78 @@ fn editable_ordinals_follow_ledger_even_after_generated_children() {
 }
 
 #[test]
+fn grid_cells_verify_every_paragraph_and_only_the_origin_in_the_word_story() {
+    use crate::models::StudioWordCell;
+    let (proof, source) = projected(serde_json::json!([{
+        "type":"table","id":"form","headers":[],
+        "rows":[["","","A\n\n📝\n"],["","","Z"]],
+        "grid":{"cells":[
+            {"row":0,"col":0,"colSpan":2,"rowSpan":2},
+            {"row":0,"col":2,"paragraphs":true}
+        ]}
+    }]));
+    let table = &source.tables[0];
+    assert_eq!(table.cells.len(), 3);
+    let mut layout = sample_layout();
+    let bounds = layout.pages[0].lines[0].bounds.clone();
+    for (i, text) in ["\r\x07", "A\r\r📝\r\r\x07", "Z\r\x07"]
+        .into_iter()
+        .enumerate()
+    {
+        let cell = &table.cells[i];
+        let start = 10 + 20 * i as i32;
+        let end = start + text.encode_utf16().count() as i32 - 1;
+        let mut owner = cell.owner(table.child, start, end, text, None).unwrap();
+        owner.unit = Some(table.unit());
+        layout.pages[0].cells.push(StudioWordCell {
+            bounds: bounds.clone(),
+            table: 1,
+            cell: i + 1,
+            row: cell.row,
+            col: cell.col,
+            span: cell.span,
+            row_span: cell.row_span,
+            range: StudioWordRange {
+                story: 1,
+                start,
+                end,
+                text: text.into(),
+                positions: None,
+                owner: Some(owner),
+            },
+        });
+    }
+    for issue in 0..7 {
+        let mut invalid = layout.clone();
+        let cell = &mut invalid.pages[0].cells[1];
+        match issue {
+            0 => cell.range.text = "A\r📝\r\r\r\x07".into(),
+            1 => cell.range.text = "A\n\n📝\n\r\x07".into(),
+            2 => cell.range.start += 1,
+            3 => cell.col = 2,
+            4 => cell.row_span = 2,
+            5 => cell.range.story = 2,
+            6 => cell.range.positions = Some(vec![-1; 8]),
+            _ => unreachable!(),
+        }
+        proof.bind(&mut invalid);
+        assert!(invalid.pages[0].cells[1].range.owner.is_none());
+    }
+    proof.bind(&mut layout);
+    for cell in &layout.pages[0].cells {
+        let owner = cell.range.owner.as_ref().unwrap();
+        assert_eq!(owner.block_id, "form");
+        assert_eq!(owner.unit.as_ref().unwrap().ordinal, 0);
+        assert_eq!(owner.marks.last().unwrap().kind, Mark::Cell);
+    }
+    let multi = layout.pages[0].cells[1].range.owner.as_ref().unwrap();
+    assert_eq!(
+        multi.marks.iter().map(|m| m.kind).collect::<Vec<_>>(),
+        [Mark::Paragraph, Mark::Empty, Mark::Paragraph, Mark::Cell]
+    );
+}
+
+#[test]
 fn only_picture_hosts_with_verified_word_extent_supply_structural_witnesses() {
     use crate::models::{StudioWordPicture, StudioWordPictureKind as Image, StudioWordUnitKind};
     let mut image = serde_json::json!({

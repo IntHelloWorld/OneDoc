@@ -93,7 +93,7 @@ struct Marker<'a> {
     run: &'a TextRun,
 }
 
-fn markers(blocks: &[DocBlock]) -> Result<Vec<Marker<'_>>, String> {
+fn markers(blocks: &[DocBlock], body: std::ops::Range<usize>) -> Result<Vec<Marker<'_>>, String> {
     let mut result = Vec::new();
     for (index, block) in blocks
         .iter()
@@ -135,13 +135,9 @@ fn markers(blocks: &[DocBlock]) -> Result<Vec<Marker<'_>>, String> {
                     let Some(rich) = rich else { continue };
                     for (col, runs) in rich.iter().enumerate() {
                         for run in runs.iter().filter(|r| r.field_ref.is_some()) {
-                            if !matches!(
-                                line.slots[col],
-                                TableSlot::Origin {
-                                    paragraphs: false,
-                                    ..
-                                }
-                            ) {
+                            if !matches!(line.slots[col], TableSlot::Origin { paragraphs, .. }
+                                if !paragraphs || !body.contains(&index))
+                            {
                                 return Err(INVALID.into());
                             }
                             result.push(Marker {
@@ -303,7 +299,7 @@ impl WritingFieldForm {
         blocks: &mut [DocBlock],
         middle: std::ops::Range<usize>,
     ) -> Result<(), String> {
-        let hosts = markers(blocks)?
+        let hosts = markers(blocks, middle.clone())?
             .into_iter()
             .map(|m| m.index)
             .collect::<Vec<_>>();
@@ -323,7 +319,17 @@ impl WritingFieldForm {
         &self,
         blocks: &'a [DocBlock],
     ) -> Result<Vec<&'a TextRun>, String> {
-        let markers = markers(blocks)?;
+        // For internal projection, the policy is checked separately on the
+        // canonical instance. No source coordinates survive in this form.
+        self.checked_runs_with_body(blocks, 0..0)
+    }
+
+    pub(super) fn checked_runs_with_body<'a>(
+        &self,
+        blocks: &'a [DocBlock],
+        body: std::ops::Range<usize>,
+    ) -> Result<Vec<&'a TextRun>, String> {
+        let markers = markers(blocks, body)?;
         if markers.len() != self.occurrences.len() {
             return Err(INVALID.into());
         }
