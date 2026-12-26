@@ -85,8 +85,11 @@ Follow these project rules strictly without overriding them:
      landing and pushing `main`.
    - **Other branches**: run `git push -u origin <branch>` only when
      fast-forward; stop and report if diverged.
-   - On credential or network failure, stop immediately and report without
-     retry loops.
+   - If SSH closes the connection during fetch or push, follow the shared
+     retry budget in `.agent-tasks/README.md` Section 4.3. Allow up to three
+     retries after the initial attempt. Check the remote ref before resending
+     a push. Stop on success and block only after the retries are exhausted.
+     Stop and report other failures immediately.
 
 6. **Report Summary**
    - Output the committed/pushed `<sha7> <subject>` list, the verification gate
