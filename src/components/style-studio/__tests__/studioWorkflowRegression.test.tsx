@@ -54,11 +54,22 @@ vi.mock("../../pdf/PdfJsSurface", () => ({
 }));
 
 vi.mock("../DirectStudioCanvas", () => ({
-  DirectStudioCanvas: ({ session, view, profile, changes, restoreId, onCommit, onOpenChange }: Parameters<typeof import("../DirectStudioCanvas").DirectStudioCanvas>[0]) =>
+  DirectStudioCanvas: ({ session, view, profile, changes, restoreId, onCommit, onCommitCells, onOpenChange }: Parameters<typeof import("../DirectStudioCanvas").DirectStudioCanvas>[0]) =>
     session ? <div data-testid="direct-sheet" data-view={view} data-session={session.sessionId}
       data-restore={restoreId} data-plan={JSON.stringify(changes)}>
       <button type="button" aria-label="Open editor" onClick={() => onOpenChange?.(true)} />
       <button type="button" aria-label="Cancel editor" onClick={() => onOpenChange?.(false)} />
+      <button type="button" aria-label="Allow two cells" onClick={() => {
+        const block = { type:"table" as const, id:"form", grid:{}, headers:[],rows:[["",""]] };
+        const key = "f_"+"a".repeat(32);
+        onCommitCells!({ baseHash:"a".repeat(64), blocks:[block,{ type:"paragraph",id:"p",runs:[] }],
+          protection:{ prefixIds:["form"],suffixIds:[],editableFieldKeys:[] } },
+          [0,1].map(col => ({
+            type:"bind",index:0,id:block.id,expected:"",
+            occurrence:{ blockId:block.id,cell:{row:0,col},start:0,end:0,key,occurrenceId:"o_"+String(col).repeat(32) },
+            ...(!col && { definition:{ key,label:"Name" } }),
+          })));
+      }} />
       <button type="button" aria-label="Edit selection" onClick={() => {
         const block = { type: "paragraph" as const, id: "orchid", runs: [{ text: "Study" }] };
         onCommit!({ baseHash: "a".repeat(64), blocks: [block] }, {
@@ -575,6 +586,20 @@ describe("direct Studio workspace", () => {
     expect(useAppStore.getState().document).toBe(original.document);
     expect(useAppStore.getState().undoStack).toBe(original.undoStack);
     expect(native.writeOdFile).not.toHaveBeenCalled();
+  });
+
+  it("records linked cell permissions as one reversible draft edit", async () => {
+    start();
+    const sheet = await screen.findByTestId("direct-sheet");
+    fireEvent.click(within(sheet).getByLabelText("Allow two cells"));
+    const plan = sheet.dataset.plan!;
+    expect(JSON.parse(plan).operations).toHaveLength(2);
+    expect(sheet.dataset.restore).toBe("form");
+    await history("撤销");
+    expect(sheet.dataset.plan).toBeUndefined();
+    expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+    await history("重做");
+    expect(sheet.dataset.plan).toBe(plan);
   });
 
   it("retains one draft across view changes, tracks focused metadata edits and restores focus", async () => {

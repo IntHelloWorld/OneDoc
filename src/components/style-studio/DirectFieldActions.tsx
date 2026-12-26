@@ -6,7 +6,7 @@ import {
 } from "../common/FormControls";
 import { getModalStackDepth, ModalDialog } from "../common/ModalDialog";
 import type { DirectEditorContext } from "./DirectContentEditor";
-import { STALE_TARGET, type EditTarget, type TextPosition } from "./directEditTarget";
+import { isFixed, STALE_TARGET, type EditTarget, type TextPosition } from "./directEditTarget";
 import { bindField, fieldInput, fieldLocations, onTarget, type FieldGroup } from "./directFieldPlan";
 
 interface Props {
@@ -31,7 +31,10 @@ const button = "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 f
 export function DirectFieldActions({ editor, target, pageCurrent, canEdit, listTrigger }: Props) {
   const [session, setSession] = useState<Session>();
   const [miss, setMiss] = useState<StudioDirectContent>();
-  const addable = target?.text && !editor.content.exampleIds?.includes(target.block.id) && (target.block.type === "paragraph" || target.cell);
+  const fixedHeader = target?.block.type === "table" && !!target.block.headers.length &&
+    target.cell?.row === 0 && isFixed(editor.content,target.block.id);
+  const addable = !fixedHeader && target?.text && !editor.content.exampleIds?.includes(target.block.id)
+    && (target.block.type === "paragraph" || target.cell);
   const count = editor.content.form?.definitions.length;
   function open(trigger: HTMLButtonElement, add: boolean) {
     if (session || editor.disabled || getModalStackDepth()) return;
@@ -76,7 +79,7 @@ function selectedText(target?: EditTarget) {
   const text = target.text.runs.map(r => r.text).join("");
   // The cell tool explicitly selects a complete origin. A rail click only
   // identifies the paragraph. Never guess a character at its nearest edge.
-  const position = target.text.selection ?? (target.cell || !text ? { start:0, end:text.length } : undefined);
+  const position = target.text.selection ?? ((target.cell && !target.paragraphCell) || !text ? { start:0, end:text.length } : undefined);
   return { text, position };
 }
 

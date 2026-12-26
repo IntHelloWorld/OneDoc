@@ -5,6 +5,7 @@ import { pickStudioCompareSourceFile } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
 import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
 import { getModalStackDepth } from "../common/ModalDialog";
+import { fixedGrid, type CellOperation } from "./directCellPlan";
 import { applyStyleChange, type DirectStyleChange } from "./directStyleCapture";
 import type { useStyleStudioDraft } from "./useStyleStudioDraft";
 import { useStudioWindowClose } from "./useStudioHistory";
@@ -103,6 +104,18 @@ function useDirectHistory(studio: Studio) {
     record({ profile: draft, changes, restoreId }, undefined, prior);
   }
 
+  function commitCells(snapshot: StudioDirectContent, operations: CellOperation[]) {
+    const first = operations[0];
+    const block = first && snapshot.blocks[first.index];
+    if (!block || first.id !== block.id || !fixedGrid(snapshot, { index:first.index, block }) ||
+        operations.some(op => op.index !== first.index || op.id !== first.id)) {
+      throw Error("表格或填写权限已改变，请重新选择。");
+    }
+    const changes = appendChanges(content.changes, snapshot, operations);
+    const prior = { ...current, restoreId:first.id, restoreRange:undefined };
+    record({ ...prior, changes }, undefined, prior);
+  }
+
   function applyPage(snapshot: StudioDirectContent, profile: StyleProfile, operations: StudioDirectOperation[]) {
     const changes = operations.length ? appendChanges(content.changes, snapshot, operations) : content.changes;
     record({ profile: { ...draft, numbering: profile.numbering }, changes });
@@ -131,7 +144,7 @@ function useDirectHistory(studio: Studio) {
   }
 
   return {
-    change, finish, opened, commit, applyStyle, applyPage, changes: content.changes, restoreId: content.restoreId, restoreRange: content.restoreRange,
+    change, finish, opened, commit, commitCells, applyStyle, applyPage, changes: content.changes, restoreId: content.restoreId, restoreRange: content.restoreRange,
     canUndo: Boolean(history.past.length), canRedo: Boolean(history.future.length),
     undo: () => restore(true), redo: () => restore(false),
     reset: () => record({ profile: opened }),

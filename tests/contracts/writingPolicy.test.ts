@@ -610,3 +610,84 @@ describe("detached inline field references", () => {
       .toMatchObject({ conflict: true, isError: true });
   });
 });
+
+describe("fixed form cell policy", () => {
+  const key = "f_" + "a".repeat(32);
+  const other = "f_" + "b".repeat(32);
+  const first = "o_" + "1".repeat(32);
+  const last = "o_" + "2".repeat(32);
+  const form: WritingFieldForm = {
+    definitions:[{ key,label:"Site" },{ key:other,label:"Details" }],
+    occurrences:[
+      { key,occurrenceId:first,blockId:"fixed",cell:{ row:1,col:1 } },
+      { key:other,occurrenceId:last,blockId:"fixed",cell:{ row:2,col:1 } },
+    ],
+  };
+  const fixed: Extract<DocBlock,{ type:"table" }> = {
+    id:"fixed", type:"table", headers:["Label","Name","Notes"],
+    rows:[["Place","\ufffc",""],["Summary","Before\n\n\ufffc",""]],
+    rowRuns:[
+      [[{ text:"Place" }],[{ text:"\ufffc",fieldRef:first }],[]],
+      [[{ text:"Summary" }],[{ text:"Before\n\n" },{ text:"\ufffc",fieldRef:last,bold:true }],[]],
+    ],
+    grid:{ cells:[{ row:1,col:1,colSpan:2 }, { row:2,col:1,colSpan:2,paragraphs:true }] },
+  };
+  const guarded: DocDocument = { ...doc, blocks:[fixed,...doc.blocks.slice(1)], fields:{ [key]:"Initial" } };
+  const plan: WritingPolicy = { ...policy, editableFieldKeys:[key,other],form };
+  const data = {
+    ...payload, document:guarded,nativeTemplate:{ ...writing,writingPolicy:plan },
+    manifest:{ ...payload.manifest, requiredCapabilities:["fixed-edges-v1","inline-fields-v1"] },
+    docXml:blocksToOdXml(guarded.blocks,{ fields:guarded.fields }),
+  };
+  beforeEach(async () => {
+    bridge.readOdFile.mockResolvedValue(data);
+    await state().openFileNode(node);
+    expect(state().document).toEqual(guarded);
+    expect(writingContextIssue(state())).toBeNull();
+  });
+
+  it("roundtrips typed runs with blank paragraphs and rejects a mutable multi-paragraph host", () => {
+    const options = { profile,protectedSource:{ policy:plan,blocks:guarded.blocks } };
+    const original = state().odDocXml;
+    expect(original).toContain("<p>Before</p><p></p>");
+    const parsed = odXmlToBlocks(original,options);
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.normalizedXml).toBe(original);
+    expect(writingContextIssue({ ...state(), activeNativeTemplate:{
+      ...writing,writingPolicy:{ ...plan,prefixIds:[] },
+    } })).toContain("[OD_PROTECTED]");
+    const value = "段".repeat(4096);
+    state().updateDocumentField(other,value);
+    expect(state().document.fields?.[other]).toBe(value);
+    expect(state().document.blocks).toEqual(guarded.blocks);
+    expect(state().odDocXml).toContain("<p>Before</p><p></p>");
+    state().undo();
+    expect(state().document.fields).toEqual(guarded.fields);
+    state().redo();
+    expect(state().document.fields?.[other]).toBe(value);
+  });
+
+  it("rejects combined writer and Agent mutations of labels, locked neighbors, styles, paragraphs or grid", async () => {
+    const tree = await tool("od_tree");
+    const before = draft();
+    for (const value of ["x\ty", "x\ny", "x".repeat(4097)]) state().updateDocumentField(other,value);
+    for (const [oldText,newText] of [
+      ["Place","Moved"], ["Before","After"], ["<p></p>","<p>Added</p>"],
+      ['colspan="2"','colspan="1"'], ['<b><od-ref id="'+last+'"/></b>','<od-ref id="'+last+'"/>'],
+    ]) {
+      expect(before.xml).toContain(oldText);
+      const xml = before.xml.replace("Initial","Changed").replace(oldText,newText);
+      expect(state().updateOdDocXml(xml)).toBe(false);
+      expect(await tool("od_write",{ expectedRevision:tree.docRevision,xml }))
+        .toMatchObject({ isError:true });
+      expect(draft()).toEqual(before);
+    }
+    const next = { ...fixed,headers:["Forged","Name","Notes"] };
+    expect(state().updateDocument({ ...guarded,blocks:[next,...guarded.blocks.slice(1)],fields:{[key]:"Changed"} })).toBe(false);
+    expect(draft()).toEqual(before);
+    expect(await tool("od_write",{ expectedRevision:tree.docRevision,xml:before.xml.replace("Initial","Accepted") }))
+      .toMatchObject({ ok:true,isError:false });
+    expect(state().pendingDiff?.proposedFields).toEqual({ [key]:"Accepted" });
+    expect(state().document).toEqual(guarded);
+  });
+});

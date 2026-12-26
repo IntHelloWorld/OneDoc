@@ -120,7 +120,7 @@ function fixture(blocks: DocBlock[] = [paragraph,table,image], protection?: Stud
   const onLocate = vi.fn();
   function display(restoreId?: string, preview = false, disabled = false) {
     return <WordTargetInspector state={state} viewer={viewer} controls={<span>Word</span>}
-      locate={vi.fn()} preview={preview} editor={{ content: state.directContent!, commit, disabled, restoreId, onOpenChange,
+      locate={vi.fn()} preview={preview} editor={{ content: state.directContent!, commit, commitCells:vi.fn(), disabled, restoreId, onOpenChange,
         locate:onLocate }} />;
   }
   const ui = render(display());
@@ -260,6 +260,22 @@ describe("template field authoring", () => {
     expect(commit.mock.calls[0][0]).toMatchObject({
       type:"bind",id:"details",expected:"示例",occurrence:{cell:{row:1,col:0},key,start:0,end:2},
     });
+  });
+
+  it("distinguishes header, merged origin and border hits on the fixed table toolbar", () => {
+    const { click } = fixture(undefined,{ prefixIds:["letter","details"],suffixIds:[],editableFieldKeys:[] });
+    locate("cell");
+    click(80,160);
+    expect(screen.queryByTestId("studio-cells-open")).toBeNull();
+    expect(screen.queryByTestId("studio-field-open")).toBeNull();
+    click(105,68);
+    expect(screen.queryByTestId("studio-cells-open")).toBeNull();
+    click(105,80);
+    fireEvent.click(screen.getByTestId("studio-cells-open"));
+    expect(screen.getByTestId<HTMLInputElement>("studio-cells-origin-2-1").checked).toBe(true);
+    expect(screen.queryByTestId("studio-cells-origin-2-2")).toBeNull();
+    expect(screen.queryByTestId("studio-cells-origin-1-2")).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:"取消"}));
   });
 
   it("locates existing positions without selection but only changes a freshly verified owner", () => {

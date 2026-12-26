@@ -17,6 +17,7 @@ export interface EditTarget {
   label: string;
   /** Zero-based origin in the same header-first matrix as the native draft. */
   cell?: { row: number; col: number };
+  paragraphCell?: boolean;
   text?: {
     runs: TextRun[];
     selection?: TextPosition;
@@ -24,6 +25,11 @@ export interface EditTarget {
   };
   wholeTable: boolean;
   removable: boolean;
+}
+
+export function isFixed(content: StudioDirectContent, id: string): boolean {
+  const edges = content.protection;
+  return !!edges && (edges.prefixIds.includes(id) || edges.suffixIds.includes(id));
 }
 
 export function boundary(text: string, index: number) {
@@ -85,13 +91,16 @@ export function resolveDirectTarget(content: StudioDirectContent, range: RailRan
     const row = cell.row - 1;
     const col = cell.col - 1;
     const origin = resolveTableGrid(block)?.cells[row]?.[col];
-    if (!origin || origin.paragraphs || (origin.colSpan ?? 1) !== cell.span ||
+    if (!origin || (origin.colSpan ?? 1) !== cell.span ||
         (origin.rowSpan ?? 1) !== cell.rowSpan) throw Error("无法确认单元格的起点或合并范围，请重新定位。");
+    if (origin.paragraphs && (!isFixed(content, block.id) || from.kind !== "cell")) {
+      throw Error("多段单元格须在固定表格中按「单元格」定位，再设置填写权限。");
+    }
     const data = row - Number(block.headers.length > 0);
     const text = data < 0 ? block.headers[col] : block.rows[data][col];
     const rich = data < 0 ? block.headerRuns?.[col] : block.rowRuns?.[data][col];
     return {
-      ...base, cell: { row, col }, removable: false, label: "第 " + cell.row + " 行第 " + cell.col + " 列",
+      ...base, cell: { row, col }, paragraphCell: origin.paragraphs, removable: false, label: "第 " + cell.row + " 行第 " + cell.col + " 列",
       text: textTarget(range,rich ?? [{ text }],runs => editTableGrid(block,
         c => c.row === row && c.col === col ? runs : undefined)),
     };

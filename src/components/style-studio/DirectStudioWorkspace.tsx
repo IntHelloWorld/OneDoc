@@ -188,6 +188,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
             ) : (
               <DirectStudioCanvas onPageSource={setPage} session={session} profile={profile} view={view} onReadyChange={setReady}
                 changes={history.changes} restoreId={history.restoreId} restoreRange={history.restoreRange}
+                onCommitCells={history.commitCells}
                 onCommit={history.commit} onApplyStyle={history.applyStyle} disabled={busy || changed}
                 onOpenChange={controls.setEditing}
                 headingNumberingMode={studio.effectiveHeadingNumberingMode} />

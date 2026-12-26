@@ -8,6 +8,9 @@ import type { StudioDirectContent, StudioDirectOperation, StudioFieldOccurrence 
 import { getModalStackDepth, ModalDialog } from "../common/ModalDialog";
 import { DirectExampleActions } from "./DirectExampleActions";
 import { FixedRangeActions } from "./FixedRangeActions";
+import type { CellOperation } from "./directCellPlan";
+import { DirectFormCells } from "./DirectFormCells";
+import type { RailWindow } from "./studioWordPages";
 import { DirectFieldActions } from "./DirectFieldActions";
 import { DirectStyleActions } from "./DirectStyleActions";
 import type { DirectStyleContext } from "./directStyleCapture";
@@ -20,6 +23,7 @@ export interface DirectEditorContext {
   content: StudioDirectContent;
   style?: DirectStyleContext;
   commit(operation: StudioDirectOperation, range?: readonly [string, string]): void;
+  commitCells?(operations: CellOperation[]): void;
   locate?(occurrence: StudioFieldOccurrence): void;
   disabled: boolean;
   restoreId?: string;
@@ -30,6 +34,7 @@ export interface DirectEditorContext {
 interface Props {
   editor: DirectEditorContext;
   feedback: RailFeedback;
+  sheet?: RailWindow;
   editTrigger: RefObject<HTMLButtonElement | null>;
   emptyCurrent(): boolean;
 }
@@ -95,6 +100,7 @@ function actions(content: StudioDirectContent, feedback: RailFeedback) {
     return {
       target, before, after, remove,
       hint: target.wholeTable ? "编辑单元格，请切换到「单元格」并点击格内。"
+        : target.paragraphCell ? "多段单元格可按段设置填写权限。"
         : target.text ? "按 Enter 编辑" : "替换时保留原有位置和版式",
     };
   } catch (error) {
@@ -102,7 +108,7 @@ function actions(content: StudioDirectContent, feedback: RailFeedback) {
   }
 }
 
-export function DirectContentEditor({ editor, feedback, editTrigger, emptyCurrent }: Props) {
+export function DirectContentEditor({ editor, feedback, sheet, editTrigger, emptyCurrent }: Props) {
   const { content, disabled } = editor;
   const [request,setRequest] = useState<Request>();
   const [miss,setMiss] = useState<RailFeedback["selection"]>();
@@ -134,7 +140,10 @@ export function DirectContentEditor({ editor, feedback, editTrigger, emptyCurren
   return <>
     <div data-testid="studio-edit-toolbar" role="group" aria-label="编辑所选内容"
       className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-slate-200 bg-white px-4 text-xs">
-      {target && !bound && !target.wholeTable && <button ref={editTrigger} type="button" disabled={disabled || stale}
+      {target && sheet && feedback.canEdit && <DirectFormCells editor={editor} target={target}
+        key={target.block.id + "-" + target.cell?.row + "-" + target.cell?.col}
+        sheet={sheet} canEdit={feedback.canEdit} pageCurrent={emptyCurrent} />}
+      {target && !bound && !target.wholeTable && !target.paragraphCell && <button ref={editTrigger} type="button" disabled={disabled || stale}
         data-testid="studio-edit-open" className={actionButton} onClick={e => open("update",e.currentTarget)}>
         <Pencil size={14} />{target.text ? "编辑"+target.label : "替换图片"}
       </button>}

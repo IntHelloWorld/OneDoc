@@ -175,11 +175,12 @@ function invalidScalarReference(text: string): boolean {
   return false;
 }
 
-function inRunContext(stack: XmlElementNode[], field = false): boolean {
+function inRunContext(stack: XmlElementNode[], field = false, fixed = false): boolean {
   let i = stack.length - 1;
   while (i > 0 && /^(span|b|strong|i|em|u|sup|code)$/.test(stack[i].tag)) i--;
   const path = stack.slice(1, i + 1).map(node => node.tag).join("/");
-  if (field) return /^(?:p|table\/(?:thead\/|tbody\/)?tr\/t[dh])$/.test(path);
+  if (field) return /^(?:p|table\/(?:thead\/|tbody\/)?tr\/t[dh])$/.test(path) ||
+    (fixed && /^table\/(?:thead\/|tbody\/)?tr\/t[dh]\/p$/.test(path));
   return /^(?:p|h[1-4]|[ou]l\/li|table\/(?:thead\/|tbody\/)?tr\/t[dh](?:\/p)?)$/.test(path);
 }
 
@@ -188,6 +189,7 @@ export function parseXmlTree(
   warnings: XmlNormalizeWarning[],
   occurrences?: readonly { occurrenceId: string; blockId: string }[],
   mode: "legacy" | "multiBody" = "legacy",
+  fixed?: ReadonlySet<string>,
 ): XmlParseResult {
   const multiBody = mode === "multiBody";
   let markerIndex = 0;
@@ -570,7 +572,7 @@ export function parseXmlTree(
       const expected = occurrences?.[markerIndex];
       if (!expected || !selfClosing || !validOccurrenceId(id) || id !== expected.occurrenceId ||
           context[1]?.attrs.get("id") !== expected.blockId ||
-          !inRunContext(context, true) || !/^od-ref\s+id\s*=\s*(["'])o_[a-f0-9]{32}\1\s*\/>$/.test(xml.slice(nameStart, pos))) {
+          !inRunContext(context, true, fixed?.has(expected.blockId)) || !/^od-ref\s+id\s*=\s*(["'])o_[a-f0-9]{32}\1\s*\/>$/.test(xml.slice(nameStart, pos))) {
         return { error: FIELD_SOURCE_ERROR, errorLine: tagStartLine };
       }
       markerIndex++;

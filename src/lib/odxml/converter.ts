@@ -519,7 +519,9 @@ export function parseOdXmlInternal(
   errorLine?: number;
 } {
   const warnings: XmlNormalizeWarning[] = [];
-  const parsed = parseXmlTree(xml, warnings, opts?.protectedSource?.policy.form?.occurrences);
+  const protection = opts?.protectedSource?.policy;
+  const fixedIds = protection && new Set([...protection.prefixIds, ...protection.suffixIds]);
+  const parsed = parseXmlTree(xml, warnings, protection?.form?.occurrences, "legacy", fixedIds);
   if (parsed.error || !parsed.root) {
     return {
       items: [],
@@ -573,7 +575,7 @@ export function parseOdXmlInternal(
   }
   if (opts?.protectedSource) {
     const { policy, blocks } = opts.protectedSource;
-    const markerError = writingMarkerIssue(items.map(item => item.block), policy.form, blocks);
+    const markerError = writingMarkerIssue(items.map(item => item.block), policy.form, blocks, policy);
     if (markerError) return { items: [], warnings, error: markerError };
     const fixed = fixedBlocks(blocks, policy);
     if (items.length <= fixed.length || warnings.some(w => w.kind === "duplicate-id" ||

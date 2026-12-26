@@ -84,7 +84,17 @@ export function fixedRangePlan(content: StudioDirectContent, range: RailRange): 
     return fail("固定范围含可填写项，暂时无法确定它们的位置。请保留原范围。");
   }
   const choices: FixedChoice[] = [];
+  const locked = new Set<string>();
+  if (size <= previous && content.form) {
+    const tableCells = new Set(content.form.occurrences.filter(at => at.cell)
+      .map(at => JSON.stringify([at.blockId, at.cell!.row, at.cell!.col])));
+    for (const block of affected) {
+      if (block.type === "table" && block.grid?.cells?.some(cell =>
+        cell.paragraphs && tableCells.has(JSON.stringify([block.id, cell.row, cell.col])))) locked.add(block.id);
+    }
+  }
   const add = (amount: number, label: string) => {
+    if (locked.size && span(amount).filter(b => locked.has(b.id)).length < locked.size) return;
     choices.push({
       label, previous, affected, expand: adjustment(range),
       action: !amount ? "release" : previous ? "resize" : "fix",
@@ -99,6 +109,7 @@ export function fixedRangePlan(content: StudioDirectContent, range: RailRange): 
     add(size, !previous ? "固定"+name : (size > previous ? "扩展" : "缩小")+name+"固定范围");
   }
   if (previous && size <= previous) add(0, "解除"+name+"固定");
+  if (!choices.length && locked.size) return fail("请先解除多段单元格的填写权限，再解除表格固定。");
   return { choices };
 }
 

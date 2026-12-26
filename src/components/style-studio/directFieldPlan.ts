@@ -108,6 +108,7 @@ export function validateStudioFields({ blocks, protection, form }: StudioDirectC
     fieldInput(d.key,d.label,d.initial ?? "");
     keys.add(d.key);
   }
+  const fixed = protection && new Set([...protection.prefixIds, ...protection.suffixIds]);
   const hosts = new Map(blocks.map(b => [b.id,b]));
   const ids = new Set<string>();
   const used = new Set<string>();
@@ -135,7 +136,7 @@ export function validateStudioFields({ blocks, protection, form }: StudioDirectC
           !Number.isSafeInteger(col) || col < 0) throw Error(invalidForm);
       const layout = grids.get(blockId) ?? resolveTableGrid(block);
       const slot = layout?.cells[row]?.[col];
-      if (!layout || !slot || slot.paragraphs) throw Error(invalidForm);
+      if (!layout || !slot || (slot.paragraphs && !fixed?.has(blockId))) throw Error(invalidForm);
       grids.set(blockId,layout);
       const body = row - Number(!!block.headers.length);
       text = (body < 0 ? block.headers : block.rows[body])[col];
@@ -158,16 +159,25 @@ export function bindField(
   content: StudioDirectContent, target: EditTarget, position: TextPosition | undefined,
   link: string, name: string, initial: string,
 ): StudioDirectOperation {
-  checkFieldScope(content);
   const { block, index, cell } = target;
   if (!target.text || content.blocks[index] !== block ||
       (block.type !== "paragraph" && !(block.type === "table" && cell))) throw Error(STALE_TARGET);
   const text = target.text.runs.map(r => r.text).join("");
   if (!position) throw Error("请在原文中选中文字或点击要插入的位置。");
+  return bindPosition(content, index, cell, text, position, link, name, initial);
+}
+
+export function bindPosition(
+  content: StudioDirectContent, index: number, cell: EditTarget["cell"], text: string, position: TextPosition,
+  link: string, name: string, initial: string,
+): Extract<StudioDirectOperation, { type: "bind" }> {
+  checkFieldScope(content);
+  const block = content.blocks[index];
   const { start, end } = position;
   const expected = proofAt(text,position);
   const { form } = content;
-  if (form?.occurrences.some(at => onTarget(target,at) && conflicts(position,at))) {
+  if (form?.occurrences.some(at => at.blockId === block.id && at.cell?.row === cell?.row &&
+      at.cell?.col === cell?.col && conflicts(position,at))) {
     throw Error("此处已有填写项，请避开已有文字范围和插入点。");
   }
   if (link && !form?.definitions.some(d => d.key === link)) throw Error(STALE_TARGET);

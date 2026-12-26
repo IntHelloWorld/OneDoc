@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { StudioDirectChanges, StudioDirectContent, StudioDirectOperation, StudioFieldOccurrence } from "../../types/studioPageMap";
 import type { StyleProfile } from "../../types/style";
 import { inspectStudioSourceFormat } from "../../lib/tauri";
+import type { CellOperation } from "./directCellPlan";
 import type { DirectStyleChange } from "./directStyleCapture";
 import type { RenderStudioPagesRequest, StudioDirectDraft, StudioPageMode } from "../../types/studioCompare";
 import { nextStudioPageRevision, PAGE_LIMIT, selectionPages, StudioWordPages, type StudioWordPageState } from "./studioWordPages";
@@ -30,6 +31,7 @@ interface CanvasProps {
   disabled?: boolean;
   onOpenChange?(open: boolean): void;
   onApplyStyle?(id: string, change: DirectStyleChange, inspected: StyleProfile): void;
+  onCommitCells?(content: StudioDirectContent, operations: CellOperation[]): void;
   onCommit?(content: StudioDirectContent, operation: StudioDirectOperation, range?: RangeRestore): void;
 }
 
@@ -47,7 +49,7 @@ export function DirectStudioCanvas(props: CanvasProps) {
 }
 
 function SessionCanvas({
-  session, view, profile, headingNumberingMode, onReadyChange, onPageSource, onCommit, onApplyStyle, onOpenChange, changes, restoreId, restoreRange, disabled,
+  session, view, profile, headingNumberingMode, onReadyChange, onPageSource, onCommit, onCommitCells, onApplyStyle, onOpenChange, changes, restoreId, restoreRange, disabled,
 }: CanvasProps & { session: DirectSession }) {
   const [result, setState] = useState<StudioWordPageState>({ status: "empty", stale: false });
   const [location, setLocation] = useState<FieldLocation>();
@@ -234,6 +236,13 @@ function SessionCanvas({
     });
   }
 
+  function commitCells(operations: CellOperation[]) {
+    if (!onCommitCells || !content || active.current !== state || viewer.state !== state ||
+        !state.railWindow || !viewer.isLive(state.railWindow)) throw Error("当前页面已更新，请重新选择。");
+    onCommitCells(content,operations);
+    active.current = undefined;
+  }
+
   function commit(operation: StudioDirectOperation, range?: readonly [string, string]) {
     if (!onCommit || !content || active.current !== state || viewer.state !== state
         || (operation.type !== "first" && (!state.railWindow || !viewer.isLive(state.railWindow)))) {
@@ -269,7 +278,7 @@ function SessionCanvas({
       location={location?.state === state ? location : undefined}
       editor={current && !preview && onCommit && content && (state.railWindow || !content.blocks.length)
         ? {
-          content, commit, locate, onOpenChange, disabled: !editable,
+          content, commit, commitCells: onCommitCells && commitCells, locate, onOpenChange, disabled: !editable,
           style: onApplyStyle ? { profile, headingMode: headingNumberingMode, inspect, apply } : undefined,
           ...(state.page?.identity.revision === restoreRevision.current && { restoreId, restoreRange: restoreRange?.ids }),
         } : undefined}

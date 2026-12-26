@@ -207,7 +207,7 @@ export function WordTargetInspector({ viewer, state, locate, controls, placehold
         {controls ? "选择段落和文字" : "定位本页内容"}
       </button>)}
     </div>
-    {active && page && <DirectContentEditor editor={active} feedback={feedback} editTrigger={editTrigger}
+    {active && page && <DirectContentEditor editor={active} sheet={sheet} feedback={feedback} editTrigger={editTrigger}
       emptyCurrent={() => viewer.state === state && (!sheet || viewer.isLive(sheet)) && raster.current?.contains(page.canvas) === true} />}
     <div data-testid="studio-word-raster" ref={raster} aria-busy={status === "loading"}
       tabIndex={sheet ? 0 : undefined} role={sheet ? "group" : undefined}

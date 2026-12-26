@@ -117,6 +117,13 @@ export const WordRailPage = memo(function WordRailPage({
   const active = useMemo(() => new Set(selected?.units),[selected]);
   const examples = useMemo(() => new Set(page.identity.mode === "authoring" ? content?.exampleIds : undefined),
     [content,page.identity.mode]);
+  const fillable = useMemo(() => {
+    if (!content?.form || page.identity.mode !== "authoring") return [];
+    const ids = new Set(content.form.occurrences.flatMap(o => o.cell
+      ? [JSON.stringify([o.blockId,o.cell.row+1,o.cell.col+1])] : []));
+    return map.fragments.filter(f => f.kind === "cell" && !f.hint && f.cell &&
+      ids.has(JSON.stringify([f.owner.blockId,f.cell.row,f.cell.col])));
+  }, [content, page.identity.mode, map]);
   const text = useMemo(() => textBoxes(map,selected),[map,selected]);
   const cells = useMemo(() => {
     const from = selected?.anchor.fragment?.cell;
@@ -165,6 +172,8 @@ export const WordRailPage = memo(function WordRailPage({
           <span data-testid="studio-word-highlight" key={i+"-"+j}
             className={"absolute ring-1 ring-inset " + tint} style={pageRectangle(box,map)} />);
       })}
+      {fillable.map((box,i) => <span key={i} data-testid="studio-cells-permission" style={pageRectangle(box,map)}
+        className="absolute rounded-sm bg-emerald-400/10 ring-1 ring-inset ring-emerald-600/70" />)}
       {text.map((box,i) => <span key={i} style={pageRectangle(box,map)} className="absolute bg-blue-600/20" />)}
       {cells.map((cell,i) => <span key={i} data-testid="studio-edit-cell-highlight" style={pageRectangle(cell,map)}
         className="absolute bg-blue-600/15 ring-2 ring-inset ring-blue-600" />)}

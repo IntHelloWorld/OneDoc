@@ -7,7 +7,7 @@ import {
   compareCodePoint,
   normalizeDocumentFields,
 } from "../../lib/templateFields";
-import { writingFieldRows } from "../../lib/writingFields";
+import { validSingleLine, writingFieldRows } from "../../lib/writingFields";
 import type { DocDocument } from "../../types/document";
 import type { DotxTemplateEntry, TemplateFieldDef, WritingFieldForm } from "../../types/style";
 import { UI_INPUT_CLS } from "../common/FormControls";
@@ -50,6 +50,40 @@ interface MergedFieldRow {
   hasFallbackCoverage?: boolean;
   isOrphanValue: boolean;
   bound?: boolean;
+  fixedCell?: boolean;
+}
+
+function FixedCellInput({ id, value, readOnly, onValue }: {
+  id: string;
+  value: string;
+  readOnly: boolean;
+  onValue(value: string): void;
+}) {
+  const [issue,setIssue] = useState("");
+  function invalid(text: string) {
+    if (validSingleLine(text,4096)) return false;
+    setIssue("请一次填写一个段落，最多 4096 个 UTF-16 单元，不能跨格粘贴或插入换行。");
+    return true;
+  }
+  return <>
+    <textarea id={id} data-cell-field rows={2} value={value} readOnly={readOnly} disabled={readOnly}
+      className={UI_INPUT_CLS + " min-h-14 resize-y break-words"} placeholder="在此填写，长文字自动换行"
+      aria-invalid={!!issue} aria-describedby={issue ? id+"-error" : undefined}
+      onPaste={event => {
+        const html = event.clipboardData.getData("text/html");
+        if ((html.match(/<t[dh]\b/gi)?.length ?? 0) > 1) {
+          event.preventDefault();
+          setIssue("不能跨格粘贴，请一次填写一个单元格。");
+        } else if (invalid(event.clipboardData.getData("text/plain"))) event.preventDefault();
+      }}
+      onChange={event => {
+        if (invalid(event.target.value)) return;
+        setIssue("");
+        onValue(event.target.value);
+      }}
+    />
+    {issue && <p role="alert" id={id+"-error"} className="text-xs text-amber-800">{issue}</p>}
+  </>;
 }
 
 export function DocumentFieldsForm({
@@ -91,7 +125,9 @@ export function DocumentFieldsForm({
           const { row, col } = occurrences[0].cell;
           badges.add("表格第 " + (row + 1) + " 行第 " + (col + 1) + " 列");
         }
-        out.push({ key, label, badges: [...badges], required: false, isOrphanValue: false, bound: true });
+        const fixedCell = occurrences.some(o => o.cell && fixed.has(o.blockId));
+        if (fixedCell) badges.add("单元格填写");
+        out.push({ key, label, badges: [...badges], required: false, isOrphanValue: false, bound: true, fixedCell });
       }
     }
     for (const def of templateFields) {
@@ -220,7 +256,8 @@ export function DocumentFieldsForm({
                       ))}
                     </div>
                   </div>
-                  <input
+                  {row.fixedCell ? <FixedCellInput id={inputId} value={currentValue} readOnly={readOnly}
+                    onValue={value => onChangeField(row.key,value)} /> : <input
                     id={inputId}
                     type="text"
                     readOnly={readOnly}
@@ -238,7 +275,7 @@ export function DocumentFieldsForm({
                         ? "border-[#F59E0B]/70 focus:border-[#D97706]"
                         : ""
                     }`}
-                  />
+                  />}
                   {proposedFields && nextValue !== docFields[row.key] && (
                     <p className="text-xs text-blue-800 break-all">
                       AI 建议{nextValue === undefined ? "清除填写值" : nextValue === "" ? "留空" : `改为「${nextValue}」`}

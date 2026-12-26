@@ -1,5 +1,5 @@
 import type { DocBlock, TextRun } from "../types/document";
-import type { WritingFieldForm } from "../types/style";
+import type { WritingFieldForm, WritingPolicy } from "../types/style";
 import { deepEqual } from "./style/pointer";
 import { resolveTableGrid, TableGridError } from "./tableGrid";
 
@@ -56,7 +56,9 @@ export function isFieldHost(block: DocBlock): boolean {
 }
 
 /** Collect only complete bound runs in reading order. Plain U+FFFC and token-like prose have no semantics. */
-function readMarkers(blocks: DocBlock[], form?: WritingFieldForm): TextRun[] | undefined {
+function readMarkers(
+  blocks: DocBlock[], form?: WritingFieldForm, fixed?: ReadonlySet<string>,
+): TextRun[] | undefined {
   const found: TextRun[] = [];
   function visit(block: DocBlock, runs: TextRun[], cell?: { row: number; col: number }): boolean {
     for (const run of runs) {
@@ -85,7 +87,10 @@ function readMarkers(blocks: DocBlock[], form?: WritingFieldForm): TextRun[] | u
       if (!rich) continue;
       for (const [col, runs] of rich.entries()) {
         if (!runs.some(hasMarker)) continue;
-        if (!origins[col] || origins[col].paragraphs || !visit(block, runs, { row, col })) return;
+        // Fixed blocks are compared in full. A marker in a mutable grid
+        // could otherwise move between paragraphs of the same origin.
+        if (!origins[col] || (origins[col].paragraphs && !fixed?.has(block.id)) ||
+            !visit(block, runs, { row, col })) return;
       }
     }
   }
@@ -94,11 +99,13 @@ function readMarkers(blocks: DocBlock[], form?: WritingFieldForm): TextRun[] | u
 
 /** A body edit may change adjacent text, never a marker's owner or formatting. */
 export function writingMarkerIssue(
-  blocks: DocBlock[], form?: WritingFieldForm, baseline?: DocBlock[]
+  blocks: DocBlock[], form?: WritingFieldForm, baseline?: DocBlock[],
+  policy?: Pick<WritingPolicy, "prefixIds" | "suffixIds">,
 ): string | null {
   try {
-    const markers = readMarkers(blocks, form);
-    if (!markers || (form && baseline && !deepEqual(markers, readMarkers(baseline, form)))) return FIELD_SOURCE_ERROR;
+    const fixed = policy && new Set([...policy.prefixIds, ...policy.suffixIds]);
+    const markers = readMarkers(blocks, form, fixed);
+    if (!markers || (form && baseline && !deepEqual(markers, readMarkers(baseline, form, fixed)))) return FIELD_SOURCE_ERROR;
     return null;
   } catch (error) {
     if (error instanceof TableGridError) return FIELD_SOURCE_ERROR;

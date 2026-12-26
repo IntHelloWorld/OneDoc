@@ -96,7 +96,7 @@ function shapeIssue(policy: WritingPolicy, doc: DocDocument, baseline?: DocBlock
       return "[OD_PROTECTED] 正文不能新增分节符，以免改变模板的页面设置。";
     }
   }
-  return fieldIssue(policy, doc.fields) ?? writingMarkerIssue(doc.blocks, policy.form, baseline);
+  return fieldIssue(policy, doc.fields) ?? writingMarkerIssue(doc.blocks, policy.form, baseline, policy);
 }
 
 /** The package, document, embedded snapshot and capabilities must agree before any editable state is published. */

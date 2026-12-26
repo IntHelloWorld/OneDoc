@@ -143,6 +143,29 @@ describe("inline field form and page editing", () => {
     expect(within(card("cover")).queryByRole("textbox")).toBeNull();
   });
 
+  it("wraps long typed values in fixed cells and blocks spreadsheet or cross-paragraph paste before dispatch", () => {
+    const writable = { ...nativeTemplate,writingPolicy:{ ...nativeTemplate.writingPolicy!,prefixIds:["cover","table"] } };
+    const onChangeField = vi.fn();
+    render(<DocumentFieldsForm doc={document} nativeTemplate={writable} onChangeField={onChangeField} />);
+    const input = screen.getByRole("textbox",{ name:"姓名（1）" });
+    expect(input.tagName).toBe("TEXTAREA");
+    expect(input.hasAttribute("data-cell-field")).toBe(true);
+    for (const [plain,html] of [
+      ["X\tY",""], ["X\r\nY",""], ["Sanitized","<table><tr><td>X</td><td>Y</td></tr></table>"],
+    ]) {
+      const getData = (format: string) => format === "text/html" ? html : plain;
+      expect(fireEvent.paste(input,{ clipboardData:{ getData } })).toBe(false);
+      expect(screen.getByRole("alert").textContent).toContain("跨格");
+    }
+    fireEvent.change(input,{ target:{ value:"x\ny" } });
+    fireEvent.change(input,{ target:{ value:"A".repeat(4097) } });
+    expect(onChangeField).not.toHaveBeenCalled();
+    const valid = "项目".repeat(2048);
+    fireEvent.change(input,{ target:{ value:valid } });
+    expect(onChangeField).toHaveBeenCalledExactlyOnceWith(key,valid);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("keeps field markers outside text inputs while editing the paragraph and the cell on both sides", () => {
     const card = setup();
     function edit(id: string, first: string, second: string) {
