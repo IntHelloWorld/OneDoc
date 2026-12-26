@@ -4,7 +4,7 @@
 
 ## Outcome and scope
 
-Use the [verified case](../E14-direct-template-authoring/T02-spike-authoring-cases.md#decision-on-protected-interior-writing) and [ADR-0015](../../../docs/adr/0015-direct-template-authoring.md) with [ADR-0016](../../../docs/adr/0016-inline-writing-fields.md). Write a dedicated decision under the next available number in the [ADR index](../../../docs/adr/README.md). Identify exactly which clauses change and preserve prior text. Keep the current format reference accurate until each implementation lands.
+Use the [verified case](../../active/E14-direct-template-authoring/T02-spike-authoring-cases.md#decision-on-protected-interior-writing) and [ADR-0015](../../../docs/adr/0015-direct-template-authoring.md) with [ADR-0016](../../../docs/adr/0016-inline-writing-fields.md). Write a dedicated decision under the next available number in the [ADR index](../../../docs/adr/README.md). Identify exactly which clauses change and preserve prior text. Keep the current format reference accurate until each implementation lands.
 
 Compare at least two ways to represent ownership. Trace a split, extension, release, merge, empty span, undo and reflow with repeated text. Specify authoritative ordering, stable IDs and their lifetimes, insertion affinity, last-block deletion, fresh copies versus moves, field hosts, whole tables, anchors, section inheritance and upgrade conflicts. Define how a writer and an Agent distinguish two targets within one heading. Specify source, proposal, history, recovery, ordinary Word and PDF output obligations. Defer multi-body Word Track Changes export.
 

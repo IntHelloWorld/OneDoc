@@ -4,7 +4,7 @@
 
 In one section of a proposal, a writer explains how work packages relate, reads protected numbered instructions and expands the entries below. Both sides can grow into paragraphs, headings, tables and pictures. The instructions may move to another page as the document reflows. Writers and Agents must preserve their content, formatting, anchors and position in document order, except for declared values.
 
-[E11](../../archive/2026-12-E11-studio-nle-zoning-and-route-a-persistence/EPIC.md) supplies the single-body baseline. [E14-T02](../E14-direct-template-authoring/T02-spike-authoring-cases.md#decision-on-protected-interior-writing) establishes why a field, repeatable row or single body cannot express this job. E12 owns the validated engine, the continuous writing experience and independent acceptance. [E14-T21](../E14-direct-template-authoring/T21-feat-interior-locks.md) connects the author's paragraph-strip gesture after E12. Keep the current Studio refusal until that integration. No manual zoning screen, mandatory names or second apparent slot.
+[E11](../2026-12-E11-studio-nle-zoning-and-route-a-persistence/EPIC.md) supplies the single-body baseline. [E14-T02](../../active/E14-direct-template-authoring/T02-spike-authoring-cases.md#decision-on-protected-interior-writing) establishes why a field, repeatable row or single body cannot express this job. E12 owns the validated engine, the continuous writing experience and independent acceptance. [E14-T21](../../active/E14-direct-template-authoring/T21-feat-interior-locks.md) connects the author's paragraph-strip gesture after E12. Keep the current Studio refusal until that integration. No manual zoning screen, mandatory names or second apparent slot.
 
 ## Delivery order
 

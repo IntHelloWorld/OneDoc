@@ -42,7 +42,7 @@ The [product design](../../../docs/specs/TEMPLATE_AUTHORING.md) defines the work
 
 ## Boundaries
 
-- [E12](../E12-multi-body-regions-fullstack/EPIC.md) owns independent bodies separated by protected material. For the [same-section case](./T02-spike-authoring-cases.md#decision-on-protected-interior-writing), require a separately approved E12 ADR and engine tests without the authoring UI. E12 can proceed alongside single-body development and has no dependency on E14 completion.
+- [E12](../../archive/2026-12-E12-multi-body-regions-fullstack/EPIC.md) owns independent bodies separated by protected material. For the [same-section case](./T02-spike-authoring-cases.md#decision-on-protected-interior-writing), require a separately approved E12 ADR and engine tests without the authoring UI. E12 can proceed alongside single-body development and has no dependency on E14 completion.
 - T21 integrates the verified engine through the paragraph strip after E12 completion. No mandatory region names or manual zoning controls. Never infer an additional body from a page or section break. Keep unsupported configurations unsavable with an explanation.
 - [E05](../E05-rich-content-and-fallback/EPIC.md) is reserved for proven document-expression gaps. Existing grid, picture, paragraph, numbering, native equation and safe legacy conversion support are the starting point. Retain strict package validation, passive graphics and the prohibition on object activation.
 - The visible Word page and its logical hit map must have matching document, revision, content view and geometry. Bind authoring intent to logical objects. A stale or uncertain hit cannot edit a neighboring object. Word rendering stays off the pointer path.
