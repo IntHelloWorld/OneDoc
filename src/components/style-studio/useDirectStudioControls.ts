@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { StudioPageMode } from "../../types/studioCompare";
 import type { StudioDirectChanges, StudioDirectContent, StudioDirectOperation } from "../../types/studioPageMap";
 import { pickStudioCompareSourceFile } from "../../lib/tauri";
 import { useAppStore } from "../../store/useAppStore";
@@ -10,7 +11,6 @@ import { useStudioWindowClose } from "./useStudioHistory";
 
 export type Studio = ReturnType<typeof useStyleStudioDraft>;
 type Metadata = "name" | "description";
-type View = "authoring" | "reference" | "preview";
 export interface RangeRestore {
   ids: readonly [string, string];
   firstPage: number;
@@ -142,7 +142,7 @@ export function useDirectStudioControls(studio: Studio, master: DotxTemplateEntr
   const history = useDirectHistory(studio);
   const dirty = studio.isDirtyDraft || !!history.changes;
   studio.externalDirtyRef.current = !!history.changes;
-  const [view, setView] = useState<View>("authoring");
+  const [view, setView] = useState<StudioPageMode>("authoring");
   const [properties, setProperties] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [operation, setOperation] = useState<"pick" | "create">();

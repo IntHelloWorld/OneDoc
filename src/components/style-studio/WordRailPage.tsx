@@ -5,6 +5,10 @@ import type { PageFragment, TargetMap } from "../../lib/studioPageMap/targets";
 import type { PageRect, StudioDirectContent, WordMarkKind } from "../../types/studioPageMap";
 import type { RailWindow, StudioWordPage } from "./studioWordPages";
 
+export const wordPageLabels = {
+  authoring: "模板", complete: "完整示例", starting: "新建文档效果", reference: "参考范文",
+};
+
 export function WordPaper({ page, zoom, mapped, children }: {
   page: StudioWordPage;
   zoom: number;
@@ -16,7 +20,8 @@ export function WordPaper({ page, zoom, mapped, children }: {
   useLayoutEffect(() => {
     const target = surface.current!;
     canvas.className = "block h-auto w-full bg-white shadow-md";
-    const label = identity.mode === "reference" ? "参考范文" : "模板";
+    const label = wordPageLabels[identity.mode];
+    canvas.dataset.mode = identity.mode;
     canvas.setAttribute("aria-label", "Word " + label + "第 " + identity.pageNumber + " 页");
     canvas.dataset.pageNumber = String(identity.pageNumber);
     target.replaceChildren(canvas);

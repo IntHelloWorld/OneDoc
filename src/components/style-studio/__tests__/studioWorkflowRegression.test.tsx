@@ -363,6 +363,14 @@ describe("manual studio workflow across the overlay and application store", () =
     }));
     expect(JSON.parse((await screen.findByTestId("direct-sheet")).textContent!)).toEqual(ordinaryBlocks);
     expect(screen.queryByTestId("studio-direct-reference")).toBeNull();
+    const reopened = screen.getByTestId("direct-sheet");
+    for (const mode of ["complete","starting","authoring"]) {
+      const button = screen.getByTestId("studio-direct-" + mode);
+      fireEvent.click(button);
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+      expect(reopened.dataset.view).toBe(mode);
+      expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+    }
     expect(native.openStudioDraftSession).toHaveBeenLastCalledWith({
       templateId: master.id, expectedRevision: "master-1", expectedShellHash: "shared",
     });
@@ -555,7 +563,9 @@ describe("direct Studio workspace", () => {
     expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
     expect(sheet.dataset.plan).toBeUndefined();
     await history("撤销");
-    fireEvent.click(screen.getByTestId("studio-direct-preview"));
+    fireEvent.click(screen.getByTestId("studio-direct-complete"));
+    expect(JSON.parse(sheet.dataset.plan!)).toEqual(plan);
+    fireEvent.click(screen.getByTestId("studio-direct-starting"));
     expect(JSON.parse(sheet.dataset.plan!)).toEqual(plan);
     await confirmSave("确认保存");
     await waitFor(() => expect(native.saveStudioTemplate).toHaveBeenCalledOnce());
@@ -584,8 +594,10 @@ describe("direct Studio workspace", () => {
     fireEvent.change(name, { target: { value: "Year" } });
     fireEvent.change(name, { target: { value: "Year two" } });
     fireEvent.blur(name);
-    fireEvent.click(screen.getByTestId("studio-direct-preview"));
-    expect(sheet.dataset.view).toBe("preview");
+    fireEvent.click(screen.getByTestId("studio-direct-complete"));
+    expect(sheet.dataset.view).toBe("complete");
+    fireEvent.click(screen.getByTestId("studio-direct-starting"));
+    expect(sheet.dataset.view).toBe("starting");
     fireEvent.click(screen.getByTestId("studio-direct-reference"));
     expect(sheet.dataset.view).toBe("reference");
     fireEvent.keyDown(window, { key: "Escape" });

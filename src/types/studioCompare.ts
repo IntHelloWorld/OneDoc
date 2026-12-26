@@ -114,6 +114,12 @@ export type RenderStudioPagesRequest = {
       directDraft: StudioDirectDraft;
     }
   | {
+      mode: "complete" | "starting";
+      draft?: never;
+      mapPages?: never;
+      directDraft: StudioDirectDraft;
+    }
+  | {
       mode: Exclude<StudioPageMode, "reference">;
       directDraft?: never;
       draft: Pick<RenderStudioDraftPdfRequest,

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle, ArrowLeft, Check, ChevronRight, Download, Eye, FilePlus2,
+  AlertCircle, ArrowLeft, Check, ChevronRight, Download, FilePlus2,
   FileText, Files, FolderOpen, Library, PanelRight, Redo2, RefreshCw,
   RotateCcw, Save, Settings2, Undo2, X,
 } from "lucide-react";
@@ -25,6 +25,12 @@ interface Props {
 
 const tool = "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg p-2 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950 aria-pressed:bg-blue-50 aria-pressed:text-blue-700 disabled:cursor-default disabled:opacity-35";
 const row = "flex w-full items-center gap-2.5 rounded-lg p-2.5 text-left text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer";
+
+const views = [
+  ["authoring", "编辑", "编辑模板内容和样式"],
+  ["complete", "完整示例", "查看含示例和填写样例的 Word 排版"],
+  ["starting", "新建文档效果", "查看新建文档的 Word 排版，不含仅作示例的内容"],
+] as const;
 
 export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
   const path = master ? undefined : studio.sourceDocxPath?.trim();
@@ -90,7 +96,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
           <button type="button" disabled={busy} ref={controls.first} aria-label="返回工作区"
             title="返回工作区" data-testid="studio-return-btn" className={tool}
             onClick={studio.requestReturnToWorkspace}><ArrowLeft size={17} /></button>
-          <div className="mr-auto flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="mr-auto flex min-w-36 flex-1 items-center gap-2.5">
             <div className="hidden size-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700 md:flex">
               <FileText size={18} aria-hidden />
             </div>
@@ -116,15 +122,19 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
             <button type="button" className={tool} onClick={history.redo} disabled={!history.canRedo || busy || changed}
               title="重做 (Ctrl+Y)" aria-label="重做"><Redo2 size={16} /></button>
             <span className="mx-1.5 h-5 w-px bg-slate-200" />
-            {path && <button type="button" className={tool} aria-pressed={view === "reference"}
+            <div role="group" aria-label="模板视图" className="flex gap-0.5 rounded-lg bg-slate-100 p-0.5">
+              {views.map(([mode, title, hint]) =>
+                <button type="button" key={mode} aria-pressed={view === mode} disabled={!session || busy}
+                  data-testid={"studio-direct-" + mode} title={hint} onClick={() => setView(mode)}
+                  className="cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-blue-700 aria-pressed:bg-white aria-pressed:text-blue-700 aria-pressed:shadow-sm disabled:opacity-50">
+                  {title}
+                </button>)}
+            </div>
+            {path && <button type="button" className={tool + " ml-1"} aria-pressed={view === "reference"}
               aria-label="对照原稿" title="对照原稿" disabled={!session || busy} data-testid="studio-direct-reference"
               onClick={() => setView(view === "reference" ? "authoring" : "reference")}>
               <Files size={15} />原稿
             </button>}
-            <button type="button" className={tool} aria-pressed={view === "preview"} disabled={!session || busy}
-              data-testid="studio-direct-preview" onClick={() => setView(view === "preview" ? "authoring" : "preview")}>
-              <Eye size={16} />{view === "preview" ? "退出预览" : "预览"}
-            </button>
           </div>}
           <div className="flex items-center gap-1">
             <button type="button" className={tool} disabled={busy} title="模板库" aria-label="模板库"

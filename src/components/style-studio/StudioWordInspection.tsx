@@ -4,7 +4,7 @@ import { RefreshCw, X } from "lucide-react";
 import type { StudioDraftSessionInfo } from "../../types/studioCompare";
 import { WordPageControls, WordTargetInspector } from "./WordTargetInspector";
 import { ModalDialog } from "../common/ModalDialog";
-import { StudioWordPages, type StudioWordPageState } from "./studioWordPages";
+import { nextStudioPageRevision, StudioWordPages, type StudioWordPageState } from "./studioWordPages";
 
 interface InspectionProps {
   session: StudioDraftSessionInfo;
@@ -39,7 +39,7 @@ function Inspection({ session, fieldRevision, initialPage, close }: InspectionPr
     void viewer.refresh({
       ...(mapping.current && { mapPages: [target.current], timeoutMs: 120_000 }),
       mode: "reference", sessionId: session.sessionId, documentId: session.sourceDocKey,
-      revision: fieldRevision, expectedFieldRevision: fieldRevision, engine: "word",
+      revision: nextStudioPageRevision(), expectedFieldRevision: fieldRevision, engine: "word",
     }, target.current);
   }
   function show(n: number) {

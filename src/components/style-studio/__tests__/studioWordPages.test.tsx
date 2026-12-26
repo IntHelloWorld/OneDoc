@@ -10,6 +10,8 @@ import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
 import { StudioWordInspection } from "../StudioWordInspection";
 
 const renderPages = vi.hoisted(() => vi.fn<(request: RenderStudioPagesRequest) => Promise<StudioPagination>>());
+const cancel = vi.hoisted(() => vi.fn(async (_docKey: string, _revision: number) => {}));
+const pageCount = vi.hoisted(() => vi.fn(() => 81));
 const raster = vi.hoisted(() => vi.fn());
 const destroy = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../studioPdfObjects", () => ({
@@ -17,13 +19,13 @@ vi.mock("../studioPdfObjects", () => ({
     width: 800, height: 600, glyphs: [{ x: 50, y: 70, width: 10, height: 12, text: "x" }], objects: [],
   }),
 }));
-vi.mock("../../../lib/tauri", () => ({ renderStudioPages: renderPages }));
+vi.mock("../../../lib/tauri", () => ({ renderStudioPages: renderPages, cancelRender: cancel }));
 vi.mock("pdfjs-dist", () => ({
   GlobalWorkerOptions: {},
   getDocument: () => ({
     destroy,
     promise: Promise.resolve({
-      numPages: 81,
+      numPages: pageCount(),
       getPage: async (pageNumber: number) => ({
         pageNumber, view: [10, 20, 610, 820], rotate: 90, userUnit: 1,
         getViewport: ({ scale }: { scale: number }) => ({ width: 800 * scale, height: 600 * scale }),
@@ -38,7 +40,7 @@ const request = {
   sessionId: "s", documentId: "letter", mode: "authoring", revision: 1, engine: "word",
   expectedFieldRevision: 0,
   draft: { doc: { id: "letter" }, effectiveProfile: {} },
-} as RenderStudioPagesRequest;
+} as Extract<RenderStudioPagesRequest, { draft: unknown }>;
 
 async function pagination(req: RenderStudioPagesRequest, digits = "10:01"): Promise<StudioPagination> {
   const content = "%PDF-" + digits;
@@ -64,7 +66,14 @@ async function pagination(req: RenderStudioPagesRequest, digits = "10:01"): Prom
 }
 
 beforeEach(() => {
-  renderPages.mockReset().mockImplementation(req => pagination(req));
+  renderPages.mockReset().mockImplementation(async req => ({
+    ...await pagination(req),
+    ...(req.directDraft && req.mode === "authoring" && { directContent: {
+      baseHash: "a".repeat(64), blocks: [{ id: "shared", type: "paragraph" as const, runs: [{ text: "x" }] }],
+    } }),
+  }));
+  pageCount.mockReset().mockReturnValue(81);
+  cancel.mockClear();
   raster.mockReset();
   destroy.mockClear();
 });
@@ -424,24 +433,32 @@ describe("direct Studio print surface", () => {
   } as StudioDraftSessionInfo;
   const profile = BUILTIN_STYLE_PRESETS[0];
 
-  it("prints the pinned master, shares a clean preview and switches to the original without zoning", async () => {
+  it("prints each proof from the pinned draft, skips metadata reprints and switches to the separate original", async () => {
     const ui = render(<DirectStudioCanvas session={session} profile={profile} view="authoring" />);
     const paper = await screen.findByLabelText("Word 模板第 1 页");
     const req = renderPages.mock.calls[0][0];
     expect(req).toMatchObject({ mode: "authoring", documentId: "draft-a", directDraft: { effectiveProfile: profile } });
     expect(req.draft).toBeUndefined();
-    ui.rerender(<DirectStudioCanvas session={session} profile={{ ...profile, name: "changed" }} view="preview" />);
+    ui.rerender(<DirectStudioCanvas session={session} profile={{ ...profile, name: "changed" }} view="authoring" />);
     expect(screen.getByLabelText("Word 模板第 1 页")).toBe(paper);
-    expect(screen.queryByTestId("studio-word-locate")).toBeNull();
     expect(renderPages).toHaveBeenCalledTimes(1);
+    for (const [view, label] of [["complete","完整示例"], ["starting","新建文档效果"]] as const) {
+      ui.rerender(<DirectStudioCanvas session={session} profile={profile} view={view} />);
+      await screen.findByLabelText("Word " + label + "第 1 页");
+      const proof = renderPages.mock.calls.at(-1)![0];
+      expect(proof).toMatchObject({ mode: view, documentId: "draft-a", directDraft: { effectiveProfile: profile } });
+      expect(proof.mapPages).toBeUndefined();
+      expect(screen.queryByTestId("studio-word-locate")).toBeNull();
+    }
 
     ui.rerender(<DirectStudioCanvas session={session} profile={profile} view="reference" />);
     await screen.findByLabelText("Word 参考范文第 1 页");
     expect(screen.queryByLabelText("Word 模板第 1 页")).toBeNull();
-    expect(renderPages.mock.calls[1][0].directDraft).toBeUndefined();
+    expect(screen.queryByLabelText("Word 新建文档效果第 1 页")).toBeNull();
+    expect(renderPages.mock.calls[3][0].directDraft).toBeUndefined();
     ui.rerender(<DirectStudioCanvas session={session} profile={profile} view="authoring" />);
     await screen.findByLabelText("Word 模板第 1 页");
-    expect(renderPages.mock.calls.map(([q]) => q.revision)).toEqual([1,2,3]);
+    expect(renderPages.mock.calls.map(([q]) => q.revision - req.revision)).toEqual([0,1,2,3,4]);
   });
 
   it("retries a failed render with the same content and retires the target map for preview", async () => {
@@ -453,12 +470,179 @@ describe("direct Studio print surface", () => {
     fireEvent.click(screen.getByTestId("studio-word-locate"));
     await screen.findByTestId("studio-word-location");
     expect(renderPages.mock.calls.at(-1)![0].mapPages).toEqual([1,2,3,4,5]);
-    ui.rerender(<DirectStudioCanvas session={session} profile={profile} view="preview" />);
+    ui.rerender(<DirectStudioCanvas session={session} profile={profile} view="complete" />);
     await waitFor(() => expect(renderPages).toHaveBeenCalledTimes(4));
     await waitFor(() => expect(screen.getByTestId("studio-word-raster").getAttribute("aria-busy")).toBe("false"));
     ui.rerender(<DirectStudioCanvas session={session} profile={profile} view="authoring" />);
+    await screen.findByLabelText("Word 模板第 1 页");
     expect(screen.queryByTestId("studio-word-location")).toBeNull();
     expect(renderPages.mock.calls.at(-1)![0].mapPages).toBeUndefined();
+  });
+
+  it("keeps the nearest page and zoom on edited proofs and never borrows editing authority", async () => {
+    const block = { type: "paragraph" as const, id: "shared", runs: [{ text: "Example" }] };
+    const changes = { baseHash: "a".repeat(64), operations: [
+      { type: "update" as const, index: 0, id: block.id, block },
+    ] };
+    const config = { session, profile, changes, onCommit: vi.fn(), onPageSource: vi.fn() };
+    const ui = render(<DirectStudioCanvas {...config} view="complete" />);
+    await screen.findByLabelText("Word 完整示例第 1 页");
+    const field = screen.getByTestId<HTMLInputElement>("studio-word-current");
+    field.value = "8";
+    fireEvent.submit(field.form!);
+    await screen.findByLabelText("Word 完整示例第 8 页");
+    fireEvent.change(screen.getByLabelText("页面缩放"), { target: { value: "125" } });
+    pageCount.mockReturnValueOnce(3);
+    ui.rerender(<DirectStudioCanvas {...config} view="starting" />);
+    await screen.findByLabelText("Word 新建文档效果第 3 页");
+    expect(screen.getByTestId<HTMLInputElement>("studio-word-current").max).toBe("3");
+    expect(screen.getByLabelText<HTMLSelectElement>("页面缩放").value).toBe("125");
+    expect(screen.queryByTestId("studio-word-locate")).toBeNull();
+    expect(screen.queryByTestId("studio-rail-strip")).toBeNull();
+    const changed = { ...config, changes: undefined };
+    ui.rerender(<DirectStudioCanvas {...changed} view="starting" />);
+    await waitFor(() => expect(screen.getByTestId<HTMLInputElement>("studio-word-current").max).toBe("81"));
+    expect(renderPages.mock.calls.map(([r]) => r.directDraft?.changes)).toEqual([changes, changes, undefined]);
+    expect(config.onCommit).not.toHaveBeenCalled();
+    expect(config.onPageSource).not.toHaveBeenCalled();
+    ui.rerender(<DirectStudioCanvas {...config} view="authoring" />);
+    await screen.findByLabelText("Word 模板第 3 页");
+    expect(screen.queryByTestId("studio-word-location")).toBeNull();
+    expect(renderPages.mock.calls.every(([r]) => !r.mapPages)).toBe(true);
+  });
+
+  it("keeps the visible sheet and normalized offset when leaving a scrolled editing window", async () => {
+    const box = vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function(this: HTMLCanvasElement) {
+        const port = this.closest<HTMLDivElement>('[data-testid="studio-word-raster"]');
+        const sheet = this.closest('[data-testid="studio-rail-page"]');
+        const start = sheet ? (Number(this.dataset.pageNumber) - 1) * 620 : 0;
+        return new DOMRect(0, 20 + start - (port?.scrollTop ?? 0), 800, 600);
+      });
+    try {
+      const ui = render(<DirectStudioCanvas session={session} profile={profile} view="authoring" />);
+      await screen.findByLabelText("Word 模板第 1 页");
+      fireEvent.click(screen.getByTestId("studio-word-locate"));
+      await screen.findByLabelText("Word 模板第 3 页");
+      const port = screen.getByTestId("studio-word-raster");
+      port.scrollTop = 1300;
+      fireEvent.scroll(port);
+      expect(screen.getByTestId<HTMLInputElement>("studio-word-current").value).toBe("3");
+      ui.rerender(<DirectStudioCanvas session={session} profile={profile} view="complete" />);
+      await screen.findByLabelText("Word 完整示例第 3 页");
+      expect(port.scrollTop).toBe(60);
+    } finally {
+      box.mockRestore();
+    }
+  });
+
+  it("retires a switched proof, cancels a refresh and ignores both late replies", async () => {
+    const ready = vi.fn();
+    const config = { session, profile, onReadyChange: ready };
+    const ui = render(<DirectStudioCanvas {...config} view="authoring" />);
+    const original = await screen.findByLabelText("Word 模板第 1 页");
+    let finish!: (p: StudioPagination) => void;
+    renderPages.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    ui.rerender(<DirectStudioCanvas {...config} view="complete" />);
+    await waitFor(() => expect(renderPages).toHaveBeenCalledTimes(2));
+    const complete = renderPages.mock.calls[1][0];
+    const surface = screen.getByTestId("studio-direct-canvas");
+    expect(surface.dataset.freshness).toBe("stale");
+    expect(screen.getByTestId("studio-word-proof-status").textContent).toContain("上次「模板」");
+    expect(screen.getByLabelText("Word 模板第 1 页")).toBe(original);
+    expect(ready).toHaveBeenLastCalledWith(false);
+    expect(screen.getByTestId<HTMLInputElement>("studio-word-current").disabled).toBe(true);
+    ui.rerender(<DirectStudioCanvas {...config} view="starting" />);
+    const fresh = await screen.findByLabelText("Word 新建文档效果第 1 页");
+    expect(cancel).toHaveBeenCalledWith("studio-pages:new", complete.revision);
+    expect(ready).toHaveBeenLastCalledWith(true);
+    finish(await pagination(complete));
+    let fail!: (reason: Error) => void;
+    renderPages.mockReturnValueOnce(new Promise((_resolve,reject) => { fail = reject; }));
+    fireEvent.click(screen.getByTestId("studio-word-refresh"));
+    const job = renderPages.mock.calls.at(-1)![0];
+    fireEvent.click(screen.getByTestId("studio-word-cancel"));
+    expect(cancel).toHaveBeenLastCalledWith("studio-pages:new", job.revision);
+    expect(surface.dataset.freshness).toBe("cancelled");
+    expect(screen.getByLabelText("Word 新建文档效果第 1 页")).toBe(fresh);
+    expect(screen.queryByTestId("studio-word-locate")).toBeNull();
+    expect(ready).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByTestId("studio-word-retry"));
+    await waitFor(() => expect(surface.dataset.freshness).toBe("current"));
+    fail(Error("old failure"));
+    await Promise.resolve();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByLabelText("Word 新建文档效果第 1 页")).not.toBe(fresh);
+    expect(screen.queryByLabelText("Word 完整示例第 1 页")).toBeNull();
+  });
+
+  it("does not verify missing Word or substitute engines, and retries the same content", async () => {
+    renderPages.mockRejectedValueOnce(Error("未安装 Word"));
+    const config = { session, profile, view:"starting" as const };
+    render(<DirectStudioCanvas {...config} />);
+    await screen.findByText(/未安装 Word/);
+    const status = screen.getByTestId("studio-word-proof-status");
+    expect(status.textContent).toContain("未验证");
+    expect(screen.queryByTestId("studio-word-current")).toBeNull();
+    renderPages.mockImplementationOnce(async req => ({
+      ...await pagination(req), engine: "wps" as StudioPagination["engine"],
+    }));
+    fireEvent.click(screen.getByTestId("studio-word-retry"));
+    await screen.findByText(/其他引擎/);
+    expect(status.textContent).toContain("未验证");
+    expect(raster).not.toHaveBeenCalled();
+    renderPages.mockImplementationOnce(async req => ({ ...await pagination(req), engineVersion: "16.0" }));
+    fireEvent.click(screen.getByTestId("studio-word-retry"));
+    await screen.findByLabelText("Word 新建文档效果第 1 页");
+    expect(status.textContent).toContain("Microsoft Word 16.0");
+    expect(status.textContent).toContain("最新");
+    expect(renderPages.mock.calls.map(([r]) => r.mode)).toEqual(["starting","starting","starting"]);
+  });
+
+  it("never publishes missing authoring content or unsolicited proof edit data", async () => {
+    const data = { sessionId:"s", documentId:"d", directDraft:{ effectiveProfile: profile },
+      expectedFieldRevision:0, revision:1, engine:"word" as const };
+    const edit = { ...data, mode:"authoring" as const };
+    const viewer = new StudioWordPages();
+    renderPages.mockResolvedValueOnce(await pagination(edit));
+    await viewer.refresh(edit);
+    expect(viewer.state.status).toBe("failed");
+    const proof = { ...data, mode:"starting" as const };
+    const output = await pagination(proof);
+    for (const forbidden of [{ directContent:{ baseHash:"a".repeat(64), blocks:[] } }, { layout:{ pageCount:81, pages:[] } }]) {
+      renderPages.mockResolvedValueOnce({ ...output, ...forbidden });
+      await viewer.refresh(proof);
+      expect(viewer.state.status).toBe("failed");
+      expect(viewer.state.directContent).toBeUndefined();
+    }
+    await viewer.refresh(proof, 1, true);
+    expect(viewer.state.status).toBe("failed");
+    expect(renderPages).toHaveBeenCalledTimes(3);
+    expect(raster).not.toHaveBeenCalled();
+  });
+
+  it("toggles formatting and example overlays independently without reprinting or recording edits", async () => {
+    const onCommit = vi.fn();
+    const directContent = { baseHash:"a".repeat(64), blocks:[
+      { type:"paragraph" as const, id:"shared", runs:[{ text:"x" }] },
+    ], exampleIds:["shared"] };
+    renderPages.mockImplementation(async req => ({ ...await pagination(req), directContent }));
+    render(<DirectStudioCanvas session={session} profile={profile} view="authoring" onCommit={onCommit} />);
+    await screen.findByLabelText("Word 模板第 1 页");
+    fireEvent.click(screen.getByTestId("studio-word-locate"));
+    const purpose = await screen.findByTestId("studio-rail-toggle-purpose");
+    const marks = screen.getByTestId("studio-rail-toggle-marks");
+    expect(screen.getAllByLabelText("仅作示例").length).toBeGreaterThan(0);
+    fireEvent.click(marks);
+    fireEvent.click(purpose);
+    expect(screen.queryByLabelText("仅作示例")).toBeNull();
+    expect(screen.getAllByTestId("studio-rail-marks")).toHaveLength(5);
+    fireEvent.click(marks);
+    fireEvent.click(purpose);
+    expect(screen.getAllByLabelText("仅作示例").length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("studio-rail-marks")).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(renderPages).toHaveBeenCalledTimes(2);
   });
 
   it("restores the edited block only on the automatic map, never on a later overlapping request", async () => {
@@ -529,7 +713,8 @@ describe("direct Studio print surface", () => {
     ui.rerender(<DirectStudioCanvas {...config} />);
     await waitFor(() => expect(renderPages).toHaveBeenCalledTimes(5));
     expect(renderPages.mock.calls.at(-1)![0].directDraft?.changes).toBeUndefined();
-    expect(renderPages.mock.calls.map(([r]) => r.revision)).toEqual([1,2,3,4,5]);
+    const firstRevision = renderPages.mock.calls[0][0].revision;
+    expect(renderPages.mock.calls.map(([r]) => r.revision - firstRevision)).toEqual([0,1,2,3,4]);
   });
 
   it("reports only a current authoring sheet as ready for save review", async () => {

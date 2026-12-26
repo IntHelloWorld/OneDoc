@@ -8,13 +8,20 @@ import type { Point, StudioDirectContent, StudioWordLayout } from "../../types/s
 import { readPrintedPage } from "./studioPdfObjects";
 import { validateExamples } from "./directExamplePlan";
 import { validateStudioFields } from "./directFieldPlan";
-import { renderStudioPages } from "../../lib/tauri";
+import { cancelRender, renderStudioPages } from "../../lib/tauri";
 import type { RenderStudioPagesRequest, StudioPagination } from "../../types/studioCompare";
 
 const DPI_SCALE = 2; // 144 DPI
 const MAX_PIXELS = 6_000_000;
 export const PAGE_LIMIT = 5;
 const encoder = new TextEncoder();
+
+// Word jobs are cancelled by native session key and request ID. A dialog
+// reopening in the same session must never reuse an earlier request ID.
+let revision = 0;
+export function nextStudioPageRevision() {
+  return ++revision;
+}
 
 type Pagination = Readonly<Omit<StudioPagination, "pdfBase64" | "layout" | "directContent">>;
 
@@ -53,7 +60,7 @@ export function selectionPages(start: number, count: number) {
 export interface StudioWordPageState {
   railWindow?: RailWindow;
   directContent?: StudioDirectContent;
-  status: "empty" | "loading" | "ready" | "failed";
+  status: "empty" | "loading" | "ready" | "failed" | "cancelled";
   stale: boolean;
   page?: StudioWordPage;
   error?: string;
@@ -266,6 +273,7 @@ class PagePool {
  * immediately retires all old map bindings, even if its render later fails. */
 export class StudioWordPages {
   private serial = 0;
+  private printing?: RenderStudioPagesRequest;
   private task?: PDFDocumentLoadingTask;
   private pool?: PagePool;
   private visible: StudioWordPageState = { status: "empty", stale: false };
@@ -279,7 +287,19 @@ export class StudioWordPages {
     this.onChange?.(this.visible);
   }
 
+  private async print(request: RenderStudioPagesRequest) {
+    this.printing = request;
+    try {
+      return await renderStudioPages(request);
+    } finally {
+      if (this.printing === request) this.printing = undefined;
+    }
+  }
+
   private release() {
+    const job = this.printing;
+    this.printing = undefined;
+    if (job) void cancelRender("studio-pages:" + job.sessionId, job.revision).catch(console.error);
     this.pool?.retire();
     this.pool = undefined;
     const task = this.task;
@@ -293,6 +313,14 @@ export class StudioWordPages {
     this.publish({ status: "empty", stale: false });
   }
 
+  cancel() {
+    if (this.visible.status !== "loading") return;
+    ++this.serial;
+    this.release();
+    const { page } = this.visible;
+    this.publish({ page, stale: !!page, status: "cancelled" });
+  }
+
   private fail(error: unknown) {
     const { page } = this.visible;
     this.publish({ page, stale: !!page, status: "failed", error: error instanceof Error ? error.message : String(error) });
@@ -301,18 +329,25 @@ export class StudioWordPages {
   async refresh(request: RenderStudioPagesRequest, pageNumber = 1, select = false) {
     const id = ++this.serial;
     this.release();
-    const old = this.visible.page;
-    const page = old?.identity.sessionId === request.sessionId
-      && old.identity.documentId === request.documentId && old.identity.mode === request.mode ? old : undefined;
+    const old = this.visible.railWindow?.pages.find(p => p.identity.pageNumber === pageNumber)
+      ?? this.visible.page;
+    // A direct proof can display the last print of this draft while Word
+    // works. Keep its actual mode on the canvas and retire every old map.
+    const page = old?.identity.sessionId === request.sessionId && old.identity.documentId === request.documentId
+      && (old.identity.mode === request.mode || (request.directDraft && old.identity.mode !== "reference"))
+      ? old : undefined;
     this.publish({ page, stale: !!page, status: "loading" });
     try {
       const snapshot = structuredClone(request);
-      const { pdfBase64, layout, directContent, ...pagination } = await renderStudioPages(snapshot);
+      const proof = snapshot.directDraft && snapshot.mode !== "authoring";
+      if (proof && (snapshot.mapPages !== undefined || select)) throw Error("校样不支持编辑定位");
+      const { pdfBase64, layout, directContent, ...pagination } = await this.print(snapshot);
       if (id !== this.serial) return;
       if (!accepts(snapshot, pagination)) {
         throw new Error("排版结果不是当前版本的 Word 页面，其他引擎或近似预览无法用于定位");
       }
-      if (directContent !== undefined) {
+      if (proof && (layout !== undefined || directContent !== undefined)) throw Error("校样含有意外的编辑信息");
+      if (directContent !== undefined || (snapshot.directDraft && snapshot.mode === "authoring")) {
         if (!directContent || !snapshot.directDraft || pagination.mode !== "authoring"
             || typeof directContent.baseHash !== "string" || !/^[0-9a-f]{64}$/.test(directContent.baseHash)
             || !Array.isArray(directContent.blocks) || directContent.blocks.some(b => typeof b?.id !== "string"
@@ -323,7 +358,8 @@ export class StudioWordPages {
         validateStudioFields(directContent);
         validateExamples(directContent);
       }
-      if (snapshot.directDraft?.changes && snapshot.directDraft.changes.baseHash !== directContent?.baseHash) {
+      if (snapshot.mode === "authoring" && snapshot.directDraft?.changes
+          && snapshot.directDraft.changes.baseHash !== directContent?.baseHash) {
         throw new Error("编辑所用的模板版本已失效");
       }
       const data = await decodePdf(pdfBase64, pagination.pdfSha256);

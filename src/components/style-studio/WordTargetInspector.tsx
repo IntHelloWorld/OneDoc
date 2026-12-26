@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Pilcrow } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pilcrow, Tags } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type { TargetKind } from "../../lib/studioPageMap/targets";
 import type { PageHit, StudioWordPages, StudioWordPageState } from "./studioWordPages";
@@ -40,7 +40,7 @@ export function WordPageControls({ state, show, visible }: {
     <form onSubmit={event => {
       event.preventDefault();
       const input = event.currentTarget.elements.namedItem("page") as HTMLInputElement;
-      if (input.checkValidity()) show(input.valueAsNumber);
+      if (state.status === "ready" && input.checkValidity()) show(input.valueAsNumber);
     }}>
       <input key={identity?.outputId + ":" + page} className="w-14 rounded-md border border-slate-200 bg-white px-1 py-1 text-center tabular-nums"
         data-testid="studio-word-current" aria-label="跳至页码" name="page" type="number" min={1} max={count}
@@ -56,6 +56,7 @@ export function WordPageControls({ state, show, visible }: {
 
 interface Props {
   controls?: ReactNode;
+  placeholder?: ReactNode;
   editor?: DirectEditorContext;
   location?: FieldLocation;
   preview?: boolean;
@@ -97,7 +98,7 @@ function railStatus({ selection, pending, dragging, reason, hover, editable, ass
 
 const markLegend = "¶ 段落或空段，→ 制表符，↵ 换行，· 空格，¤ 单元格结束，§ 分节，↡ 分页符，↥ 段前分页";
 
-export function WordTargetInspector({ viewer, state, locate, controls, preview, onVisible, editor, location }: Props) {
+export function WordTargetInspector({ viewer, state, locate, controls, placeholder, preview, onVisible, editor, location }: Props) {
   const raster = useRef<HTMLDivElement>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
   const position = useRef<ViewAnchor | undefined>(undefined);
@@ -106,6 +107,7 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
   const [zoom,setZoom] = useState(controls ? -1 : 100);
   const [mode,setMode] = useState<TargetKind>("text");
   const [marks,setMarks] = useState(false);
+  const [purposes,setPurposes] = useState(true);
   const [hit,setHit] = useState<PageHit>();
   const [miss,setMiss] = useState(false);
   const { page, status } = state;
@@ -149,7 +151,8 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
     const jump = sheet && lastState.current?.railWindow === sheet && lastState.current !== state;
     lastState.current = state;
     if (!sheet) visible.current = undefined;
-    const same = !jump && previous?.requested === page.identity.pageNumber;
+    const same = !jump && previous && (previous.requested === page.identity.pageNumber
+      || previous.visible === page.identity.pageNumber);
     const target = (same && sheet?.pages.find(p => p.identity.pageNumber === previous.visible)) || page;
     const box = target.canvas.getBoundingClientRect();
     const top = port.getBoundingClientRect().top + 20;
@@ -163,7 +166,7 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
   const { hover, selection, pending, editable, dragging, reason } = sheet ? feedback : {};
   const ordinal = hover?.unit.owner.unit?.ordinal;
   const policy = active?.content.protection;
-  const purpose = ordinal === undefined || !policy ? ""
+  const purpose = !purposes || ordinal === undefined || !policy ? ""
     : ordinal < policy.prefixIds.length ? "开头固定 · "
     : ordinal >= active.content.blocks.length-policy.suffixIds.length ? "结尾固定 · " : "";
   const message = sheet ? purpose + railStatus(feedback) : inspected.length && hit ? description(hit)
@@ -191,9 +194,14 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
           className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-700">
           <Pilcrow size={14} />标记
         </button>}
+        {sheet && active && <button type="button" data-testid="studio-rail-toggle-purpose" aria-label="显示模板用途"
+          title="显示固定范围和仅作示例的内容" aria-pressed={purposes} onClick={() => setPurposes(!purposes)}
+          className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-700">
+          <Tags size={14} />用途
+        </button>}
         <span role="status" data-testid="studio-word-location"
           title={message + (sheet ? "。上下键选择段落，按住 Shift 扩选，Esc 取消。" : "")}
-          className="w-56 shrink-0 truncate text-slate-600">{message}</span>
+          className="min-w-32 flex-1 truncate text-slate-600">{message}</span>
       </> : <button type="button" className="rounded px-2 py-1 text-blue-700 hover:bg-blue-50 disabled:opacity-40"
         disabled={!enabled} onClick={locate} data-testid="studio-word-locate">
         {controls ? "选择段落和文字" : "定位本页内容"}
@@ -230,9 +238,10 @@ export function WordTargetInspector({ viewer, state, locate, controls, preview, 
       }}
       style={{ containerType: "size", overflowAnchor: "none" }}
       className={"min-h-0 flex-1 space-y-5 overflow-auto bg-slate-100 px-6 py-5 outline-offset-[-2px] focus-visible:outline-blue-500 " +
-        (sheet ? "touch-none select-none cursor-text" : targets ? "cursor-crosshair" : "")}>
+        (sheet ? "touch-none select-none cursor-text" : targets ? "cursor-crosshair" : state.stale ? "opacity-70" : "")}>
+      {!page && placeholder}
       {sheet ? sheet.pages.map(item =>
-        <WordRailPage key={item.identity.outputId} page={item} zoom={zoom} marks={marks} content={active?.content}
+        <WordRailPage key={item.identity.outputId} page={item} zoom={zoom} marks={marks} content={purposes ? active?.content : undefined}
           units={sheet.rail.units} selected={pending ?? selection}
           hover={hover?.unit.pieces.some(p => p.pageNumber === item.identity.pageNumber) ? hover.unit : undefined}
           fragment={hover?.pageNumber === item.identity.pageNumber ? hover.fragment : undefined} />)
