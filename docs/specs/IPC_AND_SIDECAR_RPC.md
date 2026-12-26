@@ -335,6 +335,8 @@ A table may carry an explicit [grid](./OD_FORMAT_AND_ODXML.md). Its optional omi
 
 Before forwarding an [`od_edit` call](./AGENT_TOOLS_AND_LINTER.md#33-atomic-multiedit-semantics-od_edit--applyatomicbatchxmledits), the Sidecar compares Pi’s validated arguments with the original values in `beforeToolCall`. An implicit conversion blocks the call before it reaches the host.
 
+The same check covers nested rows and cell values in [structured actions](./AGENT_TOOLS_AND_LINTER.md#38-structured-writing-actions). The host validates the entire batch. It owns new IDs and retains the approval record in memory. The direct-writing prompt uses `[direct-writing-v1]`. During compaction the Sidecar recognizes that marker or a saved `od_tree` writing result, skips older tool outputs and requests a fresh discovery before editing. The recent conversation window remains intact.
+
 ### 3.2 Inbound `RpcCommand`s (20 Commands · `KNOWN_RPC_COMMAND_TYPES`)
 
 Every inbound frame passes `validateInboundRpcCommand()` before dispatch; non-objects, unknown commands, malformed `requestId` values, or missing fields fail immediately with `command_result(ok: false)` / `test_connection_result(ok: false)` / `error`:

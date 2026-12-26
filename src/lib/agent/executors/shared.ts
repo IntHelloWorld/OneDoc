@@ -1,4 +1,5 @@
 import { useAppStore } from "../../../store/useAppStore";
+import { reviewWritingBatch } from "../../../store/services/writingActions";
 import {
   collectBaselineBlockIds as collectDocBaselineBlockIds,
   collectStyleFontList as collectProfileFontList,
@@ -9,7 +10,7 @@ import {
   type CanonicalOdXmlState,
 } from "../../odxml/index";
 import { normalizeDocumentFields } from "../../templateFields";
-import { protectedSource, writingRevision, writingContextIssue, STALE_WRITING_ERROR } from "../../writingPolicy";
+import { isProjectionMaster, protectedSource, writingRevision, writingContextIssue, STALE_WRITING_ERROR } from "../../writingPolicy";
 import type { DocBlock } from "../../../types/document";
 import type { FileTreeNode } from "../../../types/workspace";
 
@@ -44,10 +45,12 @@ export function isPlainJsonActive(): boolean {
 
 export function checkEditableDocumentOwnership(): string | null {
   const state = useAppStore.getState();
+  if (state.styleStudioOpen || isProjectionMaster(state.activeNativeTemplate)) return STALE_WRITING_ERROR;
   const { activeFileKind, activeFileName, activeFilePath } = state;
   const issue = writingContextIssue(state);
   if (issue) return issue;
   if (state.pendingDiff && state.pendingDiff.writingRevision !== writingRevision(state)) return STALE_WRITING_ERROR;
+  if (state.pendingDiff?.writingBatch && reviewWritingBatch(state,state.pendingDiff)) return STALE_WRITING_ERROR;
   const pathHint = activeFilePath ? `（路径: ${activeFilePath}）` : "";
   if (activeFileKind === "docx") {
     return `当前打开的「${activeFileName}」${pathHint}是外部只读 .docx 文件，严禁通过 od_tree / od_read / od_search / od_edit / od_write 读取或改写其内容。如需阅读参考其文本，请调用 read_workspace_file；如需编辑或修订该文档，请提示用户先在界面中将其转换为 .od 文档。`;

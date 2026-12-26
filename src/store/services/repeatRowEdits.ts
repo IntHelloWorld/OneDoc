@@ -18,10 +18,11 @@ function ruleFor(form: WritingFieldForm, blockId: string): RepeatRowRule {
   return rule;
 }
 
-/** The caller checks the live document revision. No caller-supplied row ID,
- * initial value, field reference or grid is accepted for insertion. */
-function changeRepeatRow(
+/** The caller checks the live revision. Only the host can issue the identity,
+ * which the review service retains privately for deterministic replay. */
+export function changeRepeatRow(
   doc: DocDocument, form: WritingFieldForm, change: RepeatRowChange,
+  issueId = () => "r_"+crypto.randomUUID().replaceAll("-",""),
 ): DocDocument {
   const rule = ruleFor(form, change.blockId);
   const index = doc.blocks.findIndex(block => block.id === rule.blockId);
@@ -29,7 +30,7 @@ function changeRepeatRow(
   if (table?.type !== "table" || !table.grid) throw Error(invalid);
   const rows = [...(table.grid.repeatRows ?? [])];
   if (change.type === "append" && Object.keys(change).length === 2) {
-    rows.push({ id:"r_"+crypto.randomUUID().replaceAll("-",""), values:{} });
+    rows.push({ id:issueId(), values:{} });
   } else if (change.type === "value" && Object.keys(change).length === 5) {
     const { rowId,key,value } = change;
     const at = rows.findIndex(row => row.id === rowId);

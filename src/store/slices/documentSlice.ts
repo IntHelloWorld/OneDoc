@@ -119,7 +119,9 @@ export function createDocumentSlice(
     const { undoStack, redoStack } = ctx.historyManager.snapshot();
     const stack = direction === "undo" ? undoStack : redoStack;
     const target = stack[stack.length - 1];
-    if (!target || reject(writingHistoryIssue(state, target))) return;
+    if (!target) return;
+    const reviewed = ctx.historyManager.isReviewedTransition(direction,state.document,target);
+    if (reject(writingHistoryIssue(state, target, reviewed))) return;
     // History snapshots contain blocks, while layout definitions live in the current style.
     // Validate before changing either stack or releasing any retained assets.
     const activeStyle = state.getActiveStyle();
@@ -141,7 +143,7 @@ export function createDocumentSlice(
       return;
     }
     const restored = norm.blocks === target.blocks ? target : { ...target, blocks: norm.blocks };
-    if (reject(writingHistoryIssue(state, restored))) return;
+    if (reject(writingHistoryIssue(state, restored, reviewed))) return;
     const repr = deriveDocumentRepresentations({
       includeIds: isProtectedWriting(state),
       doc: restored,

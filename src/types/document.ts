@@ -348,6 +348,8 @@ export interface VirtualSectionInfo {
 
 export interface PendingDiff {
   id: string;
+  /** One indivisible decision. Authority stays in the Store's private replay record. */
+  writingBatch?: true;
   /** Bound to the exact live revision of a protected writing document. */
   writingRevision?: string;
   proposedTitle?: string;

@@ -35,10 +35,12 @@ import {
 import { scheduleAutoSaveIfNeeded } from "../services/autoSaveController";
 import { deriveDocumentRepresentations } from "../services/documentHelpers";
 import { transactMultiBody } from "../services/multiBodyTransaction";
+import { finishWritingBatch, genericLayoutIssue, prepareWritingBatch, reviewWritingBatch } from "../services/writingActions";
 
 export type DiffSlice = Pick<
   AppState,
   | "pendingDiff"
+  | "proposeWritingBatch"
   | "applyAgentProposal"
   | "decideMultiBodyReview"
   | "acceptDiffEntry"
@@ -71,7 +73,10 @@ function validArtworkChange(
 
 function reviewIssue(state: AppState, diff: PendingDiff): string | null {
   if (isMultiBodyWriting(state)) return STALE_WRITING_ERROR;
+  if (diff.writingBatch) return reviewWritingBatch(state,diff);
   if (diff.writingRevision !== writingRevision(state)) return STALE_WRITING_ERROR;
+  const layoutIssue = genericLayoutIssue(state,diff.proposedBlocks) ?? genericLayoutIssue(state,resolveAcceptAllDiffs(diff));
+  if (layoutIssue) return layoutIssue;
   if (!diff.writingRevision) return null;
   const doc = state.document;
   if (!deepEqual(doc.blocks, diff.baseBlocks)) return STALE_WRITING_ERROR;
@@ -105,6 +110,7 @@ export function createDiffSlice(
     newTitle?: string, proposedFields?: Record<string, string>
   ) {
     const state = get();
+    if (state.pendingDiff?.writingBatch) return STALE_WRITING_ERROR;
     if (!Array.isArray(proposedBlocks)) {
       // A session proposal carries its original pins, even for an append. Never
       // substitute the most recent key or turn legacy positional arguments into scope.
@@ -122,7 +128,7 @@ export function createDiffSlice(
     const activeStyle = state.getActiveStyle();
     const nextTitle = newTitle?.trim() || cur.title;
     const revision = writingRevision(state);
-    const invalid = (state.pendingDiff && reviewIssue(state, state.pendingDiff)) ??
+    const invalid = (state.pendingDiff && reviewIssue(state, state.pendingDiff)) ?? genericLayoutIssue(state,proposedBlocks) ??
       writingChangeIssue(state, {
         ...cur, blocks: proposedBlocks,
         fields: proposedFields ?? state.pendingDiff?.proposedFields ?? cur.fields,
@@ -209,6 +215,12 @@ export function createDiffSlice(
 
   return {
     pendingDiff: null,
+    proposeWritingBatch: request => {
+      const prepared = prepareWritingBatch(get(), request);
+      if (typeof prepared === "string") return prepared;
+      set({ pendingDiff:prepared, viewMode:"preview" });
+      return null;
+    },
     applyAgentProposal,
     decideMultiBodyReview: (key, token, unitIds, accept) =>
       transactMultiBody(set, get, { action: "decide", key, token, unitIds, accept }),
@@ -216,6 +228,7 @@ export function createDiffSlice(
   acceptDiffEntry: (key) => {
     const state = get();
     const diff = state.pendingDiff;
+    if (diff?.writingBatch) return state.showToast("info","请在顶部整批接受或拒绝此建议。");
     if (!diff || rejectReview(state, reviewIssue(state, diff))) return;
     if (diff.writingRevision && !diff.entries.some(e => e.key === key && e.kind !== "unchanged")) {
       rejectReview(state, STALE_WRITING_ERROR);
@@ -299,6 +312,7 @@ export function createDiffSlice(
   rejectDiffEntry: (key) => {
     const state = get();
     const diff = state.pendingDiff;
+    if (diff?.writingBatch) return state.showToast("info","请在顶部整批接受或拒绝此建议。");
     if (!diff || rejectReview(state, reviewIssue(state, diff))) return;
     const { nextBase, remaining } = resolveDiffEntry(diff, key, false);
     if (diff.writingRevision) {
@@ -368,12 +382,12 @@ export function createDiffSlice(
     const activeStyle = state.getActiveStyle();
     const resolvedBlocks = resolveAcceptAllDiffs(diff);
     if (!validArtworkChange(state, resolvedBlocks)) return;
-    const norm = normalizeBlocksAgainstProfile(resolvedBlocks, activeStyle, {
+    const norm = diff.writingBatch ? { blocks:resolvedBlocks } : normalizeBlocksAgainstProfile(resolvedBlocks, activeStyle, {
       writingPolicy: protectedSource(state)?.policy,
       migrateLegacyNum: true,
     });
     if (!canAcceptChanges(state, norm.blocks)) return;
-    const reconciled = diff.writingRevision ? norm.blocks : reconcileBlockIds(cur.blocks, norm.blocks);
+    const reconciled = diff.writingRevision || diff.writingBatch ? norm.blocks : reconcileBlockIds(cur.blocks, norm.blocks);
     const resolvedFields =
       diff.proposedFields !== undefined
         ? normalizeDocumentFields(diff.proposedFields)
@@ -386,8 +400,9 @@ export function createDiffSlice(
       ...(resolvedFields ? { fields: resolvedFields } : {}),
       updatedAt: new Date().toISOString(),
     };
-    if (rejectReview(state, writingChangeIssue(state, nextDoc))) return;
-    const historyPatch = ctx.historyManager.record(cur, { kind: "discrete" });
+    // The checked replay above already validated the exact structured
+    // result. A general-purpose proposal never gets that authority.
+    if (!diff.writingBatch && rejectReview(state, writingChangeIssue(state, nextDoc))) return;
     const repr = deriveDocumentRepresentations({
       includeIds: isProtectedWriting(state),
       doc: nextDoc,
@@ -396,6 +411,10 @@ export function createDiffSlice(
       activeStyle,
       prevRawText: state.rawText,
     });
+    const historyPatch = ctx.historyManager.record(cur, {
+      kind:"discrete", ...(diff.writingBatch && {reviewedBatch:nextDoc}),
+    });
+    if (diff.writingBatch) finishWritingBatch(state,diff);
     const nextAssets =
       state.activeFileKind === "od"
         ? pruneUnreferencedOdAssets(
@@ -431,7 +450,8 @@ export function createDiffSlice(
     const state = get();
     if (isMultiBodyWriting(state)) return;
     const diff = state.pendingDiff;
-    if (diff && !diff.writingRevision && !isProtectedWriting(state)) {
+    if (diff?.writingBatch) finishWritingBatch(state,diff);
+    if (diff && !diff.writingBatch && !diff.writingRevision && !isProtectedWriting(state)) {
       const keptBlocks = resolveRejectAllDiffs(diff);
       const cur = state.document;
       const activeStyle = state.getActiveStyle();

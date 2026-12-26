@@ -165,7 +165,7 @@ export function PendingDiffStrip({
     <div className="px-4 py-3 border-t border-[var(--border-hairline)] shrink-0 space-y-2.5 bg-[var(--surface-shell)]">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-[#0F172A] tabular-nums">
-          {revisionItems.length} 处待审阅修订
+          {pendingDiff.writingBatch ? "一组待审阅建议 · 整批决定" : revisionItems.length + " 处待审阅修订"}
         </span>
         <div className="flex items-center gap-1.5 shrink-0">
           <button

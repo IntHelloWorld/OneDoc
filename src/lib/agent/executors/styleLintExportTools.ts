@@ -3,7 +3,8 @@ import { sessionFor, stillActive } from "../../../store/services/multiBodySessio
 import { useAppStore } from "../../../store/useAppStore";
 import { autoFixLintIssues, lintDocument } from "../../docLinter";
 import {
-  FIXED_STYLE_ERROR, isMultiBodyWriting, isProjectionMaster, isProtectedWriting, STALE_WRITING_ERROR, writingChangeIssue, writingRevision,
+  FIXED_STYLE_ERROR, isMultiBodyWriting, isProjectionMaster, isProtectedWriting, isWritingSnapshot,
+  STALE_WRITING_ERROR, writingChangeIssue, writingRevision,
 } from "../../writingPolicy";
 import { findReferencesToChangedNumbers } from "../../numbering";
 import { buildChangedReferenceSummary } from "../../odxml/index";
@@ -49,6 +50,14 @@ export function executeInspectStyleProfile(
     });
   }
   const active = store.getActiveStyle();
+  if (store.styleStudioOpen || isProjectionMaster(store.activeNativeTemplate)) return toolErr({error:STALE_WRITING_ERROR});
+  if (isProtectedWriting(store) || isWritingSnapshot(store.activeNativeTemplate)) {
+    const issue = checkEditableDocumentOwnership();
+    if (issue) return toolErr({error:issue});
+    const { id,name,category,page,typography,table,numbering } = active;
+    return toolOk({readOnly:isProtectedWriting(store),activeStyle:{id,name,category,page,typography,table,numbering},
+      availableStyles:[],note:"可复用表格和写作目标请查看 od_tree 的 writing。"});
+  }
   // A direct master is available only in the creation picker. Never advertise
   // its title as an Agent style option, even beside a detached snapshot.
   const masters = new Set(store.dotxTemplates.filter(isProjectionMaster).map(entry => entry.id));
@@ -64,13 +73,14 @@ export function executeUpdateStyleProfile(
   args: Record<string, unknown>,
   store: AgentStoreState
 ): ToolExecutionOutcome {
-  if (isProtectedWriting(store)) return toolErr({ error: FIXED_STYLE_ERROR });
+  if (isProtectedWriting(store) || store.pendingDiff?.writingBatch || store.styleStudioOpen ||
+      store.dotxTemplates.some(t => isProjectionMaster(t) && t.id === args.styleId)) return toolErr({ error: FIXED_STYLE_ERROR });
   if (args.styleId) {
     const target = store
       .getAllStyles()
       .find((s) => s.id === String(args.styleId));
     if (!target) {
-      return toolErr({ error: `未找到样式 ID: ${String(args.styleId)}` });
+      return toolErr({ error:"未找到可用的样式。" });
     }
     if (!store.switchDocumentTemplate(target.id)) {
       return toolErr({ error: "无法切换模板，请检查目标模板能否保留当前文档引用的标题版式和级别。" });

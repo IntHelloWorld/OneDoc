@@ -22,9 +22,9 @@
 | **`.od` Semantic Five-Tool Suite** | `od_tree` | None | Rejects external read-only `.docx`/`.pdf` and `.json`; returns virtual section outline (`sectionId`, computed `displayNumber`, line span, block count, word count), `docRevision`, `totalLines`, `hasPendingDiff`, `assets` (filenames only), and summary `template` metadata |
 | | `od_read` | `sectionId?`, `startLine?`, `endLine?` | Rejects read-only files; returns constrained XHTML slice with plain 1-based line numbers (`N: ...`) by section or line range, section `revision`, and document `docRevision` |
 | | `od_search` | `query*`, `regex?`, `caseSensitive?`, `maxResults?` (default `30`, cap `100`) | Rejects read-only files; searches in-memory working AST (including unsaved edits and `pendingDiff`) across computed headings, body text, lists, quotes, code blocks, tables, captions, and TOCs; returns `line`, `sectionId`, `sectionTitle`, `snippet`, and `docRevision` |
-| | `od_edit` | `summary*`, `edits*`, `sectionId?`, `expectedRevision?` | Rejects read-only files; executes single-snapshot atomic MultiEdit (`oldText` and/or `startLine`/`endLine`) and submits result to canvas `PendingDiff` review (see Section 3) |
+| | `od_edit` | `summary*`, `edits*`, `sectionId?`, `expectedRevision?` | Submits either atomic XML edits or a [structured writing batch](#38-structured-writing-actions) for canvas review. |
 | | `od_write` | `summary*`, `xml*`, `ownerId?`, `sectionId?`, `expectedRevision?` | Submit a full document or section for review. Multi-body writes require an owner and revision (see Section 3.7). |
-| **Style & Linting** | `inspect_style_profile` | None | Returns the active `StyleProfile` (`activeStyle`) and selectable `availableStyles` (`id`, `name`, `category`). Exclude creation-only masters from the choices. |
+| **Style & Linting** | `inspect_style_profile` | None | Returns the active style and selectable styles. Detached writing limits the response to active formatting and omits master choices and source metadata. |
 | | `update_style_profile` | `styleId?`, `bodyFontZh?`, `bodySizePt?`, `bodyLineSpacingValue?`, `bodyFirstLineIndentChars?`, `tableStyle?`, `numberingEnabled?` | Switches the bound template or writes document-scoped RFC 6901 overrides. The machine template library under `<app_data_dir>/templates/*.dotx` stays unchanged. An incompatible heading layout makes the switch return `isError: true` before any requested tweaks run. Invalid overrides also return `isError: true`. |
 | | `lint_document` | `autoFix?`, `checkFonts?` | Rejects read-only files; runs `lintDocument` (optionally calling `check_installed_fonts`); when `autoFix: true`, runs `autoFixLintIssues`, updates the document, refreshes `lintReport`, and reports `staleReferences` |
 | **Workspace Reference Files** | `list_workspace_files` | None | Lists tracked references from the current workspace tree with paths and kinds. Excludes private application data, templates and render artifacts. |
@@ -75,7 +75,7 @@ OneDoc propagates explicit boolean failure flags end-to-end across Sidecar and h
 
 ### 3.3 Atomic MultiEdit Semantics (`od_edit` · `applyAtomicBatchXmlEdits`)
 
-1. **Input contract.** Both browser and Sidecar calls require a string `summary` and a non-empty `edits` array. Each entry must provide a string `newText` and a locator (`oldText`, `startLine`, or both). To delete a match, pass `newText: ""` explicitly. Top-level `oldText` and `newText` cannot replace the array. If supplied, `sectionId` and `expectedRevision` must be non-blank strings.
+1. **XML input contract.** Both browser and Sidecar calls require a string `summary` and a non-empty `edits` array. Each XML entry must provide a string `newText` and a locator (`oldText`, `startLine`, or both). To delete a match, pass `newText: ""` explicitly. Top-level `oldText` and `newText` cannot replace the array. If supplied, `sectionId` and `expectedRevision` must be non-blank strings.
    - The Sidecar checks the original tool call against Pi's validated arguments before forwarding it. Any implicit type conversion rejects the call. The shared [host executor](../../src/lib/agent/executors/odTools.ts) validates the batch for both transports and leaves any existing proposal intact on failure.
    - A body edit preserves the document title even when it differs from the visible title block. Only a change to that block supplies a new title to the review system.
 2. **Single-snapshot resolution & aggregated error reporting:**
@@ -116,9 +116,9 @@ Both `od_write` and `od_edit` check the complete normalized proposal against the
 
 For an open `protected_writing` snapshot, `od_tree.protectedWriting` supplies `prefixIds`, `suffixIds`, `editableFieldKeys` and `requiresExpectedRevision: true`. The transient XML returned by `od_read` includes block IDs. Preserve fixed elements verbatim in the same leading and trailing positions, including their IDs and local formatting. Ordinary documents keep the ID-free view and revision rules above.
 
-For [inline fields](./OD_FORMAT_AND_ODXML.md#17-inline-writing-fields), `od_tree.protectedWriting.form` describes the allowed keys, labels and occurrences. The accompanying instructions direct the Agent to edit `od-fields` by key. Preserve each `od-ref` in its original host and origin, with its ID, order and formatting intact. Equal labels can identify independent keys. One key can fill multiple references. Neither field definitions nor proof text are writable through this interface.
+For [inline fields](./OD_FORMAT_AND_ODXML.md#17-inline-writing-fields), `od_tree.protectedWriting.form` describes the allowed keys, labels and occurrences. Use the structured `field` action for filling. Preserve each `od-ref` in its original host and origin, with its ID, order and formatting intact. Equal labels can identify independent keys. One key can fill multiple references. Neither field definitions nor proof text are writable through this interface.
 
-Both `od_edit` and `od_write` require the current `expectedRevision` for every protected write. Obtain `docRevision` from a fresh document read or the section `revision` from `od_read(sectionId)`. These tokens bind normalized XML to the document identity, path, editor revision, disk revision, writing snapshot and policy. A section token also binds the section ID. Undo to equal text and a save to a different package revision both invalidate earlier tokens. A stale proposal must be dismissed before building on the changed document.
+Both `od_edit` and `od_write` require the current `expectedRevision` for every protected write. For XML obtain `docRevision` from a fresh document read or the section `revision` from `od_read(sectionId)`. These tokens bind normalized XML to the document identity, path, editor revision, disk revision, writing snapshot and policy. A section token also binds the section ID. Undo to equal text and a save to a different package revision both invalidate earlier tokens. A stale proposal must be dismissed before building on the changed document.
 
 The Agent can change ordinary content between the fixed ends, including either inner boundary. Keep at least one body block. Changes to sections, fixed structure, formatting, bindings or shared styles are refused. Whole-document writes can set only declared single-line field values of at most 4096 UTF-16 units. Section writes preserve fields. A protected review stages title and value changes with the proposed blocks. The Store verifies the complete proposal again before accepting a single change, accepting all changes or updating a pending review.
 
@@ -151,6 +151,23 @@ Each target reports `ownerId`, `blockId`, `writable`, `operations`, `startLine` 
 For each [batch edit](../../src/lib/agent/executors/multiBodyEdits.ts), name the writable `ownerId` and `blockId` together. Supply a unique `oldText` within that block or absolute source lines, plus a string `newText`. Remove the displayed line number prefix. Keep indentation, identifiers, markers and block boundaries. Disjoint edits can target different owners. To update a linked value, submit only `fieldKey` and plain `newText` in an item using the whole-document revision. All its occurrences share one decision. For `od_write`, supply top-level `ownerId` and `xml` copied from the corresponding read, preserving the final newline on whole-document writes. Native replay validates the same before-images, generation and parent token used to construct the proposal.
 
 ---
+
+### 3.8 Structured writing actions
+
+With no pending review, `od_tree.writing` describes an eligible single-body writing snapshot or a document with a reusable table layout. [Discovery](../../src/store/services/writingActions.ts) lists built-in typography roles, current block IDs and types, editable fields and their linked occurrences, approved patterns with ordered row IDs, and reusable layout IDs, names and fixed column counts where applicable. Cell and row coordinates are zero-based. Selection is a hint. Use stable IDs and ask the writer when multiple targets fit. The model receives no master, example blocks, private assets or authoring offsets.
+
+Pass the opaque `writing.revision` as `expectedRevision` to `od_edit`, with a single-line `summary` of up to 256 UTF-16 units and 1–128 `edits`. Every item in this mode supplies an `action`. Do not mix XML locators, section IDs or multi-body owners into the batch.
+
+| Action | Other properties | Meaning |
+| --- | --- | --- |
+| `field` | `fieldKey`, `newText` | Change all approved occurrences of this key, including linked cells. Empty text clears it. |
+| `appendRow` | `blockId`, optional `values` array of `{fieldKey,newText}` | Append one row at the authorized boundary. The host creates a fresh ID. Omitted values stay empty. |
+| `rowValue` | `blockId`, `rowId`, `fieldKey`, `newText` | Update only that key within the selected existing row. |
+| `newTable` | `afterBlockId`, `layoutId`, `headers`, `rows`, optional `caption` | Require `canInsertAfter` on a writable target and use the same [table factory](../../src/lib/style/reusableTables.ts) as the writer. |
+
+Each field value must be single-line text of at most 4096 UTF-16 units. A value or insertion anchor can be targeted once per batch. Multiple row appends are ordered. Bound new tables to 65,536 cells across the batch. The request and resulting XML must each fit 20 MiB. A rejected action leaves the document, review and history unchanged. A stale token returns `OD_REVISION_CONFLICT` and `conflict: true`. Invalid targets and payloads return `OD_PROTECTED` without reflecting rejected identifiers. Both results set `isError: true`.
+
+A successful batch creates one indivisible review. Re-read after approval, rejection, edits, saves or document switches. The host binds the revision to the open document, live policy, style, disk and editor versions, and replays the original commands before approval. XML cannot alter the stored row list or instantiate a captured layout on a new grid. Only whole-batch acceptance has permission to publish that row change. The review and its undo frame carry no master content.
 
 ## 4. `docLinter` Quality Ruleset ([docLinter.ts](../../src/lib/docLinter.ts))
 

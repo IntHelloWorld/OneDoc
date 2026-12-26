@@ -1,4 +1,5 @@
 import type { DocBlock } from "../../../types/document";
+import { writingTargets } from "../../../store/services/writingActions";
 import { collectReferencedAssetPaths } from "../../../store/services/assetManager";
 import { isWritingSnapshot } from "../../writingPolicy";
 import {
@@ -92,6 +93,7 @@ export function executeOdTree(
     totalLines,
     blockCount: snapshot.blocks.length,
     hasPendingDiff: Boolean(store.pendingDiff),
+    ...(!store.pendingDiff && { writing:writingTargets(store) }),
     ...(snapshot.protectedSource ? {
       protectedWriting: {
         prefixIds: snapshot.protectedSource.policy.prefixIds,
@@ -99,7 +101,7 @@ export function executeOdTree(
         editableFieldKeys: snapshot.protectedSource.policy.editableFieldKeys,
         ...(snapshot.protectedSource.policy.form && {
           form: snapshot.protectedSource.policy.form,
-          instructions: "只在 od-fields 中按 key 填写值。同名项按 key 区分，保留原有 od-ref 标记、顺序、位置和格式。",
+          instructions: "用 writing.revision 和 od_edit 的 action 按 fieldKey 填写。同名项必须区分目标。保留原有标记、顺序、位置和格式。",
         }),
         requiresExpectedRevision: true,
       },

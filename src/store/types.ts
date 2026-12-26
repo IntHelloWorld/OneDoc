@@ -362,6 +362,7 @@ export interface AppState {
   undo: () => void | Promise<void>;
   redo: () => void | Promise<void>;
 
+  proposeWritingBatch: (request: Record<string,unknown>) => string | null;
   applyAgentProposal: {
     (summary: string, proposedBlocks: DocBlock[], newTitle?: string, proposedFields?: Record<string, string>): string | null;
     (summary: string, proposal: MultiBodyProposal): Promise<string | null>;

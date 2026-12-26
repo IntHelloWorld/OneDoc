@@ -145,11 +145,11 @@ export function writingChangeIssue(state: WritingContext, next: DocDocument): st
 }
 
 /** Only the Store's history restoration and checked row commands use this path. */
-export function writingHistoryIssue(state: WritingContext, next: DocDocument): string | null {
-  return proposalIssue(state,next,true);
+export function writingHistoryIssue(state: WritingContext, next: DocDocument, reviewedBatch = false): string | null {
+  return proposalIssue(state,next,true,reviewedBatch);
 }
 
-function proposalIssue(state: WritingContext, next: DocDocument, local: boolean): string | null {
+function proposalIssue(state: WritingContext, next: DocDocument, local: boolean, reviewedBatch = false): string | null {
   if (!isProtectedWriting(state)) return writingMarkerIssue(next.blocks);
   const issue = writingContextIssue(state);
   if (issue) return issue;
@@ -160,8 +160,8 @@ function proposalIssue(state: WritingContext, next: DocDocument, local: boolean)
   if (current.blocks === next.blocks) return fieldIssue(policy, next.fields);
   const invalid = shapeIssue(policy, next, current.blocks);
   if (invalid) return invalid;
-  const compare = local && policy.form?.repeatRows ? sameFixedSkeleton : deepEqual;
-  return compare(fixedBlocks(current.blocks, policy), fixedBlocks(next.blocks, policy))
+  const before = fixedBlocks(current.blocks, policy), after = fixedBlocks(next.blocks, policy);
+  return (local && policy.form?.repeatRows ? sameFixedSkeleton(before, after, reviewedBatch) : deepEqual(before, after))
     ? null : "[OD_PROTECTED] 不能更改固定区的内容、格式、表格或图片。整次修改已取消。";
 }
 

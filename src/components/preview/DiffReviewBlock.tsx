@@ -70,6 +70,7 @@ export function PendingDiffBanner({
 }
 
 export interface DiffReviewBlockProps {
+  writingBatch?: boolean;
   entry: BlockDiffEntry;
   style: StyleProfile;
   odAssets: Record<string, string>;
@@ -88,6 +89,7 @@ export interface DiffReviewBlockProps {
 }
 
 export function DiffReviewBlock({
+  writingBatch,
   entry,
   style,
   odAssets,
@@ -265,7 +267,7 @@ export function DiffReviewBlock({
           </span>
         )}
 
-        <button
+        {!writingBatch && <><button
           type="button"
           onClick={() => onAcceptEntry(entry.key)}
           title="接受此修订 (Enter)"
@@ -287,7 +289,7 @@ export function DiffReviewBlock({
           <kbd className="font-mono text-[10px] text-[#94A3B8] tabular-nums">
             Esc
           </kbd>
-        </button>
+        </button></>}
 
         {hasInlineDiff && (
           <>

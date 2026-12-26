@@ -114,6 +114,8 @@ In the editor, select the complete table from the page strip and choose `保存�
 
 In a new `.od` document, use `按版式建表` on the insert toolbar. Choose a style, enter an optional new caption and paste tab-separated rows, including a header and at least one data row. The preview explains incompatible column counts before insertion. Changing the input or layout rechecks the proposed dimensions. See [captured table styles](./STYLE_AND_OOXML.md#captured-table-styles) for the exact adaptation rules.
 
+The writing Agent can propose a linked value, an allowed cell, additional rows and independent tables together. Identify duplicate labels by their position. Review the proposed values and tables in the canvas. Choose `全部接受` to apply the batch in one undo step or `全部拒绝` to keep the original document. If the file or template changed during review, dismiss the suggestion and ask for a fresh proposal.
+
 ## 5. What will Word actually print?
 
 Use the same canvas for editing and preview. **Show marks** changes only the overlays. **Preview content** determines which content goes through the real export and rendering pipeline.

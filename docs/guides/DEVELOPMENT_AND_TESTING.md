@@ -236,6 +236,8 @@ The default Vitest environment is lightweight `node` backed by deterministic in-
 
 The [agent engine harness](../../tests/integration/helpers/agentEngineHarness.mjs) emits one test double per Tauri function name. TypeScript overload signatures share that binding, and explicit Sidecar and workspace mocks take precedence.
 
+The [structured writing integration](../../tests/integration/writing-actions.test.mjs) drives the real Pi runtime through an injected offline stream, the frontend registry and the Store. It uses an in-memory file bridge for save and reopen. For desktop acceptance, exercise the same action batch with a loopback test provider, inspect the proposed changes, test rejection and undo, then reopen the saved document and check the Word export. Use synthetic data and a temporary provider configuration.
+
 ### 3.3 Pi Agent Sidecar Tests (`agent-sidecar/test/`)
 
 Built on Node's native `node:test` + `node:assert/strict` (zero external test runner dependencies and strictly isolated from frontend `src/`), executed via glob discovery by `npm run test:sidecar`:

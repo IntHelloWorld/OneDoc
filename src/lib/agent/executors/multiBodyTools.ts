@@ -7,7 +7,7 @@ import {
   buildVirtualOutlineFromAst, extractSearchSnippet, formatNumberedXml, readOdXmlSliceFromAst,
 } from "../../odxml";
 import { multiBodyToXml } from "../../odxml/multiBody";
-import { isMultiBodyWriting } from "../../writingPolicy";
+import { isMultiBodyWriting, STALE_WRITING_ERROR } from "../../writingPolicy";
 import { batchEdits, only, requireInput, sourceWrite } from "./multiBodyEdits";
 import { toolErr, toolOk, type AgentStoreState, type ToolExecutor } from "./shared";
 
@@ -138,7 +138,8 @@ async function execute(name: OdName, args: Args, store: AgentStoreState) {
 }
 
 function scoped(args: Args): boolean {
-  return ["ownerId", "blockId", "fieldKey"].some(k => Object.hasOwn(args, k));
+  return ["ownerId","blockId","fieldKey","rowId","afterBlockId","layoutId","values","headers","rows","caption"]
+    .some(k => Object.hasOwn(args,k));
 }
 
 /** Both runtime channels use this entry. Never reinterpret a retired target
@@ -146,6 +147,17 @@ function scoped(args: Args): boolean {
 export function writingTool(name: OdName, ordinary: ToolExecutor): ToolExecutor {
   return (args, store) => {
     if (isMultiBodyWriting(store)) return execute(name, args, store);
+    if (name === "od_edit" && Array.isArray(args.edits) &&
+        args.edits.some(e => e && typeof e === "object" && Object.hasOwn(e,"action"))) {
+      const issue = store.proposeWritingBatch(args);
+      if (issue === STALE_WRITING_ERROR) return stale();
+      if (issue) return toolErr({ ok:false, code:"OD_PROTECTED", error:issue });
+      return toolOk({ ok:true, hasPendingDiff:true, appliedEdits:args.edits.length,
+        note:"已整批提交至画布，等待用户接受或拒绝。审阅后请重新调用 od_tree。" });
+    }
+    if ((name === "od_write" || name === "od_edit") &&
+        (store.pendingDiff?.writingBatch || (typeof args.expectedRevision === "string" &&
+          args.expectedRevision.startsWith("writing_")) || Object.hasOwn(args,"action"))) return stale();
     if (scoped(args) || (typeof args.expectedRevision === "string" && args.expectedRevision.startsWith("multi_")) ||
         (Array.isArray(args.edits) && args.edits.some(e => e && typeof e === "object" && scoped(e)))) return stale();
     return ordinary(args, store);

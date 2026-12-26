@@ -1,7 +1,7 @@
 import { toOpenAiToolSchemas } from "@onedoc/agent-protocol";
 import { useAppStore } from "../../store/useAppStore";
 import { validateProviderExecution } from "../providerValidation";
-import { isMultiBodyWriting } from "../writingPolicy";
+import { isMultiBodyWriting, isProjectionMaster, isProtectedWriting, isWritingSnapshot } from "../writingPolicy";
 import { isPlainJsonActive } from "./executors/shared";
 import { referenceAttachments } from "./executors/workspaceTools";
 import { isStoredLegacyMigrationPending } from "./runtimeState";
@@ -38,10 +38,28 @@ const MULTI_BODY_PROMPT = [
 export function buildSystemPrompt(): string {
   const state = useAppStore.getState();
   if (isMultiBodyWriting(state)) return MULTI_BODY_PROMPT;
+  if (state.styleStudioOpen || isProjectionMaster(state.activeNativeTemplate)) {
+    return "[direct-writing-v1]\n请先关闭模板制作页面并打开写作文档。";
+  }
   const style = state.getActiveStyle();
   const doc = state.document;
-  const selected = state.selectedBlockIds;
+  const selected = state.selectedBlockIds.filter(id => doc.blocks.some(block => block.id === id));
   const attached = referenceAttachments(state);
+  if (isProtectedWriting(state) || isWritingSnapshot(state.activeNativeTemplate) ||
+      (state.activeFileKind === "od" && style.tableLayouts?.some(layout => layout.reuse))) {
+    return [
+      "[direct-writing-v1]",
+      "你是 OneDoc 写作助手，请用中文回复。仅使用当前文档和用户提供的参考资料，不查找模板原件或示例。",
+      "先调用 od_tree 和 od_read。writing.targets 中的 selected 只定位，writable 表示是否可改正文。若目标不唯一，先向用户确认。",
+      "填写和建表调用 od_edit，传 summary、expectedRevision=writing.revision 和 edits，整批审阅。不可混用 XML 或 sectionId。",
+      "每项 action 为 field（fieldKey、newText，按 writing.fields 的稳定键更新所有关联位置）或 rowValue（另传 blockId、rowId，仅更新该行）。",
+      "按 writing.rowPatterns 增行使用 action=appendRow、blockId，可附 values 数组，每项有 fieldKey、newText。没有提供的值保持空白。",
+      "建独立表使用 action=newTable、afterBlockId（canInsertAfter 为真）、layoutId（writing.tableLayouts）、headers、rows，可附 caption。仅用单行纯文本。",
+      "普通正文可用 od_edit 的 oldText/newText 或 od_write，使用整篇 docRevision 或章节 revision 并原样保留所有标识、固定内容和标记。",
+      "等待用户审阅后再修改或导出。每次审阅、撤销或版本冲突后重新读取。不可自行更改模板和权限。",
+      ...attached.map(f => "参考资料 " + f.path),
+    ].join("\n");
+  }
   const isReadOnlyExternal =
     state.activeFileKind === "docx" || state.activeFileKind === "pdf";
   const isPlainJson = isPlainJsonActive();

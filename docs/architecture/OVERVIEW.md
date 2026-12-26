@@ -171,6 +171,8 @@ flowchart LR
 
 The store validates a complete proposed document before publishing state or history. Source reconciliation and Agent review retain the identity of each protected block even when its text occurs elsewhere. On disk, `od_format` verifies the capability set and fixed edge bindings in the writing snapshot before exposing document state or compiling output. See [ADR-0015](../adr/0015-direct-template-authoring.md) and the [writing contract](../specs/OD_FORMAT_AND_ODXML.md). These checks govern OneDoc operations. They cannot prevent a separate program with file access from replacing the archive.
 
+The [structured writing tools](../specs/AGENT_TOOLS_AND_LINTER.md#38-structured-writing-actions) reuse the desktop and browser `od_tree` and `od_edit` channels. The host owns operation validation, identity allocation, replay and the review decision. The Sidecar receives only information available to a writer.
+
 ### Word page inspection
 
 The direct Studio workspace owns one Word page surface. The authoring renderer and master save share validation, conversion of the pinned source, shell preparation and master round-trip checks. The editor opens a saved master independently of the original file. The [format inspector](../specs/IPC_AND_SIDECAR_RPC.md#editing-a-direct-master) reuses that compiler to verify an edited selection. Reusable text and picture settings travel through the existing profile snapshot. The legacy comparison workspace retains the explicit range workflow.

@@ -508,13 +508,16 @@ export function createPendingDiff(
   summary: string,
   baseBlocks: DocBlock[],
   proposedBlocks: DocBlock[],
-  writingRevision?: string
+  writingRevision?: string,
+  writingBatch?: true
 ): PendingDiff {
-  const alignedProposed = writingRevision ? proposedBlocks : reconcileBlockIds(baseBlocks, proposedBlocks);
+  // Protected snapshots and replayed commands already have authoritative IDs.
+  const alignedProposed = writingRevision || writingBatch ? proposedBlocks : reconcileBlockIds(baseBlocks, proposedBlocks);
   const entries = computeBlockDiffCore(baseBlocks, alignedProposed);
   return {
     id: `diff-${Date.now()}`,
     ...(writingRevision ? { writingRevision } : {}),
+    ...(writingBatch ? { writingBatch } : {}),
     summary,
     baseBlocks,
     proposedBlocks: alignedProposed,

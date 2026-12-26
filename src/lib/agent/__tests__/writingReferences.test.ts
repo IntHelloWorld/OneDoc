@@ -84,7 +84,12 @@ async function tool(name: string, args = {}, error = false) {
 
 describe("writing references and Studio privacy", () => {
   it("rejects direct proof and master paths before dispatch even in a stale tree or attachments", async () => {
+    useAppStore.setState({selectedBlockIds:["PRIVATE_ORPHAN","heading"]});
     const prompt = buildSystemPrompt();
+    expect(prompt).toContain("[direct-writing-v1]");
+    expect(prompt).toContain("writing.revision");
+    expect(prompt).toContain("appendRow");
+    expect(prompt).toContain("newTable");
     expect(prompt).toContain(realReference.path);
     expect(prompt).not.toContain("PRIVATE");
     expect((await tool("list_workspace_files")).files).toHaveLength(3);

@@ -129,7 +129,7 @@ export function createSidecarRuntime(
       if (toolCall.name === "od_edit" && !isDeepStrictEqual(toolCall.arguments, args)) {
         return {
           block: true,
-          reason: "od_edit 参数类型不匹配，请按协议传入 edits 数组和字符串 newText（删除请显式传空字符串）",
+          reason: "od_edit 参数类型不匹配，请检查 edits 数组、操作类型和文本值。",
         };
       }
       return undefined;

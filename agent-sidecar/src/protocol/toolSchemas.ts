@@ -7,7 +7,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
     name: "od_tree",
     label: "读取文档章节大纲",
     description:
-      "【首选】获取当前文档的虚拟章节大纲、行号、docRevision 与资源清单。多正文另返回 targets（ownerId、blockId、writable、operations）和 fields。章节和行号只定位，不授权。",
+      "【首选】获取大纲、行号、docRevision 与资源清单。单正文 writing 提供 revision、填写项、重复行、可插入的目标和可复用表格版式。多正文另返回 targets 和 fields。章节和行号只定位，不授权。",
     parameters: { type: "object", properties: {} },
   },
   {
@@ -66,7 +66,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
     name: "od_edit",
     label: "精准批量编辑文档 XML",
     description:
-      "【首选】在同一快照上按唯一 oldText 或绝对行号原子编辑，拒绝重叠和部分成功。行号或多正文必须提供 expectedRevision。多正文每项用 ownerId 与 blockId 指定可写块并保留原有标识，或单独用 fieldKey 改值。普通文档不得写 id。请勿添加细节样式。结果提交审阅。",
+      "【首选】整批提交审阅。若 od_tree 提供 writing，用 writing.revision 作 expectedRevision，edits 每项用 action 指定填写、增行或建表，不混用 XML 或 sectionId。否则按唯一 oldText 或绝对行号编辑。行号或多正文必须提供 expectedRevision。多正文指定 ownerId 与 blockId 或单独用 fieldKey。普通文档不写 id。",
     parameters: {
       type: "object",
       properties: {
@@ -79,6 +79,17 @@ export const ONEDOC_TOOL_DEFINITIONS = [
           items: {
             type: "object",
             properties: {
+              action: { type:"string", enum:["field","rowValue","appendRow","newTable"],
+                description:"field 指定 fieldKey 和 newText，rowValue 另传 blockId 与 rowId。appendRow 指定 blockId，可附 values。newTable 传 afterBlockId、layoutId、headers、rows，可附 caption。" },
+              rowId: { type:"string",description:"来自 writing.rowPatterns 的已有行标识" },
+              values: { type:"array", items:{type:"object",additionalProperties:false,properties:{
+                fieldKey:{type:"string"},newText:{type:"string"},
+              },required:["fieldKey","newText"]} },
+              afterBlockId: { type:"string", description:"writing.targets 中 canInsertAfter 为真的正文块" },
+              layoutId: { type:"string", description:"来自 writing.tableLayouts" },
+              headers: { type:"array",items:{type:"string"} },
+              rows: { type:"array",items:{type:"array",items:{type:"string"}} },
+              caption: { type:"string" },
               ownerId: { type: "string", description: "多正文可写区域标识，配合 blockId 使用" },
               blockId: { type: "string", description: "多正文中限定本项匹配的唯一块标识" },
               fieldKey: { type: "string", description: "独立填写项键，只与纯文本 newText 配合，更新所有联动位置" },
@@ -102,7 +113,11 @@ export const ONEDOC_TOOL_DEFINITIONS = [
                   "替换片段。删除文字显式传空字符串。多正文保留原有标识及标记，普通文档禁止写 id，填写值传单行纯文本",
               },
             },
-            required: ["newText"],
+            anyOf: [
+              { required:["newText"] },
+              { required:["action","blockId"], properties:{action:{enum:["appendRow"]}} },
+              { required:["action","afterBlockId","layoutId","headers","rows"], properties:{action:{enum:["newTable"]}} },
+            ],
           },
         },
         sectionId: {

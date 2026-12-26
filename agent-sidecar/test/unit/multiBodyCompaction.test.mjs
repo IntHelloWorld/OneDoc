@@ -8,14 +8,14 @@ const discovery = (multiBody) => ({
   content: [{ type: "text", text: JSON.stringify({ multiBody, content: privateData }) }],
 });
 
-async function summarize(systemPrompt, multiBody) {
+async function summarize(systemPrompt, multiBody, result = discovery(multiBody)) {
   const messages = [
     { role: "system", content: systemPrompt, timestamp: 0 },
     { role: "user", content: "Draft a plan", timestamp: 1 },
     { role: "assistant", content: [{
       type: "toolCall", name: "od_read", id: "call", arguments: { sectionId: "OLD_ID" },
     }], timestamp: 2 },
-    discovery(multiBody),
+    result,
     { role: "assistant", content: [{ type: "text", text: "Done" }], timestamp: 4 },
     { role: "user", content: "Continue", timestamp: 5 },
   ];
@@ -47,4 +47,15 @@ test("ordinary summaries still carry reference material from tool results", asyn
   const ctx = await summarize("Default", false);
   assert.ok(ctx.messages[0].content.includes(privateData));
   assert.doesNotMatch(ctx.systemPrompt, /expectedRevision/);
+});
+
+test("direct writing compaction omits prior outputs and refreshes permissions after reload", async () => {
+  for (const ctx of [
+    await summarize("[direct-writing-v1]\nWrite",false),
+    await summarize("Reload",false,{ ...discovery(false), toolName:"od_tree",
+      content:[{ type:"text",text:JSON.stringify({ writing:{revision:"OLD_ID"},content:privateData }) }] }),
+  ]) {
+    assert.doesNotMatch(JSON.stringify(ctx),/PRIVATE_MASTER_MARKER|OLD_ID/);
+    assert.match(ctx.systemPrompt,/od_tree.*writing\.revision/);
+  }
 });

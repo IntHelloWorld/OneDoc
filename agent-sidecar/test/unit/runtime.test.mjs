@@ -18,6 +18,8 @@ test("od_edit sends only valid, uncoerced model arguments to the host", async ()
     { summary, edits: [{ oldText, newText: null }] },
     { summary, edits: [{ oldText, newText: 0 }] },
     { summary, edits: [{ startLine: "3", newText: "" }], expectedRevision: "revision" },
+    { summary, edits: [{ action:"appendRow",blockId:"form",values:[{ fieldKey:"key",newText:42 }] }] },
+    { summary, edits: [{ action:"newTable",afterBlockId:"body",layoutId:"table",headers:["Name"],rows:[[null]] }] },
     { summary, edits },
   ];
   const requests = [];

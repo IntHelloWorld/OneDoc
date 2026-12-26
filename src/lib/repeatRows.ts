@@ -117,17 +117,21 @@ export function repeatIssue(blocks: DocBlock[], edges?: Edges, form?: WritingFie
 
 /** Called only for a locally issued row command or a trusted history entry.
  * Undo may remove the last row, and redo restores its exact identity. */
-export function sameFixedSkeleton(before: DocBlock[], after: DocBlock[]) {
+export function sameFixedSkeleton(before: DocBlock[], after: DocBlock[], reviewedBatch = false) {
   let changed = false;
   return before.length === after.length && before.every((old,i) => {
     const next = after[i];
     if (deepEqual(old,next)) return true;
-    if (changed || old.type !== "table" || next.type !== "table" || !old.grid || !next.grid) return false;
+    if ((changed && !reviewedBatch) || old.type !== "table" || next.type !== "table" || !old.grid || !next.grid) return false;
     changed = true;
     const { repeatRows:a = [], ...left } = old.grid;
     const { repeatRows:b = [], ...right } = next.grid;
     const shared = Math.min(a.length,b.length);
-    if (Math.abs(a.length-b.length) > 1 || !deepEqual({ ...old,grid:left },{ ...next,grid:right })) return false;
+    if (!deepEqual({ ...old,grid:left },{ ...next,grid:right })) return false;
+    // Only the exact replay of a structured proposal or its recorded
+    // history transition can change several approved values together.
+    if (reviewedBatch) return a.slice(0,shared).every((row,j) => row.id === b[j].id);
+    if (Math.abs(a.length-b.length) > 1) return false;
     const tail = a[shared] ?? b[shared];
     if (tail && Object.keys(tail.values).length) return false;
     let valueChanged = false;

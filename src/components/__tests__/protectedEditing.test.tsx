@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DotxTemplateEntry } from "../../types/style";
 import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import { FIXED_FORMAT } from "../../lib/writingPolicy";
+import { executeTool } from "../../lib/agent/toolRegistry";
 import { useAppStore } from "../../store/useAppStore";
 import type { DocDocument } from "../../types/document";
 import { PagedPreview } from "../preview/PagedPreview";
@@ -120,7 +121,10 @@ describe("inline field form and page editing", () => {
     const { container } = render(<FormAndPreview />);
     return (id: string) => container.querySelector<HTMLElement>('[data-block-id="' + id + '"]')!;
   }
-  afterEach(() => useAppStore.setState(initial, true));
+  afterEach(() => {
+    cleanup();
+    useAppStore.setState(initial, true);
+  });
 
   it("shows duplicate labels without raw keys and fills only linked locations, including an empty header", () => {
     const card = setup();
@@ -213,7 +217,7 @@ describe("inline field form and page editing", () => {
   });
 
 
-  it("adds independent merged rows before two totals with linked values scoped to each row", () => {
+  function repeatWriter() {
     const form = {
       definitions: nativeTemplate.writingPolicy!.form!.definitions,
       occurrences:[first,second,third].map((occurrenceId,i) => ({
@@ -251,6 +255,39 @@ describe("inline field form and page editing", () => {
         onChangeField={state().updateDocumentField} />} />;
     }
     const { container,rerender } = render(<Writer />);
+    return { container,doc,showStale:() => rerender(<Writer stale />) };
+  }
+
+  it("shows independent new row values in the canvas and requires one decision for the entire proposal", async () => {
+    const { container,doc } = repeatWriter();
+    async function propose() {
+      const tree = JSON.parse((await executeTool("od_tree","{}")).result);
+      const result = await executeTool("od_edit",JSON.stringify({
+        expectedRevision:tree.writing.revision,summary:"One decision",edits:[
+          {action:"field",fieldKey:key,newText:"Linked"},
+          {action:"appendRow",blockId:"table",values:[{fieldKey:key,newText:"Independent"}]},
+        ],
+      }));
+      expect(result.isError,result.result).toBe(false);
+    }
+    await act(propose);
+    expect(state().document).toBe(doc);
+    expect(container.querySelector("[data-repeat-instance]")?.textContent).toContain("IndependentIndependent");
+    expect(screen.queryByTitle("接受此修订 (Enter)")).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:"全部拒绝"}));
+    expect(state().document).toBe(doc);
+    expect(container.querySelector("[data-repeat-instance]")).toBeNull();
+    await act(propose);
+    fireEvent.click(screen.getByRole("button",{name:"全部接受"}));
+    expect(state().document.fields?.[key]).toBe("Linked");
+    expect(screen.getAllByTestId<HTMLTextAreaElement>("document-repeat-value")[0].value).toBe("Independent");
+    act(() => { state().undo(); });
+    expect(state().document.blocks).toEqual(doc.blocks);
+    expect(state().document.fields).toEqual(doc.fields);
+  });
+
+  it("adds independent merged rows before two totals with linked values scoped to each row", () => {
+    const {container,doc,showStale} = repeatWriter();
     const add = () => fireEvent.click(screen.getByTestId("document-repeat-add"));
     const rows = () => screen.getAllByTestId("document-repeat-row");
     const inputs = (i:number) => within(rows()[i]).getAllByTestId("document-repeat-value") as HTMLTextAreaElement[];
@@ -282,7 +319,7 @@ describe("inline field form and page editing", () => {
     expect(rows()).toHaveLength(6);
     expect(inputs(0)[0].value).toBe("Alpha");
     expect(inputs(1)[0].value).toBe("Beta");
-    rerender(<Writer stale />);
+    showStale();
     expect(screen.getByTestId("document-repeat-add").hasAttribute("disabled")).toBe(true);
   });
 

@@ -66,6 +66,8 @@ For ordinary documents, the rebuilt `urn:onedoc:template:v2` shell with `sourceK
 
 In the ordinary format, reject invalid embedded packages, including all v3 bytes, before syntax recovery of `doc.xml`, asset extraction, search, re-import or upgrade. Validate the direct writing part inventory and its template ID. Legacy templates keep their explicit role mappings, field definitions and any authored source range metadata. Those boundaries never select a range automatically in another document.
 
+[Structured writing actions](./AGENT_TOOLS_AND_LINTER.md#38-structured-writing-actions) use a transient `PendingDiff.writingBatch` marker. The marker, proposal revision and replay record stay in memory. Acceptance commits the same values, rows and blocks as manual editing without adding a package capability or an ODXML attribute.
+
 ### 1.6 Fixed edges and one writable body
 
 Studio saves the ordered master IDs selected by [`setFixed`](./IPC_AND_SIDECAR_RPC.md#editing-a-direct-master) in the existing authoring protection record. New documents bind those outer positions to fresh document IDs after ODXML projection. A verified page break, blank line, grid table or anchored picture stays with its complete block. Releasing the last fixed edge removes the protection record, so subsequent creation uses the ordinary writing format when there are no inline fields. Editing or releasing an edge in Studio leaves earlier documents and their policies unchanged.

@@ -453,6 +453,7 @@ function OrdinaryPagedPreview({
     return (
       <DiffReviewBlock
         key={entry.key}
+        writingBatch={pendingDiff?.writingBatch}
         entry={entry}
         style={style}
         odAssets={odAssets}
