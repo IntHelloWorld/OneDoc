@@ -179,6 +179,7 @@ describe("Word page strip gestures", () => {
     });
     down(46);
     move(338);
+    expect(port.scrollTop).toBeGreaterThan(0);
     step();
     step();
     expect(port.scrollTop).toBeGreaterThan(100);

@@ -82,7 +82,11 @@ export function useWordRailGesture(
   useLayoutEffect(() => {
     const port = raster.current;
     setFeedback({});
-    if (!sheet || !port) return;
+    if (!sheet || !port) {
+      prior.current = undefined;
+      located.current = undefined;
+      return;
+    }
     const requested = located.current !== location ? location?.range : undefined;
     located.current = location;
     const restore = location || prior.current === sheet ? undefined :
@@ -206,7 +210,7 @@ function bind(
     if (!drag || !measure()) return;
     const before = port.scrollTop;
     port.scrollTop += scrollStep();
-    if (port.scrollTop === before) return;
+    if (port.scrollTop === before) return extend();
     // A stationary pointer changes its target when the viewport moves.
     extend();
     if (drag) frame = requestAnimationFrame(tick);
@@ -218,10 +222,10 @@ function bind(
     if (drag) {
       if (event.pointerId !== drag.id) return;
       drag.client = client;
-      extend();
-      if (!frame && drag && Math.hypot(client.x-drag.start.x,client.y-drag.start.y) > 2 && scrollStep()) {
-        frame = requestAnimationFrame(tick);
-      }
+      // Start scrolling with this event. A stationary pointer continues
+      // on subsequent frames. Validate the pre- and post-scroll geometry.
+      if (!frame && Math.hypot(client.x-drag.start.x,client.y-drag.start.y) > 2 && scrollStep()) tick();
+      else extend();
       return;
     }
     pointer = client;

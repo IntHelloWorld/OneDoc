@@ -60,6 +60,7 @@ interface Props {
   editor?: DirectEditorContext;
   location?: FieldLocation;
   preview?: boolean;
+  expand?: boolean;
   viewer: StudioWordPages;
   state: StudioWordPageState;
   locate(): void;
@@ -98,7 +99,7 @@ function railStatus({ selection, pending, dragging, reason, hover, editable, ass
 
 const markLegend = "¶ 段落或空段，→ 制表符，↵ 换行，· 空格，¤ 单元格结束，§ 分节，↡ 分页符，↥ 段前分页";
 
-export function WordTargetInspector({ viewer, state, locate, controls, placeholder, preview, onVisible, editor, location }: Props) {
+export function WordTargetInspector({ viewer, state, locate, controls, placeholder, preview, expand, onVisible, editor, location }: Props) {
   const raster = useRef<HTMLDivElement>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
   const position = useRef<ViewAnchor | undefined>(undefined);
@@ -144,7 +145,10 @@ export function WordTargetInspector({ viewer, state, locate, controls, placehold
     setHit(undefined);
     setMiss(false);
     const port = raster.current;
-    if (!port || !page) return;
+    if (!port || !page) {
+      lastState.current = undefined;
+      return;
+    }
     // Keep the physical page and normalized viewport origin on refresh and
     // zoom. An explicit page command starts at the requested sheet's top.
     const previous = position.current;
@@ -189,6 +193,9 @@ export function WordTargetInspector({ viewer, state, locate, controls, placehold
         }}>
           {Object.entries(names).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
         </select>
+        {sheet && expand && page && page.identity.pageNumber < page.identity.pageCount &&
+          <button type="button" className="rounded bg-blue-50 px-2 py-1 text-blue-700 hover:bg-blue-100"
+            onClick={locate} data-testid="studio-word-locate">从本页起跨页选择</button>}
         {sheet && <button type="button" data-testid="studio-rail-toggle-marks" aria-label="显示编辑标记"
           title={markLegend} aria-description={markLegend} aria-pressed={marks} onClick={() => setMarks(!marks)}
           className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-700">
@@ -242,7 +249,8 @@ export function WordTargetInspector({ viewer, state, locate, controls, placehold
       {!page && placeholder}
       {sheet ? sheet.pages.map(item =>
         <WordRailPage key={item.identity.outputId} page={item} zoom={zoom} marks={marks} content={purposes ? active?.content : undefined}
-          units={sheet.rail.units} selected={pending ?? selection}
+          units={sheet.rail.units} selected={(pending ?? selection)?.units.some(unit =>
+            unit.pieces.some(piece => piece.pageNumber === item.identity.pageNumber)) ? pending ?? selection : undefined}
           hover={hover?.unit.pieces.some(p => p.pageNumber === item.identity.pageNumber) ? hover.unit : undefined}
           fragment={hover?.pageNumber === item.identity.pageNumber ? hover.fragment : undefined} />)
         : page && <WordPaper page={page} zoom={zoom}>

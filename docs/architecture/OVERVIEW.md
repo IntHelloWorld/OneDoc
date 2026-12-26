@@ -141,7 +141,7 @@ An isolated Node.js ESM service (built artifact `agent-sidecar/dist/server.js`, 
 
 ## 3. Three-Channel Preview & Editing Pipeline
 
-Studio can inspect individual Word pages using [a private pagination](../specs/IPC_AND_SIDECAR_RPC.md#studio-word-pages). Each refresh prints once through the existing isolated worker. PDF.js draws individual pages from the same output on demand. The preview does not populate the persistent render cache.
+Studio can inspect individual Word pages using [a private pagination](../specs/IPC_AND_SIDECAR_RPC.md#studio-word-pages). Direct editing and original-document inspection request a bounded physical page range through the isolated worker. The first pass paints the visible sheet and the second verifies its targets. Complete and starting proofs retain a full print. PDF.js draws individual pages on demand. The preview does not populate the persistent render cache.
 
 For a retained native contents field, the source scanner supplies temporary cache diagnostics to Studio. The sanitized shell carries only the managed insertion point and validated layout. The compiler resolves live fixed and editable headings and the Word render worker measures their printed pages. See [native shell rules](../specs/STYLE_AND_OOXML.md).
 
@@ -191,7 +191,7 @@ The [Agent registry](../specs/AGENT_TOOLS_AND_LINTER.md#37-checked-multi-body-wr
 
 [Multi-body Word assembly](../specs/STYLE_AND_OOXML.md#compiling-a-multi-body-document) runs in `render_service`. It joins a checked archive with its committed native document, drives the measurement rounds and calls `docx_compiler` with a validated template projection. The compiler and archive reader remain independent. The [output command](../specs/IPC_AND_SIDECAR_RPC.md#checked-writing-output) binds each result to its current writing session. The isolated worker handles temporary Word inputs and PDFs outside the ordinary preview cache. The session retains at most one prepared export until the next preparation, edit, save or close.
 
-On request the isolated Word worker captures selected physical pages and story ranges in the same print operation. Studio binds these to the source or compiled ledger and the verified PDF. Layout evidence and hit maps are transient. See [Studio Word pages](../specs/IPC_AND_SIDECAR_RPC.md#studio-word-pages).
+For mapped output, the isolated Word worker captures selected physical pages and story ranges from the same pagination. Studio binds these to the source or compiled ledger and the verified PDF. Layout evidence and hit maps are transient. See [Studio Word pages](../specs/IPC_AND_SIDECAR_RPC.md#studio-word-pages).
 
 ## 4. Persistence Layout (Disk & `localStorage`)
 

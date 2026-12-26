@@ -17,6 +17,7 @@ const DPI_SCALE = 2; // 144 DPI
 const MAX_PIXELS = 6_000_000;
 export const PAGE_LIMIT = 5;
 const encoder = new TextEncoder();
+const invalidWindow = "Word 输出的页码范围与请求不一致，请重新排版。";
 
 // Word jobs are cancelled by native session key and request ID. A dialog
 // reopening in the same session must never reuse an earlier request ID.
@@ -116,35 +117,58 @@ class PagePool {
   private readonly pending = new Map<number, Promise<StudioWordPage>>();
   private readonly maps = new Map<number, PageMap>();
   private retired = false;
+  private readonly painting = new Set<{ cancel():void }>();
+  readonly first: number;
+  readonly count: number;
+  readonly measured?: number[];
 
   constructor(
     private pdf: PDFDocumentProxy,
     private pagination: Pagination,
     private layout: StudioWordLayout | undefined,
-    requested: number[] | undefined,
+    snapshot: RenderStudioPagesRequest,
     readonly directContent?: StudioDirectContent,
+    private painted?: StudioWordPage,
   ) {
+    const actual = pagination.window;
+    const range = snapshot.window;
+    if ((actual !== undefined) !== (range !== undefined)) throw Error(invalidWindow);
+    this.first = 1;
+    this.count = pdf.numPages;
+    this.measured = snapshot.mapPages;
+    if (range) {
+      if (!actual || !Number.isSafeInteger(actual.pageCount) || actual.pageCount < 1 ||
+          actual.pageCount > 0x7fffffff || actual.startPage !== Math.min(range.startPage,actual.pageCount) ||
+          pdf.numPages !== Math.min(range.count,actual.pageCount-actual.startPage+1)) throw Error(invalidWindow);
+      this.first = actual.startPage;
+      this.count = actual.pageCount;
+      if (range.map) this.measured = selectionPages(this.first,this.first+pdf.numPages-1);
+    }
+    const requested = this.measured;
     const expected = new Set(requested);
     if (!expected.size && !layout && !requested) return;
-    if (!layout || layout.pageCount !== pdf.numPages || !requested?.length
+    if (!layout || layout.pageCount !== this.count || !requested?.length
         || requested.length !== expected.size || expected.size > PAGE_LIMIT
         || expected.size !== layout.pages.length
         || !layout.pages.every(p => Number.isSafeInteger(p.pageNumber)
-          && p.pageNumber >= 1 && p.pageNumber <= pdf.numPages && expected.delete(p.pageNumber))) {
+          && p.pageNumber >= 1 && p.pageNumber <= this.count && expected.delete(p.pageNumber))) {
       throw new Error("Word 定位信息与本次页面范围不一致");
     }
   }
 
   retire() {
     this.retired = true;
+    this.painted = undefined;
+    for (const job of this.painting) job.cancel();
     this.pages.clear();
     this.maps.clear();
   }
 
   private async raster(pageNumber: number): Promise<StudioWordPage> {
-    const page = await this.pdf.getPage(pageNumber);
+    const local = pageNumber - this.first + 1;
+    const page = await this.pdf.getPage(local);
     try {
-      if (this.retired || page.pageNumber !== pageNumber) throw new Error("页面已失效");
+      if (this.retired || page.pageNumber !== local) throw new Error("页面已失效");
       const viewport = page.getViewport({ scale: DPI_SCALE });
       const width = Math.ceil(viewport.width);
       const height = Math.ceil(viewport.height);
@@ -155,17 +179,27 @@ class PagePool {
         || width * height > MAX_PIXELS || Math.max(width, height) > 8192) {
         throw new Error("页面尺寸无效或超出渲染限制");
       }
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      await page.render({ canvas, viewport }).promise;
+      const reuse = this.painted?.identity.pageNumber === pageNumber ? this.painted.canvas : undefined;
+      if (reuse) this.painted = undefined;
+      const canvas = reuse ?? document.createElement("canvas");
+      if (!reuse) {
+        canvas.width = width;
+        canvas.height = height;
+        const job = page.render({ canvas, viewport });
+        this.painting.add(job);
+        try {
+          await job.promise;
+        } finally {
+          this.painting.delete(job);
+        }
+      }
       if (this.retired) throw new Error("页面已失效");
       const box = Object.freeze({
         x, y, width: right - x, height: top - y, rotation: page.rotate,
         userUnit: page.userUnit, origin: "topLeft" as const,
       });
       const identity = Object.freeze({
-        ...this.pagination, pageNumber, pageCount: this.pdf.numPages,
+        ...this.pagination, pageNumber, pageCount: this.count,
         outputId: crypto.randomUUID(), box,
       });
       const geometry = this.layout?.pages.find(p => p.pageNumber === pageNumber);
@@ -192,7 +226,7 @@ class PagePool {
       this.maps.delete(pageNumber);
       this.pages.delete(pageNumber);
     }
-    if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > this.pdf.numPages) {
+    if (!Number.isSafeInteger(pageNumber) || pageNumber < this.first || pageNumber >= this.first + this.pdf.numPages) {
       throw new Error("页码超出 Word 排版范围");
     }
     const cached = this.pages.get(pageNumber);
@@ -211,6 +245,22 @@ class PagePool {
     } finally {
       this.pending.delete(pageNumber);
     }
+  }
+
+  /** Reissue every identity on a cached jump. A stale gesture must stay
+   * stale even when the same bitmap is shown again. Never combine exports. */
+  activate(page: RailPage) {
+    this.pages.clear();
+    this.maps.clear();
+    const identity = Object.freeze({ ...page.identity, outputId: crypto.randomUUID() });
+    const copy = Object.freeze({ ...page, identity });
+    this.pages.set(identity.pageNumber, copy);
+    if (identity.mode === "authoring" && page.targets.fragments.length) {
+      this.maps.set(identity.pageNumber,Object.freeze({ output:identity,mapId:crypto.randomUUID() }));
+    }
+    return Object.freeze({
+      pages: Object.freeze([copy]), rail: new ParagraphRail([copy.targets]),
+    });
   }
 
   async measureWindow(numbers: readonly number[]) {
@@ -240,7 +290,7 @@ class PagePool {
   async prepareNeighbors(pageNumber: number) {
     for (const neighbor of [pageNumber + 1, pageNumber - 1]) {
       if (this.retired || !this.pages.has(pageNumber)) return;
-      if (neighbor > 0 && neighbor <= this.pdf.numPages && !this.pages.has(neighbor)) {
+      if (neighbor >= this.first && neighbor < this.first + this.pdf.numPages && !this.pages.has(neighbor)) {
         // A failed speculative page is never cached. A visible request retries
         // it independently and reports its error in the viewer.
         await Promise.allSettled([this.request(neighbor)]);
@@ -275,10 +325,16 @@ class PagePool {
  * immediately retires all old map bindings, even if its render later fails. */
 export class StudioWordPages {
   private serial = 0;
-  private printing?: RenderStudioPagesRequest;
+  // A completed window job still owns a private Word document while
+  // PDF.js paints or resolves its targets. Cached visits do not own it.
+  private nativeJob?: Pick<RenderStudioPagesRequest, "sessionId" | "documentId" | "mode" | "revision">
+    & { pending:boolean };
   private task?: PDFDocumentLoadingTask;
   private pool?: PagePool;
   private visible: StudioWordPageState = { status: "empty", stale: false };
+  // Single-page visits retain rasters and resolved hits only. A multi-page
+  // selection uses one generation and has its own five-page pool.
+  private readonly visits = new Map<number,RailPage>();
 
   constructor(private readonly onChange?: (state: StudioWordPageState) => void) {}
 
@@ -290,18 +346,30 @@ export class StudioWordPages {
   }
 
   private async print(request: RenderStudioPagesRequest) {
-    this.printing = request;
+    const { sessionId, documentId, mode, revision } = request;
+    const job = { sessionId, documentId, mode, revision, pending:true };
+    this.nativeJob = job;
     try {
       return await renderStudioPages(request);
     } finally {
-      if (this.printing === request) this.printing = undefined;
+      job.pending = false;
+      if (!request.window && this.nativeJob === job) this.nativeJob = undefined;
     }
   }
 
-  private release() {
-    const job = this.printing;
-    this.printing = undefined;
-    if (job) void cancelRender("studio-pages:" + job.sessionId, job.revision).catch(console.error);
+  private release(keepVisits = false, next?: RenderStudioPagesRequest) {
+    if (!keepVisits) this.visits.clear();
+    const job = this.nativeJob;
+    const continuing = next?.window && job?.sessionId === next.sessionId
+      && job.documentId === next.documentId && job.mode === next.mode;
+    if (job && (job.pending || !continuing)) {
+      this.nativeJob = undefined;
+      void cancelRender("studio-pages:" + job.sessionId, job.revision).catch(console.error);
+    }
+    this.retirePdf();
+  }
+
+  private retirePdf() {
     this.pool?.retire();
     this.pool = undefined;
     const task = this.task;
@@ -328,9 +396,96 @@ export class StudioWordPages {
     this.publish({ page, stale: !!page, status: "failed", error: error instanceof Error ? error.message : String(error) });
   }
 
-  async refresh(request: RenderStudioPagesRequest, pageNumber = 1, select = false) {
+  /** A single-page cache never grants a cross-page selection. Explicit
+   * refresh, edits, mode and session changes drop the whole set. */
+  showVisit(pageNumber: number) {
+    const hit = this.visits.get(pageNumber);
+    if (!hit || !this.pool || this.visible.status !== "ready") return false;
+    const railWindow = this.pool.activate(hit);
+    const page = railWindow.pages[0];
+    this.visits.delete(pageNumber);
+    this.visits.set(pageNumber,page);
+    this.publish({ page,railWindow,status:"ready",stale:false,directContent:this.pool.directContent });
+    return true;
+  }
+
+  private remember(page: RailPage) {
+    const id = page.identity;
+    const previous = this.visits.values().next().value?.identity;
+    if (previous && (previous.sessionId !== id.sessionId || previous.documentId !== id.documentId ||
+        previous.mode !== id.mode || previous.fieldRevision !== id.fieldRevision ||
+        previous.environmentSha256 !== id.environmentSha256 || previous.inputSha256 !== id.inputSha256 ||
+        previous.pageCount !== id.pageCount)) this.visits.clear();
+    this.visits.delete(id.pageNumber);
+    if (this.visits.size >= PAGE_LIMIT) this.visits.delete(this.visits.keys().next().value!);
+    this.visits.set(id.pageNumber,page);
+  }
+
+  /** Resolve the mapped PDF against its own evidence. The first pass can
+   * supply pixels only when its bytes and physical window match exactly. */
+  private async load(snapshot: RenderStudioPagesRequest, select: boolean, id: number,
+    paint?: { pool:PagePool; page:StudioWordPage; pdf:PDFDocumentProxy }) {
+    const range = snapshot.window;
+    if (range && (snapshot.mapPages !== undefined || !Number.isSafeInteger(range.startPage) ||
+        range.startPage < 1 || range.startPage > 0x7fffffff || !Number.isSafeInteger(range.count) ||
+        range.count < 1 || range.count > PAGE_LIMIT || typeof range.map !== "boolean" ||
+        (range.refresh !== undefined && typeof range.refresh !== "boolean") ||
+        (snapshot.mode !== "reference" && !(snapshot.mode === "authoring" && snapshot.directDraft)))) {
+      throw Error(invalidWindow);
+    }
+    const proof = snapshot.directDraft && snapshot.mode !== "authoring";
+    if (proof && (snapshot.mapPages !== undefined || select)) throw Error("校样不支持编辑定位");
+    const { pdfBase64, layout, directContent, ...pagination } = await this.print(snapshot);
+    if (id !== this.serial) return;
+    if (!accepts(snapshot, pagination)) {
+      throw new Error("排版结果不是当前版本的 Word 页面，其他引擎或近似预览无法用于定位");
+    }
+    if (proof && (layout !== undefined || directContent !== undefined)) throw Error("校样含有意外的编辑信息");
+    if (directContent !== undefined || (snapshot.directDraft && snapshot.mode === "authoring")) {
+      if (!directContent || !snapshot.directDraft || pagination.mode !== "authoring"
+          || typeof directContent.baseHash !== "string" || !/^[0-9a-f]{64}$/.test(directContent.baseHash)
+          || !Array.isArray(directContent.blocks) || directContent.blocks.some(b => typeof b?.id !== "string"
+            || !b.id || b.id.trim() !== b.id || encoder.encode(b.id).length > 128)
+          || new Set(directContent.blocks.map(b => b.id)).size !== directContent.blocks.length) {
+        throw new Error("页面内容与模板草稿不一致");
+      }
+      validateStudioOwners(directContent);
+      validateStudioFields(directContent);
+      validateExamples(directContent);
+      const issue = validateTableLayouts(directContent.tableLayouts)
+        ?? tableLayoutIssue(directContent.blocks, directContent.tableLayouts);
+      if (issue) throw Error(issue);
+    }
+    if (snapshot.mode === "authoring" && snapshot.directDraft?.changes
+        && snapshot.directDraft.changes.baseHash !== directContent?.baseHash) {
+      throw new Error("编辑所用的模板版本已失效");
+    }
+    const data = await decodePdf(pdfBase64, pagination.pdfSha256);
+    if (id !== this.serial) return;
+    let pdf: PDFDocumentProxy;
+    let painted: StudioWordPage | undefined;
+    if (paint && paint.page.identity.pdfSha256 === pagination.pdfSha256 &&
+        paint.pool.first === pagination.window?.startPage && paint.pool.count === pagination.window.pageCount) {
+      pdf = paint.pdf;
+      painted = paint.page;
+      paint.pool.retire();
+    } else {
+      if (paint) this.retirePdf();
+      GlobalWorkerOptions.workerSrc = workerUrl;
+      const task = getDocument({ data });
+      this.task = task;
+      pdf = await task.promise;
+      if (id !== this.serial) return;
+    }
+    this.pool = new PagePool(pdf,pagination,layout,snapshot,directContent,painted);
+    return { pool:this.pool,pdf };
+  }
+
+  async refresh(request: RenderStudioPagesRequest, pageNumber = 1, select = false,
+    options?: { paintRevision?: number; navigate?: boolean }) {
     const id = ++this.serial;
-    this.release();
+    const single = select && request.window?.map && request.window.count === 1;
+    this.release(!!single && !!options?.navigate && !request.window?.refresh, request);
     const old = this.visible.railWindow?.pages.find(p => p.identity.pageNumber === pageNumber)
       ?? this.visible.page;
     // A direct proof can display the last print of this draft while Word
@@ -341,49 +496,35 @@ export class StudioWordPages {
     this.publish({ page, stale: !!page, status: "loading" });
     try {
       const snapshot = structuredClone(request);
-      const proof = snapshot.directDraft && snapshot.mode !== "authoring";
-      if (proof && (snapshot.mapPages !== undefined || select)) throw Error("校样不支持编辑定位");
-      const { pdfBase64, layout, directContent, ...pagination } = await this.print(snapshot);
-      if (id !== this.serial) return;
-      if (!accepts(snapshot, pagination)) {
-        throw new Error("排版结果不是当前版本的 Word 页面，其他引擎或近似预览无法用于定位");
-      }
-      if (proof && (layout !== undefined || directContent !== undefined)) throw Error("校样含有意外的编辑信息");
-      if (directContent !== undefined || (snapshot.directDraft && snapshot.mode === "authoring")) {
-        if (!directContent || !snapshot.directDraft || pagination.mode !== "authoring"
-            || typeof directContent.baseHash !== "string" || !/^[0-9a-f]{64}$/.test(directContent.baseHash)
-            || !Array.isArray(directContent.blocks) || directContent.blocks.some(b => typeof b?.id !== "string"
-              || !b.id || b.id.trim() !== b.id || encoder.encode(b.id).length > 128)
-            || new Set(directContent.blocks.map(b => b.id)).size !== directContent.blocks.length) {
-          throw new Error("页面内容与模板草稿不一致");
-        }
-        validateStudioOwners(directContent);
-        validateStudioFields(directContent);
-        validateExamples(directContent);
-        const issue = validateTableLayouts(directContent.tableLayouts)
-          ?? tableLayoutIssue(directContent.blocks, directContent.tableLayouts);
-        if (issue) throw Error(issue);
-      }
-      if (snapshot.mode === "authoring" && snapshot.directDraft?.changes
-          && snapshot.directDraft.changes.baseHash !== directContent?.baseHash) {
-        throw new Error("编辑所用的模板版本已失效");
-      }
-      const data = await decodePdf(pdfBase64, pagination.pdfSha256);
-      if (id !== this.serial) return;
-      GlobalWorkerOptions.workerSrc = workerUrl;
-      const task = getDocument({ data });
-      this.task = task;
-      const pdf = await task.promise;
-      if (id !== this.serial) return;
-      this.pool = new PagePool(pdf, pagination, layout, snapshot.mapPages, directContent);
-      if (select) {
-        if (!snapshot.mapPages?.includes(pageNumber)) throw new Error("所选页面缺少定位信息");
-        const railWindow = await this.pool.measureWindow(snapshot.mapPages);
+      let paint;
+      if (options?.paintRevision !== undefined) {
+        if (!snapshot.window?.map || !select || options.paintRevision >= snapshot.revision) throw Error(invalidWindow);
+        const paintRequest = structuredClone(snapshot);
+        paintRequest.window!.map = false;
+        paintRequest.revision = options.paintRevision;
+        delete snapshot.window.refresh;
+        const first = await this.load(paintRequest,false,id);
+        if (!first || id !== this.serial) return;
+        const page = await first.pool.request(first.pool.first);
         if (id !== this.serial) return;
-        const page = railWindow.pages.find(p => p.identity.pageNumber === pageNumber)!;
+        paint = { ...first,page };
+        this.publish({ page,status:"loading",stale:false });
+        if (id !== this.serial) return;
+      }
+      const output = await this.load(snapshot,select,id,paint);
+      if (!output || id !== this.serial) return;
+      const { pool } = output;
+      const { directContent, measured } = pool;
+      const n = snapshot.window ? pool.first : Math.min(pageNumber, pool.count);
+      if (select) {
+        if (!measured?.includes(n)) throw new Error("所选页面缺少定位信息");
+        const railWindow = await pool.measureWindow(measured);
+        if (id !== this.serial) return;
+        const page = railWindow.pages.find(p => p.identity.pageNumber === n)!;
+        if (single) this.remember(page);
         this.publish({ page, stale: false, status: "ready", railWindow, directContent });
       } else {
-        await this.show(Math.min(pageNumber, pdf.numPages));
+        await this.show(n);
       }
     } catch (error) {
       if (id !== this.serial) return;

@@ -6,7 +6,7 @@ import { inspectStudioSourceFormat } from "../../lib/tauri";
 import type { CellOperation } from "./directCellPlan";
 import type { DirectStyleChange } from "./directStyleCapture";
 import type { RenderStudioPagesRequest, StudioDirectDraft, StudioPageMode } from "../../types/studioCompare";
-import { nextStudioPageRevision, PAGE_LIMIT, selectionPages, StudioWordPages, type StudioWordPageState } from "./studioWordPages";
+import { nextStudioPageRevision, PAGE_LIMIT, StudioWordPages, type StudioWordPageState } from "./studioWordPages";
 import { locateField, type FieldLocation } from "./directFieldLocation";
 import type { RangeRestore } from "./useDirectStudioControls";
 import type { DirectSession } from "./useDirectStudioSession";
@@ -93,9 +93,23 @@ function SessionCanvas({
     ...(changes && { changes }),
   };
 
-  async function render(map: boolean, start = target.current, count = state.page?.identity.pageCount, restore = false) {
+  const navigating = useRef<{ page:number; revision:number }>(undefined);
+  const wide = useRef(false);
+
+  async function render(start = target.current, options: {
+    expand?: boolean; restore?: boolean; refresh?: boolean; navigate?: boolean;
+  } = {}) {
+    if (options.navigate && navigating.current?.page === start &&
+        navigating.current.revision === revision.current && viewer.state.status === "loading") return;
     setLocation(undefined);
-    if (map && !count) throw Error("需要先获取 Word 页数");
+    inspection.current = undefined;
+    if (options.navigate && !wide.current && viewer.showVisit(start)) {
+      restoreRevision.current = undefined;
+      return viewer.state.page;
+    }
+    // Cold and edited views show a verified print while targets are being
+    // measured. Expanding an already visible sheet needs just one print.
+    const paintRevision = !preview && !options.expand ? nextStudioPageRevision() : undefined;
     const base = {
       sessionId: session.sessionId,
       revision: nextStudioPageRevision(),
@@ -104,23 +118,22 @@ function SessionCanvas({
       timeoutMs: 120_000,
     };
     revision.current = base.revision;
-    const window = map ? { mapPages: selectionPages(start, count!) } : {};
-    // Only an edit-triggered map may reselect a surviving ID. A later page
-    // request can overlap that map and must still honor explicit navigation.
-    restoreRevision.current = map && restore ? base.revision : undefined;
+    navigating.current = options.navigate ? { page:start,revision:base.revision } : undefined;
+    if (options.expand) wide.current = true;
+    const window = { startPage:start, count:wide.current ? PAGE_LIMIT : 1, map:true,
+      ...(options.refresh && { refresh:true }) };
+    restoreRevision.current = options.restore ? base.revision : undefined;
     let request: RenderStudioPagesRequest;
     if (view === "reference") {
       if (!source) throw Error("已保存的模板没有关联原稿。");
-      request = { ...base, ...window, mode: view, documentId: source };
+      request = { ...base, window, mode: view, documentId: source };
     } else if (view === "authoring") {
-      request = { ...base, ...window, mode: view, documentId: session.draftDocKey, directDraft };
+      request = { ...base, window, mode: view, documentId: session.draftDocKey, directDraft };
     } else {
       request = { ...base, mode: view, documentId: session.draftDocKey, directDraft };
     }
-    // Metadata can change without pagination. Inspect using the exact
-    // request Word printed, then apply to the current metadata in history.
     printed.current = view === "authoring" ? directDraft : undefined;
-    await viewer.refresh(request, start, map);
+    await viewer.refresh(request, start, !preview, { paintRevision,navigate:options.navigate });
     if (revision.current === base.revision && viewer.state.status === "ready") return viewer.state.page;
   }
 
@@ -136,25 +149,26 @@ function SessionCanvas({
       if (retired) return;
       const edited = view === lastView.current && (lastChanges.current !== changes ||
         (lastLayout.current !== undefined && lastLayout.current !== layoutKey && !!restoreId));
+      if (view !== lastView.current) wide.current = false;
       lastView.current = view;
       lastChanges.current = changes;
       lastLayout.current = layoutKey;
-      if (!edited || view !== "authoring") {
-        await render(false);
-        return;
+      // Word clamps the anchor against its new page count. Old pages,
+      // including all downstream offsets, retire in the same operation.
+      const restore = edited && view === "authoring";
+      if (restore && restoreRange) wide.current = true;
+      const fresh = await render(restore && restoreRange ? restoreRange.firstPage : target.current,{ restore });
+      // A surviving host can split or move after an insertion. Retry once
+      // with the surrounding physical sheets. Never use its former offset.
+      if (retired || !fresh || !restore || !restoreId || restoreRange || previewing.current) return;
+      const { directContent,railWindow,page } = viewer.state;
+      if (fresh !== page || !railWindow || !directContent?.blocks.some(b => b.id === restoreId) ||
+          railWindow.rail.units.some(u => u.owner.blockId === restoreId && u.complete)) return;
+      const { pageCount,pageNumber } = fresh.identity;
+      const from = Math.max(1,Math.min(pageNumber,pageCount-PAGE_LIMIT+1));
+      if (from !== pageNumber || railWindow.pages.length < Math.min(pageCount,PAGE_LIMIT)) {
+        await render(from,{ expand:true,restore:true });
       }
-      // The former page count may no longer exist. Page one is the only
-      // safe speculative map. Re-measure a wider window after a page split.
-      const single = state.page?.identity.pageCount === 1;
-      // A forward drag can end on a later visible page. Start with the
-      // previous window, then verify both endpoint IDs on the fresh map.
-      const origin = restoreRange?.firstPage ?? target.current;
-      const page = await render(single, single ? 1 : origin, undefined, true);
-      if (retired || !page || (single && page.identity.pageCount === 1)
-          || !viewer.state.directContent?.blocks.length || previewing.current) return;
-      const { pageCount, pageNumber } = page.identity;
-      const start = Math.max(1, Math.min(pageNumber, pageCount - PAGE_LIMIT + 1));
-      await render(true, start, pageCount, true);
     });
     return () => { retired = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -235,8 +249,8 @@ function SessionCanvas({
     // Wait for the field dialog to release its modal focus and gesture lock.
     requestAnimationFrame(async () => {
       if (active.current !== state || viewer.state !== state) return;
-      const found = await locateField(state,at,async (start,count) => {
-        if (await render(true,start,count)) return viewer.state;
+      const found = await locateField(state,at,async start => {
+        if (await render(start,{ expand:true })) return viewer.state;
       });
       if (found && found.state === viewer.state && !previewing.current) setLocation(found);
     });
@@ -273,6 +287,8 @@ function SessionCanvas({
 
   return <section data-testid="studio-direct-canvas" aria-label={"Word " + label}
     data-mode={view} data-freshness={freshness} data-stale={state.stale}
+    data-render-phase={state.page && !state.stale ? state.railWindow ? "mapped" : "paint" : undefined}
+    data-render-page={state.page?.identity.pageNumber}
     className="flex min-h-0 min-w-0 flex-1 flex-col bg-slate-100">
     {state.error && <div role="alert" data-testid="studio-direct-render-error"
       className="flex max-h-40 items-start justify-center gap-2 overflow-auto border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
@@ -293,7 +309,8 @@ function SessionCanvas({
           style: onApplyStyle ? { profile, headingMode: headingNumberingMode, inspect, apply } : undefined,
           ...(state.page?.identity.revision === restoreRevision.current && { restoreId, restoreRange: restoreRange?.ids }),
         } : undefined}
-      locate={() => render(true)}
+      locate={() => render(target.current,{ expand:true })}
+      expand={!preview && !!state.railWindow && !wide.current}
       onVisible={n => {
         target.current = n;
         setVisible(n);
@@ -306,7 +323,7 @@ function SessionCanvas({
             : <AlertCircle size={14} aria-hidden className="text-amber-600" />}
           <span className="font-medium">Microsoft Word{state.status === "ready" && state.page?.identity.engineVersion
             ? " " + state.page.identity.engineVersion : ""}</span>
-          <span>· {label} · {waiting ? "排版中" : state.status === "ready" ? "最新"
+          <span>· {label} · {waiting ? state.page && !state.stale ? "定位中" : "排版中" : state.status === "ready" ? "最新"
             : state.status === "cancelled" ? "已取消" : "未验证"}</span>
           {state.stale && state.page && <span className="rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-900">
             当前显示上次「{wordPageLabels[state.page.identity.mode]}」排版
@@ -315,28 +332,35 @@ function SessionCanvas({
         {state.page && <WordPageControls state={state} visible={state.railWindow && visible} show={n => {
           target.current = n;
           if (state.railWindow && !state.railWindow.pages.some(p => p.identity.pageNumber === n)) {
-            render(true);
+            void render(n,{ navigate:true });
           } else {
             void viewer.show(n);
           }
         }} />}
-        {state.railWindow
+        {state.railWindow && wide.current
           && state.railWindow.pages.at(-1)!.identity.pageNumber < state.page!.identity.pageCount &&
-          <button type="button" data-testid="studio-word-remap" onClick={() => render(true)}
+          <button type="button" data-testid="studio-word-remap" onClick={() => render(target.current,{ expand:true })}
             disabled={visible === state.railWindow.pages[0].identity.pageNumber}
             className="rounded px-2 py-1 text-blue-700 hover:bg-blue-50 disabled:text-slate-400">
             从本页起重新定位
+          </button>}
+        {!waiting && state.status !== "ready" && !preview && wide.current &&
+          <button type="button" data-testid="studio-word-retry-page" onClick={() => {
+            wide.current = false;
+            void render(target.current,{ refresh:true });
+          }} className="rounded-md px-2 py-1.5 text-blue-700 hover:bg-blue-50">
+            仅重试本页
           </button>}
         {waiting ? <button type="button" data-testid="studio-word-cancel" onClick={cancel}
           className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 hover:bg-slate-100">
           <X size={14} />取消排版
         </button> : state.status !== "ready"
-          ? <button type="button" data-testid="studio-word-retry" onClick={() => render(false)}
+          ? <button type="button" data-testid="studio-word-retry" onClick={() => render(target.current,{ refresh:true })}
               className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-1.5 text-blue-700 hover:bg-blue-100">
               <RefreshCw size={14} />重试
             </button>
           : <button type="button" data-testid="studio-word-refresh" aria-label="重新排版"
-              title="重新排版" onClick={() => render(false)} className="rounded-md p-1.5 hover:bg-slate-100">
+              title="重新排版" onClick={() => render(target.current,{ refresh:true })} className="rounded-md p-1.5 hover:bg-slate-100">
               <RefreshCw size={14} />
             </button>}
       </>}
@@ -345,9 +369,5 @@ function SessionCanvas({
       className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-center text-xs text-amber-900">
       当前排版无法确认完整位置，请从目标前一页重新定位。
     </p>}
-    {view === "authoring" && current && !state.railWindow && content?.blocks.length !== 0 &&
-      <div className="border-t border-slate-200 bg-white px-2 py-1.5 text-center text-xs text-slate-500">
-        点击「选择段落和文字」，在页边拖动可选中整段或整表
-      </div>}
   </section>;
 }

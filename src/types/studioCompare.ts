@@ -137,7 +137,16 @@ export type StudioRangeReply =
   | { type:"confirmed"; receipt:string }
   | { type:"cancelled" };
 
+/** Physical Word pages, one-based and clamped after repagination. */
+export interface StudioPrintWindow {
+  startPage: number;
+  count: number;
+  map: boolean;
+  refresh?: boolean;
+}
+
 export type RenderStudioPagesRequest = {
+  window?: StudioPrintWindow;
   mapPages?: number[];
   sessionId: string;
   documentId: string;
@@ -156,10 +165,12 @@ export type RenderStudioPagesRequest = {
       mode: "complete" | "starting";
       draft?: never;
       mapPages?: never;
+      window?: never;
       directDraft: StudioDirectDraft;
     }
   | {
       mode: Exclude<StudioPageMode, "reference">;
+      window?: never;
       directDraft?: never;
       draft: Pick<RenderStudioDraftPdfRequest,
         "effectiveProfile" | "roleMap" | "headingNumberingMode" | "doc" | "zoneSelection">;
@@ -167,6 +178,8 @@ export type RenderStudioPagesRequest = {
 );
 
 export interface StudioPagination {
+  /** A partial PDF has its own local indices. pageCount always describes the entire document. */
+  window?: { startPage: number; pageCount: number };
   directContent?: StudioDirectContent;
   layout?: StudioWordLayout;
   sessionId: string;
