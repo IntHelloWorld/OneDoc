@@ -1,8 +1,6 @@
 use super::*;
-use crate::models::DocBlock;
-use crate::render_service::multi_body::{build_master, open_master, MasterBody, MasterOwner};
+use crate::commands::seed_multi_body;
 use crate::style_store::presets::preset_modern_report;
-use crate::template_pkg::{self, authoring, compute_template_revision};
 use crate::test_support::TempTestDir;
 use std::fs;
 
@@ -16,40 +14,6 @@ fn draft(path: Option<&Path>) -> RecoveryDraft {
         base_updated_at: None,
         edit_revision: None,
     }
-}
-
-fn seed_multi_body(path: &Path) {
-    let mut style = preset_modern_report();
-    style.id = "tpl-recovery".into();
-    let seed = docx_compiler::build_builtin_shell_seed(&style).unwrap();
-    let shell =
-        template_pkg::build_builtin_dotx_from_parts(seed, authoring::WRITING, None).unwrap();
-    let owners = (1..=3)
-        .map(|n| MasterOwner {
-            id: format!("r_{n:032x}"),
-            lineage_key: format!("l_{n:032x}"),
-            fixed: n == 2,
-            blocks: vec![DocBlock::Paragraph {
-                id: format!("p{n}"),
-                runs: vec![],
-                indent: None,
-                align: None,
-                layout_ref: None,
-                artwork: None,
-            }],
-        })
-        .collect();
-    let body = MasterBody {
-        owners,
-        form: None,
-        example_ids: vec![],
-    };
-    let bytes = build_master(&shell, &body).unwrap();
-    let master = open_master(&bytes, &compute_template_revision(&bytes)).unwrap();
-    let a = master
-        .initialize_writing("Draft", "2026-12-26T10:00:00Z")
-        .unwrap();
-    od_format::seed_multi_body(path, &a.initial, &a.snapshot, &a.revision).unwrap();
 }
 
 #[test]

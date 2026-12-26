@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod multi_body;
+
 pub const MAX_RECOVERY_XML_BYTES: usize = 20 * 1024 * 1024; // 20 MiB
 const MAX_RECOVERY_FILE_BYTES: u64 = 24 * 1024 * 1024; // 24 MiB JSON envelope cap
 
@@ -50,7 +52,10 @@ fn normalize_recovery_path_key(raw: &str) -> String {
     let p = raw.trim();
     if is_windows_style_path(p) {
         let mut clean = p.replace('\\', "/");
-        if clean.len() >= 8 && clean[..8].eq_ignore_ascii_case("//?/unc/") {
+        if clean
+            .get(..8)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("//?/unc/"))
+        {
             clean = format!("//{}", &clean[8..]);
         } else if let Some(rest) = clean.strip_prefix("//?/") {
             clean = rest.to_string();

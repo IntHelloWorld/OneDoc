@@ -126,7 +126,8 @@ describe("IPC contract: Rust generate_handler! == TS lib/tauri invoke() command 
     const rustCommands = extractRustRegisteredCommands(libRs);
     const tsCommands = extractTsInvokedCommands(tsSources);
 
-    expect(rustCommands).toHaveLength(61);
+    expect(rustCommands).toHaveLength(62);
+    expect(rustCommands).toContain("multi_body_session");
     expect(tsCommands).toEqual(rustCommands);
   });
 });

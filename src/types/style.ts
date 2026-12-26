@@ -350,8 +350,27 @@ export interface MultiBodyPolicy {
   form?: WritingFieldForm;
 }
 
+export interface MultiBodyKey {
+  sessionId: string;
+  generation: number;
+  path: string;
+  docId: string;
+  diskRevision: string;
+  writingRevision: string;
+}
+
+export interface MultiBodySession {
+  key: MultiBodyKey;
+  policy: MultiBodyPolicy;
+  dirty: boolean;
+  recovery?: { revision: string; savedAt: string };
+  recoveryIssue?: string;
+}
+
 export interface DotxTemplateEntry {
   id: string;
+  /** Only attached by the Store to the current checked writing snapshot. */
+  multiBody?: MultiBodySession;
   writingPolicy?: WritingPolicy;
   name: string;
   description: string;

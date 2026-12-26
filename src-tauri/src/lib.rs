@@ -31,6 +31,7 @@ pub fn run() {
         .manage(TemplateStudioSessionManager::default())
         .manage(WorkspaceWatcherManager::default())
         .manage(TemplateEditSessionManager::default())
+        .manage(commands::multi_body::Sessions::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::workspace::scan_workspace,
@@ -78,6 +79,7 @@ pub fn run() {
             commands::template_studio_budget::prepare_builtin_exemplar_docx,
             commands::template_studio_attach::align_attached_exemplar,
             commands::od::read_od_file,
+            commands::multi_body::multi_body_session,
             commands::od::write_od_file,
             commands::od::create_od_file,
             commands::od::compile_od_preview_base64,

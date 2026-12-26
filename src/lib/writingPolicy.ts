@@ -9,9 +9,10 @@ export const FIXED_SOURCE_ERROR = "[OD_PROTECTED] 请保留固定区和填写项
 export const STALE_WRITING_ERROR = "[OD_PROTECTED] 文档或版本已变更，请保留当前内容并重新发起修改。";
 
 export function isWritingSnapshot(entry?: DotxTemplateEntry | null): entry is DotxTemplateEntry & {
-  sourceKind: "direct_writing" | "protected_writing"
+  sourceKind: "direct_writing" | "protected_writing" | "multibody_writing"
 } {
-  return entry?.sourceKind === "direct_writing" || entry?.sourceKind === "protected_writing";
+  return entry?.sourceKind === "direct_writing" || entry?.sourceKind === "protected_writing" ||
+    entry?.sourceKind === "multibody_writing";
 }
 
 interface WritingContext {
@@ -26,8 +27,20 @@ interface WritingContext {
 
 export function isProtectedWriting(state: Pick<WritingContext, "activeFileKind" | "activeNativeTemplate" | "odManifest">): boolean {
   return state.activeFileKind === "od" && (
+    isMultiBodyWriting(state) ||
     state.odManifest?.format === FIXED_FORMAT || state.odManifest?.requiredCapabilities !== undefined ||
     state.activeNativeTemplate?.sourceKind === "protected_writing" || state.activeNativeTemplate?.writingPolicy !== undefined
+  );
+}
+
+export const MULTI_BODY_FORMAT = "onedoc-multibody-document";
+
+export function isMultiBodyWriting(state: Pick<WritingContext, "activeFileKind" | "activeNativeTemplate" | "odManifest">): boolean {
+  return state.activeFileKind === "od" && (
+    state.odManifest?.format === MULTI_BODY_FORMAT ||
+    state.odManifest?.requiredCapabilities?.includes("multi-body-v1") === true ||
+    state.activeNativeTemplate?.sourceKind === "multibody_writing" ||
+    state.activeNativeTemplate?.multiBody !== undefined
   );
 }
 
@@ -81,6 +94,7 @@ function shapeIssue(policy: WritingPolicy, doc: DocDocument, baseline?: DocBlock
 
 /** The package, document, embedded snapshot and capabilities must agree before any editable state is published. */
 export function writingContextIssue(state: WritingContext): string | null {
+  if (isMultiBodyWriting(state)) return "[OD_PROTECTED] 多正文文档当前仅支持查看、恢复、保存和另存为。";
   if (!isProtectedWriting(state)) return writingMarkerIssue(state.document.blocks);
   const { activeNativeTemplate: native, odManifest: manifest, document: doc } = state;
   const policy = native?.writingPolicy;

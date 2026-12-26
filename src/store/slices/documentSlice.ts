@@ -12,10 +12,11 @@ import {
 import { markdownToAst } from "../../lib/markdown";
 import { pathsEqual } from "../../lib/pathUtils";
 import {
-  fieldIssue, FIXED_SOURCE_ERROR, isProtectedWriting, protectedSource,
+  fieldIssue, FIXED_SOURCE_ERROR, isMultiBodyWriting, isProtectedWriting, protectedSource,
   STALE_WRITING_ERROR, writingChangeIssue, writingContextIssue, writingRevision,
 } from "../../lib/writingPolicy";
 import { readOdFile } from "../../lib/tauri";
+import { closeMultiBody, recoverMultiBody } from "../services/multiBodySession";
 import { documentLayoutIssue, textFileLayoutIssue } from "../../lib/style/paragraphLayouts";
 import { PictureLayoutError } from "../../lib/odxml/pictureLayout";
 import {
@@ -641,6 +642,10 @@ export function createDocumentSlice(
   flushOdRecoveryDraft: () => {
     cancelOdRecoveryTimer();
     const state = get();
+    if (isMultiBodyWriting(state)) {
+      void recoverMultiBody(set, get, ctx, "checkpoint");
+      return;
+    }
     if (state.odCorruptError && state.odDocXml) {
       void saveOdRecoveryDraftNow(
         state.activeFilePath,
@@ -655,6 +660,7 @@ export function createDocumentSlice(
 
   restoreOdRecoveryDraft: async () => {
     const state = get();
+    if (isMultiBodyWriting(state)) return recoverMultiBody(set, get, ctx, "restore");
     const draft = state.pendingOdRecoveryDraft;
     if (!draft) return;
     if (draft.docId !== state.document.id || draft.diskRevision !== state.odDiskRevision ||
@@ -669,6 +675,11 @@ export function createDocumentSlice(
       }
       try {
         const disk = await readOdFile(state.activeFilePath);
+        if (disk.multiBody) {
+          closeMultiBody(disk.multiBody.key);
+          reject(STALE_WRITING_ERROR);
+          return;
+        }
         const latest = get();
         if (disk.document.id !== draft.docId || disk.diskRevision !== draft.diskRevision ||
             disk.nativeTemplate?.templateRevision !== state.activeNativeTemplate?.templateRevision ||
@@ -696,6 +707,10 @@ export function createDocumentSlice(
   discardOdRecoveryDraft: () => {
     cancelOdRecoveryTimer();
     const state = get();
+    if (isMultiBodyWriting(state)) {
+      void recoverMultiBody(set, get, ctx, "discard");
+      return;
+    }
     const draft = state.pendingOdRecoveryDraft;
     void clearOdRecoveryDraft(state.activeFilePath, state.document.id);
     if (draft) {

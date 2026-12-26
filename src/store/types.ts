@@ -395,6 +395,7 @@ export interface AppState {
   saveActiveFile: (opts?: {
     silent?: boolean;
     intent?: SaveWriteIntent;
+    saveAs?: boolean;
   }) => Promise<boolean>;
   exportActiveDocx: (explicitPath?: string) => Promise<string | null>;
   exportActivePdf: (explicitPath?: string) => Promise<PdfExportResult | null>;

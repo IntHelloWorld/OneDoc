@@ -1,5 +1,6 @@
+use super::multi_body::{DesktopPayload, Sessions};
 use super::style::{app_templates_dir, resolve_od_dotx_write_mode};
-use crate::models::{DocDocument, OdPackagePayload, OdSaveResult, StyleProfile};
+use crate::models::{DocDocument, OdSaveResult, StyleProfile};
 use crate::od_format::resolve_native_shell_for_export;
 use crate::recovery::{self, RecoveryDraft};
 use crate::{docx_compiler, od_format};
@@ -10,8 +11,14 @@ use std::path::{Path, PathBuf};
 use tauri::Manager;
 
 #[tauri::command]
-pub async fn read_od_file(path: String) -> Result<OdPackagePayload, String> {
-    tokio::task::spawn_blocking(move || od_format::read_od_file(Path::new(&path)))
+pub async fn read_od_file(
+    app: tauri::AppHandle,
+    sessions: tauri::State<'_, Sessions>,
+    path: String,
+) -> Result<DesktopPayload, String> {
+    let dir = app_recovery_dir(&app)?;
+    let sessions = sessions.inner().clone();
+    tokio::task::spawn_blocking(move || sessions.open(&dir, path))
         .await
         .map_err(|e| format!("读取 .od 文档任务失败: {e}"))?
 }
@@ -264,7 +271,7 @@ pub async fn read_local_image_data_uri(
     .map_err(|e| format!("读取本地图片任务失败: {e}"))?
 }
 
-fn app_recovery_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(super) fn app_recovery_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let base = app
         .path()
         .app_data_dir()

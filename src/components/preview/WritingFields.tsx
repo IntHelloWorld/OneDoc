@@ -6,6 +6,7 @@ import type { WritingFieldForm } from "../../types/style";
 
 interface DisplayValue {
   label: string;
+  readOnly: boolean;
   current: string;
   proposed: string;
 }
@@ -15,23 +16,24 @@ export const ShowOriginalFields = createContext(false);
 
 /** Values are only projected for presentation. Edits and undo always operate on the typed runs. */
 export function WritingValues({
-  form, fields, proposed, children,
+  form, fields, proposed, children, readOnly = false,
 }: {
   form?: WritingFieldForm;
   fields?: Record<string, string>;
   proposed?: Record<string, string>;
   children: ReactNode;
+  readOnly?: boolean;
 }) {
   const values = useMemo(() => {
     if (!form) return;
     const map = new Map<string, DisplayValue>();
     for (const { label, key, occurrences } of writingFieldRows(form)) {
       const current = fields?.[key] ?? "";
-      const value = { label, current, proposed: proposed ? proposed[key] ?? "" : current };
+      const value = { label, readOnly, current, proposed: proposed ? proposed[key] ?? "" : current };
       for (const occurrence of occurrences) map.set(occurrence.occurrenceId, value);
     }
     return map;
-  }, [form, fields, proposed]);
+  }, [form, fields, proposed, readOnly]);
   return <ValueMap.Provider value={values}>{children}</ValueMap.Provider>;
 }
 
@@ -41,7 +43,7 @@ export function WritingValue({ id, render }: { id: string; render?: (value: stri
   if (!field) throw new Error("Missing validated field binding");
   const text = original ? field.current : field.proposed;
   return (
-    <span title={field.label + " · 在文档字段表单中填写"}
+    <span title={field.readOnly ? field.label : field.label + " · 在文档字段表单中填写"}
       className="rounded-sm bg-sky-50 print:bg-transparent">
       {text ? (render ? render(text) : text) :
         <span className="no-print px-1 text-xs text-sky-800">〔{field.label}〕</span>}

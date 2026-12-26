@@ -1,9 +1,10 @@
-//! Closed native reader for the multi-body family. The public desktop
-//! reader still cannot issue a writable payload for this format.
+//! Checked multi-body packages. Desktop writers retain the native instance
+//! and project its contents without releasing the embedded snapshot.
 use super::publication::{Binding, Target};
 use super::{multi_body_from_xml, multi_body_to_xml, publication};
 use crate::common::crypto::sha256_hex;
 use crate::models::{DocDocument, MultiBodyOwner, MultiBodyPolicy, MultiBodyScope, StyleProfile};
+use crate::models::{OdManifest, OdPackagePayload};
 use crate::od_format::{assets, revision};
 use crate::style_store::{compute_style_hash, validate_style_profile};
 use crate::template_pkg::authoring::multi_body::{self as template, OpenWriting, Projection};
@@ -186,6 +187,37 @@ pub fn open_multi_body(path: &Path) -> Result<CheckedDocument, String> {
     Ok(checked)
 }
 
+pub(crate) enum EditorDocument {
+    Ordinary(Box<OdPackagePayload>),
+    Multiple(Box<CheckedDocument>),
+}
+
+/// Select the reader on the same handle and with the same guarded entries.
+/// A malformed multi-body archive cannot fall through to ordinary repair.
+pub(crate) fn read_for_editor(path: &Path) -> Result<EditorDocument, String> {
+    #[derive(Deserialize)]
+    struct Header {
+        format: String,
+    }
+    let mut file = File::open(path).map_err(|e| format!("无法打开 .od 文件: {e}"))?;
+    let revision = revision::fingerprint(&mut file)?;
+    let mut zip = ZipArchive::new(&mut file).map_err(|e| format!("无效的 .od 压缩包: {e}"))?;
+    let entries = assets::read_all(&mut zip)?;
+    let manifest = entries
+        .get("manifest.json")
+        .ok_or("无效的 .od 文件：缺少 manifest.json")?;
+    let header: Header =
+        serde_json::from_slice(manifest).map_err(|e| format!("解析 manifest.json 失败: {e}"))?;
+    if header.format == FORMAT {
+        let mut checked = decode(entries, revision)?;
+        checked.binding = Some(Binding::capture(path, &file)?);
+        Ok(EditorDocument::Multiple(Box::new(checked)))
+    } else {
+        let ordinary = crate::od_format::container::decode(entries, path, revision)?;
+        Ok(EditorDocument::Ordinary(Box::new(ordinary.payload)))
+    }
+}
+
 fn fork(
     doc: &DocDocument,
     policy: &MultiBodyPolicy,
@@ -279,6 +311,61 @@ impl CheckedDocument {
         &self.disk_revision
     }
 
+    pub(crate) fn with_current<T>(
+        &self,
+        action: impl FnOnce(String) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _guard = revision::WRITE_LOCK.lock().map_err(|_| INVALID)?;
+        let binding = self.binding.as_ref().ok_or(INVALID)?;
+        let _source = binding.pinned(&self.disk_revision, true)?;
+        action(binding.identity()?)
+    }
+
+    pub(crate) fn editor_payload(
+        &self,
+        path: &str,
+        doc: &DocDocument,
+    ) -> Result<OdPackagePayload, String> {
+        self.writing.verify(doc, self.assets())?;
+        let mut entry =
+            crate::template_pkg::read_dotx_entry_from_bytes(self.writing.shell_bytes())?;
+        entry.template_revision = Some(self.writing_revision.clone());
+        entry.source_kind = template::WRITING.into();
+        let profile = self.profile();
+        Ok(OdPackagePayload {
+            path: path.into(),
+            disk_revision: self.disk_revision.clone(),
+            manifest: OdManifest {
+                format: FORMAT.into(),
+                schema_version: 1,
+                required_capabilities: Some(template::capabilities(self.policy().form.is_some())),
+                doc_id: doc.id.clone(),
+                title: doc.title.clone(),
+                template_id: profile.id.clone(),
+                template_name: profile.name.clone(),
+                template_hash: compute_style_hash(profile),
+                updated_at: doc.updated_at.clone(),
+            },
+            document: doc.clone(),
+            doc_xml: multi_body_to_xml(self.policy(), doc)?,
+            template_snapshot: profile.clone(),
+            doc_overrides: BTreeMap::new(),
+            assets: self
+                .assets
+                .iter()
+                .map(|(name, bytes)| {
+                    (
+                        name.clone(),
+                        crate::common::image::asset_bytes_to_data_uri(name, bytes),
+                    )
+                })
+                .collect(),
+            native_template: Some(entry),
+            warnings: vec![],
+            error: None,
+        })
+    }
+
     pub fn plain_lines(&self) -> Result<Vec<String>, String> {
         let mut doc = self.doc.clone();
         if let Some(form) = &self.policy().form {
@@ -310,6 +397,15 @@ impl CheckedDocument {
             .policy()
             .validate_change(original.doc(), doc, scope)?;
         original.writing.verify(doc, assets)?;
+        let mut saved = doc.clone();
+        if saved.blocks != self.doc.blocks
+            || saved.fields != self.doc.fields
+            || saved.title != self.doc.title
+            || assets != self.assets()
+        {
+            saved.updated_at = crate::common::crypto::current_iso_utc();
+        }
+        let doc = &saved;
         let pin = Some((
             self.binding.as_ref().ok_or(INVALID)?,
             self.disk_revision.as_str(),

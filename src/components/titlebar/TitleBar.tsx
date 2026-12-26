@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { mergeLibraryStyles } from "../../lib/style";
 import { isTauriRuntime } from "../../lib/tauri/runtime";
+import { isMultiBodyWriting } from "../../lib/writingPolicy";
 import { useAppStore } from "../../store/useAppStore";
 import type { ViewMode } from "../../types/workspace";
 import { OneDocBrandLogo } from "../common/BrandIcons";
@@ -33,6 +34,11 @@ export function TitleBar({
   onToggleAgentPanel,
 }: TitleBarProps = {}) {
   const workspacePath = useAppStore((s) => s.workspacePath);
+  const multiBody = useAppStore(isMultiBodyWriting);
+  const awaitingDraft = useAppStore(s => {
+    const session = s.activeNativeTemplate?.multiBody;
+    return Boolean(session?.recovery || session?.recoveryIssue);
+  });
   const workspaceScanError = useAppStore((s) => s.workspaceScanError);
   const workspaceWatchDegraded = useAppStore((s) => s.workspaceWatchDegraded);
   const activeFilePath = useAppStore((s) => s.activeFilePath);
@@ -262,7 +268,9 @@ export function TitleBar({
 
       {/* Cluster 3: Centered Segmented View Switcher */}
       <div className="flex items-center shrink-0">
-        {isReadOnlyExternal ? (
+        {multiBody ? (
+          <span className="text-xs text-slate-600">多正文 · 只读</span>
+        ) : isReadOnlyExternal ? (
           <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#EEF1F5] text-[#475569] text-xs font-medium whitespace-nowrap">
             外部只读预览
           </span>
@@ -298,6 +306,7 @@ export function TitleBar({
       {/* Cluster 4, 5 & 6: Search, Style Pill, Save State, Export CTA, AI Toggle & Overflow */}
       <div className="flex items-center gap-1.5 h-full shrink-0">
         {/* Cluster 4: Search Trigger Pill */}
+        {!multiBody && <>
         <button
           type="button"
           onClick={() => setFindReplaceOpen(true, "find")}
@@ -393,12 +402,14 @@ export function TitleBar({
           />
         </div>
 
+        </>}
         {/* Cluster 6: Quiet Save State + Split Cobalt Export CTA + AI Toggle + Overflow */}
         {!isReadOnlyExternal &&
           (needsSaveAttention ? (
             <button
               type="button"
               onClick={() => void saveActiveFile()}
+              disabled={awaitingDraft}
               title="保存当前文件 (Ctrl+S)"
               aria-label="保存"
               className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-medium text-[#0F172A] bg-white hover:bg-[#EEF1F5] border border-[rgba(15,23,42,0.12)] transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0"
@@ -413,6 +424,7 @@ export function TitleBar({
             <button
               type="button"
               onClick={() => void saveActiveFile()}
+              disabled={awaitingDraft}
               title={
                 lastSavedAt
                   ? `已保存 (${new Date(lastSavedAt).toLocaleTimeString(
@@ -429,7 +441,7 @@ export function TitleBar({
           ))}
 
         {/* Sole Luminous Cobalt Split Primary CTA */}
-        <div ref={exportContainerRef} className="relative shrink-0">
+        {!multiBody && <div ref={exportContainerRef} className="relative shrink-0">
           <div
             className={`onedoc-cobalt-cta inline-flex items-center rounded-lg overflow-hidden ${
               isReadOnlyExternal ? "opacity-45 pointer-events-none" : ""
@@ -475,10 +487,10 @@ export function TitleBar({
             onExportRedlineDocx={() => void exportActiveRedlineDocx()}
             onClose={closeMenu}
           />
-        </div>
+        </div>}
 
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
+          {!multiBody && <button
             type="button"
             onClick={() => onToggleAgentPanel?.()}
             aria-label="切换 AI 面板"
@@ -491,7 +503,7 @@ export function TitleBar({
             }`}
           >
             <PanelRight className="w-[15px] h-[15px]" strokeWidth={1.5} />
-          </button>
+          </button>}
 
           <div ref={overflowContainerRef} className="relative">
             <button

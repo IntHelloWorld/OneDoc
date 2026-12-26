@@ -1,4 +1,5 @@
-import { FIXED_SOURCE_ERROR, isWritingSnapshot, writingContextIssue } from "../../lib/writingPolicy";
+import { FIXED_SOURCE_ERROR, isMultiBodyWriting, isProtectedWriting, isWritingSnapshot, writingContextIssue } from "../../lib/writingPolicy";
+import { openMultiBody } from "./multiBodySession";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
 import { markdownToAst } from "../../lib/markdown";
 import {
@@ -94,6 +95,12 @@ export function createFileOpenActions(
       if (node.kind === "od" || node.path.toLowerCase().endsWith(".od")) {
         const payload = await readOdFile(node.path);
         const embedded = payload.nativeTemplate;
+        if (payload.multiBody !== undefined || isMultiBodyWriting({
+          activeFileKind: "od", odManifest: payload.manifest, activeNativeTemplate: embedded ?? null,
+        })) {
+          openMultiBody(set, get, ctx, payload, node.path, verifyReadyToCommit);
+          return;
+        }
         if (embedded?.sourceKind === "direct_master" ||
             (isWritingSnapshot(embedded) && (!embedded.templateRevision || !embedded.shellHash ||
               !payload.diskRevision || embedded.id !== payload.templateSnapshot.id ||
@@ -280,7 +287,7 @@ export function createFileOpenActions(
 
       const res = await readWorkspaceFile(node.path);
       // A protected shell belongs to one exact document. Never carry it into text editing or conversion.
-      const detachedStyle = get().activeNativeTemplate?.writingPolicy ? cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]) : undefined;
+      const detachedStyle = isProtectedWriting(get()) ? cloneStyleProfile(BUILTIN_STYLE_PRESETS[0]) : undefined;
       const detached = detachedStyle ? {
         activeNativeTemplate: null, activeStyleId: detachedStyle.id, templateSnapshot: detachedStyle,
         effectiveStyle: detachedStyle, docOverrides: {}, pendingClearDotxOnSave: false,

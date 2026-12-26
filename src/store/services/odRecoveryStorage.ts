@@ -21,7 +21,7 @@ let odRecoveryTimerMeta: {
  */
 let recoveryOpTail: Promise<void> = Promise.resolve();
 
-function enqueueRecoveryOp<T>(op: () => Promise<T>): Promise<T> {
+export function enqueueRecoveryOp<T>(op: () => Promise<T>): Promise<T> {
   const run = recoveryOpTail.then(op, op);
   // Keep queue tail settled so a failed IPC never poisons subsequent operations.
   recoveryOpTail = run.then(

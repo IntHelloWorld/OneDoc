@@ -6,11 +6,25 @@ import type {
   OdPackagePayload,
   OdSaveResult,
   PdfExportResult,
+  TextRun,
 } from "../../types/document";
-import type { DocStyleOverrides, StyleProfile } from "../../types/style";
+import type { DocStyleOverrides, MultiBodyKey, StyleProfile } from "../../types/style";
 
 export async function readOdFile(path: string): Promise<OdPackagePayload> {
   return invoke<OdPackagePayload>("read_od_file", { path });
+}
+
+export type MultiBodyRequest = { key: MultiBodyKey } & (
+  | { action: "save" | "close" }
+  | { action: "saveAs"; target: string }
+  | { action: "restore" | "discard"; revision: string }
+  | { action: "checkpoint"; changes: {
+      ownerId: string; blockId: string; before: TextRun[]; after: TextRun[];
+    }[] }
+);
+
+export async function multiBodySession(request: MultiBodyRequest): Promise<OdPackagePayload | null> {
+  return invoke<OdPackagePayload | null>("multi_body_session", { request });
 }
 
 export async function writeOdFile(

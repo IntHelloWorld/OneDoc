@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useAppStore } from "../store/useAppStore";
+import { isMultiBodyWriting } from "../lib/writingPolicy";
 
 /**
  * Registers global keyboard shortcuts: Ctrl/Cmd+S (save), Ctrl/Cmd+F/H (find/replace),
@@ -17,6 +18,11 @@ export function useGlobalShortcuts(): void {
       if (useAppStore.getState().styleStudioOpen) return;
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
+      if (isMultiBodyWriting(useAppStore.getState())) {
+        if (["s", "p", "f", "h", "z", "y"].includes(key)) e.preventDefault();
+        if (key === "s") void saveActiveFile({ saveAs: e.shiftKey });
+        return;
+      }
 
       if (key === "s") {
         e.preventDefault();

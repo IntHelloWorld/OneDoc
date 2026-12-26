@@ -2,6 +2,7 @@ import type { ParagraphArtwork } from "./artwork";
 import type {
   DocStyleOverrides,
   DotxTemplateEntry,
+  MultiBodySession,
   StyleProfile,
 } from "./style";
 
@@ -235,6 +236,7 @@ export interface OdManifest {
 }
 
 export interface OdPackagePayload {
+  multiBody?: MultiBodySession;
   diskRevision?: string;
   path: string;
   manifest: OdManifest;

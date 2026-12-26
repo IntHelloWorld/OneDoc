@@ -135,8 +135,9 @@ export function useWorkspaceSync(): void {
   useEffect(() => {
     if (!isDirty && !odCorruptError) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (odCorruptError) {
-        useAppStore.getState().flushOdRecoveryDraft();
+      const state = useAppStore.getState();
+      if (odCorruptError || state.activeNativeTemplate?.multiBody?.dirty) {
+        state.flushOdRecoveryDraft();
       }
       e.preventDefault();
       e.returnValue = "";

@@ -1,7 +1,7 @@
 import { buildAssetsCacheKey } from "../../lib/odPreviewController";
 import { deepEqual } from "../../lib/style/pointer";
 import {
-  FIXED_STYLE_ERROR, isProtectedWriting, isWritingSnapshot,
+  FIXED_STYLE_ERROR, isMultiBodyWriting, isProtectedWriting, isWritingSnapshot,
   STALE_WRITING_ERROR, writingChangeIssue, writingContextIssue,
 } from "../../lib/writingPolicy";
 import {
@@ -44,6 +44,7 @@ import {
   updateOdRecoveryTimerPath,
 } from "./odRecoveryStorage";
 import { storeEvents } from "./storeEvents";
+import { saveMultiBody } from "./multiBodySession";
 
 export type FileSaveActions = Pick<AppState, "saveActiveFile">;
 
@@ -133,6 +134,10 @@ export function createFileSaveActions(
     const silent = Boolean(opts?.silent);
     const intent: SaveWriteIntent = opts?.intent ?? "manual";
     const stateAtStart = get();
+    if (isMultiBodyWriting(stateAtStart)) {
+      return saveMultiBody(set, get, ctx, intent, Boolean(opts?.saveAs));
+    }
+    if (opts?.saveAs) return false;
     const wasDeletedOnDisk = stateAtStart.activeFileDeletedOnDisk;
     const saveRevision = stateAtStart.editRevision;
     const {

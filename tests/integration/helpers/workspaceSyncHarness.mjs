@@ -48,6 +48,9 @@ export const bridgeState = {
   readOdFile: async () => {
     throw new Error("readOdFile not configured");
   },
+  multiBodySession: async () => {
+    throw new Error("multiBodySession not configured");
+  },
   readWorkspaceFile: async () => {
     throw new Error("readWorkspaceFile not configured");
   },
@@ -153,6 +156,7 @@ if (!globalThis.__ONEDOC_WORKSPACE_SYNC_HOOKS__) {
             export const isTauriRuntime = () => Boolean(b().isTauri);
             export const scanWorkspace = (...args) => b().scanWorkspace(...args);
             export const readOdFile = (...args) => b().readOdFile(...args);
+            export const multiBodySession = (...args) => b().multiBodySession(...args);
             export const readWorkspaceFile = (...args) => b().readWorkspaceFile(...args);
             export const writeOdFile = (...args) => b().writeOdFile(...args);
             export const writeTextFile = (...args) => b().writeTextFile(...args);
@@ -326,6 +330,9 @@ export function resetStoreHarness() {
   bridgeState.scanWorkspace = async () => [];
   bridgeState.readOdFile = async () => {
     throw new Error("readOdFile not configured");
+  };
+  bridgeState.multiBodySession = async () => {
+    throw new Error("multiBodySession not configured");
   };
   bridgeState.readWorkspaceFile = async () => {
     throw new Error("readWorkspaceFile not configured");

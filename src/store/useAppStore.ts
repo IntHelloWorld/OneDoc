@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { StyleProfile } from "../types/style";
 import { createInitialDocumentBundle } from "./services/documentHelpers";
+import { retireMultiBody } from "./services/multiBodySession";
 import {
   DEFAULT_PROVIDER_CONFIG,
   createWorkspaceRuntimeContext,
@@ -54,6 +55,8 @@ export const useAppStore = create<AppState>((set, get) => {
     ...createUiSlice(set, get),
   };
 });
+
+useAppStore.subscribe(retireMultiBody);
 
 /** Atomic selector for the active effective style profile. */
 export const selectActiveStyle = (state: AppState): StyleProfile =>

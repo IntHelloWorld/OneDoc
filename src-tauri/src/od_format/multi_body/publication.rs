@@ -62,7 +62,12 @@ impl Binding {
         Ok(Self { path, id })
     }
 
-    fn pinned(&self, revision: &str, final_check: bool) -> Result<File, String> {
+    pub(super) fn identity(&self) -> Result<String, String> {
+        let bytes = serde_json::to_vec(&self.id).map_err(|e| e.to_string())?;
+        Ok(crate::common::crypto::sha256_hex(&bytes))
+    }
+
+    pub(super) fn pinned(&self, revision: &str, final_check: bool) -> Result<File, String> {
         let path = checked_path(&self.path)?;
         let mut file = open_source(&path, final_check)?;
         if self.id != platform::identity(&file)? || fingerprint(&mut file)? != revision {

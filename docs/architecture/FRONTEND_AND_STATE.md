@@ -52,6 +52,16 @@ Protected source and Agent views include explicit block IDs in memory. Fixed XML
 
 Protected proposals retain their title and field changes for review. Single and bulk acceptance validate the original revision and the entire result, including any remaining proposal. A successful partial acceptance advances the revision of the remaining review. Dismissing a stale review leaves subsequent human edits intact. The [Agent contract](../specs/AGENT_TOOLS_AND_LINTER.md) describes proposal and read tokens. Ordinary saves, previews and exports pin the exact writing revision. The native writer rechecks the package and assets under its write guard.
 
+### Multiple writable spans
+
+[ADR-0017](../adr/0017-multi-body-writing.md) keeps the [multi-body family](../specs/OD_FORMAT_AND_ODXML.md#18-multiple-writable-spans) separate from single-body snapshots. On desktop open, [fileOpenService](../../src/store/services/fileOpenService.ts) sends the checked native payload to [multiBodySession](../../src/store/services/multiBodySession.ts) before any legacy normalization, ID reconciliation or library matching. The Store verifies capabilities, document and template IDs, the exact canonical source, field hosts, policy and live asset inventory. It publishes the returned document, style, source and assets together. A failed check leaves the previous document active.
+
+The Store attaches the returned session view to `activeNativeTemplate.multiBody` for the lifetime of that document. Its key carries the session ID, generation, path, document ID, disk revision and writing revision. Native code owns the policy and committed content. Save and autosave pass the key through the per-file coordinator. Save As also supplies an exclusive destination and adopts a fresh session with its own IDs, selection and history. Check the live instance before execution and after the reply. Retire a superseded session on a file switch, including the advanced key of a late save or restore.
+
+The [recovery FIFO](../../src/store/services/odRecoveryStorage.ts) orders checkpoints, restore, discard, save and close. The session advertises a recoverable draft by revision and timestamp. Restore and discard must name that exact revision. Restore replaces the current mirror with the replayed native document, clears history and resumes the normal autosave policy. A stale or invalid draft remains on disk with a visible warning. Ordinary XML recovery stays independent.
+
+[MultiBodyReader](../../src/components/preview/MultiBodyReader.tsx) renders all owners in order with the existing block and field renderers. It exposes recovery and Save As while the ordinary editors, live Word surface, Agent panel and export controls stay unmounted. Shared edit, style and output guards reject operations that cannot preserve ownership.
+
 ---
 
 ## 2. UI Topology & Lifecycle Hooks

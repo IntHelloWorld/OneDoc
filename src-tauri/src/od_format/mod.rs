@@ -6,6 +6,7 @@ pub(crate) use legacy_guard::reject_multi_body_xml;
 #[cfg(test)]
 pub(crate) use multi_body::package::seed as seed_multi_body;
 pub use multi_body::package::{open_multi_body, CheckedDocument};
+pub(crate) use multi_body::package::{read_for_editor, EditorDocument};
 mod picture;
 mod protection;
 mod revision;
