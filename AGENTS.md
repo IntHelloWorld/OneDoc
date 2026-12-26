@@ -86,10 +86,17 @@
 
 ## Local Verification Gates (Windows Authoritative)
 
+During implementation, use `npm run verify:changed` for each iteration. Inspect the plan for missing dynamic or cross-language dependencies and add coverage for changed behavior. Follow the [selection and reuse rules](./docs/guides/DEVELOPMENT_AND_TESTING.md#21-selecting-tests-during-development). Targeted results and dry runs cannot satisfy full verification or desktop acceptance.
+
 ```powershell
+# Development checks, including branch commits and local edits
+npm run verify:changed -- --dry-run                      # Preview the selected commands
+npm run verify:changed                                   # Run affected checks, expanding for shared or unknown inputs
+
 # Authoritative full-stack gate (defined in root package.json)
 npm run verify                                           # Full stack: verify:fe + test:rust + check:rust + check:docs
-npm run verify:fe                                        # Frontend & Sidecar: typecheck + test:fe + test:sidecar + test:integration + check:cycles + check:file-size + vite build
+npm run verify -- --reuse                                # Recheck a verified clean commit after fast-forward, full run on miss
+npm run verify:fe                                        # Type-check both projects, build Sidecar once, run Vitest, Node, RPC, DAG, size and Vite checks
 
 # Targeted gates
 npm run typecheck                                        # Frontend tsc + Sidecar tsc type checks
@@ -103,7 +110,9 @@ npm run check:file-size                                  # Repo-wide 800-physica
 npm run check:docs                                       # node scripts/verify-docs.mjs (INV-1..8; --write syncs AUTO-GEN blocks)
 ```
 
-> Milestone merges and Epic archival require a clean `npm run verify` run plus completion of the **Tiered Desktop Functional & Visual Acceptance Protocol** ([DEVELOPMENT_AND_TESTING.md](./docs/guides/DEVELOPMENT_AND_TESTING.md): **Tier 0** pure backend/refactor/spike -> `npm run verify`; **Tier 1** UI/IPC-impacting subtask -> targeted `npm run tauri dev` WebView2 CDP verification; **Tier 2** Epic pre-archival -> full end-to-end walkthrough with screencast + lossless PNGs + 12-step smoke checklist), saving gitignored evidence under `.agent-acceptance/<YYYY-MM-DD>-<ID>/`.
+Run a fresh `npm run verify` on the final clean commit. When repeating the gate on the same commit, including after a fast-forward, use `npm run verify -- --reuse`. It always rechecks the branch-sensitive documentation rules and runs the entire gate if the local result is ineligible. Preserve all clean-tree, fetch, ancestry and review checks.
+
+> Milestone merges and Epic archival require a fresh clean `npm run verify` run plus completion of the **Tiered Desktop Functional & Visual Acceptance Protocol** ([DEVELOPMENT_AND_TESTING.md](./docs/guides/DEVELOPMENT_AND_TESTING.md): **Tier 0** pure backend/refactor/spike -> `npm run verify`; **Tier 1** UI/IPC-impacting subtask -> targeted `npm run tauri dev` WebView2 CDP verification; **Tier 2** Epic pre-archival -> full end-to-end walkthrough with screencast + lossless PNGs + 12-step smoke checklist), saving gitignored evidence under `.agent-acceptance/<YYYY-MM-DD>-<ID>/`.
 
 ---
 

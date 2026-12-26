@@ -44,19 +44,13 @@ creating or mutating `.agent-tasks/` entries.
      refreshing).
 
 3. **Choose & Run Proportionate Verification**
-   Select gates from
-   [DEVELOPMENT_AND_TESTING.md](../../../docs/guides/DEVELOPMENT_AND_TESTING.md)
-   Section 2 matching the touched surface:
-   - **Docs / Markdown only**: `npm run check:docs` and `git diff --check`.
-   - **Frontend (`src/` / `tests/`) only**: targeted Vitest file(s) first, then
-     `npm run verify:fe` and `npm run check:docs`.
-   - **Sidecar (`agent-sidecar/`)**: `npm run test:sidecar`,
-     `npm run test:integration`, and `npm run typecheck`.
-   - **Rust backend (`src-tauri/`) only**: targeted `cargo test`, then
-     `npm run test:rust` and `npm run check:rust`.
-   - **Cross-boundary contracts (IPC, ODXML, `DocBlock`, Agent tools, style or
-     numbering parity, repo configs/scripts) or full pre-commit sign-off**:
-     `npm run verify`.
+   Follow [the selection rules](../../../docs/guides/DEVELOPMENT_AND_TESTING.md#21-selecting-tests-during-development).
+   - Use `npm run verify:changed` during development. Preview with
+     `npm run verify:changed -- --dry-run` when the affected scope is unclear.
+     Check the selected commands for runtime dependencies or shared fixtures
+     and add any missing coverage. A preview or empty diff proves no tests ran.
+   - Keep `npm run verify` for full sign-off on the final commit. Reuse a
+     matching clean result with `npm run verify -- --reuse` when repeating it.
    - **Visible React UI, preview pipeline, or live UI-IPC flow changes** that
      unit tests cannot fully validate: run a focused Tier 1 `npm run tauri dev`
      WebView2 CDP check per

@@ -64,7 +64,11 @@ Follow these project rules strictly without overriding them:
      branch is already clean and up to date, and stop.
    - Run the required gate per `.agent-tasks/README.md` Section 4.3:
      - `.agent-tasks/`-only diff on `main`: `npm run check:docs`.
-     - Any non-task change: full `npm run verify`.
+     - Any non-task change: use `npm run verify -- --reuse` for the full
+       gate at the clean push HEAD. This reruns branch-sensitive checks on a
+       matching recent full pass and runs the entire gate on a miss.
+       Use fresh `npm run verify` for milestone or Epic sign-off.
+       A targeted pass or preview cannot authorize a push.
    - If any gate fails, stop and report without pushing.
 
 5. **Enforce Graded Push Guardrails & Push**

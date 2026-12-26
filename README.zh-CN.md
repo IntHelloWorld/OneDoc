@@ -65,8 +65,15 @@ npm run tauri dev
 本项目以本地 Windows 实跑统一门禁为权威校验标准（详见 [docs/guides/DEVELOPMENT_AND_TESTING.md](./docs/guides/DEVELOPMENT_AND_TESTING.md)）：
 
 ```powershell
-# 全栈全量门禁：前后端类型检查、Vitest、Sidecar 单元与 RPC 冒烟、无环 DAG 校验、Vite 构建、Cargo 测试/fmt/clippy 与文档防漂移校验
+# 开发中先预览受改动影响的测试，再执行定向验证
+npm run verify:changed -- --dry-run
+npm run verify:changed
+
+# 在最终提交上执行全量验证
 npm run verify
+
+# 快进合并后，在干净的工作区复用同一提交的验证结果，条件不符时自动全量验证
+npm run verify -- --reuse
 
 # 仅运行前端与 Sidecar 门禁
 npm run verify:fe

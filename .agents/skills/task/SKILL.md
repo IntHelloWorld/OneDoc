@@ -88,16 +88,21 @@ not invent parallel conventions):
      prototype code.
 
 4. **Verify & Run Tiered Acceptance**
+   - During implementation run `npm run verify:changed`. Inspect the selected
+     suites and add missing checks for dynamic and cross-language dependencies.
+     Preview with `npm run verify:changed -- --dry-run` when needed.
    - Run `node scripts/verify-docs.mjs --write` if managed `AUTO-GEN` blocks
-     changed, then pass full `npm run verify` on the task branch.
+     changed. Rebase onto the current `main` and pass a fresh `npm run verify`
+     on the final clean task commit. A changed commit needs a fresh result.
    - Run the required desktop acceptance tier (Tier 0 / Tier 1 / Tier 2) per
      [DEVELOPMENT_AND_TESTING.md](../../../docs/guides/DEVELOPMENT_AND_TESTING.md)
      Section 4, keeping visual artifacts strictly under gitignored
      `.agent-acceptance/<YYYY-MM-DD>-<ID>/`.
 
 5. **Land, Clean Up Workers & Branches, & Mark `DONE` / Handoff**
-   - Integrate verified `task/*` branches onto `main` via rebase and
-     `--ff-only`, push `main` per `.agent-tasks/README.md` Section 4.3 (or
+   - Integrate verified `task/*` branches onto `main` via `--ff-only`.
+     Use `npm run verify -- --reuse` for the repeated full gate on that same
+     clean commit. Keep all push checks per `.agent-tasks/README.md` Section 4.3 (or
      invoke `/push`). After the push succeeds, confirm each author's work has
      landed and its workspace is clean before releasing workers or removing
      task worktrees. Immediately delete the merged local `task/<id>-<slug>`

@@ -65,8 +65,15 @@ After launch, click **Generate Sample Workspace** in the left sidebar to explore
 Local Windows verification scripts in [package.json](./package.json) serve as the authoritative quality gate (detailed in [docs/guides/DEVELOPMENT_AND_TESTING.md](./docs/guides/DEVELOPMENT_AND_TESTING.md)):
 
 ```powershell
-# Full-stack verification: typecheck, Vitest, Sidecar unit/RPC tests, cycle check, Vite build, Cargo tests/fmt/clippy, and docs drift checks
+# Preview and run the checks affected by your changes
+npm run verify:changed -- --dry-run
+npm run verify:changed
+
+# Run the full stack on the final commit
 npm run verify
+
+# Recheck the same clean commit after a fast-forward
+npm run verify -- --reuse
 
 # Frontend & Sidecar gate only
 npm run verify:fe
