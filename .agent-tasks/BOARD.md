@@ -39,7 +39,7 @@
 | `E12-T07` | `Word 编译、编号与目录` | `[feat]` | `DONE` | `E12-T04` | `10e79fd [fix] Validate multi-body VML and DrawingML pictures against their embedded assets` | [T07](./active/E12-multi-body-regions-fullstack/T07-feat-word-assembly.md) |
 | `E12-T08` | `预览、PDF 与普通导出` | `[feat]` | `DONE` | `E12-T06`, `E12-T07` | `0242bb4 [feat] Bind preview cancellation and shutdown to the active Office worker` | [T08](./active/E12-multi-body-regions-fullstack/T08-feat-preview-export.md) |
 | `E12-T10` | `Agent 多正文读写` | `[feat]` | `DONE` | `E12-T06`, `E12-T08` | `513f5c3 [fix] Expose the Agent panel and selected writing targets on checked documents` | [T10](./active/E12-multi-body-regions-fullstack/T10-feat-agent-targets.md) |
-| `E12-T11` | `连续正文编辑体验` | `[feat]` | `IN_REVIEW` | `E12-T06`, `E12-T08` | `Codex / task/E12-T11-continuous-writer` | [T11](./active/E12-multi-body-regions-fullstack/T11-feat-continuous-writer.md) |
+| `E12-T11` | `连续正文编辑体验` | `[feat]` | `DONE` | `E12-T06`, `E12-T08` | `a0b481a [fix] Preserve projected DOM ranges and inline caret during continuous writing` | [T11](./active/E12-multi-body-regions-fullstack/T11-feat-continuous-writer.md) |
 | `E12-T12` | `模板复用与跨模块回归` | `[feat]` | `IN_REVIEW` | `E12-T04`, `E12-T10`, `E12-T11` | `Codex / task/E12-T12-template-reuse` | [T12](./active/E12-multi-body-regions-fullstack/T12-feat-template-reuse.md) |
 | `E12-T13` | `桌面实机与 Word 验收` | `[spike]` | `IN_REVIEW` | `E12-T12` | `Codex / candidate 47b8b9d` | [T13](./active/E12-multi-body-regions-fullstack/T13-spike-desktop-acceptance.md) |
 | `E05` | **`按需补齐文档表达能力`** · `根据 E13 实测缺口拆分编号、表格、图文等任务，近似预览独立评估` | Epic | `PLANNING` | `E02-T01`, `E02-T06`, `E03`, `E04`, `E08` | - | [EPIC.md](./active/E05-rich-content-and-fallback/EPIC.md) |
