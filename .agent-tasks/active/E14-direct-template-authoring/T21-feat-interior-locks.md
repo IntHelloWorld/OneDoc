@@ -25,17 +25,18 @@ Keep the existing Studio refusal until all four dependencies land. See [E12-T13]
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Read the T02 decision and verify the prerequisite E12 contract and its landing evidence before opening this integration path.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E14
+- **Claimed At** — `2026-12-27T01:05:23+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `3aa5004` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `3aa5004`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Confirm the complete native E12 impact against the exact print. Keep range receipts session-local. Save a new master, including after a verified release to a representable single span.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T21.
 - `2026-12-26` — Recorded the E12 range review and writing contract for later integration. All prerequisites remain in force.
 - `2026-12-26` — Confirmed the E12 landing and desktop acceptance. The remaining E14 prerequisites and integration scope are unchanged.
+- `2026-12-27` — Landed `3aa5004 [feat] Review fixed interior ranges in the Studio paragraph strip`. Exercised fix, resize, release, undo, independent edits and reordering, rejected cross-owner changes and selective Agent decisions. Recovery after process interruption and source removal preserved both sides and the lock. The prior reader refused V4 without mutation. Two three-page Word/PDF comparisons matched at 144 DPI. Local evidence under `.agent-acceptance/2026-12-26-E14-T21/interiorStudio/`.
