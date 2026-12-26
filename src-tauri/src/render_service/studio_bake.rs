@@ -83,7 +83,16 @@ pub(crate) fn bake_sanitized_shell_to_dotx(
         role_map: &base_role_map,
         conflict_strategy,
     };
-    let bake_outcome = docx_compiler::bake_style_into_shell(&mut shell, &bake_request)?;
+    let stories = if source_kind_override == Some(template_pkg::authoring::WRITING) {
+        docx_compiler::StoryUpdate::Direct {
+            independent_even_footer: bake_base.header_footer != profile.header_footer
+                && docx_inspector::independent_even_footer(&shell)?,
+        }
+    } else {
+        docx_compiler::StoryUpdate::Rebuild
+    };
+    let bake_outcome =
+        docx_compiler::bake_studio_style_into_shell(&mut shell, &bake_request, stories)?;
 
     let (numbering, fonts) = docx_inspector::inspect_studio_shell_safety(
         &shell,

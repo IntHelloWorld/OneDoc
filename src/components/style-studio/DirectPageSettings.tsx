@@ -160,7 +160,7 @@ export function DirectPageSettings({ content, profile, library, onApply, onCance
     </div>
     <div key={tab} className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-slate-800">
       {tab === 0 && <>
-        <p className="mb-3 text-xs leading-5 text-slate-600">纸张和页边距适用于整份模板。各节明确设置的方向、页眉和页脚优先。</p>
+        <p className="mb-3 text-xs leading-5 text-slate-600">纸张和页边距适用于整份模板。各节明确设置的方向、页眉和页脚优先。原稿中独立的偶数页页脚会保留。</p>
         <PageAndHeaderTab draft={draft} onChangeDraft={setDraft} headerFooterLock={settings.headerFooterLock} />
       </>}
       {tab === 1 && <DirectStructure content={content} blocks={layout.blocks} stage={stage} />}

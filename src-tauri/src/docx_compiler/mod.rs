@@ -61,6 +61,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
+pub(crate) use template_bake::{bake_studio_style_into_shell, StoryUpdate};
 pub use template_bake::{
     bake_style_into_shell, SharedStyleConflictStrategy, TemplateBakeOutcome, TemplateBakeRequest,
 };

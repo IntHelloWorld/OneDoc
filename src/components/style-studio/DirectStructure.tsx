@@ -158,7 +158,7 @@ export function DirectStructure({ content, blocks, stage }: Props) {
             onChange={e => change({ pageNumberStyle: (e.target.value || undefined) as Section["pageNumberStyle"] })}>
             <option value="">沿用上节或模板</option><option value="decimal">1, 2, 3</option>
             <option value="lowerRoman">i, ii, iii</option><option value="upperRoman">I, II, III</option>
-            <option value="none">隐藏页脚页码</option>
+            <option value="none">隐藏默认页脚页码</option>
           </select>
         </label>
         <label className="space-y-1">起始页码

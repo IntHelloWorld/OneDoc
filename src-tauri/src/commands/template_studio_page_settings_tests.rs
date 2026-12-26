@@ -282,3 +282,110 @@ fn heading_migration_verifies_the_old_prefix_and_preserves_rich_text() {
     assert!(submit_changes(json!([change("7. ", "")])).is_err());
     assert!(submit_changes(json!([change("4.\tPlan", "")])).is_err());
 }
+
+#[tokio::test]
+async fn editing_default_header_preserves_odd_even_and_first_page_footers_after_reopen() {
+    let tmp = TempTestDir::new("direct-stories");
+    let dir = tmp.path();
+    let manager = TemplateStudioSessionManager::default();
+    let render = RenderServiceManager::default();
+    let source = dir.join("stories.docx");
+    let profile = preset_modern_report();
+    let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>
+        <w:p><w:r><w:t>Keep body</w:t></w:r></w:p>
+        <w:sectPr><w:headerReference w:type="default" r:id="h"/>
+        <w:footerReference w:type="default" r:id="odd"/>
+        <w:footerReference w:type="even" r:id="even"/>
+        <w:footerReference w:type="first" r:id="first"/><w:titlePg/></w:sectPr>
+        </w:body></w:document>"#;
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        <Relationship Id="h" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+        <Relationship Id="odd" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>
+        <Relationship Id="even" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/>
+        <Relationship Id="first" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer3.xml"/>
+        <Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+        </Relationships>"#;
+    let header = r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Original header</w:t></w:r></w:p></w:hdr>"#;
+    let odd = r#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Odd</w:t></w:r></w:p></w:ftr>"#;
+    let even = odd.replace("Odd", "Even");
+    let first = odd.replace(
+        "<w:r><w:t>Odd</w:t></w:r>",
+        r#"<w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple>"#,
+    );
+    fs::write(&source, build_zip_bytes(&[
+        ("word/document.xml",document.as_bytes()),
+        ("word/_rels/document.xml.rels",rels.as_bytes()),
+        ("word/settings.xml",br#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:evenAndOddHeaders/></w:settings>"#),
+        ("word/header1.xml",header.as_bytes()),
+        ("word/footer1.xml",odd.as_bytes()),
+        ("word/footer2.xml",even.as_bytes()),
+        ("word/footer3.xml",first.as_bytes()),
+        ("[Content_Types].xml",br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#),
+    ])).unwrap();
+    let info = manager
+        .open_session(
+            dir,
+            &render,
+            OpenStudioDraftSessionRequest {
+                session_id: None,
+                source_file_path: source.to_string_lossy().into_owned(),
+                base_profile: profile.clone(),
+                role_map: None,
+                zone_selection: None,
+            },
+        )
+        .await
+        .unwrap();
+    let mut req = default_save_req(None, None, "Stories", profile);
+    req.direct_authoring = Some(true);
+    req.session_id = Some(info.session_id);
+    req.expected_field_revision = Some(0);
+    let base = print(&manager, &req).unwrap();
+    assert!(!base.settings.header_footer_lock.locked);
+    let mut hf = base.settings.header_footer;
+    assert_eq!(hf.header_text, "Original header");
+    assert_eq!(hf.different_first_page, Some(true));
+    assert_eq!(hf.different_odd_even, Some(true));
+    let mut footer_edit = hf.clone();
+    footer_edit.footer_text = "Updated default".into();
+    let changed_footer = submit(
+        &req,
+        &base.base_hash,
+        json!([
+            {"type":"setPage","page":base.settings.page,"headerFooter":footer_edit}
+        ]),
+    );
+    let new_parts = parts(&print(&manager, &changed_footer).unwrap().bytes);
+    assert!(xml(&new_parts, "word/footer1.xml").contains("Updated default"));
+    assert_eq!(
+        xml(&new_parts, "word/footer2.xml"),
+        xml(&parts(&base.bytes), "word/footer2.xml")
+    );
+    hf.header_text = "Edited header".into();
+    let edit = submit(
+        &req,
+        &base.base_hash,
+        json!([
+            {"type":"setPage","page":base.settings.page,"headerFooter":hf}
+        ]),
+    );
+    let saved = save_studio_request(dir, &manager, edit).unwrap().entry;
+    fs::rename(source, dir.join("moved.docx")).unwrap();
+    let fresh = TemplateStudioSessionManager::default();
+    let after = print(&fresh, &open_library(dir, &fresh, &saved)).unwrap();
+    let before = parts(&base.bytes);
+    let reopened = parts(&after.bytes);
+    assert!(xml(&reopened, "word/document.xml").contains("<w:titlePg"));
+    assert!(xml(&reopened, "word/settings.xml").contains("evenAndOddHeaders"));
+    assert!(reopened
+        .values()
+        .any(|v| String::from_utf8_lossy(v).contains("Edited header")));
+    for (path, marker) in [
+        ("word/footer1.xml", "Odd"),
+        ("word/footer2.xml", "Even"),
+        ("word/footer3.xml", " PAGE "),
+    ] {
+        assert!(xml(&before, path).contains(marker));
+        assert_eq!(xml(&reopened, path), xml(&before, path), "{path}");
+    }
+}

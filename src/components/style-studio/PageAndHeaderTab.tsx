@@ -340,7 +340,7 @@ export function PageAndHeaderTab({
                       },
                     })
                   }
-                  placeholder="如：章节标题或文档简名（留空则沿用默认页眉）"
+                  placeholder="例如章节标题或文档简名"
                   className={`${UI_INPUT_CLS} disabled:opacity-60 disabled:cursor-not-allowed`}
                 />
               </div>

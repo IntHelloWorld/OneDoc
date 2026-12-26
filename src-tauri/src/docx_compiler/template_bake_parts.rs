@@ -339,10 +339,17 @@ pub(super) fn patch_body_slot_sect_pr(
 pub(super) fn update_simple_headers_footers(
     shell: &mut SanitizedDotxShell,
     effective: &StyleProfile,
-    base_page: &PageSetup,
+    base: &StyleProfile,
+    stories: super::template_bake::StoryUpdate,
     geom: &SectionGeometry,
     page_changed: bool,
 ) -> Result<(), String> {
+    let (original, independent_even) = match stories {
+        super::template_bake::StoryUpdate::Rebuild => (None, false),
+        super::template_bake::StoryUpdate::Direct {
+            independent_even_footer,
+        } => (Some(&base.header_footer), independent_even_footer),
+    };
     let hf = &effective.header_footer;
     let different_first_page = hf.different_first_page.unwrap_or(false);
     let different_odd_even = hf.different_odd_even.unwrap_or(false);
@@ -366,6 +373,23 @@ pub(super) fn update_simple_headers_footers(
     }
 
     let (old_hdr_refs, old_ftr_refs) = extract_sect_hf_ref_map(&shell.slot_sect_pr_xml);
+    // A linked first/even story can share either the relationship or its
+    // target with the default. A changed slot must then get a fresh part.
+    if original.is_some() {
+        let mut owners = HashMap::new();
+        for rid in old_hdr_refs.values().chain(old_ftr_refs.values()) {
+            let path = shell
+                .doc_rels
+                .iter()
+                .find(|r| r.id == *rid)
+                .and_then(|r| resolve_ooxml_target("word", &r.target))
+                .ok_or("页眉或页脚引用缺失")?;
+            if let Some(owner) = owners.insert(path, rid) {
+                protected_rids.insert(owner.clone());
+                protected_rids.insert(rid.clone());
+            }
+        }
+    }
     let mut existing_paths: Vec<String> = Vec::new();
     existing_paths.extend(shell.headers.keys().cloned());
     existing_paths.extend(shell.footers.keys().cloned());
@@ -417,60 +441,115 @@ pub(super) fn update_simple_headers_footers(
             Ok(rid)
         };
 
-    let default_hdr_rid = upsert_part(
+    // Direct imports retain source XML that a profile cannot express (for
+    // example a distinct even footer or a PAGE field on the first page).
+    // Compare the controls for each story before touching its relationship.
+    let header_changed = original.is_none_or(|o| {
+        o.show_header != hf.show_header
+            || o.header_text != hf.header_text
+            || o.header_border_bottom != hf.header_border_bottom
+    });
+    let footer_changed = original.is_none_or(|o| {
+        o.show_footer != hf.show_footer
+            || o.footer_text != hf.footer_text
+            || o.show_page_number != hf.show_page_number
+            || o.page_number_format != hf.page_number_format
+            || o.page_number_align != hf.page_number_align
+            || o.page_number_size_pt != hf.page_number_size_pt
+            || o.page_number_font != hf.page_number_font
+    });
+    let default_hdr_rid = match old_hdr_refs.get("default") {
+        Some(id) if !header_changed => id.clone(),
+        _ => upsert_part(
+            true,
+            "default",
+            build_header_xml_with_text(effective, default_hdr_text)?,
+        )?,
+    };
+    let default_ftr_rid = match old_ftr_refs.get("default") {
+        Some(id) if !footer_changed => id.clone(),
+        _ => upsert_part(
+            false,
+            "default",
+            build_footer_xml_with_opts(effective, default_ftr_text, show_page_num, false)?,
+        )?,
+    };
+
+    let first_was_active = original.is_some_and(|o| o.different_first_page == Some(true));
+    let even_was_active = original.is_some_and(|o| o.different_odd_even == Some(true));
+    let mut variant = |is_header: bool,
+                       kind: &str,
+                       active: bool,
+                       was_active: bool,
+                       changed: bool,
+                       xml: Vec<u8>|
+     -> Result<Option<String>, String> {
+        let old = if is_header {
+            &old_hdr_refs
+        } else {
+            &old_ftr_refs
+        }
+        .get(kind);
+        if !active {
+            // Inactive source stories may still be referenced by a section.
+            return Ok(if original.is_some() && !was_active {
+                old.cloned()
+            } else {
+                None
+            });
+        }
+        if !changed && (was_active || old.is_some()) {
+            return Ok(old.cloned());
+        }
+        upsert_part(is_header, kind, xml).map(Some)
+    };
+    let first_hdr_rid = variant(
         true,
-        "default",
-        build_header_xml_with_text(effective, default_hdr_text)?,
+        "first",
+        different_first_page,
+        first_was_active,
+        original.is_none_or(|o| o.first_page_header_text != hf.first_page_header_text),
+        build_header_xml_with_text(effective, hf.first_page_header_text.as_deref())?,
     )?;
-    let default_ftr_rid = upsert_part(
+    let first_ftr_rid = variant(
         false,
-        "default",
-        build_footer_xml_with_opts(effective, default_ftr_text, show_page_num, false)?,
+        "first",
+        different_first_page,
+        first_was_active,
+        original.is_none_or(|o| o.first_page_footer_text != hf.first_page_footer_text),
+        build_footer_xml_with_opts(
+            effective,
+            hf.first_page_footer_text.as_deref(),
+            false,
+            false,
+        )?,
     )?;
-
-    let (first_hdr_rid, first_ftr_rid) = if different_first_page {
-        (
-            Some(upsert_part(
-                true,
-                "first",
-                build_header_xml_with_text(effective, hf.first_page_header_text.as_deref())?,
-            )?),
-            Some(upsert_part(
-                false,
-                "first",
-                build_footer_xml_with_opts(
-                    effective,
-                    hf.first_page_footer_text.as_deref(),
-                    false,
-                    false,
-                )?,
-            )?),
-        )
-    } else {
-        (None, None)
-    };
-
-    let (even_hdr_rid, even_ftr_rid) = if different_odd_even {
-        let even_text = hf
-            .even_header_text
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .or(default_hdr_text);
-        (
-            Some(upsert_part(
-                true,
-                "even",
-                build_header_xml_with_text(effective, even_text)?,
-            )?),
-            Some(upsert_part(
-                false,
-                "even",
-                build_footer_xml_with_opts(effective, default_ftr_text, show_page_num, true)?,
-            )?),
-        )
-    } else {
-        (None, None)
-    };
+    let even_text = hf
+        .even_header_text
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or(default_hdr_text);
+    let even_hdr_rid = variant(
+        true,
+        "even",
+        different_odd_even,
+        even_was_active,
+        original.is_none_or(|o| o.even_header_text != hf.even_header_text),
+        build_header_xml_with_text(effective, even_text)?,
+    )?;
+    let even_ftr_rid = variant(
+        false,
+        "even",
+        different_odd_even,
+        even_was_active,
+        !independent_even
+            && (footer_changed
+                || original.is_none_or(|o| {
+                    o.even_footer_align != hf.even_footer_align
+                        || o.even_page_number_align != hf.even_page_number_align
+                })),
+        build_footer_xml_with_opts(effective, default_ftr_text, show_page_num, true)?,
+    )?;
 
     let hf_refs = SectionHeaderFooterRefs {
         default_hdr_rid,
@@ -482,7 +561,7 @@ pub(super) fn update_simple_headers_footers(
         different_first_page,
     };
 
-    let snap_page = page_changed.then_some(base_page);
+    let snap_page = page_changed.then_some(&base.page);
     patch_body_slot_sect_pr(
         shell,
         snap_page,
@@ -509,8 +588,12 @@ pub(super) fn update_simple_headers_footers(
         }
     });
     for target in removed_targets {
-        if !shell.doc_rels.iter().any(|r| r.target == target) {
-            if let Some(zip_path) = resolve_ooxml_target("word", &target) {
+        if let Some(zip_path) = resolve_ooxml_target("word", &target) {
+            if !shell
+                .doc_rels
+                .iter()
+                .any(|r| resolve_ooxml_target("word", &r.target).as_ref() == Some(&zip_path))
+            {
                 shell.headers.remove(&zip_path);
                 shell.footers.remove(&zip_path);
             }

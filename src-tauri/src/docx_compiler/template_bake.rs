@@ -222,6 +222,19 @@ pub fn bake_style_into_shell(
     shell: &mut SanitizedDotxShell,
     req: &TemplateBakeRequest<'_>,
 ) -> Result<TemplateBakeOutcome, String> {
+    bake_studio_style_into_shell(shell, req, StoryUpdate::Rebuild)
+}
+
+pub(crate) enum StoryUpdate {
+    Rebuild,
+    Direct { independent_even_footer: bool },
+}
+
+pub(crate) fn bake_studio_style_into_shell(
+    shell: &mut SanitizedDotxShell,
+    req: &TemplateBakeRequest<'_>,
+    stories: StoryUpdate,
+) -> Result<TemplateBakeOutcome, String> {
     let (working_styles, updated_role_map, split_roles) = prepare_native_styles(shell, req, false)?;
     shell.styles_xml = Some(working_styles);
 
@@ -243,7 +256,8 @@ pub fn bake_style_into_shell(
         update_simple_headers_footers(
             shell,
             req.effective_profile,
-            &req.base_profile.page,
+            req.base_profile,
+            stories,
             &geom,
             page_changed,
         )?;

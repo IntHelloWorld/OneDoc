@@ -459,6 +459,34 @@ pub fn inspect_sanitized_dotx_shell(
     })
 }
 
+/// The default footer controls cannot describe different text or fields on even pages.
+pub(crate) fn independent_even_footer(shell: &SanitizedDotxShell) -> Result<bool, String> {
+    let section = parse_raw_sect_pr(&shell.slot_sect_pr_xml);
+    let Some(even) = section.footer_refs.get("even") else {
+        return Ok(false);
+    };
+    let Some(default) = section.footer_refs.get("default") else {
+        return Ok(true);
+    };
+    let (theme, styles, _, _) = parse_shell_styles(shell);
+    let read = |rid: &str| {
+        let part = shell
+            .doc_rels
+            .iter()
+            .find(|rel| rel.id == rid)
+            .and_then(|rel| resolve_ooxml_target("word", &rel.target))
+            .and_then(|path| shell.footers.get(&path))
+            .ok_or("无法读取原页脚")?;
+        let parsed = parse_header_footer_xml(part, &styles, &theme);
+        Ok::<_, String>((
+            parsed.text,
+            parsed.has_page_field,
+            parsed.has_numpages_field,
+        ))
+    };
+    Ok(read(even)? != read(default)?)
+}
+
 /// Read the page owned by this source. A preset supplies missing paper
 /// dimensions, never sample text, page numbers or enabled story variants.
 pub(crate) fn direct_page(shell: &SanitizedDotxShell, profile: &mut StyleProfile) {
