@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { StrictMode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DirectStudioCanvas } from "../DirectStudioCanvas";
@@ -9,6 +10,7 @@ import { StudioWordPages, type StudioWordPageState } from "../studioWordPages";
 const print = vi.hoisted(() => vi.fn<(req:RenderStudioPagesRequest) => Promise<StudioPagination>>());
 const cancel = vi.hoisted(() => vi.fn(async () => {}));
 const raster = vi.hoisted(() => vi.fn());
+const surfaces = vi.hoisted(() => [] as HTMLCanvasElement[]);
 const destroy = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../../../lib/tauri", () => ({ renderStudioPages:print,cancelRender:cancel }));
 vi.mock("../studioPdfObjects", () => ({
@@ -25,7 +27,10 @@ vi.mock("pdfjs-dist", () => ({
       getPage:async (pageNumber:number) => ({
         pageNumber,view:[0,0,800,600],rotate:0,userUnit:1,
         getViewport:() => ({ width:1600,height:1200 }),
-        render:() => ({ promise:Promise.resolve(raster(pageNumber)),cancel:vi.fn() }),
+        render:({canvas}:{canvas:HTMLCanvasElement}) => {
+          surfaces.push(canvas);
+          return { promise:Promise.resolve(raster(pageNumber)),cancel:vi.fn() };
+        },
         cleanup:vi.fn(),
       }),
     }),
@@ -76,6 +81,7 @@ afterEach(cleanup);
 beforeEach(() => {
   print.mockReset().mockImplementation(req => respond(req));
   raster.mockReset();
+  surfaces.length = 0;
   cancel.mockClear();
   destroy.mockClear();
 });
@@ -88,12 +94,19 @@ describe("physical page windows", () => {
     expect(states.map(s => [s.status,s.page?.identity.pageNumber,!!s.railWindow])).toEqual([
       ["loading",undefined,false],["loading",73,false],["ready",73,true],
     ]);
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(cancel).not.toHaveBeenCalled();
     expect(states[1].page?.targets).toBeUndefined();
     expect(states[1].page?.canvas).toBe(states[2].page?.canvas);
     expect(states[2].railWindow?.pages.map(p => p.targets.pageNumber)).toEqual([73,74,75]);
     expect(raster.mock.calls.flat()).toEqual([1,2,3]);
     expect(print.mock.calls.map(([r]) => r.window)).toEqual([false,true].map(map => ({ startPage:73,count:5,map })));
+    viewer.afterCommit(states[2]);
+    expect(states[1].page?.canvas.width).toBe(1600);
+    const interval = viewer.capture(73,75)!;
+    expect(interval).toBeDefined();
     await viewer.show(75);
+    expect(viewer.isCurrent(interval)).toBe(true);
     expect(viewer.state.page?.identity.pageNumber).toBe(75);
     expect(viewer.showVisit(73)).toBe(false);
     expect(print).toHaveBeenCalledTimes(2);
@@ -107,7 +120,7 @@ describe("physical page windows", () => {
     await visit(viewer,75);
     expect(viewer.state.page?.identity).toMatchObject({ pageNumber:3,pageCount:3 });
     expect(raster.mock.calls.flat()).toEqual([1,1]);
-    expect(destroy).toHaveBeenCalledOnce();
+    expect(destroy).toHaveBeenCalledTimes(2);
     expect(viewer.showVisit(75)).toBe(false);
   });
 
@@ -118,18 +131,30 @@ describe("physical page windows", () => {
     const priorWindow = viewer.state.railWindow!;
     const output = viewer.state.page!;
     expect(prior).toBeDefined();
-    for (const n of [2,3,4,5]) await visit(viewer,n);
+    await visit(viewer,2);
+    const evicted = viewer.state.page!.canvas;
+    for (const n of [3,4,5]) await visit(viewer,n);
+    expect(destroy).toHaveBeenCalledTimes(5);
+    expect(viewer.state.cachedVisit).toBeUndefined();
     expect(viewer.showVisit(1)).toBe(true);
+    expect(viewer.state.cachedVisit).toBe(true);
+    await viewer.show(1);
+    expect(viewer.state.cachedVisit).toBe(true);
     expect(viewer.state.page?.canvas).toBe(output.canvas);
     expect(viewer.state.page?.identity).not.toBe(output.identity);
     expect(viewer.isLive(priorWindow)).toBe(false);
     expect(viewer.isCurrent(prior)).toBe(false);
     expect(viewer.capture(1,2)).toBeUndefined();
     await visit(viewer,6);
+    expect(viewer.state.cachedVisit).toBeUndefined();
+    expect([evicted.width,evicted.height]).toEqual([0,0]);
+    expect(output.canvas.width).toBe(1600);
     expect(viewer.showVisit(2)).toBe(false);
     expect(viewer.showVisit(3)).toBe(true);
     expect(print).toHaveBeenCalledTimes(12);
     await visit(viewer,1,1,false);
+    expect(output.canvas.width).toBe(0);
+    expect(viewer.state.page!.canvas.width).toBe(1600);
     expect(viewer.showVisit(3)).toBe(false);
     viewer.close();
     expect(viewer.showVisit(1)).toBe(false);
@@ -152,6 +177,7 @@ describe("physical page windows", () => {
     finish(await respond(job));
     await pending;
     expect(viewer.state).toEqual({ status:"cancelled",page,stale:true });
+    expect(page!.canvas.width).toBe(1600);
     expect(viewer.capture(11,11)).toBeUndefined();
     expect(viewer.showVisit(10)).toBe(false);
   });
@@ -167,11 +193,14 @@ describe("physical page windows", () => {
     const job = print.mock.calls.at(-1)![0];
     expect(job.window?.map).toBe(delayed === 2);
     expect(cancel).not.toHaveBeenCalled();
+    expect(destroy).not.toHaveBeenCalled();
     viewer.cancel();
     expect(cancel).toHaveBeenCalledWith("studio-pages:studio",job.revision);
     expect(destroy).toHaveBeenCalledOnce();
     finish();
     await pending;
+    expect([surfaces.at(-1)!.width,surfaces.at(-1)!.height]).toEqual([0,0]);
+    if (delayed === 2) expect(surfaces[0].width).toBe(1600);
     expect(viewer.state.status).toBe("cancelled");
     expect(viewer.state.railWindow).toBeUndefined();
     expect(viewer.capture(12,12)).toBeUndefined();
@@ -191,6 +220,84 @@ describe("physical page windows", () => {
     viewer.close();
     expect(cancel).toHaveBeenCalledWith("studio-pages:studio",latest.revision);
     expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the proof decoder live while reclaiming rasters evicted by neighbor preparation", async () => {
+    const viewer = new StudioWordPages();
+    const sample = request(1,8);
+    const { window:_window,directContent:_content,layout:_layout,...printout } = await respond(sample,8);
+    const { sessionId,documentId,revision,expectedFieldRevision,engine } = sample;
+    print.mockResolvedValueOnce({ ...printout,mode:"starting" });
+    await viewer.refresh({
+      sessionId,documentId,revision,expectedFieldRevision,engine,
+      mode:"starting",directDraft:{ effectiveProfile:BUILTIN_STYLE_PRESETS[0] },
+    },2);
+    const initial = viewer.state.page!.canvas;
+    await vi.waitFor(() => expect(raster).toHaveBeenCalledWith(1));
+    expect(initial.width).toBe(1600);
+    await viewer.show(7);
+    await vi.waitFor(() => expect(initial.width).toBe(0));
+    expect(surfaces.filter(c => c.width)).toHaveLength(5);
+    expect(viewer.state.page!.canvas.width).toBe(1600);
+    expect(destroy).not.toHaveBeenCalled();
+    viewer.close();
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(surfaces.every(c => !c.width && !c.height)).toBe(true);
+  });
+
+  it("only clears detached, unowned canvases on the matching React commit", async () => {
+    const viewer = new StudioWordPages(vi.fn());
+    await visit(viewer,1,5);
+    const first = viewer.state;
+    const [connected,detached] = first.railWindow!.pages.map(page => page.canvas);
+    document.body.append(connected);
+    try {
+      await visit(viewer,12,5);
+      const next = viewer.state;
+      viewer.afterCommit(first);
+      expect(detached.width).toBe(1600);
+      viewer.afterCommit(next);
+      expect(detached.width).toBe(0);
+      expect(connected.width).toBe(1600);
+      connected.remove();
+      viewer.afterCommit(next);
+      expect(connected.width).toBe(0);
+      expect(next.railWindow!.pages.every(p => p.canvas.width === 1600)).toBe(true);
+      const pending = visit(viewer,15,5);
+      expect(viewer.state.page).toBe(next.railWindow!.pages[3]);
+      viewer.afterCommit(viewer.state);
+      expect(next.railWindow!.pages.map(p => p.canvas.width)).toEqual([0,0,0,1600,0]);
+      await pending;
+      viewer.afterCommit(viewer.state);
+      expect(next.railWindow!.pages[3].canvas.width).toBe(0);
+    } finally {
+      connected.remove();
+      viewer.close();
+    }
+  });
+
+  it("preserves a mounted stale fallback until a fresh verified window replaces it", async () => {
+    const session = { sessionId:"studio",draftDocKey:"doc",fieldRevision:0 } as StudioDraftSessionInfo;
+    const ui = render(<StrictMode><DirectStudioCanvas session={session}
+      profile={BUILTIN_STYLE_PRESETS[0]} view="authoring" /></StrictMode>);
+    await screen.findByTestId("studio-word-location");
+    const previous = screen.getByTestId("studio-word-raster").querySelector("canvas")!;
+    expect(previous.width).toBe(1600);
+    let finish!: (page:StudioPagination) => void;
+    print.mockReturnValueOnce(new Promise(done => { finish = done; }));
+    fireEvent.click(screen.getByTestId("studio-word-locate"));
+    await screen.findByTestId("studio-word-cancel");
+    expect(previous.isConnected).toBe(true);
+    expect(previous.width).toBe(1600);
+    expect(screen.queryByTestId("studio-word-location")).toBeNull();
+    finish(await respond(print.mock.calls.at(-1)![0]));
+    await waitFor(() => expect(screen.getAllByTestId("studio-rail-page")).toHaveLength(5));
+    expect(previous.width).toBe(0);
+    const current = Array.from(screen.getByTestId("studio-word-raster").querySelectorAll("canvas"));
+    expect(current.map(c => c.width)).toEqual([1600,1600,1600,1600,1600]);
+    ui.unmount();
+    await Promise.resolve();
+    expect(current.every(c => !c.isConnected && !c.width && !c.height)).toBe(true);
   });
 
   it("offers a fresh single sheet after failed wide mapping and never enables its stale print", async () => {

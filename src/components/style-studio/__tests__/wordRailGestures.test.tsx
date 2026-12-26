@@ -13,7 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fixture(reference = false, partial = false) {
+function fixture(reference = false, partial = false, height = 340) {
   const root = { scale: 1, live: true, shift: 0 };
   const makeOwner = (index: number, start: number, end: number, kind: "table" | "paragraph" | "boundary"): StudioWordOwner => ({
     blockId: "private-id-" + index, childIndex: index, paragraphStart: start, paragraphEnd: end,
@@ -70,8 +70,8 @@ function fixture(reference = false, partial = false) {
       controls={<span>Word</span>} preview={preview} onVisible={visible} locate={locate} />;
   const ui = render(display());
   port = screen.getByTestId<HTMLDivElement>("studio-word-raster");
-  port.getBoundingClientRect = () => new DOMRect(0,0,320,340);
-  Object.defineProperties(port,{ clientHeight: { value: 340 },clientWidth: { value: 320 } });
+  port.getBoundingClientRect = () => new DOMRect(0,0,320,height);
+  Object.defineProperties(port,{ clientHeight: { value: height },clientWidth: { value: 320 } });
   let capture: number | undefined;
   port.setPointerCapture = vi.fn(id => { capture = id; });
   port.releasePointerCapture = vi.fn(() => { capture = undefined; });
@@ -197,6 +197,54 @@ describe("Word page strip gestures", () => {
     expect(port.dataset.focusChild).toBe("0");
     expect(frames.size).toBe(0);
     expect(locate).not.toHaveBeenCalled();
+  });
+
+  it.each([1,-1])("accelerates long vertical pulls only at the deep edge, direction %d", direction => {
+    const height = 1080;
+    const { port, root, down, move, up } = fixture(true,false,height);
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame",(callback: FrameRequestCallback) => frames.push(callback));
+    root.shift = port.scrollTop = 1200;
+    down(direction > 0 ? 210 : 618);
+    move(direction > 0 ? height-1 : 1);
+    const first = (port.scrollTop-1200) * direction;
+    expect(first).toBeGreaterThan(136);
+    expect(first).toBeLessThanOrEqual(height / 3);
+    act(() => frames.shift()!(16));
+    const held = (port.scrollTop-1200) * direction - first;
+    expect(held).toBeGreaterThan(72);
+    expect(held).toBeLessThanOrEqual(height / 9);
+    const position = port.scrollTop;
+    move(height / 2);
+    act(() => frames.shift()!(32));
+    expect(port.scrollTop).toBe(position);
+    expect(frames).toHaveLength(0);
+    up((direction > 0 ? 618 : 210) - (position-1200));
+    expect(port.dataset.members).toBe("1,2,3");
+    expect(port.dataset.editable).toBe("false");
+  });
+
+  it.each([[300,339],[46,320]])("keeps the normal precision band from %d to %d", (from,to) => {
+    const { port, down, move } = fixture();
+    down(from);
+    move(to);
+    expect(port.scrollTop).toBe(Math.ceil(4 + 68 * ((to-284)/56) ** 2));
+  });
+
+  it("checks for unexpected geometry changes on both sides of a fast scroll", () => {
+    const { port, root, down, move, up, canUse } = fixture(false,false,1080);
+    let position = 0;
+    Object.defineProperty(port,"scrollTop",{
+      get() { return position; },
+      set(value: number) { position = value; root.shift++; },
+    });
+    down(210);
+    move(1079);
+    expect(position).toBeGreaterThan(136);
+    expect(port.dataset.cancelReason).toBe("scale");
+    up(618-position);
+    expect(port.dataset.members).toBeUndefined();
+    expect(canUse).not.toHaveBeenCalled();
   });
 
   it("blocks an incomplete table and preserves the relative scroll position while zooming", () => {

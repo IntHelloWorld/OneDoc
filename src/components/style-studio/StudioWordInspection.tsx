@@ -57,6 +57,7 @@ function Inspection({ session, fieldRevision, initialPage, close }: InspectionPr
     };
   }, [viewer, session.sessionId, session.sourceDocKey, fieldRevision]);
 
+  useLayoutEffect(() => viewer.afterCommit(view), [viewer,view]);
   useLayoutEffect(() => {
     if (view.page) target.current = view.page.identity.pageNumber;
   }, [view.page]);

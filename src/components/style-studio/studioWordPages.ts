@@ -62,6 +62,8 @@ export function selectionPages(start: number, count: number) {
 
 export interface StudioWordPageState {
   railWindow?: RailWindow;
+  /** A previous print can be inspected, but cannot identify the latest native request. */
+  cachedVisit?: true;
   directContent?: StudioDirectContent;
   status: "empty" | "loading" | "ready" | "failed" | "cancelled";
   stale: boolean;
@@ -110,6 +112,11 @@ async function decodePdf(pdf: string, expected: string) {
   return data;
 }
 
+function freeRaster(canvas: HTMLCanvasElement) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 /** A single Word export backs every page in this pool. PDF.js decodes the
  * requested page first. Never scan text or layout to display a page. */
 class PagePool {
@@ -121,15 +128,18 @@ class PagePool {
   readonly first: number;
   readonly count: number;
   readonly measured?: number[];
+  private pdf?: PDFDocumentProxy;
 
   constructor(
-    private pdf: PDFDocumentProxy,
+    pdf: PDFDocumentProxy,
     private pagination: Pagination,
     private layout: StudioWordLayout | undefined,
     snapshot: RenderStudioPagesRequest,
+    private readonly rasters: Set<HTMLCanvasElement>,
     readonly directContent?: StudioDirectContent,
     private painted?: StudioWordPage,
   ) {
+    this.pdf = pdf;
     const actual = pagination.window;
     const range = snapshot.window;
     if ((actual !== undefined) !== (range !== undefined)) throw Error(invalidWindow);
@@ -156,17 +166,29 @@ class PagePool {
     }
   }
 
+  retain(retained: Set<HTMLCanvasElement>) {
+    if (this.painted) retained.add(this.painted.canvas);
+    for (const page of this.pages.values()) retained.add(page.canvas);
+  }
+
+  dropSource() {
+    this.pdf = undefined;
+    this.layout = undefined;
+  }
+
   retire() {
     this.retired = true;
+    this.dropSource();
     this.painted = undefined;
     for (const job of this.painting) job.cancel();
     this.pages.clear();
     this.maps.clear();
   }
 
-  private async raster(pageNumber: number): Promise<StudioWordPage> {
+  private async raster(pdf: PDFDocumentProxy, pageNumber: number): Promise<StudioWordPage> {
     const local = pageNumber - this.first + 1;
-    const page = await this.pdf.getPage(local);
+    const page = await pdf.getPage(local);
+    let unpublished: HTMLCanvasElement | undefined;
     try {
       if (this.retired || page.pageNumber !== local) throw new Error("页面已失效");
       const viewport = page.getViewport({ scale: DPI_SCALE });
@@ -183,6 +205,7 @@ class PagePool {
       if (reuse) this.painted = undefined;
       const canvas = reuse ?? document.createElement("canvas");
       if (!reuse) {
+        unpublished = canvas;
         canvas.width = width;
         canvas.height = height;
         const job = page.render({ canvas, viewport });
@@ -211,12 +234,15 @@ class PagePool {
         this.maps.delete(oldest);
         this.pages.delete(oldest);
       }
+      this.rasters.add(canvas);
+      unpublished = undefined;
       this.pages.set(pageNumber, result);
       if (targets && targets.fragments.length && this.pagination.mode === "authoring") {
         this.maps.set(pageNumber, Object.freeze({ output: identity, mapId: crypto.randomUUID() }));
       }
       return result;
     } finally {
+      if (unpublished) freeRaster(unpublished);
       page.cleanup();
     }
   }
@@ -226,19 +252,18 @@ class PagePool {
       this.maps.delete(pageNumber);
       this.pages.delete(pageNumber);
     }
-    if (!Number.isSafeInteger(pageNumber) || pageNumber < this.first || pageNumber >= this.first + this.pdf.numPages) {
-      throw new Error("页码超出 Word 排版范围");
-    }
     const cached = this.pages.get(pageNumber);
     if (cached) {
       this.pages.delete(pageNumber);
       this.pages.set(pageNumber, cached);
       return cached;
     }
+    if (!this.pdf || !Number.isSafeInteger(pageNumber) || pageNumber < this.first ||
+        pageNumber >= this.first + this.pdf.numPages) throw new Error("页码超出 Word 排版范围");
     const existing = this.pending.get(pageNumber);
     if (existing) return existing;
     if (this.pending.size >= PAGE_LIMIT) throw new Error("正在排版其他页面，请稍后重试");
-    const task = this.raster(pageNumber);
+    const task = this.raster(this.pdf,pageNumber);
     this.pending.set(pageNumber, task);
     try {
       return await task;
@@ -289,7 +314,7 @@ class PagePool {
 
   async prepareNeighbors(pageNumber: number) {
     for (const neighbor of [pageNumber + 1, pageNumber - 1]) {
-      if (this.retired || !this.pages.has(pageNumber)) return;
+      if (!this.pdf || this.retired || !this.pages.has(pageNumber)) return;
       if (neighbor >= this.first && neighbor < this.first + this.pdf.numPages && !this.pages.has(neighbor)) {
         // A failed speculative page is never cached. A visible request retries
         // it independently and reports its error in the viewer.
@@ -335,14 +360,41 @@ export class StudioWordPages {
   // Single-page visits retain rasters and resolved hits only. A multi-page
   // selection uses one generation and has its own five-page pool.
   private readonly visits = new Map<number,RailPage>();
+  private readonly rasters = new Set<HTMLCanvasElement>();
+  private committed = false;
 
   constructor(private readonly onChange?: (state: StudioWordPageState) => void) {}
 
   get state() { return this.visible; }
 
   private publish(state: StudioWordPageState) {
+    this.committed = false;
     this.visible = Object.freeze(state);
-    this.onChange?.(this.visible);
+    if (this.onChange) this.onChange(this.visible);
+    else this.afterCommit(this.visible);
+  }
+
+  /** React can still be committing a previous state after a newer request starts.
+   * Only the current commit can free detached surfaces. Identity alone is not
+   * enough: paint, map and cached visits can share the same canvas. */
+  afterCommit(state: StudioWordPageState) {
+    if (state !== this.visible) return;
+    this.committed = true;
+    this.freeDetached();
+  }
+
+  private freeDetached() {
+    const state = this.visible;
+    const retained = new Set<HTMLCanvasElement>();
+    if (state.page) retained.add(state.page.canvas);
+    for (const page of state.railWindow?.pages ?? []) retained.add(page.canvas);
+    for (const page of this.visits.values()) retained.add(page.canvas);
+    this.pool?.retain(retained);
+    for (const canvas of this.rasters) {
+      if (retained.has(canvas) || canvas.parentNode || canvas.isConnected) continue;
+      freeRaster(canvas);
+      this.rasters.delete(canvas);
+    }
   }
 
   private async print(request: RenderStudioPagesRequest) {
@@ -372,6 +424,10 @@ export class StudioWordPages {
   private retirePdf() {
     this.pool?.retire();
     this.pool = undefined;
+    this.destroyTask();
+  }
+
+  private destroyTask() {
     const task = this.task;
     this.task = undefined;
     if (task) void task.destroy().catch(console.error);
@@ -381,6 +437,9 @@ export class StudioWordPages {
     ++this.serial;
     this.release();
     this.publish({ status: "empty", stale: false });
+    // A parent can close before WordPaper detaches in the same unmount.
+    const closed = this.visible;
+    queueMicrotask(() => this.afterCommit(closed));
   }
 
   cancel() {
@@ -405,7 +464,7 @@ export class StudioWordPages {
     const page = railWindow.pages[0];
     this.visits.delete(pageNumber);
     this.visits.set(pageNumber,page);
-    this.publish({ page,railWindow,status:"ready",stale:false,directContent:this.pool.directContent });
+    this.publish({ page,railWindow,status:"ready",stale:false,cachedVisit:true,directContent:this.pool.directContent });
     return true;
   }
 
@@ -477,7 +536,7 @@ export class StudioWordPages {
       pdf = await task.promise;
       if (id !== this.serial) return;
     }
-    this.pool = new PagePool(pdf,pagination,layout,snapshot,directContent,painted);
+    this.pool = new PagePool(pdf,pagination,layout,snapshot,this.rasters,directContent,painted);
     return { pool:this.pool,pdf };
   }
 
@@ -499,9 +558,9 @@ export class StudioWordPages {
       let paint;
       if (options?.paintRevision !== undefined) {
         if (!snapshot.window?.map || !select || options.paintRevision >= snapshot.revision) throw Error(invalidWindow);
-        const paintRequest = structuredClone(snapshot);
-        paintRequest.window!.map = false;
-        paintRequest.revision = options.paintRevision;
+        const paintRequest = {
+          ...snapshot, revision:options.paintRevision, window:{ ...snapshot.window,map:false },
+        };
         delete snapshot.window.refresh;
         const first = await this.load(paintRequest,false,id);
         if (!first || id !== this.serial) return;
@@ -521,6 +580,12 @@ export class StudioWordPages {
         const railWindow = await pool.measureWindow(measured);
         if (id !== this.serial) return;
         const page = railWindow.pages.find(p => p.identity.pageNumber === n)!;
+        if (snapshot.window) {
+          // Every physical page of this PDF now has independent pixels and
+          // targets. Keep the native Word lease for the next window.
+          pool.dropSource();
+          this.destroyTask();
+        }
         if (single) this.remember(page);
         this.publish({ page, stale: false, status: "ready", railWindow, directContent });
       } else {
@@ -540,7 +605,8 @@ export class StudioWordPages {
     const window = this.visible.railWindow;
     const mapped = window?.pages.find(p => p.identity.pageNumber === pageNumber);
     if (!replace && mapped && window && this.isLive(window)) {
-      this.publish({ page: mapped, stale: false, status: "ready", railWindow: window, directContent: pool.directContent });
+      this.publish({ page: mapped, stale: false, status: "ready", railWindow: window,
+        cachedVisit: this.visible.cachedVisit, directContent: pool.directContent });
       return;
     }
     const { page } = this.visible;
@@ -549,7 +615,11 @@ export class StudioWordPages {
       const result = await pool.request(pageNumber, replace);
       if (id !== this.serial) return;
       this.publish({ page: result, stale: false, status: "ready", directContent: pool.directContent });
-      void pool.prepareNeighbors(pageNumber);
+      // A full proof's speculative neighbors can evict pages without
+      // publishing a new view. Finish their cleanup after the last raster.
+      void pool.prepareNeighbors(pageNumber).then(() => {
+        if (this.committed && this.pool === pool) this.freeDetached();
+      });
     } catch (error) {
       if (id === this.serial) this.fail(error);
     }

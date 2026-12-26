@@ -196,24 +196,41 @@ function bind(
     show({ dragging: true, hover: focus, pending });
   }
 
-  function scrollStep() {
+  function scrollStep(travel = 0) {
     if (!drag) return 0;
-    const { top } = port.getBoundingClientRect();
+    const { top,left } = port.getBoundingClientRect();
+    const height = port.clientHeight;
     const y = drag.client.y - top;
-    const edge = Math.min(56, port.clientHeight / 5);
-    const delta = y < edge ? y - edge : Math.max(0, y - port.clientHeight + edge);
-    return delta ? Math.sign(delta) * Math.ceil(4 + 68 * Math.min(1, Math.abs(delta) / edge) ** 2) : 0;
+    const edge = Math.min(56, height / 5);
+    const delta = y < edge ? y - edge : Math.max(0, y - height + edge);
+    if (!delta || !edge) return 0;
+    const direction = Math.sign(delta);
+    const depth = Math.min(1, Math.abs(delta) / edge);
+    const normal = 4 + 68 * depth ** 2;
+    const distance = direction * (drag.client.y - drag.start.y);
+    // Keep short, lateral and shallow drags precise. Accelerate only a
+    // deliberate vertical pull into the outer fifth of the scrolling band.
+    if (depth <= .8 || distance < height / 3 || distance < Math.abs(drag.client.x - drag.start.x)
+        || drag.client.x < left || drag.client.x >= left + port.clientWidth) {
+      return direction * Math.ceil(normal);
+    }
+    // An abrupt entry can move up to a third of a viewport once. A held
+    // pointer uses smaller steps and carries no momentum on reversing.
+    const entry = Math.min(420, height / 3, direction * travel * .65);
+    const held = Math.min(136, height / 9);
+    const extra = Math.max(normal,entry,held) - normal;
+    return direction * Math.ceil(normal + extra * (depth - .8) * 5);
   }
 
-  function tick() {
+  function tick(step: number) {
     frame = 0;
-    if (!drag || !measure()) return;
+    if (!drag || !step || !measure()) return;
     const before = port.scrollTop;
-    port.scrollTop += scrollStep();
+    port.scrollTop += step;
     if (port.scrollTop === before) return extend();
     // A stationary pointer changes its target when the viewport moves.
     extend();
-    if (drag) frame = requestAnimationFrame(tick);
+    if (drag) frame = requestAnimationFrame(() => tick(scrollStep()));
   }
 
   function move(event: PointerEvent) {
@@ -221,10 +238,13 @@ function bind(
     const client = clientPoint(event);
     if (drag) {
       if (event.pointerId !== drag.id) return;
+      const travel = client.y - drag.client.y;
       drag.client = client;
       // Start scrolling with this event. A stationary pointer continues
       // on subsequent frames. Validate the pre- and post-scroll geometry.
-      if (!frame && Math.hypot(client.x-drag.start.x,client.y-drag.start.y) > 2 && scrollStep()) tick();
+      const step = !frame && Math.hypot(client.x-drag.start.x,client.y-drag.start.y) > 2
+        ? scrollStep(travel) : 0;
+      if (step) tick(step);
       else extend();
       return;
     }

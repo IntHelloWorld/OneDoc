@@ -137,6 +137,7 @@ function SessionCanvas({
     if (revision.current === base.revision && viewer.state.status === "ready") return viewer.state.page;
   }
 
+  useLayoutEffect(() => viewer.afterCommit(result), [viewer,result]);
   useLayoutEffect(() => () => viewer.close(), [viewer]);
   useLayoutEffect(() => {
     if (reference && !source) {
