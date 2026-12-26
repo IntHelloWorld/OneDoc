@@ -27,16 +27,22 @@ Initial decision on **4ebe097** — No-Go. The twelve Windows smoke journeys and
 - The current reader opened seven historical documents and four masters. Three older readers refused the final outputs with and without fields. All 15 original inputs per generation were unchanged. The independent overwrite limitation on `76b6789` remains. A local model endpoint exercised the real Sidecar. LibreOffice was unavailable. Print validation covered the browser print request and CSS, without a physical job. External deletion appeared in the title and tree alongside the read-only notice. The implicit development favicon and standalone PDF font warnings are recorded separately.
 - Local evidence in `.agent-acceptance/2026-12-26-E12/` includes `report.md`, `release-audit.json`, `verify-candidate.log`, `final-replay/` and the exact run paths in `release-inputs.json`. See `writing-f5T1QX/screenshots/07-live-review.png` and `restored-zZkqqg/screenshots/14-final-page.png`. E14-T21 now records the reviewed range and creation contracts. Its other prerequisites and the Studio refusal remain unchanged.
 
+**Final decision — Go for archival on `2a53c38623a4af838f2309a459fce3b1af92e3f7`.** All implementation changes reached `main` through fast-forward merges. Independent review confirmed that the only differences from the corrected candidate outside task records were the test clock and undo boundary assertions. The production clock is unchanged. A clean `npm run verify` passed 1,436 Vitest, 36 Sidecar, RPC smoke, 59 integration and 794 Rust tests. The push policy update at `c416539` also passed the full gate.
+
+All twelve desktop journeys passed again on the published implementation in six isolated sessions. The final capture has 172 lossless PNGs and 5922 frames. Three cold Word cancellations returned no PDF and left no worker running. No new Office process remained at the end of any session. The Sidecar tools used the registered desktop executors to target repeated text and reject stale proposals. Recovery restored approved edits only. The table and reorder replay used checked edit and output commands. The ordinary Agent journey used a real Sidecar with a local endpoint. The four-page Word and WPS outputs agreed with preview and PDF, including the two linked destinations on pages 1 and 4. Both applications counted four revisions in the single-body control. The three older readers refused the new files and preserved all original inputs. The second contents page label still sits close to its title. The same scope limits apply as in the corrected pass.
+
+Independent review confirmed the release evidence under `.agent-acceptance/2026-12-26-E12/`. See `landed-inputs.json`, `landed-audit.json`, `landing/T12-verify.log`, `reader-landing.log`, `landed-replay/` and `report.md`. The shared highlights are `writing-9K32SL/screenshots/07-live-review.png` and `restored-lgFW8l/screenshots/14-final-page.png`.
+
 ## 接力现场（Handoff，暂停时覆盖写）
 
 - **Claimant / Session** — Codex / E12 release walkthrough
 - **Claimed At** — `2026-12-26T20:19:43+08:00`
-- **Branch / Base SHA / Worktree** — `task/E12-T12-acceptance` / `4ebe097` / `E:/Projects/OneDoc-E12-reuse`
-- **Modified / Uncommitted** — Integrated T08 follow-up `9bb84d5` on top of the T12 branch as `47b8b9d` for acceptance only. No separate implementation from the spike.
-- **Last Green Command** — `npm run verify` on `47b8b9d` and local `node audit.mjs`. Independent review passed.
-- **Blocker** — Publication stopped at T05 when SSH closed port 22. T06 through T12 remain on local branches.
-- **Next First Action** — After T05 publication, land each dependency in order. Compare the product tree with `47b8b9d` and revalidate the actual clean landing revision before archival.
-- **Decisions** — Preserve the T12 branch, the acceptance branch and worker worktrees until publication. Local copies of worker deltas and their manifest are in `handoff-worker-copies/` under the evidence root.
+- **Branch / Base SHA / Worktree** — `main` / `2a53c38` / main checkout.
+- **Modified / Uncommitted** — None. This spike produced only findings and evidence.
+- **Last Green Command** — `npm run verify` and local `node landed-audit.mjs`.
+- **Blocker** — None.
+- **Next First Action** — Follow the verified contract and remaining prerequisites in E14-T21.
+- **Decisions** — Go for E12. Keep multi-body Track Changes deferred and retain the Studio refusal until E14-T21. Store all private artifacts locally.
 
 ## 进度日志（追加写）
 
@@ -45,3 +51,4 @@ Original planning entries at `5413f88` use the previous task numbers.
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T18.
 - `2026-12-20` — Renumbered this scope as E12-T13 in the revised plan.
 - `2026-12-26` — Held initial candidate `4ebe097` for T08. Repeated the entire desktop and compatibility matrix on `47b8b9d`. Local Go with independent review. Recorded the E14-T21 integration contract and retained the release gate.
+- `2026-12-26` — Replayed all twelve journeys on published `2a53c38`, checked compatible and refused formats, presented the highlights and recorded independent Go for archival. Updated the E14-T21 evidence reference.

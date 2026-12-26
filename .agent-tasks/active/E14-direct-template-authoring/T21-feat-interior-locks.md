@@ -17,7 +17,7 @@ Tier 1. Run `npm run verify` and exercise the affected path in `npm run tauri de
 
 ## E12 integration contract
 
-Keep the existing Studio refusal until all four dependencies land. See [E12-T13](../E12-multi-body-regions-fullstack/T13-spike-desktop-acceptance.md) for the candidate, its release decision and local evidence under `.agent-acceptance/2026-12-26-E12/`. Recheck the landed revision before connecting the paragraph strip.
+Keep the existing Studio refusal until all four dependencies land. See [E12-T13](../E12-multi-body-regions-fullstack/T13-spike-desktop-acceptance.md) for the verified implementation at `2a53c38`, the release decision and local evidence under `.agent-acceptance/2026-12-26-E12/`. Recheck the landed revision before connecting the paragraph strip.
 
 1. Resolve the gesture to complete, contiguous typed blocks in master order. Call `review_range` in `render_service/studio_authoring/ranges.rs` with the current native master, its lowercase 64-digit revision and generation, and the exact block before-images for `Fix`, `Resize` or `Release`. A resize or release also names the existing fixed owner.
 2. Present the returned moves, retired owners, affected tables, anchors, sections, linked occurrences and single-span result. Pass the entire approved impact to `RangeReview::confirm` against the current master and revision. On `STUDIO_PAGE_STALE` require reselection. On `OD_PROTECTED` refuse the change. Releasing the last interior lock requires separate representability checks before saving to an older format.
@@ -38,3 +38,4 @@ Keep the existing Studio refusal until all four dependencies land. See [E12-T13]
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T21.
 - `2026-12-26` — Recorded the E12 range review and writing contract for later integration. All prerequisites remain in force.
+- `2026-12-26` — Confirmed the E12 landing and desktop acceptance. The remaining E14 prerequisites and integration scope are unchanged.
