@@ -6,7 +6,7 @@
 
 Apply T01 in `models/writing_policy.rs`, the matching frontend types and `src/lib/writingPolicy.ts`. Compare every proposed transaction to the trusted baseline. Separate immutable policy from editable membership. A page, label, heading, text or current index cannot authorize a target.
 
-Preserve the same ownership in `od_format` and `src/lib/odxml`. The canonical writer can omit block IDs and edge restoration can rely on ordinals. Account for identity through normalization, reconciliation and repeated round trips. Distinguish displayed source from canonical disk bytes where required. Keep new authoring and write paths closed.
+Preserve the same ownership in `od_format` and `src/lib/odxml`. The legacy canonical writer can omit block IDs and restore edges by ordinal. [ADR-0017](../../../docs/adr/0017-multi-body-writing.md) requires explicit owner and block IDs for the new `od-multibody` root. Reject missing identities before normalization. Never restore them by ordinal. Account for identity through normalization, reconciliation and repeated round trips. Distinguish displayed source from canonical disk bytes where required. Keep new authoring and write paths closed.
 
 Use shared positive and negative Rust and TypeScript vectors outside the sixteen existing profile-less cases. Document the encoding, missing data, validation and read/write behavior in the [document contract](../../../docs/specs/OD_FORMAT_AND_ODXML.md) and update affected typed wire contracts.
 

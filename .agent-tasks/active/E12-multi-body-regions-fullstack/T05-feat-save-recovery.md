@@ -4,7 +4,7 @@
 
 ## Outcome and scope
 
-After a Go decision, connect the validated seeded documents to the desktop through `fileOpenService.ts`, the typed IPC layer and native commands. Restore IDs and source from the checked document. Use the exact writing revision for explicit save, Save As, autosave and native FIFO recovery. Validate on both queue publication and restore, including `odRecoveryStorage.ts` and `recovery.rs`. Keep any operation that cannot preserve ownership unavailable.
+After a Go decision, connect the validated seeded documents to the desktop through `fileOpenService.ts`, the typed IPC layer and native commands. Restore IDs and source from the checked document. Use the exact source writing revision for explicit save, Save As, autosave and native FIFO recovery. [Save As](../../../docs/adr/0017-multi-body-writing.md#saving-recovery-and-output) creates fresh instance identities and a separately bound snapshot while preserving the original. Validate on both queue publication and restore, including `odRecoveryStorage.ts` and `recovery.rs`. Keep any operation that cannot preserve ownership unavailable.
 
 Document the [IPC](../../../docs/specs/IPC_AND_SIDECAR_RPC.md), [state](../../../docs/architecture/FRONTEND_AND_STATE.md) and persistence changes. Keep the master, writing snapshot and user document distinct when paths or library versions change.
 

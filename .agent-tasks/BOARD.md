@@ -30,7 +30,7 @@
 | `E14-T23` | `锁定制模、复用、示例隔离与 Agent 编辑回归` | `[test]` | `TODO` | `E14-T21`, `E14-T22` | - | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
 | `E14-T24` | `实机完成六份制模、脱离原稿复用和 Word 零像素验收` | `[spike]` | `TODO` | `E14-T23` | - | [T24](./active/E14-direct-template-authoring/T24-spike-desktop-acceptance.md) |
 | `E12` | **`多正文区全栈升级`** · `固定说明前后可独立写作，先评审专项 ADR，验证旧版拒读后接入写作端` | Epic | `TODO` | `E11`, `E14-T02` | - | [EPIC.md](./active/E12-multi-body-regions-fullstack/EPIC.md) |
-| `E12-T01` | `多正文架构设计与评审` | `[docs]` | `TODO` | `E11`, `E14-T02` | - | [T01](./active/E12-multi-body-regions-fullstack/T01-docs-writing-contract.md) |
+| `E12-T01` | `多正文架构设计与评审` | `[docs]` | `DONE` | `E11`, `E14-T02` | `99e4782 [docs] Define ownership and persistence for independent writing spans` | [T01](./active/E12-multi-body-regions-fullstack/T01-docs-writing-contract.md) |
 | `E12-T02` | `正文数据模型与 ODXML 编解码` | `[feat]` | `TODO` | `E12-T01` | - | [T02](./active/E12-multi-body-regions-fullstack/T02-feat-ownership-odxml.md) |
 | `E12-T03` | `模板存储与写作快照` | `[feat]` | `TODO` | `E12-T02` | - | [T03](./active/E12-multi-body-regions-fullstack/T03-feat-master-projection.md) |
 | `E12-T04` | `文档持久化与旧版兼容验证` | `[feat]` | `TODO` | `E12-T02`, `E12-T03` | - | [T04](./active/E12-multi-body-regions-fullstack/T04-feat-document-compatibility.md) |
