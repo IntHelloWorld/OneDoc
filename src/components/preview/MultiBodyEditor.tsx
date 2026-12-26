@@ -14,7 +14,7 @@ export type MultiBodyDraft = { key: MultiBodyKey; label: string } & (
   | { mode: "paragraph"; ownerId: string; before: Extract<DocBlock, { type: "paragraph" }> }
 );
 
-function draftError(message: string): string {
+export function draftError(message: string): string {
   const state = useAppStore.getState();
   const owners = state.activeNativeTemplate!.multiBody!.policy.owners;
   const labels = new Map<string, string>();

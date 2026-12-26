@@ -12,7 +12,7 @@ import { useAppStore } from "../../../store/useAppStore";
 import type { DocDocument } from "../../../types/document";
 import type { MultiBodyPolicy, MultiBodySession } from "../../../types/style";
 import { pdfViewerMocks, resetPdfViewerMocks } from "../../__tests__/helpers/pdfViewerMocks";
-import { MultiBodyReader } from "../../preview/MultiBodyReader";
+import { DocumentCanvas } from "../DocumentCanvas";
 import { TitleBar } from "../../titlebar/TitleBar";
 import { MultiBodyOutput } from "../MultiBodyOutput";
 
@@ -92,7 +92,7 @@ function resetSession(override: Partial<MultiBodySession> = {}) {
 
 function OutputWindow() {
   useGlobalShortcuts();
-  return <><TitleBar /><MultiBodyReader /><MultiBodyOutput /></>;
+  return <><TitleBar /><DocumentCanvas /><MultiBodyOutput /></>;
 }
 
 function pending<T>() {

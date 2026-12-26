@@ -7,7 +7,7 @@ import {
   SeparatorHorizontal,
 } from "lucide-react";
 import { useJumpToBlock } from "../../hooks/useJumpToBlock";
-import { computeHeadingDisplay } from "../../lib/numbering";
+import { computeHeadingDisplay, multiBodyOutline } from "../../lib/numbering";
 import {
   getHeadingDisplayPrefix,
   getHeadingDisplayText,
@@ -71,10 +71,13 @@ export function OutlinePanel() {
   const renumberCurrentDocument = useAppStore((s) => s.renumberCurrentDocument);
   const handleJump = useJumpToBlock();
   const activeStyle = useActiveStyle();
+  const policy = useAppStore(s => s.activeNativeTemplate?.multiBody?.policy);
 
   const headingDisplayMap = useMemo(
-    () => computeHeadingDisplay(doc.blocks, activeStyle.numbering),
-    [doc.blocks, activeStyle.numbering]
+    () => policy
+      ? new Map(multiBodyOutline(policy, doc, activeStyle.numbering).map(label => [label.blockId, label]))
+      : computeHeadingDisplay(doc.blocks, activeStyle.numbering),
+    [doc, activeStyle.numbering, policy]
   );
 
   const entries = useMemo<OutlineEntry[]>(() => {
@@ -177,7 +180,7 @@ export function OutlinePanel() {
         <span className="text-xs font-semibold text-[#0F172A] tracking-tight truncate">
           文档大纲
         </span>
-        {showRenumberButton ? (
+        {showRenumberButton && !policy ? (
           <button
             type="button"
             onClick={() => renumberCurrentDocument()}

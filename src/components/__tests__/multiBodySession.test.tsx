@@ -11,12 +11,14 @@ import { enqueueRecoveryOp } from "../../store/services/odRecoveryStorage";
 import { useAppStore } from "../../store/useAppStore";
 import type { DocBlock, DocDocument, MultiBodyOperation, OdPackagePayload } from "../../types/document";
 import type { MultiBodyPolicy, MultiBodySession } from "../../types/style";
-import { MultiBodyReader } from "../preview/MultiBodyReader";
+import { DocumentCanvas } from "../canvas/DocumentCanvas";
 import { TitleBar } from "../titlebar/TitleBar";
 
 const bridge = vi.hoisted(() => ({
   invoke: vi.fn(), pick: vi.fn(), read: vi.fn(), session: vi.fn(),
 }));
+vi.mock("pdfjs-dist", () => ({ GlobalWorkerOptions: {} }));
+vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({}));
 vi.mock("@tauri-apps/api/core", async original => ({
   ...await original<typeof import("@tauri-apps/api/core")>(), invoke: bridge.invoke,
 }));
@@ -146,7 +148,7 @@ describe("checked multi-body writing sessions", () => {
     expect(await state().exportActiveRedlineDocx()).toBeNull();
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
     const toggleAgent = vi.fn();
-    const { container } = render(<><TitleBar onToggleAgentPanel={toggleAgent} /><MultiBodyReader /></>);
+    const { container } = render(<><TitleBar onToggleAgentPanel={toggleAgent} /><DocumentCanvas /></>);
     fireEvent.click(screen.getByRole("button", { name: "切换 AI 面板" }));
     expect(toggleAgent).toHaveBeenCalledTimes(1);
     const sections = container.querySelectorAll("[data-owner-kind]");
@@ -193,7 +195,7 @@ describe("checked multi-body writing sessions", () => {
     bridge.session.mockResolvedValueOnce(restored).mockResolvedValueOnce(restored).mockResolvedValueOnce(saved);
     const originalAssets = state().odAssets;
     expect(await state().saveActiveFile()).toBe(false);
-    render(<MultiBodyReader />);
+    render(<DocumentCanvas />);
     await act(async () => {
       fireEvent.click(screen.getByText("恢复草稿"));
       await drain();
@@ -243,7 +245,7 @@ describe("checked multi-body writing sessions", () => {
     const opened = reply();
     opened.multiBody.recoveryIssue = "草稿与磁盘版本不一致。";
     await open(opened);
-    render(<><TitleBar /><MultiBodyReader /></>);
+    render(<><TitleBar /><DocumentCanvas /></>);
     expect(screen.getByRole("alert").textContent).toContain("暂时无法保存或另存为");
     expect(screen.getByRole("alert").textContent).toContain(opened.multiBody.recoveryIssue);
     for (const name of ["保存", "另存为…"]) {
@@ -356,7 +358,7 @@ function snapshot() {
 
 function Writer() {
   useGlobalShortcuts();
-  return <><TitleBar /><MultiBodyReader /></>;
+  return <><TitleBar /><DocumentCanvas /></>;
 }
 
 const paragraph = (id: string, text: string): DocBlock => ({ id, type: "paragraph", runs: [{ text }] });

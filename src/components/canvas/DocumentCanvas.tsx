@@ -1,4 +1,4 @@
-import { isWritingSnapshot, STALE_WRITING_ERROR } from "../../lib/writingPolicy";
+import { isMultiBodyWriting, isWritingSnapshot, STALE_WRITING_ERROR } from "../../lib/writingPolicy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Minus, Plus } from "lucide-react";
 import { computePageBreakBoundaries } from "../../lib/pdf/layoutMap";
@@ -15,7 +15,7 @@ import { FindReplaceBar } from "../FindReplaceBar";
 import type { PdfJsSurfaceHandle } from "../pdf/PdfJsSurface";
 import { PagedPreview } from "../preview/PagedPreview";
 import { CanvasBanners } from "./CanvasBanners";
-import { DocumentFieldsForm } from "./DocumentFieldsForm";
+import { DocumentFieldsForm, MultiBodyFieldsForm } from "./DocumentFieldsForm";
 import { FixedZonePreviewBand } from "./FixedZonePreviewBand";
 import { SplitRightTabSwitch } from "./LiveOdDocxChrome";
 import {
@@ -61,7 +61,14 @@ function DesktopTruthFallbackCard({
   );
 }
 
-export function DocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
+export function DocumentCanvas(props: DocumentCanvasProps) {
+  const checked = useAppStore(isMultiBodyWriting);
+  if (checked) return <PagedPreview renderFields={(form, fields, edit) =>
+    <MultiBodyFieldsForm form={form} fields={fields} onEdit={edit} />} />;
+  return <OrdinaryDocumentCanvas {...props} />;
+}
+
+function OrdinaryDocumentCanvas({ onFocusPromptForBlock }: DocumentCanvasProps) {
   const workspacePath = useAppStore((s) => s.workspacePath);
   const activeFilePath = useAppStore((s) => s.activeFilePath);
   const activeFileName = useAppStore((s) => s.activeFileName);

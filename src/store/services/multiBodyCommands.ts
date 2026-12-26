@@ -1,7 +1,6 @@
-import { assertNever } from "../../lib/assertNever";
 import { replaceAllInDocumentBlocks } from "../../lib/docSearch";
 import { multiBodyOwnerId } from "../../lib/multiBodyPolicy";
-import { computeHeadingDisplay } from "../../lib/numbering";
+import { findMultiBodyText, multiBodyText } from "../../lib/multiBodyText";
 import { hasAnyRunFormatting } from "../../lib/odxml/inlineRuns";
 import { deepEqual } from "../../lib/style/pointer";
 import { STALE_WRITING_ERROR } from "../../lib/writingPolicy";
@@ -25,40 +24,9 @@ const BOUNDARY = "请在一个可写区域内选择内容，不能越过固定�
 /** The clipboard carries neither block identities nor writable markers. */
 function selectedText(state: AppState, blocks: DocBlock[]): string {
   const { document, templateSnapshot, activeNativeTemplate } = state;
-  const bindings = new Map(activeNativeTemplate?.multiBody?.policy.form?.occurrences.map(o => [o.occurrenceId, o.key]));
-  const headings = computeHeadingDisplay(document.blocks, templateSnapshot.numbering);
-  const text = (runs: TextRun[]) => runs.map(run => {
-    if (run.fieldRef === undefined) return run.text;
-    const key = bindings.get(run.fieldRef);
-    if (!key) throw new Error("字段引用无效。");
-    return document.fields?.[key] ?? "";
-  }).join("");
-  return blocks.map(block => {
-    switch (block.type) {
-      case "heading": {
-        const label = headings.get(block.id);
-        return label ? label.prefix + label.text : (block.numPrefix ?? "") + block.text;
-      }
-      case "title":
-      case "subtitle": return block.text;
-      case "paragraph": return text(block.runs);
-      case "list": return block.items.map(text).join("\n");
-      case "quote": return [block.title, block.text].filter(Boolean).join("\n");
-      case "code_block": return block.code;
-      case "table": {
-        const cells = (values: string[], runs?: TextRun[][]) => values.map((cell, index) =>
-          runs?.[index]?.length ? text(runs[index]) : cell).join("\t");
-        return [block.caption, cells(block.headers, block.headerRuns),
-          ...block.rows.map((row, i) => cells(row, block.rowRuns?.[i]))].filter(Boolean).join("\n");
-      }
-      case "image": return [block.layout?.text, block.caption].filter(Boolean).join("\n");
-      case "toc": return block.title ?? "";
-      case "divider":
-      case "page_break":
-      case "section_break": return "";
-      default: return assertNever(block);
-    }
-  }).join("\n");
+  const selected = new Set(blocks.map(block => block.id));
+  return multiBodyText(document, activeNativeTemplate!.multiBody!.policy, templateSnapshot.numbering)
+    .blocks.filter(block => selected.has(block.id)).map(block => block.text).join("\n");
 }
 
 /** Repeated "after" insertions address one existing anchor in reverse order. */
@@ -132,12 +100,31 @@ export async function runMultiBodyCommand(
       }
     } else if (command.action === "replaceAll") {
       const { ownerId, find, replace, caseSensitive = false } = command;
-      const local = blocks.filter(b => multiBodyOwnerId(b.id) === ownerId);
       if (!session.policy.owners.some(o => o.id === ownerId && o.kind === "writable")) throw new Error(BOUNDARY);
+      const projected = multiBodyText(state.document, session.policy, state.templateSnapshot.numbering);
+      const matches = findMultiBodyText(projected, find, caseSensitive)
+        .filter(hit => multiBodyOwnerId(hit.blockId) === ownerId);
+      if (!matches.length) return false;
+      const unsupported = "查找结果含有自动编号、填写项或无法直接改写的文字，未执行替换。";
+      if (matches.some(hit => projected.occurrences.some(field => field.blockId === hit.blockId &&
+          field.start < hit.end && field.end > hit.start))) throw new Error(unsupported);
+      const ids = new Set(matches.map(hit => hit.blockId));
+      // The ordinary replacer also searches metadata (image alt text and section
+      // headers). Restrict it to projected hits, then compare the complete result.
+      const local = blocks.filter(b => ids.has(b.id));
       const result = replaceAllInDocumentBlocks({ ...state.document, blocks: local }, find, replace, caseSensitive);
-      if (!result.totalCount) return false;
+      if (result.totalCount !== matches.length) throw new Error(unsupported);
       operations = result.doc.blocks.flatMap((after, i) => deepEqual(local[i], after)
         ? [] : [{ kind: "replace", ownerId, before: local[i], after: canonicalReplacement(after) }]);
+      if (!operations.length) return false;
+      const preview = previewMultiBody(session.policy, state.document, operations);
+      const revised = multiBodyText(preview.doc, session.policy, state.templateSnapshot.numbering);
+      const expected = new Map(projected.blocks.map(block => [block.id, block.text]));
+      for (const hit of matches.reverse()) {
+        const text = expected.get(hit.blockId)!;
+        expected.set(hit.blockId, text.slice(0, hit.start) + replace + text.slice(hit.end));
+      }
+      if (revised.blocks.some(block => block.text !== expected.get(block.id))) throw new Error(unsupported);
     } else {
       const ids = new Set(command.blockIds);
       const selected = blocks.filter(b => ids.has(b.id));

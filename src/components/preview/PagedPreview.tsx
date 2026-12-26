@@ -30,6 +30,7 @@ import {
 } from "./SectionChrome";
 import { SectionSheetChrome } from "./SectionSheetChrome";
 import { usePreviewBlockActions } from "./usePreviewBlockActions";
+import { MultiBodyReader, type RenderMultiBodyFields } from "./MultiBodyReader";
 
 export interface PagedPreviewProps {
   compactFluid?: boolean;
@@ -72,7 +73,12 @@ function WordPageBreakLine({
   );
 }
 
-export function PagedPreview({
+export function PagedPreview(props: PagedPreviewProps | { renderFields: RenderMultiBodyFields }) {
+  if ("renderFields" in props) return <MultiBodyReader renderFields={props.renderFields} />;
+  return <OrdinaryPagedPreview {...props} />;
+}
+
+function OrdinaryPagedPreview({
   compactFluid = false,
   onFocusPromptForBlock,
   findCaseSensitive = false,

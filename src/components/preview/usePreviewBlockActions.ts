@@ -2,6 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { deepEqual } from "../../lib/style/pointer";
 import { PictureLayoutError } from "../../lib/odxml/pictureLayout";
 import { isSafeImageSrc } from "../../lib/imagePolicy";
+import { editTextRuns, mergeRuns, sliceTextRuns } from "../../lib/odxml/inlineRuns";
+import type { MultiBodyTextBlock } from "../../lib/multiBodyText";
+import type { DocBlock, MultiBodyOperation } from "../../types/document";
+import type { MultiBodySession } from "../../types/style";
+import { insertions } from "../../store/services/multiBodyCommands";
 import { STALE_WRITING_ERROR, writingRevision } from "../../lib/writingPolicy";
 import { artworkIssue } from "../../lib/artwork/document";
 import { isHeadingLevelManaged } from "../../lib/numbering";
@@ -18,6 +23,84 @@ import {
   type InlineEditPayload,
   type SectionBreakBlock,
 } from "./previewHelpers";
+
+export type WritingParagraph = Extract<DocBlock, { type: "paragraph" }>;
+
+export function isTextParagraph(block: DocBlock): block is WritingParagraph {
+  return block.type === "paragraph" && !block.artwork &&
+    block.runs.every(run => run.fieldRef === undefined && run.math === undefined);
+}
+
+export const LOCKED_SELECTION = "所选内容包含固定文字或跨越了正文边界。可复制文字，请在同一段可写正文内修改。";
+
+/** DOM ranges only locate the intent. All edits still use typed, versioned before-images. */
+export function useMultiBodyBlockActions(session: MultiBodySession, feedback: (message: string) => void) {
+  const blocks = useAppStore(s => s.document.blocks);
+  const edit = useAppStore(s => s.editMultiBody);
+  const command = useAppStore(s => s.runMultiBodyCommand);
+  const { key, recovery, recoveryIssue, pending } = session;
+  const writable = !recovery && !recoveryIssue && !pending;
+
+  function permitted(range: MultiBodyTextBlock[]) {
+    if (!writable) feedback("请先处理恢复草稿或完成审阅。");
+    else if (!range.length || range.some(block => block.fixed || block.ownerId !== range[0].ownerId)) {
+      feedback(LOCKED_SELECTION);
+    } else return true;
+    return false;
+  }
+
+  function insert(at: MultiBodyTextBlock, side: "before" | "after") {
+    if (!permitted([at])) return;
+    return edit(key, [{ kind: "insert", ownerId: at.ownerId, anchorId: at.id, side,
+      block: { type: "paragraph", id: "", runs: [] } }], false, feedback);
+  }
+
+  function move(source: MultiBodyTextBlock, destination: MultiBodyTextBlock, side: "before" | "after") {
+    if (!permitted([source, destination])) return;
+    return command(key, { action: "move", blockId: source.id,
+      gap: { ownerId: destination.ownerId, anchorId: destination.id, side } });
+  }
+
+  function replace(range: MultiBodyTextBlock[], text: string, start: number, end: number) {
+    if (!permitted(range)) return;
+    if (text.includes("\uFFFC")) {
+      feedback("请粘贴不含字段标记的纯文本。");
+      return;
+    }
+    const { ownerId, id } = range[0];
+    const original = blocks.find(block => block.id === id)!;
+    const last = range[range.length - 1];
+    const full = start === 0 && end === last.text.length;
+    if (full && !text) {
+      return command(key, { action: "remove", ownerId, blockIds: range.map(block => block.id) });
+    }
+    if (range.length !== 1 || !isTextParagraph(original)) {
+      feedback("请在一个纯文本段落内替换，或使用对应正文的源码编辑。");
+      return;
+    }
+    const plain = text.replace(/\r\n?/g, "\n");
+    const value = range[0].text.slice(0, start) + plain + range[0].text.slice(end);
+    if (value === range[0].text) return;
+    const formatted = mergeRuns(editTextRuns(original.runs, value, {
+      caret: start + plain.length, selection: { start, end },
+    }));
+    const [first, ...lines] = value.split("\n");
+    const operations: MultiBodyOperation[] = [];
+    if (first !== range[0].text) {
+      operations.push({ kind: "replace", ownerId, before: original,
+        after: { ...original, runs: sliceTextRuns(formatted, 0, first.length) } });
+    }
+    let cursor = first.length + 1;
+    operations.push(...insertions({ ownerId, anchorId: id, side: "after" }, lines.map(line => {
+      const runs = sliceTextRuns(formatted, cursor, cursor + line.length);
+      cursor += line.length + 1;
+      return { type: "paragraph", id: "", runs };
+    })));
+    return edit(key, operations, false, feedback);
+  }
+
+  return { permitted, writable, move, insert, replace };
+}
 
 export function usePreviewBlockActions() {
   const docId = useAppStore((s) => s.document.id);

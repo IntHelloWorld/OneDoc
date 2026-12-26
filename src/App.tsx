@@ -1,9 +1,7 @@
 import { useCallback, useState } from "react";
 import { AgentPanel } from "./components/agent/AgentPanel";
 import { DocumentCanvas } from "./components/canvas/DocumentCanvas";
-import { MultiBodyReader } from "./components/preview/MultiBodyReader";
 import { MultiBodyOutput } from "./components/canvas/MultiBodyOutput";
-import { isMultiBodyWriting } from "./lib/writingPolicy";
 import { PaneResizeHandle } from "./components/common/PaneResizeHandle";
 import { ToastViewport } from "./components/common/ToastViewport";
 import { StyleRoleMappingModal } from "./components/docx/StyleRoleMappingModal";
@@ -22,7 +20,6 @@ import { useAppStore } from "./store/useAppStore";
 export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const studioOpen = useAppStore((s) => s.styleStudioOpen);
-  const multiBody = useAppStore(isMultiBodyWriting);
   const agentPanelOpen = useAppStore((s) => s.agentPanelOpen);
   const setAgentPanelOpen = useAppStore((s) => s.setAgentPanelOpen);
   const [promptSignal, setPromptSignal] = useState<{
@@ -90,7 +87,7 @@ export default function App() {
               onReset={resetLeftWidth}
             />
           )}
-          {multiBody ? <MultiBodyReader /> : <DocumentCanvas onFocusPromptForBlock={handleFocusPromptForBlock} />}
+          <DocumentCanvas onFocusPromptForBlock={handleFocusPromptForBlock} />
           <MultiBodyOutput />
           {agentPanelOpen && (
             <>

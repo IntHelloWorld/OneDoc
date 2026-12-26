@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AlertCircle, ChevronDown, ChevronRight, FileInput } from "lucide-react";
+import { AlertCircle, ChevronDown, ChevronRight, FileInput, Pencil } from "lucide-react";
 import {
   type DocumentFieldInput,
   collectFieldLocationBadges,
@@ -9,8 +9,29 @@ import {
 } from "../../lib/templateFields";
 import { writingFieldRows } from "../../lib/writingFields";
 import type { DocDocument } from "../../types/document";
-import type { DotxTemplateEntry, TemplateFieldDef } from "../../types/style";
+import type { DotxTemplateEntry, TemplateFieldDef, WritingFieldForm } from "../../types/style";
 import { UI_INPUT_CLS } from "../common/FormControls";
+
+/** Bind one edit to a verified key even when its occurrences span locked blocks. */
+export function MultiBodyFieldsForm({ form, fields, onEdit }: {
+  form: WritingFieldForm;
+  fields: DocDocument["fields"];
+  onEdit: (fieldKey: string, label: string) => void;
+}) {
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-slate-100 pb-4 text-xs">
+      <span className="mr-1 text-slate-600">填写项 · 同名值同步更新，固定文字受保护</span>
+      {writingFieldRows(form).map(field => (
+        <button type="button" key={field.key} data-field-key={field.key}
+          className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-sky-50 px-2 py-1.5 text-sky-900 hover:bg-sky-100"
+          onClick={() => onEdit(field.key, field.label)}>
+          <Pencil size={12} /><span className="truncate">{field.label} · {fields?.[field.key] ?? "待填写"}</span>
+          {field.occurrences.length > 1 && <span className="shrink-0">共 {field.occurrences.length} 处</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export interface DocumentFieldsFormProps {
   doc: DocDocument;

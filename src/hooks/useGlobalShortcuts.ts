@@ -19,12 +19,15 @@ export function useGlobalShortcuts(): void {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       if (isMultiBodyWriting(useAppStore.getState())) {
+        if (e.defaultPrevented || e.isComposing) return;
         const session = useAppStore.getState().activeNativeTemplate?.multiBody;
-        if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        if (document.querySelector('[role="dialog"][aria-modal="true"],[data-writer-inline]')) {
           if (key === "s" || key === "p") e.preventDefault();
           return;
         }
+        if ((key === "z" || key === "y") && (e.target as HTMLElement)?.matches?.("input,textarea")) return;
         if (["s", "p", "f", "h", "z", "y"].includes(key)) e.preventDefault();
+        if (key === "f" || key === "h") setFindReplaceOpen(true, key === "f" ? "find" : "replace");
         if (!session || session.recovery || session.recoveryIssue || session.pending) return;
         if (key === "p") useAppStore.getState().requestMultiBodyOutput("print");
         if (key === "z" && !e.shiftKey && session.canUndo) void undo();

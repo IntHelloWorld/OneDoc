@@ -1,0 +1,284 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useGlobalShortcuts } from "../../../hooks/useGlobalShortcuts";
+import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
+import { useAppStore } from "../../../store/useAppStore";
+import type { DocBlock } from "../../../types/document";
+import type { MultiBodySession } from "../../../types/style";
+import { DocumentCanvas } from "../../canvas/DocumentCanvas";
+import { OutlinePanel } from "../../sidebar/OutlinePanel";
+
+vi.mock("@tauri-apps/api/core", async original => ({
+  ...await original<typeof import("@tauri-apps/api/core")>(), invoke: vi.fn().mockResolvedValue(null),
+}));
+vi.mock("pdfjs-dist", () => ({ GlobalWorkerOptions: {} }));
+vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({}));
+
+const initial = useAppStore.getState();
+const hex = (n: number) => String(n).padStart(32, "0");
+const owner = (n: number) => "r_" + hex(n);
+const child = (n: number, i = 1) => "b_" + hex(n) + "_" + hex(i);
+const key = {
+  sessionId: "writer", generation: 2, docId: "read", path: "C:/test.od",
+  diskRevision: "disk", writingRevision: "writing",
+};
+const field = "f_" + hex(1);
+const ref = "o_" + hex(1);
+const display = "柏🌲";
+const tableRows = Array.from({ length: 85 }, (_, i) => ["Row " + i, "note"]);
+const blocks: DocBlock[] = [
+  { id: child(1), type: "paragraph", runs: [] },
+  { id: child(1, 2), type: "heading", level: 1, text: "Same" },
+  { id: child(1, 3), type: "paragraph", runs: [{ text: "North", bold: true }] },
+  { id: child(2), type: "paragraph", runs: [{ text: "North North " }, { text: "\uFFFC", fieldRef: ref }] },
+  { id: child(2, 2), type: "table", headers: ["Title", "Memo"], rows: tableRows },
+  { id: child(3), type: "heading", level: 1, text: "Same" },
+  { id: child(3, 2), type: "paragraph", runs: [{ text: "South" }] },
+];
+const session: MultiBodySession = {
+  key, selection: [], canUndo: true, canRedo: false, dirty: false,
+  policy: {
+    version: 2, docId: key.docId, editableFieldKeys: [field],
+    owners: [
+      { id: owner(1), lineageKey: "l_" + hex(1), kind: "writable" },
+      { id: owner(2), lineageKey: "l_" + hex(2), kind: "fixed", blockIds: [child(2), child(2, 2)] },
+      { id: owner(3), lineageKey: "l_" + hex(3), kind: "writable" },
+    ],
+    form: {
+      definitions: [{ key: field, label: "姓名" }],
+      occurrences: [{ key: field, occurrenceId: ref, blockId: child(2) }],
+    },
+  },
+};
+const edit = vi.fn().mockResolvedValue(true);
+const command = vi.fn().mockResolvedValue(true);
+const undo = vi.fn();
+const profile = BUILTIN_STYLE_PRESETS[0];
+const state = useAppStore.getState;
+const feedback = () => screen.getByTestId("multi-body-feedback").textContent;
+function Writer() {
+  useGlobalShortcuts();
+  return <><aside><OutlinePanel /></aside><DocumentCanvas /></>;
+}
+
+function mount() {
+  const { container } = render(<Writer />);
+  const article = screen.getByTestId("multi-body-document");
+  const nodes = Array.from(article.querySelectorAll<HTMLElement>("[data-block-id]"));
+  const content = nodes.map(node => node.querySelector<HTMLElement>("[data-writer-content]")!);
+  const clip = { setData: vi.fn(), getData: vi.fn(() => "inserted") };
+  return { article, nodes, content, clip, container };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useAppStore.setState({
+    activeFilePath: key.path, activeFileKind: "od", templateSnapshot: profile, effectiveStyle: profile,
+    activeNativeTemplate: {
+      id: profile.id, name: profile.name, category: "custom", description: "", templateRevision: key.writingRevision,
+      profile, roleMap: {}, warnings: [], sourceKind: "multibody_writing", shellHash: "shell", fonts: [], multiBody: session,
+    },
+    document: { id: key.docId, styleProfileId: profile.id, blocks, title: "Internal only",
+      updatedAt: "2026-12-26T00:00:00Z", fields: { [field]: display } },
+    editMultiBody: edit, runMultiBodyCommand: command, undo,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  window.getSelection()?.removeAllRanges();
+  useAppStore.setState(initial, true);
+});
+
+describe("continuous multi-body gestures", () => {
+  it("uses a flat outline and exact identity for repeated headings after reflow", () => {
+    const { nodes, article } = mount();
+    expect(screen.getByTestId("multi-body-count").textContent).toBe("可写 20 字");
+    expect(nodes[3].textContent).toContain(display);
+    const outline = within(screen.getByRole("complementary"));
+    expect(outline.queryByLabelText("重新编号")).toBeNull();
+    const headings = outline.getAllByRole("button");
+    expect(headings).toHaveLength(2);
+    fireEvent.click(headings[1]);
+    expect(document.activeElement).toBe(nodes[5]);
+    expect(state().selectedBlockIds).toEqual([child(3)]);
+    article.style.width = "330px";
+    fireEvent(window, new Event("resize"));
+    fireEvent.keyDown(nodes[5], { key: "Home", ctrlKey: true });
+    expect(document.activeElement).toBe(nodes[0]);
+    fireEvent.keyDown(nodes[0], { key: "End", ctrlKey: true });
+    expect(document.activeElement).toBe(nodes[6]);
+    fireEvent.keyDown(nodes[6], { key: "z", ctrlKey: true });
+    expect(undo).toHaveBeenCalledOnce();
+  });
+
+  it("inserts on the writable sides and blocks cross-lock movement", () => {
+    const { nodes } = mount();
+    fireEvent.click(screen.getByTestId("insert-before-lock"));
+    fireEvent.click(screen.getByTestId("insert-after-lock"));
+    expect(edit.mock.calls.map(call => call[1][0])).toEqual([
+      { kind: "insert", ownerId: owner(1), anchorId: child(1, 3), side: "after", block: { type: "paragraph", id: "", runs: [] } },
+      { kind: "insert", ownerId: owner(3), anchorId: child(3), side: "before", block: { type: "paragraph", id: "", runs: [] } },
+    ]);
+    fireEvent.keyDown(nodes[2], { key: "ArrowDown", altKey: true });
+    expect(command).not.toHaveBeenCalled();
+    expect(feedback()).toContain("固定");
+    fireEvent.keyDown(nodes[2], { key: "ArrowUp", altKey: true });
+    expect(command).toHaveBeenCalledWith(key, { action: "move", blockId: child(1, 3),
+      gap: { ownerId: owner(1), anchorId: child(1, 2), side: "before" } });
+  });
+
+  it("preserves IME composition on an empty start and never deletes into another block", async () => {
+    const { nodes } = mount();
+    fireEvent.keyDown(nodes[0], { key: "Enter" });
+    const input = screen.getByTestId("multi-body-inline") as HTMLTextAreaElement;
+    expect(input.selectionStart).toBe(0);
+    for (const key of ["Delete", "Backspace"]) {
+      fireEvent.keyDown(input, { key });
+      expect(feedback()).toContain("边界");
+    }
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "输入" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(edit).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(input);
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter", ctrlKey: true }); });
+    expect(edit).toHaveBeenCalledWith(key, [{ kind: "replace", ownerId: owner(1), before: blocks[0],
+      after: { id: child(1), type: "paragraph", runs: [{ text: "输入" }] } }], true, expect.any(Function));
+    expect(document.activeElement).toBe(nodes[0]);
+  });
+
+  it("restores the local caret and commits a styled split as one operation batch", async () => {
+    const { nodes, content } = mount();
+    fireEvent.doubleClick(content[2]);
+    const input = screen.getByTestId("multi-body-inline") as HTMLTextAreaElement;
+    input.setSelectionRange(2, 2);
+    fireEvent(window, new Event("resize"));
+    expect(input.selectionStart).toBe(2);
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter", ctrlKey: true }); });
+    fireEvent.keyDown(nodes[2], { key: "Enter" });
+    const restored = screen.getByTestId("multi-body-inline") as HTMLTextAreaElement;
+    expect(restored.selectionStart).toBe(2);
+    await act(async () => { fireEvent.keyDown(restored, { key: "Enter" }); });
+    expect(edit.mock.calls[0][1]).toEqual([
+      { kind: "replace", ownerId: owner(1), before: blocks[2],
+        after: { id: child(1, 3), type: "paragraph", runs: [{ text: "No", bold: true }] } },
+      { kind: "insert", ownerId: owner(1), side: "after", anchorId: child(1, 3),
+        block: { id: "", type: "paragraph", runs: [{ text: "rth", bold: true }] } },
+    ]);
+  });
+
+  it("copies a partial drag across fixed values and a long table but refuses all mixed edits", () => {
+    const { nodes, content, clip } = mount();
+    const selection = document.createRange();
+    selection.setStart(document.createTreeWalker(content[2], NodeFilter.SHOW_TEXT).nextNode()!, 2);
+    selection.setEnd(document.createTreeWalker(content[6], NodeFilter.SHOW_TEXT).nextNode()!, 3);
+    window.getSelection()!.addRange(selection);
+    fireEvent.copy(document.body, { clipboardData: clip });
+    expect(clip.setData).toHaveBeenCalledWith("text/plain",
+      ["rth", "North North " + display, "Title\tMemo", ...tableRows.map(row => row.join("\t")), "Same", "Sou"].join("\n"));
+    fireEvent.cut(document.body, { clipboardData: clip });
+    fireEvent.paste(document.body, { clipboardData: clip });
+    fireEvent.keyDown(nodes[2], { key: "x" });
+    fireEvent.keyDown(nodes[2], { key: "Delete" });
+    expect(feedback()).toContain("固定");
+    expect(clip.setData).toHaveBeenCalledOnce();
+    expect(command).not.toHaveBeenCalled();
+    expect(edit).not.toHaveBeenCalled();
+    expect(window.getSelection()!.isCollapsed).toBe(false);
+  });
+
+  it("projects select-all and shift-arrow selections without UI text, markers or IDs", () => {
+    const { nodes, clip } = mount();
+    fireEvent.keyDown(nodes[2], { key: "ArrowDown", shiftKey: true });
+    fireEvent.copy(nodes[3], { clipboardData: clip });
+    expect(clip.setData).toHaveBeenCalledWith("text/plain", "North\nNorth North " + display);
+    fireEvent.keyDown(nodes[3], { key: "a", ctrlKey: true });
+    fireEvent.copy(nodes[3], { clipboardData: clip });
+    const text = clip.setData.mock.calls[1][1];
+    expect(text).toContain("North\nNorth North 柏🌲\nTitle\tMemo");
+    expect(text.endsWith("South")).toBe(true);
+    expect(text).not.toMatch(/Internal only|姓名|固定内容|正文|源码|\uFFFC|b_[0-9a-f]{32}/);
+    fireEvent.keyDown(nodes[3], { key: "Backspace" });
+    expect(feedback()).toContain("固定");
+    expect(edit).not.toHaveBeenCalled();
+    expect(command).not.toHaveBeenCalled();
+  });
+
+  it("replaces a paragraph selection with independent styled text and refuses pasted markers", () => {
+    const { nodes, content, clip } = mount();
+    const text = document.createTreeWalker(content[2], NodeFilter.SHOW_TEXT).nextNode()!;
+    const range = document.createRange();
+    range.setStart(text, 2);
+    range.setEnd(text, 4);
+    window.getSelection()!.addRange(range);
+    clip.getData.mockReturnValueOnce("\uFFFC");
+    fireEvent.paste(nodes[2], { clipboardData: clip });
+    expect(edit).not.toHaveBeenCalled();
+    expect(feedback()).toContain("标记");
+    clip.getData.mockReturnValueOnce("A\r\nB");
+    fireEvent.paste(nodes[2], { clipboardData: clip });
+    expect(edit.mock.calls[0][1]).toEqual([
+      { kind: "replace", ownerId: owner(1), before: blocks[2],
+        after: { id: child(1, 3), type: "paragraph", runs: [{ text: "NoA", bold: true }] } },
+      { kind: "insert", ownerId: owner(1), anchorId: child(1, 3), side: "after",
+        block: { id: "", type: "paragraph", runs: [{ text: "Bh", bold: true }] } },
+    ]);
+    expect(clip.getData).toHaveBeenCalledWith("text/plain");
+  });
+
+  it("follows native selection on history replay and drops local text and focus on reopen", () => {
+    const { nodes } = mount();
+    const active = state().activeNativeTemplate!;
+    act(() => useAppStore.setState({
+      activeNativeTemplate: { ...active, multiBody: {
+        ...session, key: { ...session.key, generation: 3 }, selection: [child(3, 2)],
+      } },
+      selectedBlockIds: [child(3, 2)],
+    }));
+    expect(document.activeElement).toBe(nodes[6]);
+    fireEvent.keyDown(nodes[6], { key: "Enter" });
+    const input = screen.getByTestId("multi-body-inline");
+    fireEvent.change(input, { target: { value: "Private draft" } });
+    act(() => useAppStore.setState({
+      activeNativeTemplate: { ...active, multiBody: {
+        ...session, key: { ...session.key, sessionId: "reopened", generation: 0 },
+      } },
+      selectedBlockIds: [],
+    }));
+    expect(screen.queryByTestId("multi-body-inline")).toBeNull();
+    expect(screen.queryByText("Private draft")).toBeNull();
+    expect(edit).not.toHaveBeenCalled();
+  });
+
+  it("finds each duplicate and linked display in order and rejects global replacement over a lock", () => {
+    const { nodes } = mount();
+    fireEvent.keyDown(nodes[0], { key: "h", ctrlKey: true });
+    const input = screen.getByTestId("multi-body-find");
+    const results = screen.getByTestId("multi-body-results");
+    fireEvent.change(input, { target: { value: "North" } });
+    expect(results.textContent).toBe("1 / 3");
+    expect(nodes[2].dataset.findStart).toBe("0");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(nodes[3].dataset.findStart).toBe("0");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(nodes[3].dataset.findStart).toBe("6");
+    fireEvent.change(screen.getByLabelText("替换为"), { target: { value: "New" } });
+    fireEvent.click(screen.getByText("全部替换"));
+    expect(feedback()).toContain("固定");
+    expect(command).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: display } });
+    expect(results.textContent).toBe("1 / 1");
+    expect(nodes[3].dataset.findStart).toBe("12");
+    fireEvent.change(input, { target: { value: "note" } });
+    expect(results.textContent).toBe("1 / 85");
+    fireEvent.change(input, { target: { value: "South" } });
+    fireEvent.click(screen.getByText("全部替换"));
+    expect(command).toHaveBeenCalledWith(key, { action: "replaceAll", ownerId: owner(3),
+      find: "South", replace: "New", caseSensitive: false });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(document.activeElement).toBe(nodes[6]);
+  });
+});

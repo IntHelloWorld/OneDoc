@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+::highlight(writer-match) {
+  color: #172554;
+  background-color: #fbbf24;
+}
+
 :root {
   color-scheme: light;
   --surface-canvas: #f2f4f7;
