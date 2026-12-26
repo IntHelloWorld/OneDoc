@@ -86,7 +86,21 @@ Editor saves and Save As validate the complete proposal against the acknowledged
 
 ### 1.8 Multiple writable spans
 
-[ADR-0017](../adr/0017-multi-body-writing.md) defines a separate document family. The [Rust](../../src-tauri/src/models/multi_body.rs) and [TypeScript](../../src/lib/multiBodyPolicy.ts) validators and codecs operate on typed data in memory. No current archive reader, desktop command or Agent tool accepts the new family. Ordinary files and the version 1 writing policy keep their existing contracts.
+[ADR-0017](../adr/0017-multi-body-writing.md) defines a separate document family. The [native reader](../../src-tauri/src/od_format/multi_body/package.rs) returns a checked document. The [Rust](../../src-tauri/src/models/multi_body.rs) and [TypeScript](../../src/lib/multiBodyPolicy.ts) validators compare proposals with trusted baselines. Public creation, desktop opening and Agent access remain closed during compatibility testing. Ordinary files and the version 1 writing policy keep their existing contracts.
+
+**Container.** Require `format: "onedoc-multibody-document"`, `schemaVersion: 1` and exactly `requiredCapabilities: ["multi-body-v1"]`. Append `"inline-fields-v1"` exactly when the embedded form exists. Keep the document and template metadata from section 1.1. Require three additional manifest fields.
+
+| Field | Verification |
+| --- | --- |
+| `writingRevision` | Full template revision of `template.dotx`, a [v4 writing snapshot](./STYLE_AND_OOXML.md#multi-body-masters-and-snapshots) with the same capabilities, document ID and exact style |
+| `documentHash` | SHA-256 of the canonical `doc.xml` bytes, including the final LF |
+| `assetHashes` | Sorted map of all live `assets/` member names to full SHA-256 digests, including shared assets once |
+
+Require the unchanged profile in `style.json`, its canonical style hash and an empty object in `overrides.json`. JSON uses pretty Rust serialization and a trailing LF. Store every member uncompressed in lexicographic name order with the ZIP timestamp fixed at midnight on 2026-01-01. Apply the existing ZIP limits, verify the complete writing snapshot, owner coverage, protected bindings, markers and decoded pictures, then compare the whole reconstructed archive revision. Only checked instances can expose projected plain text or assets, even in the absence of markers. A digest in the file alone cannot authenticate a replacement package.
+
+**Publication.** Reopen the candidate bytes before [publishing](../../src-tauri/src/od_format/multi_body/publication.rs). Under the shared write lock, bind the original path, file identity, disk revision, writing revision and document ID. An identical save rechecks these pins and preserves the source object. A changed save verifies the stage and rechecks the source before atomic replacement. Save As requires an absent destination and fresh document, owner, block and occurrence IDs with a separately sealed snapshot. Preserve lineage, field keys and live assets. The lock coordinates OneDoc writers. An unrelated program can still replace the path, including between the last check and rename.
+
+**Downgrade refusal.** The [legacy guard](../../src-tauri/src/od_format/legacy_guard.rs) rejects reserved manifest keys, structural `od-multibody` and `od-owner` tags and multi-body block IDs before ordinary repair or ID removal. Partial reads check the XML and embedded template even when requesting a single asset. Removing a manifest discriminator alone cannot authorize a legacy open, recovery, search or rewrite.
 
 **Authority and membership.** A trusted `MultiBodyPolicy` contains `version: 2`, `docId`, ordered `owners`, `editableFieldKeys` and an optional `form`. Omit absent optional records. A writable owner carries `kind: "writable"`, `id` and `lineageKey`. A fixed owner carries `kind: "fixed"` and also requires its exact ordered `blockIds`. Owner IDs and lineage keys use `r_` and `l_` respectively followed by 32 lowercase hexadecimal digits. Both sets are unique. Block IDs use `b_<owner digits>_<32 fresh lowercase hex digits>`. A matching prefix verifies placement. It cannot authorize a change.
 

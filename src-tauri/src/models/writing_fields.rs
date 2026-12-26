@@ -166,6 +166,59 @@ fn markers(blocks: &[DocBlock]) -> Result<Vec<Marker<'_>>, String> {
 }
 
 impl WritingFieldForm {
+    /// Rebind an already validated document on Save As. The proof text and
+    /// original UTF-16 positions are neither available nor needed here.
+    pub(crate) fn rebind_copy(
+        &mut self,
+        blocks: &mut [DocBlock],
+        hosts: &HashMap<String, String>,
+    ) -> Result<(), String> {
+        let mut markers = HashMap::new();
+        for occurrence in &mut self.occurrences {
+            occurrence.block_id = hosts.get(&occurrence.block_id).ok_or(INVALID)?.clone();
+            let fresh = format!("o_{}", uuid::Uuid::new_v4().simple());
+            markers.insert(
+                std::mem::replace(&mut occurrence.occurrence_id, fresh.clone()),
+                fresh,
+            );
+        }
+        let mut rebind = |run: &mut TextRun| -> Result<(), String> {
+            if let Some(id) = &mut run.field_ref {
+                *id = markers.remove(id).ok_or(INVALID)?;
+            }
+            Ok(())
+        };
+        for block in blocks.iter_mut().filter(|b| b.has_field_refs()) {
+            if let DocBlock::Paragraph { runs, .. } = block {
+                runs.iter_mut().try_for_each(&mut rebind)?;
+            } else if let DocBlock::Table {
+                header_runs,
+                row_runs,
+                ..
+            } = block
+            {
+                header_runs
+                    .iter_mut()
+                    .flatten()
+                    .flatten()
+                    .try_for_each(&mut rebind)?;
+                row_runs
+                    .iter_mut()
+                    .flatten()
+                    .flatten()
+                    .flatten()
+                    .try_for_each(&mut rebind)?;
+            } else {
+                return Err(INVALID.into());
+            }
+        }
+        if !markers.is_empty() {
+            return Err(INVALID.into());
+        }
+        self.checked_runs(blocks)?;
+        Ok(())
+    }
+
     pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
         self.definitions.iter().map(|d| d.key.as_str())
     }

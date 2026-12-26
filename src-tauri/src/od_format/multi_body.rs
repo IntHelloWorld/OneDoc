@@ -7,6 +7,9 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::collections::HashSet;
 
+pub(super) mod package;
+mod publication;
+
 const INVALID: &str = "[OD_PROTECTED] 多正文源码结构无效";
 
 fn first_id(element: &BytesStart<'_>) -> Result<String, String> {

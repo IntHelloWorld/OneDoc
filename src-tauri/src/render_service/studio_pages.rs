@@ -93,7 +93,7 @@ impl TemplateStudioSessionManager {
             {
                 // A previously imported picture may never have passed the
                 // direct editor's decode limits. Check before offering Apply.
-                studio_authoring::raster::validate(src)?;
+                crate::template_pkg::raster::validate(src)?;
                 true
             }
             DocBlock::Heading { .. }

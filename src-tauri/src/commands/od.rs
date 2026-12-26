@@ -256,7 +256,7 @@ pub async fn read_local_image_data_uri(
             .map(PathBuf::from);
         let uri = od_format::read_local_image_data_uri(Path::new(&image_path), ws.as_deref())?;
         if direct_authoring == Some(true) {
-            crate::render_service::studio_authoring::raster::validate(&uri)?;
+            crate::template_pkg::raster::validate(&uri)?;
         }
         Ok(uri)
     })
@@ -272,35 +272,65 @@ fn app_recovery_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(base.join("recovery"))
 }
 
+fn recovery_path(raw: Option<&str>) -> Option<&Path> {
+    raw.map(str::trim).filter(|s| !s.is_empty()).map(Path::new)
+}
+
+fn save_checked_draft(dir: &Path, draft: &RecoveryDraft) -> Result<RecoveryDraft, String> {
+    let save = || recovery::save_recovery_draft_in_dir(dir, draft);
+    if let Some(path) = recovery_path(draft.path.as_deref()) {
+        if path
+            .try_exists()
+            .map_err(|e| format!("无法核对恢复路径: {e}"))?
+            || draft.disk_revision.is_some()
+        {
+            return od_format::with_recovery_guard(
+                path,
+                &draft.doc_id,
+                draft.disk_revision.as_deref(),
+                &draft.xml,
+                save,
+            );
+        }
+    }
+    od_format::reject_multi_body_xml(&draft.xml)?;
+    save()
+}
+
+fn load_checked_draft(
+    dir: &Path,
+    file_path: Option<&str>,
+    doc_id: Option<&str>,
+) -> Result<Option<RecoveryDraft>, String> {
+    let Some(draft) = recovery::load_recovery_draft_in_dir(dir, file_path, doc_id)? else {
+        return Ok(None);
+    };
+    od_format::reject_multi_body_xml(&draft.xml)?;
+    // ID fallback may select an unsaved draft. A path-keyed record can also
+    // name a different file. Neither path may expose a multi-body package
+    // through ordinary recovery. Keep stale ordinary drafts for review.
+    let requested = recovery_path(file_path);
+    let stored = recovery_path(draft.path.as_deref()).filter(|path| Some(*path) != requested);
+    for path in [requested, stored].into_iter().flatten() {
+        if path
+            .try_exists()
+            .map_err(|e| format!("无法核对恢复路径: {e}"))?
+        {
+            od_format::read_checked(path)?;
+        }
+    }
+    Ok(Some(draft))
+}
+
 #[tauri::command]
 pub async fn save_recovery_draft(
     app: tauri::AppHandle,
     draft: RecoveryDraft,
 ) -> Result<RecoveryDraft, String> {
     let dir = app_recovery_dir(&app)?;
-    tokio::task::spawn_blocking(move || {
-        let save = || recovery::save_recovery_draft_in_dir(&dir, &draft);
-        if let Some(path) = draft
-            .path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(Path::new)
-        {
-            if path.is_file() || draft.disk_revision.is_some() {
-                return od_format::with_recovery_guard(
-                    path,
-                    &draft.doc_id,
-                    draft.disk_revision.as_deref(),
-                    &draft.xml,
-                    save,
-                );
-            }
-        }
-        save()
-    })
-    .await
-    .map_err(|e| format!("保存恢复草稿任务失败: {e}"))?
+    tokio::task::spawn_blocking(move || save_checked_draft(&dir, &draft))
+        .await
+        .map_err(|e| format!("保存恢复草稿任务失败: {e}"))?
 }
 
 #[tauri::command]
@@ -311,7 +341,7 @@ pub async fn load_recovery_draft(
 ) -> Result<Option<RecoveryDraft>, String> {
     let dir = app_recovery_dir(&app)?;
     tokio::task::spawn_blocking(move || {
-        recovery::load_recovery_draft_in_dir(&dir, file_path.as_deref(), doc_id.as_deref())
+        load_checked_draft(&dir, file_path.as_deref(), doc_id.as_deref())
     })
     .await
     .map_err(|e| format!("读取恢复草稿任务失败: {e}"))?
@@ -330,6 +360,10 @@ pub async fn clear_recovery_draft(
     .await
     .map_err(|e| format!("清理恢复草稿任务失败: {e}"))?
 }
+
+#[cfg(test)]
+#[path = "od/tests.rs"]
+mod recovery_tests;
 
 #[cfg(test)]
 mod tests {

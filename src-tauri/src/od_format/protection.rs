@@ -248,6 +248,9 @@ pub(crate) fn resolve_native_shell_for_export(
     heading: Option<&str>,
     od_path: Option<&Path>,
 ) -> Result<Option<Vec<u8>>, String> {
+    for doc in docs.iter() {
+        super::legacy_guard::reject_multi_body_ids(&doc.blocks)?;
+    }
     let embedded = if let Some(path) = od_path.filter(|p| p.is_file()) {
         let checked = super::container::read_checked(path)?;
         if checked.protected() {
@@ -304,6 +307,7 @@ pub(crate) fn with_recovery_guard<T>(
     let _guard = super::revision::WRITE_LOCK
         .lock()
         .map_err(|_| "文档写入锁不可用")?;
+    super::legacy_guard::reject_multi_body_xml(xml)?;
     let checked = super::container::read_checked(path)?;
     if (checked.protected() || revision.is_some())
         && (checked.payload.document.id != doc_id

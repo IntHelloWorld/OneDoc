@@ -63,7 +63,7 @@ pub fn open_master(bytes: &[u8], revision: &str) -> Result<CheckedMaster, String
     for owner in &master.body.owners {
         for block in &owner.blocks {
             if let DocBlock::Image { src, .. } = block {
-                super::raster::validate(src)?;
+                crate::template_pkg::raster::validate(src)?;
             }
         }
         // Check private examples and proofs before the projection drops them.
@@ -85,9 +85,6 @@ pub fn verify_writing(
     let snapshot = package::open_writing(bytes, revision)?;
     style_store::validate_style_profile(snapshot.profile())?;
     snapshot.verify(doc, assets)?;
-    for bytes in assets.values() {
-        super::raster::validate_bytes(bytes)?;
-    }
     od_format::multi_body_to_xml(snapshot.policy(), doc)?;
     Ok(snapshot)
 }

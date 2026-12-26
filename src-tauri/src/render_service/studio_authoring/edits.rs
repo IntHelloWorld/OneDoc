@@ -7,7 +7,7 @@ use crate::models::{
 use crate::template_pkg::authoring::writing::Protection;
 use std::collections::HashSet;
 
-use super::raster;
+use crate::template_pkg::raster;
 mod fields;
 mod fixed;
 mod role;

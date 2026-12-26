@@ -24,6 +24,7 @@ mod native_vector;
 pub mod net_budget;
 pub mod package;
 pub mod payload_limits;
+pub(crate) mod raster;
 mod rebindable_title;
 mod rels_prune;
 pub mod sanitizer;

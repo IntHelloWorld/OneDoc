@@ -1,5 +1,5 @@
 use super::assets::{
-    collect_and_rewrite_doc_assets, load_existing_od_assets, read_archive_entries_safely,
+    collect_and_rewrite_doc_assets, load_od_assets_map, read_archive_entries_safely,
     validate_zip_entries_for_write,
 };
 use super::protection::{self, Checked, LOCKED};
@@ -45,8 +45,7 @@ pub(super) fn decode(
     let manifest_bytes = entries
         .get("manifest.json")
         .ok_or_else(|| "无效的 .od 文件：缺少 manifest.json".to_string())?;
-    let manifest: OdManifest = serde_json::from_slice(manifest_bytes)
-        .map_err(|e| format!("解析 manifest.json 失败: {e}"))?;
+    let manifest = super::legacy_guard::manifest(manifest_bytes)?;
     let protected = protection::is_protected(&manifest)?;
     let embedded = entries.remove("template.dotx");
     let (native_template, compiler_shell, bindings) = if protected {
@@ -94,6 +93,7 @@ pub(super) fn decode(
         .map_err(|_| "无效的 .od 文件：doc.xml 不是合法 UTF-8".to_string())?
         .to_string();
 
+    super::legacy_guard::reject_multi_body_xml(&doc_xml)?;
     let (blocks, fields, mut warnings, parse_error) = match od_xml_to_document(&doc_xml) {
         Ok(parsed) => (
             parsed.blocks,
@@ -156,6 +156,7 @@ pub(super) fn decode(
     if let Some(expected) = bindings {
         protection::check_read(&mut payload, &entries, &expected)?;
     }
+    super::legacy_guard::reject_multi_body_ids(&payload.document.blocks)?;
     Ok(Checked {
         payload,
         embedded,
@@ -311,6 +312,7 @@ fn publish(
     template_dotx: OdTemplateDotxWrite<'_>,
     review: super::revision::Review,
 ) -> Result<OdSaveResult, String> {
+    super::legacy_guard::reject_multi_body_ids(&doc.blocks)?;
     let options = &OdWriteOptions {
         create_new: review.create_new(),
         ..*options
@@ -364,20 +366,20 @@ fn publish(
 
     // Preserve existing assets from target .od and/or Save-As source .od for dedup & GC
     let mut existing_assets = if !options.create_new && path.is_file() {
-        load_existing_od_assets(path)
+        load_od_assets_map(path)?
     } else {
         HashMap::new()
     };
     if let Some(hint) = existing_or_workspace_root {
         if hint.is_file() {
-            for (k, v) in load_existing_od_assets(hint) {
+            for (k, v) in load_od_assets_map(hint)? {
                 existing_assets.entry(k).or_insert(v);
             }
         }
     }
     if let Some(src_od) = source_od_path {
         if src_od.is_file() && src_od != path {
-            for (k, v) in load_existing_od_assets(src_od) {
+            for (k, v) in load_od_assets_map(src_od)? {
                 existing_assets.entry(k).or_insert(v);
             }
         }
@@ -607,7 +609,10 @@ pub fn extract_od_plain_lines(path: &Path) -> Result<Vec<String>, String> {
         form.project(&mut doc)?;
         blocks = doc.blocks;
     }
+    Ok(plain_lines(blocks))
+}
 
+pub(super) fn plain_lines(blocks: Vec<DocBlock>) -> Vec<String> {
     let mut lines = Vec::new();
     for block in blocks {
         match block {
@@ -707,7 +712,7 @@ pub fn extract_od_plain_lines(path: &Path) -> Result<Vec<String>, String> {
         }
     }
 
-    Ok(lines)
+    lines
 }
 
 pub fn extract_od_text(path: &Path) -> Result<String, String> {

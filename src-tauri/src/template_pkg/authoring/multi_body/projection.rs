@@ -392,6 +392,7 @@ fn collect(
     let digest = digest(&(
         policy,
         &doc.style_profile_id,
+        occupied_sections(doc.blocks.iter()),
         immutable,
         marker_sections,
         markers,

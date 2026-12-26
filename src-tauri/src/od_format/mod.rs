@@ -1,6 +1,11 @@
 mod assets;
 mod container;
+mod legacy_guard;
 mod multi_body;
+pub(crate) use legacy_guard::reject_multi_body_xml;
+#[cfg(test)]
+pub(crate) use multi_body::package::seed as seed_multi_body;
+pub use multi_body::package::{open_multi_body, CheckedDocument};
 mod picture;
 mod protection;
 mod revision;

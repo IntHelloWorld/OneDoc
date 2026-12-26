@@ -355,7 +355,11 @@ impl OpenWriting {
             return Err(INVALID.into());
         }
         self.profile.validate_layout_references(&doc.blocks)?;
-        self.bindings.verify(&self.policy, doc, assets)
+        self.bindings.verify(&self.policy, doc, assets)?;
+        for bytes in assets.values() {
+            crate::template_pkg::raster::validate_bytes(bytes)?;
+        }
+        Ok(())
     }
 }
 

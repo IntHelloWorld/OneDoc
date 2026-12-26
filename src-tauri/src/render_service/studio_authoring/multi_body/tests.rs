@@ -10,6 +10,8 @@ use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
+mod persistence_tests;
+
 const PROOF: &str = "PRIVATE_PROOF";
 const EXAMPLE: &str = "PRIVATE_EXAMPLE";
 const REPORT: &str = "PRIVATE_DIAGNOSTIC";

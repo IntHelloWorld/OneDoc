@@ -55,16 +55,16 @@ pub(super) fn read_archive_entries_safely<R: Read + std::io::Seek>(
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut entries =
         zip_read_archive_entries_safely(archive, ".od", ZipLimits::default_archive(), |name| {
-            matches!(name, "template.dotx" | "manifest.json") || filter(name)
+            matches!(name, "template.dotx" | "manifest.json" | "doc.xml") || filter(name)
         })?;
-    // Even an asset-only or search read must not expose an unsupported
-    // protected document. Legacy partial readers may lack a manifest.
+    // Legacy partial reads can lack a manifest. Check the XML independently,
+    // even for a template or asset request with no inline fields.
+    if let Some(bytes) = entries.get("doc.xml") {
+        let xml = std::str::from_utf8(bytes).map_err(|_| "doc.xml 不是合法 UTF-8")?;
+        super::legacy_guard::reject_multi_body_xml(xml)?;
+    }
     let protected = match entries.get("manifest.json") {
-        Some(bytes) => {
-            let manifest = serde_json::from_slice(bytes)
-                .map_err(|e| format!("解析 manifest.json 失败: {e}"))?;
-            super::protection::is_protected(&manifest)?
-        }
+        Some(bytes) => super::protection::is_protected(&super::legacy_guard::manifest(bytes)?)?,
         None => false,
     };
     if protected {
@@ -118,20 +118,6 @@ fn decode_fallback_asset_bytes(asset_key: &str, raw: &str) -> Result<Vec<u8>, St
     }
 
     Ok(bytes)
-}
-
-pub(super) fn load_existing_od_assets(path: &Path) -> HashMap<String, Vec<u8>> {
-    let Ok(file) = File::open(path) else {
-        return HashMap::new();
-    };
-    let Ok(mut archive) = ZipArchive::new(file) else {
-        return HashMap::new();
-    };
-    let Ok(entries) = read_archive_entries_safely(&mut archive, |name| name.starts_with("assets/"))
-    else {
-        return HashMap::new();
-    };
-    entries.into_iter().collect()
 }
 
 pub fn load_od_assets_map(od_path: &Path) -> Result<HashMap<String, Vec<u8>>, String> {
