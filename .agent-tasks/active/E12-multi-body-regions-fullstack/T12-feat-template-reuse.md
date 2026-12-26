@@ -28,14 +28,14 @@ Tier 1. Run `npm run verify` and exercise this path in `npm run tauri dev` using
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Recreate the master used in T04 in a clean library. Follow template validation through detached creation, then inventory update and reattachment entry points.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E12 reuse
+- **Claimed At** — `2026-12-26T19:40:14+08:00`
+- **Branch / Base SHA / Worktree** — `task/E12-T12-template-reuse` / `f4a53f6` / `E:/Projects/OneDoc-E12-reuse`
+- **Modified / Uncommitted** — The T12 branch is retained at `4ebe097`. The same worktree now holds the T13 candidate branch with the T08 follow-up.
+- **Last Green Command** — `npm run verify` on `4ebe097`. Independent review passed.
+- **Blocker** — T05 publication stopped after the SSH connection closed on port 22. Resume remote operations when connectivity is restored. Keep all local task branches until the corresponding main push succeeds.
+- **Next First Action** — Once T10 and T11 have landed, compare the integrated base before replaying commits above f4a53f6. Do not replay the additional T08 commit from the candidate branch a second time. Reverify the rebased revision before publication.
+- **Decisions** — Import, create, delete and export require checked library revisions. Upgrade is an explicitly reviewed separate copy. No Studio gesture has been added.
 
 ## 进度日志（追加写）
 
@@ -44,3 +44,4 @@ Original planning entries at `5413f88` use the previous task numbers.
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T16.
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T17.
 - `2026-12-20` — Consolidated both scopes and their acceptance criteria under E12-T12 in the revised plan.
+- `2026-12-26` — Reviewed local revision `4ebe097`. `verify-final.log` passed with 1,436 Vitest, 36 Sidecar, RPC smoke, 59 integration and 788 Rust tests. Tier 1 `desktop-zM3Nmz` covered independent creation and upgrade with 17 unchanged digests, 23 screenshots and 273 frames. T13 repeated the combined workflow including an actual process restart. Evidence in `.agent-acceptance/2026-12-26-E12-T12/`. Publication pending.

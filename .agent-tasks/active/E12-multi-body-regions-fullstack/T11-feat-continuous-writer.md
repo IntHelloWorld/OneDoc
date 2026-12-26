@@ -18,14 +18,14 @@ Tier 1. Run `npm run verify` and exercise this path in `npm run tauri dev` using
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Open the seeded document and map keyboard, pointer and field actions to the Store transactions. Record expected navigation and count results.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E12 writer
+- **Claimed At** — `2026-12-26T19:20:19+08:00`
+- **Branch / Base SHA / Worktree** — `task/E12-T11-continuous-writer` / `9169699` / `E:/Projects/OneDoc-E12-writer`
+- **Modified / Uncommitted** — Two local commits, including DOM selection and caret corrections.
+- **Last Green Command** — `npm run verify` on `b909e58`. Independent review passed.
+- **Blocker** — T05 publication stopped after the SSH connection closed on port 22. Resume remote operations when connectivity is restored. Keep all local task branches until the corresponding main push succeeds.
+- **Next First Action** — After T10, replay commits above 9169699. Use the integrated f4a53f6 tree as the conflict reference. Compare tracked content before the new gate.
+- **Decisions** — Preserve the panel toggle and DocumentCanvas together. Retain T12 integration fixes for selection targeting and draft protection.
 
 ## 进度日志（追加写）
 
@@ -33,3 +33,4 @@ Original planning entries at `5413f88` use the previous task numbers.
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T15.
 - `2026-12-20` — Renumbered this scope as E12-T11 in the revised plan.
+- `2026-12-26` — Reviewed local revision `b909e58`. Tier 1 `desktop-6xVJtL` passed with 18 PNGs, 347 frames and 9 expected refusals. The 100-row table occupied five Word pages. `verify-fix.log` includes the range and second-character regressions. Evidence in `.agent-acceptance/2026-12-26-E12-T11/`. Publication pending.

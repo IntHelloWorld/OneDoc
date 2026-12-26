@@ -30,14 +30,14 @@ Tier 1. Run `npm run verify` and exercise this path in `npm run tauri dev` using
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Inventory every Store insertion and document replacement path, including defaults that currently insert before the suffix. Start with a rapid two-side undo test.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E12 core
+- **Claimed At** — `2026-12-26T18:37:37+08:00`
+- **Branch / Base SHA / Worktree** — `task/E12-T06-editing-review` / `b46d74c` / `E:/Projects/OneDoc-E12-core`
+- **Modified / Uncommitted** — Two local commits. All editor transactions and proposals use native replay.
+- **Last Green Command** — `npm run verify` on `90297fe`. Independent review passed.
+- **Blocker** — T05 publication stopped after the SSH connection closed on port 22. Resume remote operations when connectivity is restored. Keep all local task branches until the corresponding main push succeeds.
+- **Next First Action** — Rebase onto the published T05 main, verify again and review the final revision before fast-forward.
+- **Decisions** — Preserve embedded equations, created anchors, empty paragraphs and partial decisions on undo.
 
 ## 进度日志（追加写）
 
@@ -46,3 +46,4 @@ Original planning entries at `5413f88` use the previous task numbers.
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T08.
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T09.
 - `2026-12-20` — Consolidated both scopes and their acceptance criteria under E12-T06 in the revised plan.
+- `2026-12-26` — Reviewed local revision `90297fe`. Tier 1 `desktop-9ygbbR` passed 34 checks with 20 PNGs and 800 frames. Evidence in `.agent-acceptance/2026-12-26-E12-T06/`. Publication pending.

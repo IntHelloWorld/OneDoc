@@ -18,14 +18,14 @@ Tier 1. Run `npm run verify` and exercise this path in `npm run tauri dev` using
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Check T04 evidence, then follow a protected package from native open to the Store and the serialized recovery queue.
-- **Decisions** — -
+- **Claimant / Session** — Codex / E12 core
+- **Claimed At** — `2026-12-26T18:07:46+08:00`
+- **Branch / Base SHA / Worktree** — `task/E12-T05-save-recovery` / `69b4d09` / `E:/Projects/OneDoc`
+- **Modified / Uncommitted** — Verified on local main and the retained task branch. The E12-core worktree now contains T06.
+- **Last Green Command** — `npm run verify` on `b46d74c`. Independent review passed.
+- **Blocker** — T05 publication stopped after the SSH connection closed on port 22. Resume remote operations when connectivity is restored. Keep all local task branches until the corresponding main push succeeds.
+- **Next First Action** — Before a new push attempt check the current remote ancestry and rerun the gate on the exact clean main commit. Keep the branch until publication is confirmed.
+- **Decisions** — Desktop replay covered cancellation, stale substitution, independent Save As, linked values, explicit and timer saves, and retained drafts. The ordinary recovery namespace stays independent.
 
 ## 进度日志（追加写）
 
@@ -33,3 +33,4 @@ Original planning entries at `5413f88` use the previous task numbers.
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T07.
 - `2026-12-20` — Renumbered this scope as E12-T05 in the revised plan.
+- `2026-12-26` — Reviewed local revision `b46d74c`. Tier 1 `desktop-KfSTm1` passed 26 checks, 12 expected refusals, 13 unchanged files, 11 PNGs and 282 frames. Evidence in `.agent-acceptance/2026-12-26-E12-T05/`. Publication pending.

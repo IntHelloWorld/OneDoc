@@ -34,12 +34,12 @@
 | `E12-T02` | `正文数据模型与 ODXML 编解码` | `[feat]` | `DONE` | `E12-T01` | `0f454b2 [feat] Validate multi-body ownership and preserve identities in ODXML` | [T02](./active/E12-multi-body-regions-fullstack/T02-feat-ownership-odxml.md) |
 | `E12-T03` | `模板存储与写作快照` | `[feat]` | `DONE` | `E12-T02` | `4bdbe50 [feat] Validate multi-body masters and derive detached writing snapshots` | [T03](./active/E12-multi-body-regions-fullstack/T03-feat-master-projection.md) |
 | `E12-T04` | `文档持久化与旧版兼容验证` | `[feat]` | `DONE` | `E12-T02`, `E12-T03` | `e315311 [feat] Bind multi-body documents to checked snapshots and guarded publication` | [T04](./active/E12-multi-body-regions-fullstack/T04-feat-document-compatibility.md) |
-| `E12-T05` | `保存、另存与崩溃恢复` | `[feat]` | `TODO` | `E12-T04` | - | [T05](./active/E12-multi-body-regions-fullstack/T05-feat-save-recovery.md) |
-| `E12-T06` | `编辑保护、撤销与差异审阅` | `[feat]` | `TODO` | `E12-T05` | - | [T06](./active/E12-multi-body-regions-fullstack/T06-feat-editing-review.md) |
-| `E12-T07` | `Word 编译、编号与目录` | `[feat]` | `TODO` | `E12-T04` | - | [T07](./active/E12-multi-body-regions-fullstack/T07-feat-word-assembly.md) |
-| `E12-T08` | `预览、PDF 与普通导出` | `[feat]` | `TODO` | `E12-T06`, `E12-T07` | - | [T08](./active/E12-multi-body-regions-fullstack/T08-feat-preview-export.md) |
-| `E12-T10` | `Agent 多正文读写` | `[feat]` | `TODO` | `E12-T06`, `E12-T08` | - | [T10](./active/E12-multi-body-regions-fullstack/T10-feat-agent-targets.md) |
-| `E12-T11` | `连续正文编辑体验` | `[feat]` | `TODO` | `E12-T06`, `E12-T08` | - | [T11](./active/E12-multi-body-regions-fullstack/T11-feat-continuous-writer.md) |
-| `E12-T12` | `模板复用与跨模块回归` | `[feat]` | `TODO` | `E12-T04`, `E12-T10`, `E12-T11` | - | [T12](./active/E12-multi-body-regions-fullstack/T12-feat-template-reuse.md) |
-| `E12-T13` | `桌面实机与 Word 验收` | `[spike]` | `TODO` | `E12-T12` | - | [T13](./active/E12-multi-body-regions-fullstack/T13-spike-desktop-acceptance.md) |
+| `E12-T05` | `保存、另存与崩溃恢复` | `[feat]` | `BLOCKED` | `E12-T04` | `Codex / task/E12-T05-save-recovery` | [T05](./active/E12-multi-body-regions-fullstack/T05-feat-save-recovery.md) |
+| `E12-T06` | `编辑保护、撤销与差异审阅` | `[feat]` | `IN_REVIEW` | `E12-T05` | `Codex / task/E12-T06-editing-review` | [T06](./active/E12-multi-body-regions-fullstack/T06-feat-editing-review.md) |
+| `E12-T07` | `Word 编译、编号与目录` | `[feat]` | `IN_REVIEW` | `E12-T04` | `Codex / task/E12-T07-word-assembly` | [T07](./active/E12-multi-body-regions-fullstack/T07-feat-word-assembly.md) |
+| `E12-T08` | `预览、PDF 与普通导出` | `[feat]` | `IN_REVIEW` | `E12-T06`, `E12-T07` | `Codex / task/E12-T08-preview-export` | [T08](./active/E12-multi-body-regions-fullstack/T08-feat-preview-export.md) |
+| `E12-T10` | `Agent 多正文读写` | `[feat]` | `IN_REVIEW` | `E12-T06`, `E12-T08` | `Codex / task/E12-T10-agent-targets` | [T10](./active/E12-multi-body-regions-fullstack/T10-feat-agent-targets.md) |
+| `E12-T11` | `连续正文编辑体验` | `[feat]` | `IN_REVIEW` | `E12-T06`, `E12-T08` | `Codex / task/E12-T11-continuous-writer` | [T11](./active/E12-multi-body-regions-fullstack/T11-feat-continuous-writer.md) |
+| `E12-T12` | `模板复用与跨模块回归` | `[feat]` | `IN_REVIEW` | `E12-T04`, `E12-T10`, `E12-T11` | `Codex / task/E12-T12-template-reuse` | [T12](./active/E12-multi-body-regions-fullstack/T12-feat-template-reuse.md) |
+| `E12-T13` | `桌面实机与 Word 验收` | `[spike]` | `IN_REVIEW` | `E12-T12` | `Codex / candidate 47b8b9d` | [T13](./active/E12-multi-body-regions-fullstack/T13-spike-desktop-acceptance.md) |
 | `E05` | **`按需补齐文档表达能力`** · `根据 E13 实测缺口拆分编号、表格、图文等任务，近似预览独立评估` | Epic | `PLANNING` | `E02-T01`, `E02-T06`, `E03`, `E04`, `E08` | - | [EPIC.md](./active/E05-rich-content-and-fallback/EPIC.md) |
