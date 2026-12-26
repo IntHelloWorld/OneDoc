@@ -1,4 +1,5 @@
 import { isMultiBodyWriting } from "../../lib/writingPolicy";
+import { BUILTIN_STYLE_PRESETS } from "../../presets/stylePresets";
 import type {
   AppState,
   StoreGet,
@@ -133,20 +134,49 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
     })),
   setPendingCreateFromTemplate: (pendingCreateFromTemplate) =>
     set({ pendingCreateFromTemplate }),
-  setStyleStudioOpen: (styleStudioOpen) =>
+  setStyleStudioOpen: (styleStudioOpen) => {
+    if (styleStudioOpen && !get().styleStudioOpen && isMultiBodyWriting(get())) {
+      get().openTemplateStudio({ mode: "edit_library" });
+      return;
+    }
     set((state) => ({
       styleStudioOpen,
       pendingCreateFromTemplate: styleStudioOpen ? state.pendingCreateFromTemplate : null,
       templateStudioContext: styleStudioOpen
         ? state.templateStudioContext ?? { mode: "tune_active_doc" }
         : null,
-    })),
-  openTemplateStudio: (context) =>
+    }));
+  },
+  openTemplateStudio: (context) => {
+    const state = get();
+    const { dotxTemplates, templateSnapshot } = state;
+    const multiBody = isMultiBodyWriting(state);
+    const target = normalizeStudioContext(context);
+    // With no target Studio otherwise resolves the current snapshot or a
+    // same-ID library row, neither of which is editable for multi-body files.
+    if (target.mode === "edit_library" && !target.templateId &&
+        (multiBody || dotxTemplates.some(t => t.id === templateSnapshot.id && t.sourceKind === "multibody_master"))) {
+      const base = BUILTIN_STYLE_PRESETS.find(p => p.id !== templateSnapshot.id && !dotxTemplates.some(t => t.id === p.id));
+      if (!base) {
+        state.showToast("info", "未找到可用的内置模板。");
+        return;
+      }
+      target.templateId = base.id;
+      target.intent = "browse_builtin";
+    }
+    const entry = dotxTemplates.find(t => t.id === target.templateId);
+    if (entry?.sourceKind === "multibody_master" ||
+        (multiBody && (target.mode === "tune_active_doc" || target.templateId === templateSnapshot.id ||
+          (target.mode === "edit_library" && !entry && !BUILTIN_STYLE_PRESETS.some(p => p.id === target.templateId))))) {
+      state.showToast("info", "多正文模板暂不支持在模板工作室编辑。");
+      return;
+    }
     set({
       styleStudioOpen: true,
       pendingCreateFromTemplate: null,
-      templateStudioContext: normalizeStudioContext(context),
-    }),
+      templateStudioContext: target,
+    });
+  },
   closeTemplateStudio: () =>
     set({
       styleStudioOpen: false,

@@ -1,4 +1,4 @@
-import { FIXED_SOURCE_ERROR, isMultiBodyWriting, isProtectedWriting, isWritingSnapshot, writingContextIssue } from "../../lib/writingPolicy";
+import { FIXED_SOURCE_ERROR, isMultiBodyWriting, isProjectionMaster, isProtectedWriting, isWritingSnapshot, writingContextIssue } from "../../lib/writingPolicy";
 import { openMultiBody } from "./multiBodySession";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../presets/stylePresets";
 import { markdownToAst } from "../../lib/markdown";
@@ -44,6 +44,12 @@ import {
 
 export type FileOpenActions = Pick<AppState, "openFileNode">;
 
+export function canLeaveCurrentDocument(state: AppState) {
+  if (!state.activeNativeTemplate?.multiBody?.pending) return true;
+  state.showToast("info", "请先处理当前文档的审阅建议，再切换文件。");
+  return false;
+}
+
 export function createFileOpenActions(
   set: StoreSet,
   get: StoreGet,
@@ -52,6 +58,7 @@ export function createFileOpenActions(
   return {
   openFileNode: async (node, opts) => {
     if (node.isDir || !isTauriRuntime()) return;
+    if (!canLeaveCurrentDocument(get())) return;
     const mySeq = ++ctx.openSwitchSeq;
     const startState = get();
     const expectedSource = opts?.expectedSource ?? {
@@ -66,6 +73,7 @@ export function createFileOpenActions(
         return false;
       }
       const latest = get();
+      if (!canLeaveCurrentDocument(latest)) return false;
       const sameDoc = latest.document.id === expectedSource.docId;
       const samePath =
         expectedSource.path === null
@@ -101,7 +109,7 @@ export function createFileOpenActions(
           openMultiBody(set, get, ctx, payload, node.path, verifyReadyToCommit);
           return;
         }
-        if (embedded?.sourceKind === "direct_master" ||
+        if (isProjectionMaster(embedded) ||
             (isWritingSnapshot(embedded) && (!embedded.templateRevision || !embedded.shellHash ||
               !payload.diskRevision || embedded.id !== payload.templateSnapshot.id ||
               embedded.id !== payload.document.styleProfileId || embedded.id !== embedded.profile.id))) {
@@ -211,7 +219,7 @@ export function createFileOpenActions(
         }
 
         const matchedLocalDotx =
-          get().dotxTemplates.find((d) => d.id === templateSnapshot.id && d.sourceKind !== "direct_master" && !isWritingSnapshot(d)) ?? null;
+          get().dotxTemplates.find((d) => d.id === templateSnapshot.id && !isProjectionMaster(d) && !isWritingSnapshot(d)) ?? null;
         const effectiveNative = payload.nativeTemplate ?? matchedLocalDotx;
         const banner = computeTemplateUpgradeBanner(
           templateSnapshot,

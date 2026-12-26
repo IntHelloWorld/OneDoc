@@ -182,10 +182,43 @@ impl WritingFieldForm {
         blocks: &mut [DocBlock],
         hosts: &HashMap<String, String>,
     ) -> Result<(), String> {
+        self.rebind(blocks, hosts, |_| {
+            Ok(format!("o_{}", uuid::Uuid::new_v4().simple()))
+        })
+    }
+
+    /// Translate only a comparison copy. Every occurrence, definition,
+    /// cell origin and host must match before the new layout is eligible.
+    pub(crate) fn align_copy(
+        &mut self,
+        blocks: &mut [DocBlock],
+        hosts: &HashMap<String, String>,
+        target: &Self,
+    ) -> Result<(), String> {
+        self.rebind(blocks, hosts, |i| {
+            Ok(target
+                .occurrences
+                .get(i)
+                .ok_or(INVALID)?
+                .occurrence_id
+                .clone())
+        })?;
+        if self != target {
+            return Err(INVALID.into());
+        }
+        Ok(())
+    }
+
+    fn rebind(
+        &mut self,
+        blocks: &mut [DocBlock],
+        hosts: &HashMap<String, String>,
+        next: impl Fn(usize) -> Result<String, String>,
+    ) -> Result<(), String> {
         let mut markers = HashMap::new();
-        for occurrence in &mut self.occurrences {
+        for (i, occurrence) in self.occurrences.iter_mut().enumerate() {
             occurrence.block_id = hosts.get(&occurrence.block_id).ok_or(INVALID)?.clone();
-            let fresh = format!("o_{}", uuid::Uuid::new_v4().simple());
+            let fresh = next(i)?;
             markers.insert(
                 std::mem::replace(&mut occurrence.occurrence_id, fresh.clone()),
                 fresh,

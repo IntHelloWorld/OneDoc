@@ -8,6 +8,13 @@ export const FIXED_STYLE_ERROR = "[OD_PROTECTED] 此文档的模板、编号和�
 export const FIXED_SOURCE_ERROR = "[OD_PROTECTED] 请保留固定区和填写项的完整源码、标识和位置，仅修改正文或允许填写的值。";
 export const STALE_WRITING_ERROR = "[OD_PROTECTED] 文档或版本已变更，请保留当前内容并重新发起修改。";
 
+/** Creation projects these library packages to separate writing snapshots. */
+export function isProjectionMaster(entry?: DotxTemplateEntry | null): entry is DotxTemplateEntry & {
+  sourceKind: "direct_master" | "multibody_master"
+} {
+  return entry?.sourceKind === "direct_master" || entry?.sourceKind === "multibody_master";
+}
+
 export function isWritingSnapshot(entry?: DotxTemplateEntry | null): entry is DotxTemplateEntry & {
   sourceKind: "direct_writing" | "protected_writing" | "multibody_writing"
 } {

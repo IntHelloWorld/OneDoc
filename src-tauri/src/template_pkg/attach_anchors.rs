@@ -8,6 +8,44 @@ use crate::models::{FixedZoneAltBranch, FixedZoneAltPairingStatus};
 use std::io::Cursor;
 use zip::ZipArchive;
 
+/// Ordered, section-aware identities for every protected host. Free text
+/// never participates in matching, even when it repeats a fixed passage.
+pub(super) fn protected_hosts<'a>(
+    writing: &super::authoring::multi_body::OpenWriting,
+    doc: &'a crate::models::DocDocument,
+) -> Result<Vec<ProtectedHost<'a>>, String> {
+    use crate::models::{DocBlock, MultiBodyOwner};
+    let policy = writing.policy();
+    let owners: std::collections::HashMap<_, _> = policy
+        .owners
+        .iter()
+        .enumerate()
+        .map(|(i, o)| (o.id(), (i, matches!(o, MultiBodyOwner::Fixed { .. }))))
+        .collect();
+    let mut hosts = Vec::new();
+    let mut section = 0;
+    for block in &doc.blocks {
+        let owner = policy.block_owner_id(block.id())?;
+        let &(index, fixed) = owners.get(owner.as_str()).ok_or("未知的写作区域")?;
+        let carrier = matches!(block, DocBlock::SectionBreak { .. });
+        let anchor = writing.binds_anchor(block.id());
+        let field = block.has_field_refs();
+        if fixed || carrier || anchor || field {
+            hosts.push(ProtectedHost {
+                id: block.id(),
+                location: (index, section, carrier, anchor, field),
+            });
+        }
+        section += usize::from(carrier);
+    }
+    Ok(hosts)
+}
+
+pub(super) struct ProtectedHost<'a> {
+    pub id: &'a str,
+    pub location: (usize, usize, bool, bool, bool),
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct NormalizedAnchor {
     pub(super) exact: String,

@@ -17,7 +17,7 @@ import type {
 } from "../types";
 import { cancelAutoSaveTimer } from "../services/autoSaveController";
 import { createFileCreationActions } from "../services/fileCreationService";
-import { createFileOpenActions } from "../services/fileOpenService";
+import { canLeaveCurrentDocument, createFileOpenActions } from "../services/fileOpenService";
 import { createFileSaveActions } from "../services/fileSaveService";
 import { createStudioDocCreateActions } from "../services/studioDocCreateService";
 import { storeEvents } from "../services/storeEvents";
@@ -42,6 +42,7 @@ export type WorkspaceSlice = Pick<
   | "retryWorkspaceWatch"
   | "createDemoWorkspace"
   | "requestOpenFileNode"
+  | "invalidatePendingFileSwitch"
   | "confirmSwitchFile"
   | "openFileNode"
   | "createNewDocumentFile"
@@ -157,9 +158,14 @@ export function createWorkspaceSlice(
     }
   },
 
+  // Local input has no committed edit revision. Retire earlier open/create
+  // requests before the editor takes focus, even if selection did not change.
+  invalidatePendingFileSwitch: () => { ctx.openSwitchSeq += 1; },
+
   requestOpenFileNode: async (node) => {
     if (node.isDir || !isTauriRuntime()) return;
     if (pathsEqual(node.path, get().activeFilePath)) return;
+    if (!canLeaveCurrentDocument(get())) return;
     if (get().isDirty || Boolean(get().odCorruptError)) {
       cancelAutoSaveTimer();
       ctx.openSwitchSeq += 1;

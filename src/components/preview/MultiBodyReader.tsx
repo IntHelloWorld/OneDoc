@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { CodeXml, FilePlus2, FileSearch, LockKeyhole, Pencil, Plus, Printer, RotateCcw, Search } from "lucide-react";
+import { useJumpToBlock } from "../../hooks/useJumpToBlock";
 import { multiBodyText } from "../../lib/multiBodyText";
 import { multiBodyOutline } from "../../lib/numbering";
 import { useAppStore } from "../../store/useAppStore";
@@ -10,6 +11,7 @@ import { draftError, MultiBodyEditor, type MultiBodyDraft } from "./MultiBodyEdi
 import { MultiBodyFind } from "./MultiBodyFind";
 import { MultiBodyInline } from "./MultiBodyInline";
 import { MultiBodyReview } from "./MultiBodyReview";
+import { MultiBodyUpgrade } from "./MultiBodyUpgrade";
 import { useMultiBodySelection } from "./useMultiBodySelection";
 import { WritingValues } from "./WritingFields";
 
@@ -30,13 +32,17 @@ function ContinuousDocument({ instance, renderFields }: {
 }) {
   const doc = useAppStore(s => s.document);
   const [draft, setDraft] = useState<MultiBodyDraft>();
+  function beginDraft(next: MultiBodyDraft) {
+    useAppStore.getState().invalidatePendingFileSwitch();
+    setDraft(next);
+  }
   const style = useAppStore(s => s.templateSnapshot);
   const assets = useAppStore(s => s.odAssets);
   const save = useAppStore(s => s.saveActiveFile);
   const output = useAppStore(s => s.requestMultiBodyOutput);
   const restore = useAppStore(s => s.restoreOdRecoveryDraft);
   const discard = useAppStore(s => s.discardOdRecoveryDraft);
-  const jump = useAppStore(s => s.requestScrollToBlock);
+  const jump = useJumpToBlock();
   const finding = useAppStore(s => s.findReplaceOpen);
   const openFind = useAppStore(s => s.setFindReplaceOpen);
   const { policy, recovery, recoveryIssue, key } = instance;
@@ -67,6 +73,7 @@ function ContinuousDocument({ instance, renderFields }: {
           className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:text-slate-400">
           <Printer size={15} />打印
         </button>
+        <MultiBodyUpgrade disabled={!editable || !!draft || instance.dirty} />
         <button type="button" disabled={!editable} onClick={() => void save({ saveAs: true })}
           className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 disabled:text-slate-400">
           <FilePlus2 size={15} />另存为…
@@ -94,7 +101,7 @@ function ContinuousDocument({ instance, renderFields }: {
       <div data-writer-scroll="" className="min-h-0 flex-1 overflow-auto p-2 sm:p-5">
         <div className="onedoc-sheet-shadow mx-auto max-w-[820px] rounded-sm bg-white px-[5%] py-6 sm:py-9">
           {policy.form && actions.writable && renderFields(policy.form, doc.fields, (fieldKey, label) =>
-            setDraft({ mode: "field", key, fieldKey, label, before: doc.fields?.[fieldKey] }))}
+            beginDraft({ mode: "field", key, fieldKey, label, before: doc.fields?.[fieldKey] }))}
           <WritingValues form={policy.form} fields={doc.fields} readOnly={!editable}>
             <article ref={root} data-testid="multi-body-document" tabIndex={0} aria-label="连续文档"
               aria-describedby="writer-guide" className="select-text focus-visible:outline-blue-300"
@@ -122,7 +129,7 @@ function ContinuousDocument({ instance, renderFields }: {
                         </button>
                         <button type="button" aria-label="编辑区域源码"
                           className="flex items-center gap-1 rounded p-1 hover:bg-blue-50 hover:text-blue-700"
-                          onClick={() => setDraft({ mode: "source", key, label: label + " · 源码",
+                          onClick={() => beginDraft({ mode: "source", key, label: label + " · 源码",
                             ownerId, xml: useAppStore.getState().odDocXml })}>
                           <CodeXml size={14} />源码
                         </button>
@@ -132,7 +139,7 @@ function ContinuousDocument({ instance, renderFields }: {
                       const entry = projected.blocks[blockStart + index];
                       const editing = inline?.before.id === block.id;
                       return (
-                        <div key={block.id} data-block-id={block.id} data-selected={selected.includes(block.id)}
+                        <div key={block.id} data-block-id={block.id} data-selected={selected.has(block.id)}
                           tabIndex={0} aria-describedby="writer-guide"
                           className="group relative min-h-7 min-w-0 break-words rounded focus-visible:outline-blue-500 data-[selected=true]:ring-2 data-[selected=true]:ring-blue-200 data-[find-start]:bg-amber-100">
                           <div data-writer-content="" className={"min-h-7 overflow-x-auto" + (!fixed && editable ? " mr-14" : "")}
@@ -151,7 +158,7 @@ function ContinuousDocument({ instance, renderFields }: {
                               {block.type === "paragraph" &&
                                 <button type="button" aria-label="编辑段落" title="编辑段落"
                                   className="rounded p-1.5 hover:bg-blue-50 hover:text-blue-700"
-                                  onClick={() => setDraft({ mode: "paragraph", key, before: block, ownerId,
+                                  onClick={() => beginDraft({ mode: "paragraph", key, before: block, ownerId,
                                     label: label + " · 第 " + (index + 1) + " 块" })}>
                                   <Pencil size={14} />
                                 </button>}

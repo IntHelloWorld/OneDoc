@@ -14,6 +14,83 @@ use crate::models::{
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
+/// Compare verified writing projections only. The new master may change
+/// its display name, but cannot replace any part of the old document.
+pub(crate) fn align_writing(
+    old: &super::authoring::multi_body::OpenWriting,
+    doc: &crate::models::DocDocument,
+    assets: &std::collections::BTreeMap<String, Vec<u8>>,
+    next: &super::authoring::multi_body::OpenWriting,
+    initial: &crate::models::DocDocument,
+) -> Result<(), String> {
+    use super::attach_anchors::protected_hosts;
+    use crate::models::MultiBodyOwner;
+    const CONFLICT: &str = "[OD_PROTECTED] 区域顺序、固定内容、锚点、字段或版式不一致，不能升级";
+    let canonical = |bytes: &[u8]| -> Result<Vec<u8>, String> {
+        let (mut shell, _) = super::validate_managed_odtpl_bytes(bytes)?;
+        let mut meta = shell.existing_meta.take().ok_or(CONFLICT)?;
+        meta.profile.name.clone_from(&old.profile().name);
+        shell.existing_item_id = None;
+        super::write_sanitized_dotx_bytes(&shell, &meta)
+    };
+    let (before, after) = (old.policy(), next.policy());
+    if canonical(next.shell_bytes())? != canonical(old.shell_bytes())?
+        || before.owners.len() != after.owners.len()
+        || before.editable_field_keys != after.editable_field_keys
+    {
+        return Err(CONFLICT.into());
+    }
+    let mut owners = HashMap::new();
+    for (from, to) in before.owners.iter().zip(&after.owners) {
+        let compatible = match (from, to) {
+            (
+                MultiBodyOwner::Fixed { lineage_key: a, .. },
+                MultiBodyOwner::Fixed { lineage_key: b, .. },
+            )
+            | (
+                MultiBodyOwner::Writable { lineage_key: a, .. },
+                MultiBodyOwner::Writable { lineage_key: b, .. },
+            ) => a == b,
+            _ => false,
+        };
+        if !compatible {
+            return Err(CONFLICT.into());
+        }
+        owners.insert(from.id(), to.id());
+    }
+    let source = protected_hosts(old, doc)?;
+    let target = protected_hosts(next, initial)?;
+    if source.len() != target.len() {
+        return Err(CONFLICT.into());
+    }
+    let mut hosts = HashMap::new();
+    for (from, to) in source.iter().zip(target) {
+        if from.location != to.location {
+            return Err(CONFLICT.into());
+        }
+        hosts.insert(from.id.to_owned(), to.id.to_owned());
+    }
+
+    // Replay the candidate's complete immutable binding check, including
+    // fixed media and section carriers, on a disposable ID translation.
+    let mut check = doc.clone();
+    check.id.clone_from(&after.doc_id);
+    for block in &mut check.blocks {
+        let owner = before.block_owner_id(block.id())?;
+        let id = owners.get(owner.as_str()).ok_or(CONFLICT)?;
+        *block.id_mut() = match hosts.get(block.id()) {
+            Some(mapped) => mapped.clone(),
+            None => format!("b_{}_{}", &id[2..], uuid::Uuid::new_v4().simple()),
+        };
+    }
+    match (&before.form, &after.form) {
+        (Some(a), Some(b)) => a.clone().align_copy(&mut check.blocks, &hosts, b)?,
+        (None, None) => (),
+        _ => return Err(CONFLICT.into()),
+    }
+    next.verify(&check, assets).map_err(|_| CONFLICT.to_owned())
+}
+
 #[derive(Debug, Clone)]
 struct SavedFieldAnchor {
     key: String,

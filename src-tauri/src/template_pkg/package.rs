@@ -768,9 +768,7 @@ pub fn delete_dotx_template(
         }
         let bytes = verify_disk_template_cas(templates_dir, template_id, Some(expected_revision))?
             .ok_or(TEMPLATE_CAS_CONFLICT_MSG)?;
-        if super::authoring::library_entry(&bytes)?.id != template_id {
-            return Err(TEMPLATE_CAS_CONFLICT_MSG.into());
-        }
+        super::authoring::verify_removal(templates_dir, template_id, expected_revision, &bytes)?;
         let target = templates_dir.join(format!("{template_id}.dotx"));
         fs::remove_file(&target).map_err(|e| format!("删除 .dotx 模板文件失败: {e}"))?;
         Ok(true)

@@ -15,6 +15,7 @@ mod edit;
 mod editor;
 mod journal;
 pub mod output;
+pub mod upgrade;
 use draft::{Change, State};
 use edit::Operation;
 use editor::Editor;
@@ -178,6 +179,7 @@ struct Session {
     base: Arc<CheckedDocument>,
     editor: Editor,
     output: Option<output::Ticket>,
+    upgrade: Option<upgrade::Review>,
     draft: State,
 }
 
@@ -195,6 +197,7 @@ impl Session {
             key,
             editor: Editor::new(&base),
             output: None,
+            upgrade: None,
             base: Arc::new(base),
             draft: State::Empty,
         }

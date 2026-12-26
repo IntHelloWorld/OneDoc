@@ -279,15 +279,16 @@ function LibraryManagerBody({
               <div className="space-y-2">
                 {filteredCustom.map((entry) => {
                   const displayName = entry.name || entry.profile.name;
+                  const multiBody = entry.sourceKind === "multibody_master";
                   const isActive =
-                    entryIntent !== "tune_active_doc" && activeTemplateId === entry.id;
+                    !multiBody && entryIntent !== "tune_active_doc" && activeTemplateId === entry.id;
                   const isNative = isNativeShellTemplateEntry(entry);
                   const hasUpgradeSession =
                     activeEditCopySession?.templateId === entry.id;
-                  const dirty = isDirtyDraft && activeTemplateId === entry.id;
+                  const dirty = !multiBody && isDirtyDraft && activeTemplateId === entry.id;
                   const pending = pendingWrite?.entry.id === entry.id ? pendingWrite : null;
                   const stale = pending && pending.entry.templateRevision !== entry.templateRevision;
-                  const isRenaming = !dirty && !stale && pending?.kind === "rename";
+                  const isRenaming = !multiBody && !dirty && !stale && pending?.kind === "rename";
                   const confirmedEntry = !dirty && !stale && pending?.kind === "delete" ? pending.entry : null;
 
                   return (
@@ -355,6 +356,9 @@ function LibraryManagerBody({
                             ) : null}
                           </div>
                         )}
+                        {multiBody && <p className="mt-1 text-[11px] text-slate-600">
+                          多正文模板可从侧栏新建文档，暂不支持编辑模板。
+                        </p>}
                         {dirty || stale ? (
                           <p role="status" className="mt-1 text-[11px] text-amber-800">
                             {dirty
@@ -365,6 +369,7 @@ function LibraryManagerBody({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1 shrink-0">
+                        {!multiBody && <>
                         {hasUpgradeSession ? (
                           <button
                             type="button"
@@ -410,6 +415,7 @@ function LibraryManagerBody({
                           <Pencil className="w-3 h-3 text-slate-500" />
                           <span>重命名</span>
                         </button>
+                        </>}
 
                         <button
                           type="button"

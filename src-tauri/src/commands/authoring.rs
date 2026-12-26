@@ -8,9 +8,13 @@ use crate::od_format::{self, OdTemplateDotxWrite, OdWriteOptions};
 use crate::render_service::studio_authoring::{
     initialize_writing, prepare, validate_master, PreparedMaster,
 };
-use crate::render_service::StudioFields;
+use crate::render_service::{multi_body, StudioFields};
 use crate::style_store;
-use crate::template_pkg::{self, authoring, TEMPLATE_CAS_CONFLICT_MSG};
+use crate::template_pkg::{
+    self,
+    authoring::{self, MasterKind},
+    TEMPLATE_CAS_CONFLICT_MSG,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 use uuid::Uuid;
@@ -136,11 +140,48 @@ pub(super) fn save(
     })
 }
 
+fn validate_multi_body_entry(entry: &DotxTemplateEntry) -> Result<(), String> {
+    if style_store::BUILTIN_STYLE_IDS
+        .iter()
+        .any(|id| id.eq_ignore_ascii_case(&entry.id))
+        || entry.profile.id != entry.id
+        || entry.name.trim().is_empty()
+    {
+        return Err("[OD_PROTECTED] 多正文模板需要独立的模板标识和名称".into());
+    }
+    Ok(())
+}
+
+/// Call inside the template write lock, retaining the returned master until
+/// publication so that the same live and archived revisions stay pinned.
+pub(super) fn checked_multi_body(
+    dir: &Path,
+    id: &str,
+    revision: &str,
+) -> Result<multi_body::CheckedMaster, String> {
+    let source = authoring::multi_body::library::open(dir, id, revision)?;
+    validate_multi_body_entry(&source.entry)?;
+    multi_body::check_master(source)
+}
+
 pub(super) fn import(
     dir: &Path,
     bytes: &[u8],
     name_override: Option<&str>,
 ) -> Result<DotxTemplateEntry, String> {
+    if authoring::master_kind(bytes)? == Some(MasterKind::MultiBody) {
+        let master =
+            multi_body::open_master(bytes, &template_pkg::compute_template_revision(bytes))?;
+        let entry = master.entry();
+        validate_multi_body_entry(entry)?;
+        if name_override.is_some_and(|name| name != entry.name) {
+            return Err("多正文模板仅允许按原名和原始标识导入".into());
+        }
+        template_pkg::with_template_write_lock(&entry.id, || {
+            authoring::multi_body::library::install(dir, &entry.id, bytes)
+        })?;
+        return Ok(entry.clone());
+    }
     let master = authoring::open(bytes)?;
     validate_master(&master)?;
     let entry = master.entry;
@@ -184,6 +225,46 @@ pub(super) fn create(
     template_pkg::with_template_write_lock(id, || {
         let bytes = template_pkg::verify_disk_template_cas(dir, id, Some(revision))?
             .ok_or(TEMPLATE_CAS_CONFLICT_MSG)?;
+        if authoring::master_kind(&bytes)? == Some(MasterKind::MultiBody) {
+            let master = checked_multi_body(dir, id, revision)?;
+            let entry = master.entry();
+            if entry.shell_hash != hash
+                || style_store::compute_style_hash(&entry.profile)
+                    != style_store::compute_style_hash(requested_profile)
+            {
+                return Err(TEMPLATE_CAS_CONFLICT_MSG.into());
+            }
+            let path = target.to_str().ok_or("无效的文档路径")?;
+            if !target.is_absolute()
+                || !target
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("od"))
+            {
+                return Err("多正文文档必须另存为独立的 .od 文件".into());
+            }
+            let recovery = dir.parent().ok_or("模板库路径无效")?.join("recovery");
+            crate::recovery::multi_body::Slot::new(&recovery, path).check(None)?;
+            let instance = master.initialize_writing(&doc.title, &doc.updated_at)?;
+            let saved = od_format::seed_multi_body(
+                target,
+                &instance.initial,
+                &instance.snapshot,
+                &instance.revision,
+            )?;
+            let payload = saved.editor_payload(path, saved.doc(), saved.assets())?;
+            return Ok(OdSaveResult {
+                disk_revision: payload.disk_revision,
+                writing_template: payload.native_template,
+                path: payload.path,
+                manifest: payload.manifest,
+                doc_xml: payload.doc_xml,
+                document: payload.document,
+                assets_written: payload.assets.len(),
+                assets_removed: 0,
+                assets: payload.assets,
+                warnings: payload.warnings,
+            });
+        }
         let master = authoring::open(&bytes)?;
         let entry = master.entry;
         if entry.id != id

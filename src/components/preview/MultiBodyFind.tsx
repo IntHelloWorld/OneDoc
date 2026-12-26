@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ArrowDown, ArrowUp, Replace, X } from "lucide-react";
+import { useJumpToBlock } from "../../hooks/useJumpToBlock";
 import { findMultiBodyText, type MultiBodyText, type MultiBodyTextRange } from "../../lib/multiBodyText";
 import { useAppStore } from "../../store/useAppStore";
 import type { MultiBodySession } from "../../types/style";
@@ -36,6 +37,7 @@ export function MultiBodyFind({ projected, root, session, feedback }: {
   feedback: (message: string) => void;
 }) {
   const mode = useAppStore(s => s.findReplaceMode);
+  const jump = useJumpToBlock();
   const open = useAppStore(s => s.setFindReplaceOpen);
   const query = useAppStore(s => s.findQuery);
   const setQuery = useAppStore(s => s.setFindQuery);
@@ -62,7 +64,7 @@ export function MultiBodyFind({ projected, root, session, feedback }: {
   function close() {
     open(false);
     feedback("");
-    if (match) useAppStore.getState().requestScrollToBlock(match.blockId);
+    if (match) jump(match.blockId);
   }
   function advance(direction: number) {
     if (matches.length) setIndex((position + direction + matches.length) % matches.length);

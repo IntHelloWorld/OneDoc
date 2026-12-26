@@ -35,6 +35,27 @@ export async function multiBodySession(request: MultiBodyRequest): Promise<OdPac
   return invoke<OdPackagePayload | null>("multi_body_session", { request });
 }
 
+export interface UpgradeReview {
+  key: MultiBodyKey;
+  reviewId: string;
+  masterRevision: string;
+  previousName: string;
+  nextName: string;
+  fixedCount: number;
+  writableCount: number;
+  fieldCount: number;
+}
+
+type UpgradeRequest = { key: MultiBodyKey } & (
+  | { action: "review"; masterRevision: string }
+  | { action: "apply"; reviewId: string; target: string }
+  | { action: "cancel"; reviewId: string }
+);
+
+export function multiBodyUpgrade(request: UpgradeRequest): Promise<UpgradeReview> {
+  return invoke<UpgradeReview>("multi_body_upgrade", { request });
+}
+
 export type MultiBodyFormat = "preview" | "print" | "docx" | "pdf";
 export type MultiBodyOutputRequest = { key: MultiBodyKey } & (
   | { action: "prepare"; format: MultiBodyFormat }

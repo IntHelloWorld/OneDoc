@@ -1,4 +1,4 @@
-import { isWritingSnapshot } from "../../lib/writingPolicy";
+import { isProjectionMaster, isWritingSnapshot } from "../../lib/writingPolicy";
 import {
   BUILTIN_STYLE_PRESETS,
   CURRENT_STYLE_SCHEMA_VERSION,
@@ -69,7 +69,7 @@ export function filterDocumentOverrides(overrides: DocStyleOverrides): DocStyleO
 
 export function canRefreshLegacyShell(current: DotxTemplateEntry | null, entry: DotxTemplateEntry) {
   return current?.id === entry.id && current.shellHash === entry.shellHash &&
-    !isWritingSnapshot(current) && entry.sourceKind !== "direct_master";
+    !isWritingSnapshot(current) && !isProjectionMaster(entry);
 }
 
 export function computeTemplateUpgradeBanner(
@@ -81,9 +81,9 @@ export function computeTemplateUpgradeBanner(
   currentDocFields?: Record<string, string>
 ): TemplateUpgradeBanner | null {
   const matchedDotx = dotxTemplates?.find((d) => d.id === snapshot.id);
-  // A library master and its detached v2 writing snapshot deliberately share
+  // A library master and its detached writing snapshot deliberately share
   // a template ID. Their package revisions and purposes are never interchangeable.
-  if (matchedDotx?.sourceKind === "direct_master" || isWritingSnapshot(currentNativeTemplate)) return null;
+  if (isProjectionMaster(matchedDotx) || isWritingSnapshot(currentNativeTemplate)) return null;
   const installed = allStyles.find((s) => s.id === snapshot.id) ?? matchedDotx?.profile;
   if (!installed) return null;
 

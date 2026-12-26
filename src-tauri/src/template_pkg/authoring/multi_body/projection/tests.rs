@@ -270,4 +270,25 @@ fn original_writable_anchors_cannot_be_removed_or_rebound_but_new_anchors_are_le
     added.blocks.insert(0, new_anchor);
     policy.validate_change(&doc, &added, &scope).unwrap();
     frozen.verify(&policy, &added, &assets).unwrap();
+    let hosts = doc
+        .blocks
+        .iter()
+        .map(|b| (b.id().to_owned(), b.id().to_owned()))
+        .collect();
+    let mut copy = Projection {
+        doc: added,
+        policy,
+        assets,
+    };
+    let rebound = frozen.fork(&copy, &hosts).unwrap();
+    assert_eq!(rebound.anchor_hashes, frozen.anchor_hashes);
+    assert_eq!(rebound.anchor_hashes.len(), 2);
+    copy.doc.blocks.remove(0);
+    rebound
+        .verify(&copy.policy, &copy.doc, &copy.assets)
+        .unwrap();
+    copy.doc.blocks.remove(0);
+    assert!(rebound
+        .verify(&copy.policy, &copy.doc, &copy.assets)
+        .is_err());
 }

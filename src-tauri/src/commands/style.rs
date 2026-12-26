@@ -4,7 +4,9 @@ use crate::od_format::{self, OdTemplateDotxWrite};
 use crate::style_store;
 use crate::style_store::presets::preset_gov_gbt9704;
 use crate::template_pkg;
+use crate::template_pkg::authoring::{master_kind, MasterKind};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use tauri::Manager;
 use uuid::Uuid;
@@ -73,6 +75,9 @@ pub(crate) fn resolve_od_dotx_write_mode(
     source_od_path: Option<&Path>,
     create_new: bool,
 ) -> Result<OwnedOdDotxWrite, String> {
+    // Legacy callers can explicitly clear native_template_id or bring an
+    // older ordinary snapshot. Neither permits creating an unprotected copy
+    // of a live multi-body master.
     let embedded = if !create_new {
         target_od_path
             .filter(|p| p.is_file())
@@ -82,6 +87,15 @@ pub(crate) fn resolve_od_dotx_write_mode(
     } else {
         None
     };
+    if embedded.is_none() && !snapshot_id.trim().is_empty() {
+        if let Some(dir) = templates_dir {
+            if let Some(bytes) = template_pkg::load_dotx_bytes(dir, snapshot_id.trim())? {
+                if master_kind(&bytes)? == Some(MasterKind::MultiBody) {
+                    return Err("[OD_PROTECTED] 请从模板库确认多正文模板版本后新建".into());
+                }
+            }
+        }
+    }
     if let Some(checked) = embedded.as_ref().filter(|c| c.protected()) {
         checked.validate_pins(
             snapshot_id,
@@ -171,6 +185,20 @@ pub(crate) fn resolve_od_dotx_write_mode(
     }
 }
 
+fn read_managed_template(path: &Path) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| {
+            file.take(template_pkg::MAX_DOTX_ARCHIVE_BYTES + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|e| format!("读取 .odtpl 模板文件失败: {e}"))?;
+    if bytes.len() as u64 > template_pkg::MAX_DOTX_ARCHIVE_BYTES {
+        return Err("安全拦截：导入 .odtpl 模板文件超过 8 MiB 上限".into());
+    }
+    Ok(bytes)
+}
+
 fn list_dotx_templates_inner(templates_dir: &Path) -> Result<Vec<DotxTemplateEntry>, String> {
     if !templates_dir.is_dir() {
         return Ok(Vec::new());
@@ -200,10 +228,21 @@ fn list_dotx_templates_inner(templates_dir: &Path) -> Result<Vec<DotxTemplateEnt
         if meta_fs.len() > template_pkg::MAX_DOTX_ARCHIVE_BYTES {
             continue;
         }
-        let Ok(raw_bytes) = fs::read(&path) else {
+        let Ok(raw_bytes) = read_managed_template(&path) else {
             continue;
         };
-        if let Ok(entry) = template_pkg::authoring::library_entry(&raw_bytes) {
+        if let Ok(Some(MasterKind::MultiBody)) = master_kind(&raw_bytes) {
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let revision = template_pkg::compute_template_revision(&raw_bytes);
+            if let Ok(entry) = template_pkg::with_template_write_lock(id, || {
+                let checked = super::authoring::checked_multi_body(templates_dir, id, &revision)?;
+                Ok(checked.entry().clone())
+            }) {
+                entries.push(entry);
+            }
+        } else if let Ok(entry) = template_pkg::authoring::library_entry(&raw_bytes) {
             if entry.source_kind == template_pkg::authoring::MASTER
                 && (style_store::validate_style_profile(&entry.profile).is_err()
                     || path.file_stem() != Some(entry.id.as_ref()))
@@ -301,7 +340,7 @@ fn import_managed_odtpl_file(
     if file_len > template_pkg::MAX_DOTX_ARCHIVE_BYTES {
         return Err("安全拦截：导入 .odtpl 模板文件超过 8 MiB 上限".to_string());
     }
-    let raw = fs::read(src).map_err(|e| format!("读取 .odtpl 模板文件失败: {e}"))?;
+    let raw = read_managed_template(src)?;
     check_odtpl_leading_magic(&raw)?;
     if template_pkg::authoring::is_master(&raw)? {
         return super::authoring::import(templates_dir, &raw, name_override);
@@ -564,6 +603,8 @@ pub async fn update_dotx_heading_numbering_mode(
 #[cfg(test)]
 #[path = "style_delivery_tests.rs"]
 mod delivery_tests;
+#[cfg(test)]
+mod multi_body_tests;
 #[cfg(test)]
 #[path = "style_tests.rs"]
 mod tests;

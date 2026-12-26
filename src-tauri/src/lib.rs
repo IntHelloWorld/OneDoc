@@ -81,6 +81,7 @@ pub fn run() {
             commands::od::read_od_file,
             commands::multi_body::multi_body_session,
             commands::multi_body::output::multi_body_output,
+            commands::multi_body::upgrade::multi_body_upgrade,
             commands::od::write_od_file,
             commands::od::create_od_file,
             commands::od::compile_od_preview_base64,

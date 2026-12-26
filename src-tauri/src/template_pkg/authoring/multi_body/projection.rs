@@ -255,6 +255,24 @@ fn lower_hex(value: &str, len: usize) -> bool {
 }
 
 impl Bindings {
+    /// A fork renames required hosts. Anchors inserted by the writer must
+    /// stay editable and never become new master requirements.
+    pub(super) fn fork(
+        &self,
+        copy: &Projection,
+        hosts: &std::collections::HashMap<String, String>,
+    ) -> Result<Self, String> {
+        let mut required = BTreeMap::new();
+        for (id, hash) in &self.anchor_hashes {
+            required.insert(hosts.get(id).ok_or(INVALID)?.clone(), hash.clone());
+        }
+        let rebound = collect(&copy.policy, &copy.doc, &copy.assets, Some(&required))?;
+        if rebound.anchor_hashes != required || rebound.asset_hashes != self.asset_hashes {
+            return Err(INVALID.into());
+        }
+        Ok(rebound)
+    }
+
     pub(crate) fn validate(&self) -> Result<(), String> {
         if !lower_hex(&self.digest, 64)
             || self.asset_hashes.iter().any(|(path, hash)| {

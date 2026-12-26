@@ -1,5 +1,6 @@
 import { useState, type Dispatch, type SetStateAction, type RefObject } from "react";
 import { cloneStyleProfile } from "../../presets/stylePresets";
+import { isProjectionMaster } from "../../lib/writingPolicy";
 import {
   applySolidifiedHeadingNumbers,
   applyStrippedHeadingPrefixes,
@@ -202,7 +203,7 @@ export function useStyleStudioActions({
     try {
       const epoch = draftEpoch.current;
       const imported = await importDotxTemplateDialog();
-      if (epoch === draftEpoch.current && imported) onImport(imported);
+      if (epoch === draftEpoch.current && imported && imported.sourceKind !== "multibody_master") onImport(imported);
     } finally {
       setImportingDotx(false);
     }
@@ -471,6 +472,11 @@ export function useStyleStudioActions({
   const confirmDirectExport = async () => {
     if (!pendingDirectExport || exportingOdtpl) return;
     setPendingDirectExport(undefined);
+    const current = useAppStore.getState().dotxTemplates.find(entry => entry.id === pendingDirectExport.templateId);
+    if (!isProjectionMaster(current) || current.templateRevision !== pendingDirectExport.expectedRevision) {
+      showToast("error", "模板版本已变更，请重新选择后导出。");
+      return;
+    }
     setExportingOdtpl(true);
     try {
       await exportStudioOdtplTemplate(pendingDirectExport);
@@ -614,7 +620,7 @@ export function useStyleStudioActions({
       showToast("error", "缺少模板版本，请重新加载模板库。");
       return null;
     }
-    if (entry.sourceKind === "direct_master") {
+    if (isProjectionMaster(entry)) {
       setPendingDirectExport({
         templateId: entry.id, expectedRevision: entry.templateRevision, defaultName: entry.name,
       });

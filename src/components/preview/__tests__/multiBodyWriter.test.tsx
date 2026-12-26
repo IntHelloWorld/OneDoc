@@ -2,10 +2,14 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useGlobalShortcuts } from "../../../hooks/useGlobalShortcuts";
+import { executeTool } from "../../../lib/agent/toolRegistry";
+import { multiBodyToXml } from "../../../lib/odxml/multiBody";
+import { MULTI_BODY_FORMAT } from "../../../lib/writingPolicy";
 import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
 import { useAppStore } from "../../../store/useAppStore";
 import type { DocBlock } from "../../../types/document";
 import type { MultiBodySession } from "../../../types/style";
+import { AgentComposer } from "../../agent/AgentComposer";
 import { DocumentCanvas } from "../../canvas/DocumentCanvas";
 import { OutlinePanel } from "../../sidebar/OutlinePanel";
 import { mapWriterText } from "../multiBodyDom";
@@ -93,6 +97,90 @@ afterEach(() => {
 });
 
 describe("continuous multi-body gestures", () => {
+  it("sends the current drag to the Agent without losing a prompt or granting fixed text write access", async () => {
+    const doc = state().document;
+    useAppStore.setState({
+      odDocXml: multiBodyToXml(session.policy, doc), odDiskRevision: key.diskRevision,
+      odManifest: {
+        format: MULTI_BODY_FORMAT, schemaVersion: 1, docId: doc.id, updatedAt: doc.updatedAt, title: doc.title,
+        templateId: profile.id, templateName: profile.name, templateHash: "hash",
+        requiredCapabilities: ["multi-body-v1", "inline-fields-v1"],
+      },
+    });
+    const { nodes, content } = mount();
+    render(<AgentComposer desktopMode />);
+    const prompt = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(prompt, { target: { value: "改写所选内容" } });
+    const targets = async () => {
+      const result = await executeTool("od_tree", "{}");
+      expect(result.isError).toBe(false);
+      const tree: { targets: { selected: boolean; writable: boolean; blockId: string }[] } = JSON.parse(result.result);
+      return tree.targets.filter(t => t.selected).map(t => [t.blockId, t.writable]);
+    };
+    const drag = (first: number, start: number, last: number, end: number) => {
+      fireEvent.pointerDown(content[first]);
+      const range = document.createRange();
+      const text = (i: number) => document.createTreeWalker(content[i], NodeFilter.SHOW_TEXT).nextNode()!;
+      range.setStart(text(first), start);
+      range.setEnd(text(last), end);
+      act(() => {
+        window.getSelection()!.removeAllRanges();
+        window.getSelection()!.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+    };
+    fireEvent.click(content[2]);
+    expect(await targets()).toEqual([[child(1, 3), true]]);
+    fireEvent.keyDown(nodes[2], { key: "ArrowDown", shiftKey: true });
+    drag(6, 1, 6, 4);
+    expect(await targets()).toEqual([[child(3, 2), true]]);
+    fireEvent.keyDown(document.body, { key: "ArrowDown", shiftKey: true });
+    expect(await targets()).toEqual([[child(3, 2), true]]);
+    expect(nodes[2].dataset.selected).toBe("false");
+    expect(nodes[6].dataset.selected).toBe("true");
+    fireEvent.keyDown(nodes[6], { key: "ArrowUp", shiftKey: true });
+    expect(await targets()).toEqual([[child(3), true], [child(3, 2), true]]);
+    drag(2, 5, 5, 0);
+    expect(await targets()).toEqual([[child(2), false], [child(2, 2), false]]);
+    drag(2, 3, 5, 2);
+    expect(await targets()).toEqual([
+      [child(1, 3), true], [child(2), false], [child(2, 2), false], [child(3), true],
+    ]);
+    expect(screen.getByText("已选 4 块")).toBeTruthy();
+    act(() => {
+      prompt.focus();
+      window.getSelection()!.removeAllRanges();
+      prompt.select();
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    fireEvent.keyDown(prompt, { key: "a", ctrlKey: true });
+    expect(state().selectedBlockIds).toEqual(blocks.slice(2, 6).map(b => b.id));
+    fireEvent.click(screen.getByLabelText("取消选中区块"));
+    expect(await targets()).toEqual([]);
+    expect(prompt.value).toBe("改写所选内容");
+    expect(edit).not.toHaveBeenCalled();
+    expect(command).not.toHaveBeenCalled();
+  });
+
+  it("keeps ordered IDs on reverse extension and rejects stale or discontinuous range updates", () => {
+    const { nodes } = mount();
+    fireEvent.keyDown(nodes[6], { key: "ArrowUp", shiftKey: true });
+    fireEvent.keyDown(nodes[5], { key: "ArrowUp", shiftKey: true });
+    const selected = state().selectedBlockIds;
+    expect(selected).toEqual([child(2, 2), child(3), child(3, 2)]);
+    act(() => {
+      state().setMultiBodySelection({ ...key, sessionId: "closed" }, [child(1)]);
+      state().setMultiBodySelection({ ...key, generation: key.generation - 1 }, []);
+      state().setMultiBodySelection(key, [child(1, 3), child(3)]);
+    });
+    expect(state().selectedBlockIds).toBe(selected);
+    fireEvent.keyDown(nodes[4], { key: "Escape" });
+    expect(state().selectedBlockIds).toEqual([]);
+    expect(window.getSelection()?.isCollapsed).toBe(true);
+    fireEvent.keyDown(nodes[4], { key: "ArrowDown", shiftKey: true });
+    expect(state().selectedBlockIds).toEqual([child(2, 2), child(3)]);
+  });
+
   it("uses a flat outline and exact identity for repeated headings after reflow", () => {
     const { nodes, article } = mount();
     expect(screen.getByTestId("multi-body-count").textContent).toBe("可写 20 字");
@@ -194,9 +282,11 @@ describe("continuous multi-body gestures", () => {
   it("projects select-all and shift-arrow selections without UI text, markers or IDs", () => {
     const { nodes, clip } = mount();
     fireEvent.keyDown(nodes[2], { key: "ArrowDown", shiftKey: true });
+    expect(state().selectedBlockIds).toEqual([child(1, 3), child(2)]);
     fireEvent.copy(nodes[3], { clipboardData: clip });
     expect(clip.setData).toHaveBeenCalledWith("text/plain", "North\nNorth North " + display);
     fireEvent.keyDown(nodes[3], { key: "a", ctrlKey: true });
+    expect(state().selectedBlockIds).toEqual(blocks.map(block => block.id));
     fireEvent.copy(nodes[3], { clipboardData: clip });
     const text = clip.setData.mock.calls[1][1];
     expect(text).toContain("North\nNorth North 柏🌲\nTitle\tMemo");
@@ -366,5 +456,6 @@ describe("continuous multi-body gestures", () => {
       find: "South", replace: "New", caseSensitive: false });
     fireEvent.keyDown(input, { key: "Escape" });
     expect(document.activeElement).toBe(nodes[6]);
+    expect(state().selectedBlockIds).toEqual([child(3, 2)]);
   });
 });

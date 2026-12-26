@@ -180,7 +180,12 @@ impl TemplateStudioSessionManager {
             )?
             .ok_or_else(|| template_pkg::TEMPLATE_CAS_CONFLICT_MSG.to_string())
         })?;
-        let (mut shell, entry, ordinary_blocks) = if template_pkg::authoring::is_master(&bytes)? {
+        use template_pkg::authoring::{master_kind, MasterKind};
+        let kind = master_kind(&bytes)?;
+        if kind == Some(MasterKind::MultiBody) {
+            return Err("多正文模板暂不支持在模板工作室编辑，请通过模板库新建文档".into());
+        }
+        let (mut shell, entry, ordinary_blocks) = if kind == Some(MasterKind::Direct) {
             let master = template_pkg::authoring::open(&bytes)?;
             crate::style_store::validate_style_profile(&master.entry.profile)?;
             (master.shell, master.entry, Some(master.blocks))

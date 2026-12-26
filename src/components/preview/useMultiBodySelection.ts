@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { multiBodyOwnerId } from "../../lib/multiBodyPolicy";
 import type { MultiBodyText, MultiBodyTextBlock } from "../../lib/multiBodyText";
 import { useAppStore } from "../../store/useAppStore";
@@ -51,23 +51,15 @@ function plainText({ blocks, start, end }: SelectionRange) {
   return blocks.map((block, i) => block.text.slice(i ? 0 : start, i === blocks.length - 1 ? end : undefined)).join("\n");
 }
 
-function select(root: HTMLElement, from: number, to: number) {
-  const nodes = contents(root);
-  const range = document.createRange();
-  range.setStartBefore(nodes[Math.min(from, to)]);
-  range.setEndAfter(nodes[Math.max(from, to)]);
-  const selection = window.getSelection()!;
-  selection.removeAllRanges();
-  selection.addRange(range);
-}
-
 /** Block navigation is keyed by issued IDs. Visual order is only used for one gesture. */
 export function useMultiBodySelection(projected: MultiBodyText, session: MultiBodySession) {
   const root = useRef<HTMLElement>(null);
   const [feedback, message] = useState("");
   const [inline, setInline] = useState<InlineDraft>();
   const actions = useMultiBodyBlockActions(session, message);
-  const selected = useAppStore(s => s.selectedBlockIds);
+  const selectedIds = useAppStore(s => s.selectedBlockIds);
+  const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const setSelection = useAppStore(s => s.setMultiBodySelection);
   const request = useAppStore(s => s.scrollToBlockId);
   const { blocks } = projected;
   const anchor = useRef<string | undefined>(undefined);
@@ -88,6 +80,32 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
     if (state.selectedBlockIds.length !== 1 || state.selectedBlockIds[0] !== id) {
       state.toggleBlockSelection(id);
     }
+  }
+
+  // Keep a completed range available when focus moves to the Agent composer.
+  // A collapsed browser selection alone does not identify a new target.
+  function publishRange(range: SelectionRange | null) {
+    if (!range) return setSelection(session.key, []);
+    const { blocks, start, end } = range;
+    const last = blocks.length - 1;
+    // Drag endpoints can touch the prior paragraph's end or the next one's
+    // start without selecting any of their text. Keep explicit blank blocks.
+    const firstIndex = start > 0 && start === blocks[0].text.length ? 1 : 0;
+    const limit = end === 0 && blocks[last].text.length > 0 ? last : blocks.length;
+    setSelection(session.key, blocks.slice(firstIndex, limit).map(block => block.id));
+  }
+
+  function select(article: HTMLElement, from: number, to: number) {
+    const nodes = contents(article);
+    const first = Math.min(from, to);
+    const last = Math.max(from, to);
+    const range = document.createRange();
+    range.setStartBefore(nodes[first]);
+    range.setEndAfter(nodes[last]);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    setSelection(session.key, blocks.slice(first, last + 1).map(block => block.id));
   }
 
   useLayoutEffect(() => {
@@ -127,7 +145,9 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
       message("含填写项、图形或公式的段落请使用编辑段落按钮。");
       return;
     }
-    if (useAppStore.getState().findReplaceOpen) useAppStore.getState().setFindReplaceOpen(false);
+    const state = useAppStore.getState();
+    state.invalidatePendingFileSwitch();
+    if (state.findReplaceOpen) state.setFindReplaceOpen(false);
     message("");
     point(block.id);
     window.getSelection()?.removeAllRanges();
@@ -150,6 +170,7 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
       const session = state.activeNativeTemplate?.multiBody;
       if (split && inline && session && multiBodyOwnerId(next.id) === inline.ownerId &&
           !blocks.some(block => block.id === next.id)) {
+        state.invalidatePendingFileSwitch();
         setInline({ key: session.key, ownerId: inline.ownerId, before: next, offset: 0,
           initial: next.runs.map(run => run.text).join("") });
         return;
@@ -160,8 +181,9 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
   }
 
   function click(block: MultiBodyTextBlock) {
-    if (readRange(root.current!, projected)) return;
     anchor.current = undefined;
+    const range = readRange(root.current!, projected);
+    if (range !== undefined) return publishRange(range);
     point(block.id);
     message("");
     const selection = window.getSelection();
@@ -201,8 +223,11 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
     const inside = target instanceof Node && rootEl.contains(target);
     const range = readRange(rootEl, projected);
     if (!inside && !(target === document.body && (all || range !== undefined))) return;
-    const id = target.closest<HTMLElement>("[data-block-id]")?.dataset.blockId;
-    const index = Math.max(0, blocks.findIndex(block => block.id === id));
+    const focusNode = window.getSelection()?.focusNode;
+    const endpoint = focusNode instanceof Element ? focusNode : focusNode?.parentElement;
+    const id = target.closest<HTMLElement>("[data-block-id]")?.dataset.blockId ??
+      (range && endpoint?.closest<HTMLElement>("[data-block-id]")?.dataset.blockId);
+    const index = blocks.findIndex(block => block.id === id);
     const block = blocks[index];
     if (all) {
       e.preventDefault();
@@ -215,6 +240,7 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
       e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
     if (direction || e.key === "Home" || e.key === "End") {
       e.preventDefault();
+      if (!block) return;
       const next = direction ? index + direction : e.key === "Home" ? 0 : blocks.length - 1;
       if (!blocks[next]) return;
       if (e.altKey && direction) {
@@ -228,18 +254,21 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
       anchor.current = e.shiftKey ? origin : undefined;
       window.getSelection()?.removeAllRanges();
       message("");
-      point(blocks[next].id);
       focus(blocks[next].id);
       if (e.shiftKey) select(rootEl, blocks.findIndex(value => value.id === origin), next);
+      else point(blocks[next].id);
       return;
     }
     if (mod || e.altKey) return;
     const remove = e.key === "Backspace" || e.key === "Delete";
     if (e.key === "Escape") {
       window.getSelection()?.removeAllRanges();
+      anchor.current = undefined;
+      if (range !== undefined) setSelection(session.key, []);
       message("");
     } else if (remove || e.key === "Enter" || e.key.length === 1) {
       e.preventDefault();
+      if (!block && range === undefined) return;
       if (range === null) message(UNMAPPED);
       else if (range) {
         if (remove || e.key === "Enter") void replace(range, remove ? "" : "\n");
@@ -257,6 +286,14 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
   // Chromium may dispatch clipboard events on body after a pointer drag.
   useEffect(() => {
     if (inputOpen) return;
+    const beginDrag = () => { anchor.current = undefined; };
+    const selectionChanged = (e: Event) => {
+      const article = root.current;
+      const active = document.activeElement;
+      if (!article || e.target !== document || (active && active !== document.body && !article.contains(active))) return;
+      const range = readRange(article, projected);
+      if (range !== undefined) publishRange(range);
+    };
     const clipboard = (e: ClipboardEvent) => {
       const article = root.current;
       if (!article || !e.clipboardData || (e.target as Element)?.closest?.("input,textarea,[contenteditable=true]")) return;
@@ -302,19 +339,23 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
       const range = readRange(root.current, projected);
       if (!range || actions.permitted(range.blocks)) message("请先进入可编辑的正文段落。");
     };
+    document.addEventListener("pointerdown", beginDrag);
+    document.addEventListener("selectionchange", selectionChanged);
     document.addEventListener("copy", clipboard);
     document.addEventListener("cut", clipboard);
     document.addEventListener("paste", clipboard);
     document.addEventListener("beforeinput", beforeInput);
     document.addEventListener("keydown", keyDown);
     return () => {
+      document.removeEventListener("pointerdown", beginDrag);
+      document.removeEventListener("selectionchange", selectionChanged);
       document.removeEventListener("copy", clipboard);
       document.removeEventListener("cut", clipboard);
       document.removeEventListener("paste", clipboard);
       document.removeEventListener("beforeinput", beforeInput);
       document.removeEventListener("keydown", keyDown);
     };
-  }, [actions, projected, inputOpen, session, blocks]);
+  }, [actions, projected, inputOpen, session, blocks, setSelection]);
 
   return { root, feedback, message, selected, inline, actions, start, finish, click };
 }

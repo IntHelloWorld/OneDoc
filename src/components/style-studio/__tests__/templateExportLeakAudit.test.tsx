@@ -223,6 +223,64 @@ describe("E10-T05 silent local save and export-only .odtpl leak audit", () => {
     expect(result.current.savingTemplate).toBe(false);
   });
 
+  it("imports multi-body masters without switching drafts and confirms full, pinned portable export", async () => {
+    const entry = makeCustomEntry();
+    const master = { ...makeCustomEntry("tpl-survey", "调研报告"), sourceKind: "multibody_master" };
+    const outputPath = "C:/export/survey.odtpl";
+    vi.spyOn(tauriApi, "auditDotxTemplateLeak").mockResolvedValue(makeCleanReport(entry.id));
+    vi.spyOn(tauriApi, "pickImportDotxFile").mockResolvedValue("C:/import/survey.odtpl");
+    vi.spyOn(tauriApi, "importDotxTemplate").mockResolvedValue(master);
+    vi.spyOn(tauriApi, "listDotxTemplates").mockResolvedValue([entry, master]);
+    vi.spyOn(tauriApi, "pickSaveOdtplPath").mockResolvedValue(outputPath);
+    const write = vi.spyOn(tauriApi, "exportOdtplTemplate").mockResolvedValue(outputPath);
+    useAppStore.setState({ dotxTemplates: [entry], showToast: vi.fn() });
+    useAppStore.getState().openTemplateStudio({ mode: "edit_library", templateId: entry.id });
+    render(<TemplateStudioOverlay />);
+    fireEvent.click(screen.getByTestId("studio-template-switcher-btn"));
+    fireEvent.click(screen.getByTestId("studio-open-library-manager-btn"));
+    fireEvent.click(screen.getByTestId("studio-library-import-btn"));
+    const row = await screen.findByTestId("studio-library-row-" + master.id);
+    expect(row.textContent).toContain(master.name);
+    expect(screen.getByDisplayValue(entry.name)).toBeTruthy();
+    for (const action of ["rename", "duplicate", "edit"]) {
+      expect(screen.queryByTestId("studio-library-" + action + "-" + master.id)).toBeNull();
+    }
+    expect(screen.getByTestId("studio-library-delete-" + master.id)).toBeTruthy();
+    const button = screen.getByTestId("studio-library-export-" + master.id);
+    fireEvent.click(button);
+    const confirm = await screen.findByRole("dialog", { name: "导出完整模板" });
+    expect(confirm.textContent).toContain("示例原文");
+    fireEvent.click(within(confirm).getByRole("button", { name: "取消" }));
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole("button", { name: "确认导出" }));
+    await waitFor(() => expect(write).toHaveBeenCalledWith({
+      templateId: master.id, expectedRevision: master.templateRevision, outputPath,
+    }));
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects missing export pins, style changes and a revision replaced during the file picker", async () => {
+    const master = { ...makeCustomEntry(), sourceKind: "multibody_master" };
+    const write = vi.spyOn(tauriApi, "exportOdtplTemplate");
+    useAppStore.setState({ dotxTemplates: [master], showToast: vi.fn() });
+    const params = { templateId: master.id, defaultName: master.name, expectedRevision: master.templateRevision };
+    const { exportStudioOdtplTemplate } = useAppStore.getState();
+    for (const invalid of [
+      { expectedRevision: undefined }, { profileOverride: master.profile },
+      { headingNumberingMode: "native" as const }, { stripMetadata: true },
+    ]) {
+      expect(await exportStudioOdtplTemplate({ ...params, ...invalid })).toBeNull();
+    }
+    expect(tauriApi.pickSaveOdtplPath).not.toHaveBeenCalled();
+    vi.mocked(tauriApi.pickSaveOdtplPath).mockImplementationOnce(async () => {
+      useAppStore.setState({ dotxTemplates: [{ ...master, templateRevision: "changed" }] });
+      return "C:/export/test.odtpl";
+    });
+    expect(await exportStudioOdtplTemplate(params)).toBeNull();
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("guards dirty manager actions and cancels deletion when the library changes", async () => {
     const entry = makeCustomEntry();
     const other = makeCustomEntry("tpl-other", "另一个模板");

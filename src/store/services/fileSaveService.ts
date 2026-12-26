@@ -1,7 +1,7 @@
 import { buildAssetsCacheKey } from "../../lib/odPreviewController";
 import { deepEqual } from "../../lib/style/pointer";
 import {
-  FIXED_STYLE_ERROR, isMultiBodyWriting, isProtectedWriting, isWritingSnapshot,
+  FIXED_STYLE_ERROR, isMultiBodyWriting, isProjectionMaster, isProtectedWriting, isWritingSnapshot,
   STALE_WRITING_ERROR, writingChangeIssue, writingContextIssue,
 } from "../../lib/writingPolicy";
 import {
@@ -107,7 +107,7 @@ function nativeSaveOptions(
       ...(state.pendingClearDotxOnSave ? { nativeTemplateId: "" } : {}),
     };
   }
-  if (active.sourceKind === "direct_master" ||
+  if (isProjectionMaster(active) ||
       (isWritingSnapshot(active) && !active.templateRevision)) {
     throw new Error("缺少已核验的文档模板快照，请重新打开文档。");
   }

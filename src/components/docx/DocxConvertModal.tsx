@@ -62,7 +62,7 @@ export function DocxConvertModal({
   const customLibraryStyles = useMemo(() => {
     const builtinIds = new Set(BUILTIN_STYLE_PRESETS.map((b) => b.id));
     return dotxTemplates
-      .filter((d) => !builtinIds.has(d.id))
+      .filter((d) => !builtinIds.has(d.id) && d.sourceKind !== "multibody_master")
       .map((d) => d.profile);
   }, [dotxTemplates]);
 

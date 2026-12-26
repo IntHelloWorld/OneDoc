@@ -625,6 +625,7 @@ export function mergeLibraryStyles(
   const base = [...BUILTIN_STYLE_PRESETS];
   const seen = new Set(base.map((s) => s.id));
   for (const d of dotxTemplates) {
+    if (d.sourceKind === "multibody_master") continue;
     if (!seen.has(d.id)) {
       seen.add(d.id);
       base.push(d.profile);

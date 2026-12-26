@@ -52,11 +52,11 @@ export async function listDotxTemplates(): Promise<DotxTemplateEntry[]> {
 
 export async function importDotxTemplate(
   sourcePath: string,
-  nameOverride?: string | null
+  nameOverride?: string
 ): Promise<DotxTemplateEntry> {
   return invoke<DotxTemplateEntry>("import_dotx_template", {
     sourcePath,
-    nameOverride: nameOverride ?? null,
+    ...(nameOverride !== undefined ? { nameOverride } : {}),
   });
 }
 

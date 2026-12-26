@@ -1,4 +1,5 @@
-import { isProtectedWriting, isWritingSnapshot, STALE_WRITING_ERROR, writingContextIssue } from "../../lib/writingPolicy";
+import { isProjectionMaster, isProtectedWriting, isWritingSnapshot, STALE_WRITING_ERROR, writingContextIssue } from "../../lib/writingPolicy";
+import { deepEqual } from "../../lib/style/pointer";
 import {
   BUILTIN_STYLE_PRESETS,
   cloneStyleProfile,
@@ -18,6 +19,7 @@ import {
 } from "../../lib/templatePayload";
 import {
   isTauriRuntime,
+  readOdFile,
   writeOdFile,
   writeTextFile,
 } from "../../lib/tauri";
@@ -36,6 +38,7 @@ import {
   sameStudioSession,
 } from "./documentHelpers";
 import { cancelOdRecoveryTimer } from "./odRecoveryStorage";
+import { openMultiBody } from "./multiBodySession";
 import { storeEvents } from "./storeEvents";
 import { normalizeProfileSchema } from "./styleHelpers";
 
@@ -72,6 +75,10 @@ export function createFileCreationActions(
     const ws = opts?.targetDir ?? before.workspacePath;
     const willWriteToDisk = Boolean(ws && isTauriRuntime());
     const requireCleanSource = opts?.requireCleanSource ?? true;
+    if (before.activeNativeTemplate?.multiBody?.pending) {
+      before.showToast("info", "请先处理当前文档的审阅建议，再新建文档。");
+      return false;
+    }
     const source = {
       docId: before.document.id,
       path: before.activeFilePath,
@@ -91,7 +98,9 @@ export function createFileCreationActions(
           ? latest.activeFilePath === null
           : pathsEqual(latest.activeFilePath, source.path);
       const sameRev = latest.editRevision === source.editRevision;
-      const sameSession = !explicit || sameStudioSession(before, latest);
+      const sameSession = (!explicit || sameStudioSession(before, latest)) &&
+        before.workspacePath === latest.workspacePath && before.pendingDiff === latest.pendingDiff &&
+        before.activeNativeTemplate?.multiBody === latest.activeNativeTemplate?.multiBody;
       const cleanSatisfied =
         !requireCleanSource ||
         (!latest.isDirty &&
@@ -132,8 +141,19 @@ export function createFileCreationActions(
         : kind === "od" && !detachedWriting && before.activeNativeTemplate?.id === before.activeStyleId
         ? before.activeNativeTemplate
         : null);
-    const direct = matchedNativeDotx?.sourceKind === "direct_master";
-    if (direct && (!willWriteToDisk || !matchedNativeDotx.templateRevision || !matchedNativeDotx.shellHash)) {
+    const direct = isProjectionMaster(matchedNativeDotx);
+    const master = matchedNativeDotx?.sourceKind === "multibody_master" ? matchedNativeDotx : undefined;
+    const matchesLibrary = () => {
+      const current = get().dotxTemplates.find(entry => entry.id === matchedNativeDotx?.id);
+      if (!master) return current?.sourceKind !== "multibody_master";
+      return current?.sourceKind === master.sourceKind && current.templateRevision === master.templateRevision &&
+        current.shellHash === master.shellHash && master.profile.id === master.id && deepEqual(current.profile, master.profile);
+    };
+    if (!matchesLibrary() || (requestedTplId && !matchedNativeDotx && !allStyles.some(style => style.id === requestedTplId))) {
+      before.showToast("error", "所选模板已移除或变更，请重新选择模板。");
+      return false;
+    }
+    if (direct && (!willWriteToDisk || !matchedNativeDotx.templateRevision?.trim() || !matchedNativeDotx.shellHash?.trim())) {
       before.showToast("error", "请在桌面端打开工作区，并从模板库选择已保存的模板版本。");
       return false;
     }
@@ -148,7 +168,7 @@ export function createFileCreationActions(
       allStyles.find((s) => s.id === before.activeStyleId) ??
       before.templateSnapshot ??
       BUILTIN_STYLE_PRESETS[0];
-    const templateSnap = cloneStyleProfile(normalizeProfileSchema(baseStyle));
+    const templateSnap = cloneStyleProfile(master ? master.profile : normalizeProfileSchema(baseStyle));
     const docTitle = cleanBase.replace(/\.(od|md|txt|json)$/i, "");
 
     const skeletonBlocks = kind === "od" ? matchedNativeDotx?.skeleton?.blocks ?? [] : [];
@@ -174,10 +194,6 @@ export function createFileCreationActions(
       }),
     };
     const newDocFields = normalizeDocumentFields(newDoc.fields);
-    const canonicalNewXml = serializeBlocksWithLineMap(newDoc.blocks, {
-      profile: templateSnap,
-      ...(newDocFields ? { fields: newDocFields } : {}),
-    }).xml;
 
     if (kind === "od") {
       if (ws && isTauriRuntime()) {
@@ -199,6 +215,7 @@ export function createFileCreationActions(
           const candidateName =
             attempt === 1 ? fileName : `${baseWithoutExt} (${attempt}).od`;
           const fullPath = joinFsPath(ws, candidateName);
+          let published = false;
           try {
             const saved = await ctx.fileSaveCoordinator.enqueue<OdSaveResult>({
               targetPath: fullPath,
@@ -207,14 +224,40 @@ export function createFileCreationActions(
               intent: "manual",
               forceWrite: true,
               coalescable: false,
-              execute: () =>
-                writeOdFile(fullPath, newDoc, templateSnap, {}, ws, null, null, {
+              execute: () => {
+                if (master && !matchesLibrary()) throw new Error("模板版本已变更，请重新选择。");
+                return writeOdFile(fullPath, newDoc, templateSnap, {}, ws, null, null, {
                   createNew: true,
                   ...(direct ? { directAuthoring: true } : {}),
                   ...nativeWriteExtra,
-                }),
+                });
+              },
             });
+            published = true;
             await get().refreshFileTree();
+            if (master) {
+              // Creation has no session. Only a checked read of the file we
+              // just published can become the active writing instance.
+              const writing = saved.writingTemplate;
+              if (!pathsEqual(saved.path, fullPath) || !saved.diskRevision || saved.warnings.length ||
+                  writing?.sourceKind !== "multibody_writing" || writing.id !== master.id ||
+                  !writing.templateRevision || writing.templateRevision === master.templateRevision ||
+                  !deepEqual(writing.profile, templateSnap) || !saved.document.id ||
+                  saved.document.id === newDoc.id || saved.document.id === before.document.id) {
+                throw new Error("新建结果缺少匹配的独立写作快照。");
+              }
+              const payload = await readOdFile(saved.path);
+              const activated = openMultiBody(set, get, ctx, payload, saved.path, () => {
+                if (payload.diskRevision !== saved.diskRevision || payload.docXml !== saved.docXml ||
+                    !deepEqual(payload.manifest, saved.manifest) || !deepEqual(payload.document, saved.document) ||
+                    !deepEqual(payload.assets, saved.assets) || !deepEqual(payload.nativeTemplate, writing)) {
+                  throw new Error("文件已发生变化，请核对新建文档。");
+                }
+                return verifyReadyToActivateCreatedFile(candidateName, true);
+              });
+              if (activated) get().showToast("success", `已创建文档 ${candidateName}`);
+              return activated;
+            }
             if (!verifyReadyToActivateCreatedFile(candidateName, true)) {
               return false;
             }
@@ -292,7 +335,11 @@ export function createFileCreationActions(
             get().showToast("success", `已创建文档 ${candidateName}`);
             return true;
           } catch (e) {
-            if (attempt < maxAttempts && isAlreadyExistsErr(e)) {
+            if (published && master) {
+              get().showToast("error", `已创建 ${candidateName}，但未能核对并打开文档：${String(e)}`);
+              return false;
+            }
+            if (!published && attempt < maxAttempts && isAlreadyExistsErr(e)) {
               continue;
             }
             get().showToast("error", `创建 .od 文档失败: ${String(e)}`);
@@ -305,6 +352,10 @@ export function createFileCreationActions(
         if (!verifyReadyToActivateCreatedFile(fileName, false)) {
           return false;
         }
+        const canonicalNewXml = serializeBlocksWithLineMap(newDoc.blocks, {
+          profile: templateSnap,
+          ...(newDocFields ? { fields: newDocFields } : {}),
+        }).xml;
         const historyPatch = ctx.historyManager.clear();
         set((state) => ({
           activeFilePath: null,

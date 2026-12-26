@@ -220,9 +220,11 @@ pub(crate) fn read_for_editor(path: &Path) -> Result<EditorDocument, String> {
 
 fn fork(
     doc: &DocDocument,
-    policy: &MultiBodyPolicy,
+    writing: &OpenWriting,
     assets: &Assets,
-) -> Result<Projection, String> {
+    shell: &[u8],
+) -> Result<(Projection, Vec<u8>), String> {
+    let policy = writing.policy();
     let mut doc = doc.clone();
     let mut next = policy.clone();
     doc.id = format!("doc-{}", Uuid::new_v4().simple());
@@ -253,15 +255,17 @@ fn fork(
         form.rebind_copy(&mut doc.blocks, &hosts)?;
     }
     next.validate_document(&doc)?;
-    Ok(Projection {
+    let copy = Projection {
         doc,
         policy: next,
         assets: assets.clone(),
-    })
+    };
+    let bytes = writing.seal_copy(shell, &copy, &hosts)?;
+    Ok((copy, bytes))
 }
 
-// A single guarded publication path covers saving, forking and controlled
-// synthetic creation. Public desktop creation stays disabled.
+// A single guarded publication path covers saving, forking and creation
+// from an independently checked and pinned master.
 fn persist(
     target: Target<'_>,
     source: Option<(&Binding, &str)>,
@@ -289,6 +293,46 @@ fn persist(
 }
 
 impl CheckedDocument {
+    /// The session holds a clean editor and the library pin. Check the
+    /// original under the disk lock on review and apply.
+    pub(crate) fn upgrade_copy(
+        &self,
+        initial: &Projection,
+        snapshot: &[u8],
+        revision: &str,
+        target: Option<&Path>,
+    ) -> Result<(), String> {
+        self.with_current(|_| {
+            let next = template::open_writing(snapshot, revision)?;
+            if next.policy() != &initial.policy {
+                return Err(INVALID.into());
+            }
+            next.verify(&initial.doc, &initial.assets)?;
+            crate::template_pkg::attach_align::align_writing(
+                &self.writing,
+                self.doc(),
+                self.assets(),
+                &next,
+                &initial.doc,
+            )?;
+            if let Some(path) = target {
+                let (copy, bytes) =
+                    fork(self.doc(), &self.writing, self.assets(), next.shell_bytes())?;
+                let writing = template::open_writing(&bytes, &compute_template_revision(&bytes))?;
+                let binding = self.binding.as_ref().ok_or(INVALID)?;
+                persist(
+                    Target::Create(path),
+                    Some((binding, self.disk_revision())),
+                    &copy.doc,
+                    &copy.assets,
+                    &bytes,
+                    &writing,
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn doc(&self) -> &DocDocument {
         &self.doc
     }
@@ -445,8 +489,7 @@ impl CheckedDocument {
                 &self.writing,
             )
         } else {
-            let copy = fork(doc, self.policy(), assets)?;
-            let bytes = template::seal(self.writing.shell_bytes(), &copy)?;
+            let (copy, bytes) = fork(doc, &self.writing, assets, self.writing.shell_bytes())?;
             let snapshot = template::open_writing(&bytes, &compute_template_revision(&bytes))?;
             persist(
                 Target::Create(target),
@@ -460,7 +503,6 @@ impl CheckedDocument {
     }
 }
 
-#[cfg(test)]
 pub(crate) fn seed(
     target: &Path,
     initial: &Projection,

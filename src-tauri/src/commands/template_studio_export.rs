@@ -17,6 +17,7 @@ use crate::render_service::{RenderServiceManager, TemplateStudioSessionManager};
 use crate::style_store;
 use crate::style_store::presets::{builtin_style_profile, preset_gov_gbt9704};
 use crate::template_pkg;
+use crate::template_pkg::authoring::{master_kind, MasterKind};
 use tauri::State;
 
 fn resolve_builtin_profile(
@@ -62,7 +63,29 @@ pub(crate) fn build_net_odtpl_bytes_for_export(
         let disk_bytes =
             template_pkg::verify_disk_template_cas(templates_dir, valid_id, expected_revision)?
                 .ok_or_else(|| format!("未找到母版模板: {valid_id}"))?;
-        if template_pkg::authoring::is_master(&disk_bytes)? {
+        let kind = master_kind(&disk_bytes)?;
+        if kind == Some(MasterKind::MultiBody) {
+            let revision = expected_revision.ok_or(template_pkg::TEMPLATE_CAS_CONFLICT_MSG)?;
+            template_pkg::with_template_write_lock(valid_id, || {
+                let master =
+                    super::authoring::checked_multi_body(templates_dir, valid_id, revision)?;
+                if valid_id != template_id
+                    || strip_metadata
+                    || heading_numbering_mode.is_some()
+                    || profile_override.is_some_and(|profile| {
+                        style_store::compute_style_hash(profile)
+                            != style_store::compute_style_hash(&master.entry().profile)
+                    })
+                {
+                    return Err(
+                        "多正文模板仅允许导出原始母版，不能修改样式、编号或删除元数据".into(),
+                    );
+                }
+                Ok(())
+            })?;
+            return Ok(disk_bytes);
+        }
+        if kind == Some(MasterKind::Direct) {
             let master = template_pkg::authoring::open(&disk_bytes)?;
             let entry = master.entry;
             if entry.id != valid_id
@@ -465,17 +488,37 @@ pub(crate) fn export_odtpl_template_inner(
         heading_numbering_mode,
     )?;
     let target = Path::new(trimmed_out);
-    if template_pkg::authoring::is_master(&bytes)?
-        && (!target
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("odtpl"))
-            || target
-                .components()
-                .any(|part| part.as_os_str().eq_ignore_ascii_case("_authoring")))
+    let kind = master_kind(&bytes)?;
+    // A legacy or built-in export must not replace a private revision or
+    // masquerade as a live library row, including through a linked parent.
+    let parent = std::path::absolute(target).map_err(|e| e.to_string())?;
+    let parent = parent
+        .parent()
+        .ok_or("模板导出路径无效")?
+        .canonicalize()
+        .map_err(|e| format!("无法检查模板导出目录: {e}"))?;
+    if !target
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("odtpl"))
+        || parent
+            .components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case("_authoring"))
     {
-        return Err("可编辑模板只能另存为独立的 .odtpl 文件".into());
+        return Err("模板只能导出为独立的 .odtpl 文件，不能覆盖模板库版本".into());
     }
-    atomic_write(target, &bytes)?;
+    if kind == Some(MasterKind::MultiBody) {
+        template_pkg::with_template_write_lock(template_id, || {
+            let revision = expected_revision.ok_or(template_pkg::TEMPLATE_CAS_CONFLICT_MSG)?;
+            let _master = template_pkg::authoring::multi_body::library::open(
+                templates_dir,
+                template_id,
+                revision,
+            )?;
+            crate::common::fs_io::write_exclusive_new_file(target, &bytes)
+        })?;
+    } else {
+        atomic_write(target, &bytes)?;
+    }
     Ok(trimmed_out.to_string())
 }
 

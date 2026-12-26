@@ -91,6 +91,7 @@ beforeEach(async () => {
   };
   await state().openFileNode(makeFileNode("report.od", path, "report.od", "od"));
   assert.equal(state().document.id, current.document.id);
+  assert.deepEqual(state().activeNativeTemplate.multiBody, current.multiBody);
 });
 
 // Independently specify each reviewed postimage, never manufacture it from the tool args.

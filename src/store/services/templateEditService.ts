@@ -1,4 +1,4 @@
-import { FIXED_STYLE_ERROR, isMultiBodyWriting, isProtectedWriting, isWritingSnapshot, protectedSource } from "../../lib/writingPolicy";
+import { FIXED_STYLE_ERROR, isMultiBodyWriting, isProjectionMaster, isProtectedWriting, isWritingSnapshot, protectedSource } from "../../lib/writingPolicy";
 import { insertions } from "./multiBodyCommands";
 import { tableGridIssue } from "../../lib/tableGrid";
 import { cloneStyleProfile } from "../../presets/stylePresets";
@@ -154,7 +154,7 @@ export function createTemplateEditActions(
         );
         return null;
       }
-      if (matched.sourceKind === "direct_master" || isWritingSnapshot(matched)) {
+      if (isProjectionMaster(matched) || isWritingSnapshot(matched)) {
         state.showToast("info", "可写模板没有可在 Word 中另行编辑的固定区。");
         return null;
       }
@@ -220,7 +220,7 @@ export function createTemplateEditActions(
       const diff = stateBefore.pendingTemplateReloadDiff;
       const session = stateBefore.activeEditCopySession;
       if (!diff || session?.sessionId !== diff.sessionId || session.templateId !== diff.templateId) return null;
-      if (diff.candidateEntry.sourceKind === "direct_master" ||
+      if (isProjectionMaster(diff.candidateEntry) ||
           (stateBefore.activeNativeTemplate?.id === diff.templateId &&
             isWritingSnapshot(stateBefore.activeNativeTemplate))) return null;
       const switchSeq = ctx.openSwitchSeq;
@@ -488,6 +488,10 @@ export function createTemplateEditActions(
       }
       const before = get();
       const existing = before.dotxTemplates.find(item => item.id === request.templateId);
+      if (before.dotxTemplates.some(item => item.sourceKind === "multibody_master" &&
+          (item.id === request.templateId || item.id === request.sourceNativeTemplateId))) {
+        return { result: null, error: "多正文模板暂不支持在模板工作室修改。" };
+      }
       if (request.directAuthoring && (!isTauriRuntime() || !request.sessionId ||
           !request.applyToLibrary || request.upgradeCurrentDocument)) {
         return { result: null, error: "可写模板需要已打开的桌面草稿，且只能保存到模板库。" };
@@ -539,7 +543,8 @@ export function createTemplateEditActions(
       // A successful native write may outlive its originating Studio or document.
       // Only the library update can follow the caller into another session.
       const sameTarget = switchSeq === ctx.openSwitchSeq && sameStudioTarget(before, latest);
-      if (Boolean(request.directAuthoring) !== (res.entry.sourceKind === "direct_master") ||
+      if (res.entry.sourceKind === "multibody_master" ||
+          Boolean(request.directAuthoring) !== (res.entry.sourceKind === "direct_master") ||
           (request.directAuthoring && (res.upgradedCurrentDocument || !res.appliedToLibrary))) {
         return { result: null, error: "保存结果与所选模板用途不一致，已保留当前文档。" };
       }
@@ -676,11 +681,22 @@ export function createTemplateEditActions(
         get().showToast("info", "请在 Tauri 桌面端中导出 .odtpl 模板包");
         return null;
       }
-      const outputPath =
-        params.explicitOutputPath ??
-        (await pickSaveOdtplPath(params.defaultName));
-      if (!outputPath) return null;
       try {
+        const lookup = () => get().dotxTemplates.find(entry => entry.id === params.templateId);
+        const master = lookup()?.sourceKind === "multibody_master";
+        const checkExport = () => {
+          const entry = lookup();
+          if (!master && entry?.sourceKind !== "multibody_master") return;
+          if (!params.expectedRevision?.trim() || entry?.sourceKind !== "multibody_master" ||
+              entry.templateRevision !== params.expectedRevision || !entry.shellHash ||
+              params.profileOverride !== undefined || params.headingNumberingMode !== undefined || params.stripMetadata) {
+            throw new Error("请重新选择已保存的多正文模板，按原版导出。");
+          }
+        };
+        checkExport();
+        const outputPath = params.explicitOutputPath ?? (await pickSaveOdtplPath(params.defaultName));
+        if (!outputPath) return null;
+        checkExport();
         const savedPath = await exportOdtplTemplate({
           templateId: params.templateId,
           outputPath,
@@ -697,6 +713,7 @@ export function createTemplateEditActions(
             ? { stripMetadata: params.stripMetadata }
             : {}),
         });
+        if (master && !pathsEqual(savedPath, outputPath)) throw new Error("导出路径不一致，无法确认模板已保存。");
         get().showToast("success", `已导出 .odtpl 模板包：${savedPath}`);
         return savedPath;
       } catch (err) {

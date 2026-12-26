@@ -1,4 +1,4 @@
-import { FIXED_STYLE_ERROR, isProtectedWriting, isWritingSnapshot } from "../../lib/writingPolicy";
+import { FIXED_STYLE_ERROR, isProjectionMaster, isProtectedWriting, isWritingSnapshot } from "../../lib/writingPolicy";
 import { cloneStyleProfile } from "../../presets/stylePresets";
 import {
   isEditableDocumentKind,
@@ -194,7 +194,7 @@ export function createStyleSlice(
       return false;
     }
     const matchedNativeDotx = get().dotxTemplates.find((d) => d.id === styleId) ?? null;
-    if (matchedNativeDotx?.sourceKind === "direct_master") {
+    if (isProjectionMaster(matchedNativeDotx)) {
       get().showToast("info", "请在新建文档时选择此模板，当前文档将保留原内容。");
       return false;
     }
@@ -482,9 +482,9 @@ export function createStyleSlice(
   syncUpgradedTemplate: (resolutions) => {
     const banner = get().templateUpgradeBanner;
     if (!banner) return false;
-    if (banner.dotxEntry?.sourceKind === "direct_master" ||
+    if (isProjectionMaster(banner.dotxEntry) ||
         isWritingSnapshot(get().activeNativeTemplate) ||
-        get().dotxTemplates.some(d => d.id === banner.templateId && d.sourceKind === "direct_master")) {
+        get().dotxTemplates.some(d => d.id === banner.templateId && isProjectionMaster(d))) {
       get().showToast("error", "无法用制模内容替换文档的写作快照。");
       return false;
     }

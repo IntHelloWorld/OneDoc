@@ -122,6 +122,7 @@ function activate(set: StoreSet, ctx: WorkspaceRuntimeContext, payload: Checked)
     lastRenumberRefHits: [],
     pendingDiff: null,
     pendingSwitchNode: null,
+    pendingCreateFromTemplate: null,
     selectedBlockIds: multiBody.selection,
     undoStack: history.undoStack, redoStack: history.redoStack,
     lintReport: null,
@@ -137,12 +138,14 @@ function activate(set: StoreSet, ctx: WorkspaceRuntimeContext, payload: Checked)
 export function openMultiBody(
   set: StoreSet, get: StoreGet, ctx: WorkspaceRuntimeContext,
   payload: OdPackagePayload, path: string, ready: () => boolean
-): void {
+): boolean {
   try {
     check(payload, path);
     if (payload.multiBody.dirty || payload.multiBody.pending || payload.multiBody.canUndo ||
         payload.multiBody.canRedo || payload.multiBody.key.generation !== 0) throw new Error(INVALID);
-    if (ready()) activate(set, ctx, payload);
+    if (!ready()) return false;
+    activate(set, ctx, payload);
+    return true;
   } finally {
     const key = payload.multiBody?.key;
     if (key && key.sessionId !== get().activeNativeTemplate?.multiBody?.key.sessionId) closeMultiBody(key);

@@ -74,7 +74,7 @@ export function TemplateSwitcherPopover({
   const filteredCustom = useMemo(
     () =>
       customTemplates.filter((entry) =>
-        matchesQuery(entry.name || entry.profile.name, entry.category)
+        entry.sourceKind !== "multibody_master" && matchesQuery(entry.name || entry.profile.name, entry.category)
       ),
     [customTemplates, normalizedQuery]
   );

@@ -7,12 +7,14 @@ use super::{
     ITEM, MAX_DOTX_ARCHIVE_BYTES, ONEDOC_META_VERSION, ONEDOC_TEMPLATE_NS, PROPS,
 };
 use crate::models::{
-    DocBlock, DocDocument, DotxMetadata, MultiBodyPolicy, StudioFieldForm, StyleProfile,
+    DocBlock, DocDocument, DotxMetadata, DotxTemplateEntry, MultiBodyPolicy, StudioFieldForm,
+    StyleProfile,
 };
 use crate::template_pkg::{write_sanitized_dotx_bytes, TEMPLATE_CAS_CONFLICT_MSG};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
+pub(crate) mod library;
 mod projection;
 pub use projection::Projection;
 use projection::{bindings, Bindings};
@@ -282,7 +284,13 @@ impl Purpose {
 pub(crate) struct OpenMaster {
     pub body: MasterBody,
     pub shell_bytes: Vec<u8>,
-    pub profile: StyleProfile,
+    pub entry: DotxTemplateEntry,
+    // Keep both authoring files pinned through a guarded creation or upgrade.
+    _library: Option<[std::fs::File; 2]>,
+}
+
+pub(super) fn has_master_header(item: &[u8]) -> bool {
+    item.starts_with(Purpose::Authoring.envelope().0.as_bytes())
 }
 
 pub(crate) fn encode_master(shell: &[u8], body: &MasterBody) -> Result<Vec<u8>, String> {
@@ -307,21 +315,37 @@ pub(crate) fn open_master(bytes: &[u8], revision: &str) -> Result<OpenMaster, St
     if encode_master(&shell_bytes, &master.body)? != bytes {
         return Err(INVALID.into());
     }
+    let mut entry = crate::template_pkg::read_dotx_entry_from_bytes(&shell_bytes)?;
+    entry.template_revision = Some(revision.into());
+    entry.source_kind = MASTER.into();
     Ok(OpenMaster {
         body: master.body,
         shell_bytes,
-        profile: master.metadata.profile,
+        entry,
+        _library: None,
     })
 }
 
 pub(crate) fn seal(shell: &[u8], initial: &Projection) -> Result<Vec<u8>, String> {
+    encode_snapshot(
+        shell,
+        initial,
+        bindings(&initial.policy, &initial.doc, &initial.assets)?,
+    )
+}
+
+fn encode_snapshot(
+    shell: &[u8],
+    initial: &Projection,
+    bindings: Bindings,
+) -> Result<Vec<u8>, String> {
     let (parts, metadata) = Purpose::Writing.layout(shell)?;
     let snapshot = Snapshot {
         metadata,
         layout_revision: compute_template_revision(shell),
         required_capabilities: capabilities(initial.policy.form.is_some()),
         policy: initial.policy.clone(),
-        bindings: bindings(&initial.policy, &initial.doc, &initial.assets)?,
+        bindings,
     };
     Purpose::Writing.write(parts, &snapshot.metadata, &snapshot)
 }
@@ -334,6 +358,19 @@ pub struct OpenWriting {
 }
 
 impl OpenWriting {
+    pub(crate) fn seal_copy(
+        &self,
+        shell: &[u8],
+        copy: &Projection,
+        hosts: &std::collections::HashMap<String, String>,
+    ) -> Result<Vec<u8>, String> {
+        encode_snapshot(shell, copy, self.bindings.fork(copy, hosts)?)
+    }
+
+    pub(crate) fn binds_anchor(&self, id: &str) -> bool {
+        self.bindings.anchor_hashes.contains_key(id)
+    }
+
     pub fn policy(&self) -> &MultiBodyPolicy {
         &self.policy
     }

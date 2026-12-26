@@ -281,23 +281,55 @@ fn read_parts(bytes: &[u8]) -> Result<Parts, String> {
     Ok(parts)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MasterKind {
+    Direct,
+    MultiBody,
+}
+
 /// Detection only decides which decoder to use. The legacy decoder still
 /// rejects unsupported managed namespaces anywhere in the package.
-pub(crate) fn is_master(bytes: &[u8]) -> Result<bool, String> {
+pub(crate) fn master_kind(bytes: &[u8]) -> Result<Option<MasterKind>, String> {
     use crate::common::zip_guard::read_archive_entries_safely;
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("模板包损坏：{e}"))?;
     let parts = read_archive_entries_safely(&mut zip, ".odtpl", dotx_zip_limits(), |p| p == ITEM)?;
-    Ok(parts
-        .get(ITEM)
-        .is_some_and(|item| item.starts_with(HEADER.as_bytes())))
+    Ok(parts.get(ITEM).and_then(|item| {
+        if item.starts_with(HEADER.as_bytes()) {
+            Some(MasterKind::Direct)
+        } else if multi_body::has_master_header(item) {
+            Some(MasterKind::MultiBody)
+        } else {
+            None
+        }
+    }))
 }
 
+pub(crate) fn is_master(bytes: &[u8]) -> Result<bool, String> {
+    Ok(master_kind(bytes)?.is_some())
+}
+
+/// Legacy library lookup never grants access to a v4 master from bytes
+/// alone. Desktop consumers must also check the private authoring pin.
 pub(crate) fn library_entry(bytes: &[u8]) -> Result<DotxTemplateEntry, String> {
     if is_master(bytes)? {
         Ok(open(bytes)?.entry)
     } else {
         super::read_dotx_entry_from_bytes(bytes)
     }
+}
+
+pub(super) fn verify_removal(
+    dir: &std::path::Path,
+    id: &str,
+    revision: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    if master_kind(bytes)? == Some(MasterKind::MultiBody) {
+        multi_body::library::open(dir, id, revision)?;
+    } else if library_entry(bytes)?.id != id {
+        return Err(super::TEMPLATE_CAS_CONFLICT_MSG.into());
+    }
+    Ok(())
 }
 
 fn verify_parts(parts: &Parts, checked: &Parts) -> Result<(), String> {

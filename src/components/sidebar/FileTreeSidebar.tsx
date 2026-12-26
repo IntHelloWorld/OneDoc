@@ -1,4 +1,4 @@
-import { isWritingSnapshot } from "../../lib/writingPolicy";
+import { isProjectionMaster, isWritingSnapshot } from "../../lib/writingPolicy";
 import { useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Upload,
   Wand2,
   X,
 } from "lucide-react";
@@ -46,6 +47,9 @@ export function FileTreeSidebar({
   const [newName, setNewName] = useState("");
   const [newKind, setNewKind] = useState<"od" | "md" | "txt">("od");
   const [newTemplate, setNewTemplate] = useState<DotxTemplateEntry>();
+  const [creatingFile, setCreatingFile] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const busy = importing || creatingFile;
 
   const workspacePath = useAppStore((s) => s.workspacePath);
   const fileTree = useAppStore((s) => s.fileTree);
@@ -83,6 +87,7 @@ export function FileTreeSidebar({
   const retryWorkspaceWatch = useAppStore((s) => s.retryWorkspaceWatch);
   const createDemoWorkspace = useAppStore((s) => s.createDemoWorkspace);
   const createNewDocumentFile = useAppStore((s) => s.createNewDocumentFile);
+  const importDotxTemplateDialog = useAppStore((s) => s.importDotxTemplateDialog);
   const openTemplateStudio = useAppStore((s) => s.openTemplateStudio);
   const requestOpenFileNode = useAppStore((s) => s.requestOpenFileNode);
   const attachContextFile = useAppStore((s) => s.attachContextFile);
@@ -100,19 +105,39 @@ export function FileTreeSidebar({
     [requestOpenFileNode]
   );
 
+  const handleImport = async () => {
+    const before = useAppStore.getState();
+    setImporting(true);
+    try {
+      const imported = await importDotxTemplateDialog();
+      const now = useAppStore.getState();
+      if (imported && before.workspacePath === now.workspacePath && before.document.id === now.document.id) {
+        setNewTemplate(imported);
+      }
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const handleCreate = async () => {
-    if (!newName.trim() || selectionChanged) return;
-    await createNewDocumentFile(
-      newName.trim(),
-      newKind,
-      newKind === "od" && newTemplate ? {
-        templateId: newTemplate.id,
-        ...(newTemplate.sourceKind === "direct_master" ? { nativeEntry: newTemplate } : {}),
-      } : undefined
-    );
-    setNewName("");
-    setNewTemplate(undefined);
-    setCreating(false);
+    if (busy || !newName.trim() || selectionChanged) return;
+    setCreatingFile(true);
+    try {
+      const created = await createNewDocumentFile(
+        newName.trim(),
+        newKind,
+        newKind === "od" && newTemplate ? {
+          templateId: newTemplate.id,
+          ...(isProjectionMaster(newTemplate) ? { nativeEntry: newTemplate } : {}),
+        } : undefined
+      );
+      if (!created) return;
+      setNewName("");
+      setNewTemplate(undefined);
+      setCreating(false);
+    } finally {
+      setCreatingFile(false);
+    }
   };
 
   const lintIssueCount = lintReport?.issues.length ?? 0;
@@ -222,6 +247,7 @@ export function FileTreeSidebar({
               <button
                 type="button"
                 onClick={() => setCreating((v) => !v)}
+                disabled={busy}
                 title="新建文档"
                 className={`p-1.5 rounded-lg transition-colors duration-150 cursor-pointer ${
                   creating
@@ -260,12 +286,13 @@ export function FileTreeSidebar({
 
           {/* Inline New Document Popover */}
           {creating && (
-            <div className="mx-2.5 mt-1.5 mb-1 p-2.5 rounded-xl bg-white border border-[rgba(15,23,42,0.08)] onedoc-lens-elevation space-y-2 animate-float-in">
+            <fieldset disabled={busy} className="min-w-0 mx-2.5 mt-1.5 mb-1 p-2.5 rounded-xl bg-white border border-[rgba(15,23,42,0.08)] onedoc-lens-elevation space-y-2 animate-float-in">
               <input
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === "Enter") void handleCreate();
                   if (e.key === "Escape") setCreating(false);
                 }}
@@ -297,11 +324,11 @@ export function FileTreeSidebar({
                   </button>
                   <button
                     type="button"
-                    disabled={selectionChanged}
+                    disabled={busy || selectionChanged}
                     onClick={() => void handleCreate()}
                     className="onedoc-cobalt-cta px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50"
                   >
-                    创建
+                    {creatingFile ? "创建中…" : "创建"}
                   </button>
                 </div>
               </div>
@@ -318,13 +345,21 @@ export function FileTreeSidebar({
                     {nativeDotxTemplates.map((tpl) => (
                       <option key={tpl.id} value={tpl.id}>
                         模板：{tpl.name}
-                        {tpl.sourceKind === "direct_master" ? "（含可编辑全文）" : tpl.skeleton?.blocks.length ? "（含初始内容）" : ""}
+                        {tpl.sourceKind === "multibody_master" ? "（多正文）" :
+                          tpl.sourceKind === "direct_master" ? "（含可编辑全文）" : tpl.skeleton?.blocks.length ? "（含初始内容）" : ""}
                       </option>
                     ))}
                   </select>
                 </div>
               )}
-            </div>
+              {newKind === "od" && (
+                <button type="button" onClick={() => void handleImport()}
+                  title="导入 .odtpl 或 Word 模板"
+                  className="flex items-center gap-1 text-[11px] text-[#2563EB] hover:underline cursor-pointer disabled:opacity-50">
+                  <Upload size={12} />{importing ? "正在导入…" : "导入模板"}
+                </button>
+              )}
+            </fieldset>
           )}
 
           {/* Search filter */}

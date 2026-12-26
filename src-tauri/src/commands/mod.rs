@@ -3,6 +3,8 @@ mod authoring;
 pub mod document;
 pub mod docx;
 pub mod multi_body;
+#[cfg(test)]
+mod multi_body_fixture;
 pub mod od;
 pub mod render;
 pub mod style;

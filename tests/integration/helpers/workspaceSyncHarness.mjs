@@ -364,6 +364,8 @@ export function resetStoreHarness() {
     activeFilePath: null,
     activeFileName: "welcome.od",
     activeFileKind: "welcome",
+    activeNativeTemplate: null,
+    selectedBlockIds: [],
     activeFileDeletedOnDisk: false,
     activeFileSyncUncertain: false,
     odCorruptError: null,

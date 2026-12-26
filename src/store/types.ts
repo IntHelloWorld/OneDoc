@@ -342,6 +342,7 @@ export interface AppState {
   ) => Promise<string | null>;
 
   toggleBlockSelection: (blockId: string, multi?: boolean) => void;
+  setMultiBodySelection: (key: MultiBodyKey, ids: readonly string[]) => void;
   clearSelection: () => void;
   insertBlockAfterSelected: (block: DocBlock) => void;
   editMultiBody: (
@@ -380,6 +381,7 @@ export interface AppState {
     opts?: OpenFileNodeOptions
   ) => Promise<void>;
   requestOpenFileNode: (node: FileTreeNode) => Promise<void>;
+  invalidatePendingFileSwitch: () => void;
   confirmSwitchFile: (action: "save" | "discard" | "cancel") => Promise<void>;
   createNewDocumentFile: (
     name: string,

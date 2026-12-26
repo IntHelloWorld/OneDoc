@@ -1,4 +1,4 @@
-import { isWritingSnapshot } from "../../lib/writingPolicy";
+import { isProjectionMaster, isWritingSnapshot } from "../../lib/writingPolicy";
 import {
   BUILTIN_STYLE_PRESETS,
   CURRENT_STYLE_SCHEMA_VERSION,
@@ -111,6 +111,10 @@ export function createStyleLibraryActions(
         };
 
     const existingEntry = existingDotx.find((d) => d.id === candidate.id);
+    if (existingEntry?.sourceKind === "multibody_master") {
+      get().showToast("error", "多正文模板仅支持新建文档、导出和删除。");
+      return null;
+    }
     if (existingEntry?.sourceKind === "direct_master" ||
         (isWritingSnapshot(get().activeNativeTemplate) && get().activeNativeTemplate?.id === candidate.id)) {
       get().showToast("error", "请在模板工作室中编辑可写模板，以保留初始内容。");
@@ -285,7 +289,7 @@ export function createStyleLibraryActions(
   installEmbeddedTemplate: async () => {
     const initialState = get();
     if (isWritingSnapshot(initialState.activeNativeTemplate) ||
-        initialState.dotxTemplates.some(d => d.id === initialState.templateSnapshot.id && d.sourceKind === "direct_master")) {
+        initialState.dotxTemplates.some(d => d.id === initialState.templateSnapshot.id && isProjectionMaster(d))) {
       initialState.showToast("error", "文档内的写作快照不能替换模板库中的原模板。");
       return null;
     }
@@ -407,9 +411,9 @@ export function createStyleLibraryActions(
       get().showToast("info", "请在 Tauri 桌面端中导入模板 (.odtpl/.dotx/.docx/.doc/.dot)");
       return null;
     }
-    const sourcePath = explicitPath ?? (await pickImportDotxFile());
-    if (!sourcePath) return null;
     try {
+      const sourcePath = explicitPath ?? (await pickImportDotxFile());
+      if (!sourcePath) return null;
       const entry = await importDotxTemplate(sourcePath);
       let list: DotxTemplateEntry[] = [];
       try {
@@ -433,7 +437,7 @@ export function createStyleLibraryActions(
       const shouldSyncSameHash = canRefreshLegacyShell(state.activeNativeTemplate, entry);
       const importKey = `${entry.id}:${entry.shellHash}`;
       const nextResolvedKeys = { ...state.resolvedDoubleNumberingKeys };
-      const reviewNumbering = entry.sourceKind !== "direct_master" && entry.doubleNumbering?.hasNativeHeadingNumbering;
+      const reviewNumbering = !isProjectionMaster(entry) && entry.doubleNumbering?.hasNativeHeadingNumbering;
       if (reviewNumbering) {
         delete nextResolvedKeys[importKey];
       }
@@ -500,6 +504,10 @@ export function createStyleLibraryActions(
   },
 
   resolveDoubleNumberingChoice: async (templateId, mode) => {
+    if (get().dotxTemplates.some(entry => entry.id === templateId && entry.sourceKind === "multibody_master")) {
+      get().showToast("error", "多正文模板的编号随模板保存，不能单独修改。");
+      return;
+    }
     let updated: DotxTemplateEntry | null = null;
     if (isTauriRuntime()) {
       try {

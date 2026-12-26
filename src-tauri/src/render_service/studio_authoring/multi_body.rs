@@ -1,7 +1,7 @@
 //! Native-only authoring and detached projection. None of these functions
 //! registers a desktop command or changes Studio's supported selections.
 pub use super::ranges;
-use crate::models::{DocBlock, DocDocument};
+use crate::models::{DocBlock, DocDocument, DotxTemplateEntry};
 use crate::template_pkg::{authoring::multi_body as package, compute_template_revision};
 use crate::{od_format, style_store};
 pub use package::{MasterBody, MasterOwner, OpenWriting, Projection};
@@ -19,6 +19,10 @@ pub struct WritingInstance {
 }
 
 impl CheckedMaster {
+    pub(crate) fn entry(&self) -> &DotxTemplateEntry {
+        &self.0.entry
+    }
+
     pub fn body(&self) -> &MasterBody {
         &self.0.body
     }
@@ -31,7 +35,7 @@ impl CheckedMaster {
         updated_at: &str,
     ) -> Result<WritingInstance, String> {
         let master = &self.0;
-        let initial = package::project(&master.body, &master.profile.id, title, updated_at)?;
+        let initial = package::project(&master.body, &master.entry.profile.id, title, updated_at)?;
         let snapshot = package::seal(&master.shell_bytes, &initial)?;
         let revision = compute_template_revision(&snapshot);
         let reopened = verify_writing(&snapshot, &revision, &initial.doc, &initial.assets)?;
@@ -58,8 +62,11 @@ pub fn build_master(shell_bytes: &[u8], body: &MasterBody) -> Result<Vec<u8>, St
 }
 
 pub fn open_master(bytes: &[u8], revision: &str) -> Result<CheckedMaster, String> {
-    let master = package::open_master(bytes, revision)?;
-    style_store::validate_style_profile(&master.profile)?;
+    check_master(package::open_master(bytes, revision)?)
+}
+
+pub(crate) fn check_master(master: package::OpenMaster) -> Result<CheckedMaster, String> {
+    style_store::validate_style_profile(&master.entry.profile)?;
     for owner in &master.body.owners {
         for block in &owner.blocks {
             if let DocBlock::Image { src, .. } = block {

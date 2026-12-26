@@ -78,6 +78,7 @@ export type DocumentSlice = Pick<
   | "replaceAllInDocument"
   | "renumberCurrentDocument"
   | "toggleBlockSelection"
+  | "setMultiBodySelection"
   | "clearSelection"
   | "insertBlockAfterSelected"
   | "editMultiBody"
@@ -285,6 +286,20 @@ export function createDocumentSlice(
           prev.length === 1 && prev[0] === blockId ? [] : [blockId],
       });
     }
+  },
+
+  // A DOM selection is a single ordered interval. Publish it atomically so
+  // Agent reads cannot observe a partially selected range or skip a lock.
+  setMultiBodySelection: (key, ids) => {
+    const { activeNativeTemplate, document, selectedBlockIds } = get();
+    const live = activeNativeTemplate?.multiBody?.key;
+    if (!live || live.sessionId !== key.sessionId || live.generation !== key.generation) return;
+    if (ids.length === selectedBlockIds.length && ids.every((id, i) => id === selectedBlockIds[i])) return;
+    if (ids.length) {
+      const start = document.blocks.findIndex(b => b.id === ids[0]);
+      if (start < 0 || ids.some((id, i) => document.blocks[start + i]?.id !== id)) return;
+    }
+    set({ selectedBlockIds: [...ids] });
   },
 
   clearSelection: () => set({ selectedBlockIds: [] }),
