@@ -246,13 +246,21 @@ describe("E10-T05 silent local save and export-only .odtpl leak audit", () => {
       expect(screen.queryByTestId("studio-library-" + action + "-" + master.id)).toBeNull();
     }
     expect(screen.getByTestId("studio-library-delete-" + master.id)).toBeTruthy();
-    const button = screen.getByTestId("studio-library-export-" + master.id);
-    fireEvent.click(button);
+    // Import publishes the row before the manager releases its busy state.
+    const exportMaster = async () => {
+      const button = await waitFor(() => {
+        const current = screen.getByTestId<HTMLButtonElement>("studio-library-export-" + master.id);
+        expect(current.disabled).toBe(false);
+        return current;
+      });
+      fireEvent.click(button);
+    };
+    await exportMaster();
     const confirm = await screen.findByRole("dialog", { name: "导出完整模板" });
     expect(confirm.textContent).toContain("示例原文");
     fireEvent.click(within(confirm).getByRole("button", { name: "取消" }));
     expect(write).not.toHaveBeenCalled();
-    fireEvent.click(button);
+    await exportMaster();
     fireEvent.click(await screen.findByRole("button", { name: "确认导出" }));
     await waitFor(() => expect(write).toHaveBeenCalledWith({
       templateId: master.id, expectedRevision: master.templateRevision, outputPath,
