@@ -20,11 +20,11 @@ Tier 1. Run `npm run verify` and exercise this path in `npm run tauri dev` using
 
 - **Claimant / Session** — Codex / E12 agent
 - **Claimed At** — `2026-12-26T19:20:18+08:00`
-- **Branch / Base SHA / Worktree** — `task/E12-T10-agent-targets` / `9169699` / `E:/Projects/OneDoc-E12-agent`
-- **Modified / Uncommitted** — Two local commits, including the title bar and selection repair.
-- **Last Green Command** — `npm run verify` on `1cc128c`. Independent review passed.
-- **Blocker** — T05 publication stopped after the SSH connection closed on port 22. Resume remote operations when connectivity is restored. Keep all local task branches until the corresponding main push succeeds.
-- **Next First Action** — After T08 lands, replay only commits above 9169699 and run the full gate again.
+- **Branch / Base SHA / Worktree** — `main` / `513f5c3` / main checkout.
+- **Modified / Uncommitted** — None. The code is on the published main branch.
+- **Last Green Command** — `npm run verify` and `npm run verify -- --reuse` on the published revision.
+- **Blocker** — None.
+- **Next First Action** — Retain the evidence for the final E12 review.
 - **Decisions** — The Agent panel uses the live writing selection. The production Sidecar tool bridge and browser executor share the same review protocol. These tests send no provider requests.
 
 ## 进度日志（追加写）
@@ -34,3 +34,4 @@ Original planning entries at `5413f88` use the previous task numbers.
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T14.
 - `2026-12-20` — Renumbered this scope as E12-T10 in the revised plan.
 - `2026-12-26` — Reviewed local revision `1cc128c`. Tier 1 `desktop-ohqnx5` passed with 13 PNGs, 625 frames and 19 expected refusals. Full gate in `verify-panel.log`. Evidence in `.agent-acceptance/2026-12-26-E12-T10/`. Publication pending.
+- `2026-12-26` — Landed `513f5c3 [fix] Expose the Agent panel and selected writing targets on checked documents`. Verified the clean revision and published by fast-forward. See `.agent-acceptance/2026-12-26-E12/landing/` for the final checks.
