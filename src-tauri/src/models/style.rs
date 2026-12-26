@@ -441,6 +441,8 @@ pub struct TemplateSnippet {
 #[serde(rename_all = "camelCase")]
 pub struct DotxTemplateEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writing_policy: Option<super::WritingPolicy>,
     pub id: String,
     pub name: String,

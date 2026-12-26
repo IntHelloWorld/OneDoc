@@ -49,6 +49,10 @@ export function fixedRangePlan(content: StudioDirectContent, range: RailRange): 
   if (blocks.slice(p,q).some(b => b.type === "section_break")) {
     return fail("正文中的分节会影响后续版式，暂时无法在此模板设置固定范围。");
   }
+  if (content.exampleIds?.length) {
+    const examples = new Set(content.exampleIds);
+    if (units.some(u => examples.has(u.owner.blockId))) return { choices: [] };
+  }
   const end = start + units.length;
   let edge: FixedEdge;
   let size: number;

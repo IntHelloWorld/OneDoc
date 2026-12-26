@@ -222,7 +222,9 @@ function SessionCanvas({
       throw Error("当前页面已更新，请重新选择。");
     }
     const firstPage = state.railWindow?.pages[0].identity.pageNumber;
-    if (operation.type === "setFixed" && (!range || !firstPage)) throw Error("请重新选择要固定的范围。");
+    if ((operation.type === "setFixed" || operation.type === "setExamples") && (!range || !firstPage)) {
+      throw Error("请重新选择完整范围。");
+    }
     onCommit(content, operation, range && firstPage ? { ids: range, firstPage } : undefined);
     active.current = undefined;
   }

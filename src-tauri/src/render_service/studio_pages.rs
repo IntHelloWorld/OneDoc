@@ -266,6 +266,7 @@ impl TemplateStudioSessionManager {
                                 blocks: master.doc.blocks,
                                 protection: master.protection,
                                 form: master.form,
+                                example_ids: master.example_ids,
                             }),
                         )
                     }

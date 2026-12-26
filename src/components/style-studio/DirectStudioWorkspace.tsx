@@ -7,6 +7,7 @@ import {
 import type { DotxTemplateEntry } from "../../types/style";
 import { UI_BTN_COBALT_CLS, UI_BTN_SECONDARY_CLS, UI_INPUT_CLS } from "../common/FormControls";
 import { ModalDialog } from "../common/ModalDialog";
+import { retainedExamples } from "./directExamplePlan";
 import { DirectStudioCanvas } from "./DirectStudioCanvas";
 import { StudioOverlayModals } from "./StudioOverlayModals";
 import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
@@ -215,6 +216,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
         </div>
       </ModalDialog>
       <StudioOverlayModals
+        exampleCount={retainedExamples(session && "exampleIds" in session ? session.exampleIds : undefined, history.changes)}
         studio={studio} profile={profile} directAuthoring directChanges={history.changes} studioSessionId={changed ? undefined : session?.sessionId}
         reviewedRevision={master?.templateRevision}
         fieldRevision={session?.fieldRevision ?? 0} fieldEdits={false} pendingDraft={dirty}

@@ -73,6 +73,8 @@ pub enum OpenStudioSessionResult {
 pub struct StudioLibrarySessionInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ordinary_blocks: Option<Vec<super::DocBlock>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub example_ids: Vec<String>,
     pub session_id: String,
     pub draft_doc_key: String,
     pub template_id: String,

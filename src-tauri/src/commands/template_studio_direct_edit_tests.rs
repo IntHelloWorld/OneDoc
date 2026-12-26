@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 
 #[path = "template_studio_capture_tests.rs"]
 mod capture_tests;
+#[path = "template_studio_example_tests.rs"]
+mod example_tests;
 #[path = "template_studio_fixed_range_tests.rs"]
 mod fixed_range_tests;
 #[path = "template_studio_inline_tests.rs"]

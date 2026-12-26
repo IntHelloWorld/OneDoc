@@ -266,6 +266,7 @@ pub(super) fn create(
             });
         }
         let master = authoring::open(&bytes)?;
+        let blocks = master.projected_blocks();
         let entry = master.entry;
         if entry.id != id
             || entry.template_revision.as_deref() != Some(revision)
@@ -276,7 +277,7 @@ pub(super) fn create(
             return Err(TEMPLATE_CAS_CONFLICT_MSG.into());
         }
         style_store::validate_style_profile(&entry.profile)?;
-        let policy = initialize_writing(&mut doc, master.blocks, master.form, master.protection)?;
+        let policy = initialize_writing(&mut doc, blocks, master.form, master.protection)?;
         let opts = OdWriteOptions {
             create_new: true,
             ..Default::default()

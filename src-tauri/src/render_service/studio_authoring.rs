@@ -55,7 +55,7 @@ pub(crate) fn initialize_writing(
 /// field-bearing master can be published or accepted from the library.
 pub(crate) fn validate_master(master: &authoring::OpenMaster) -> Result<(), String> {
     validate_projection(&master.blocks)?;
-    if master.form.is_some() {
+    if master.form.is_some() || !master.example_ids.is_empty() {
         let mut doc = DocDocument {
             id: "preflight".into(),
             title: String::new(),
@@ -66,7 +66,7 @@ pub(crate) fn validate_master(master: &authoring::OpenMaster) -> Result<(), Stri
         };
         initialize_writing(
             &mut doc,
-            master.blocks.clone(),
+            master.projected_blocks(),
             master.form.clone(),
             master.protection.clone(),
         )?;
@@ -102,35 +102,47 @@ pub(crate) fn prepare(
         return Err("标题编号策略无效".into());
     }
     style_store::validate_style_profile(&profile)?;
-    let (shell, mut blocks, mut protection, mut form): (_, Vec<DocBlock>, _, _) =
-        match &fields.library {
-            Some(_) => {
-                let master = authoring::open(&fields.bytes)?;
-                (master.shell, master.blocks, master.protection, master.form)
+    let (shell, mut blocks, mut protection, mut form, mut example_ids) = match &fields.library {
+        Some(_) => {
+            let master = authoring::open(&fields.bytes)?;
+            (
+                master.shell,
+                master.blocks,
+                master.protection,
+                master.form,
+                master.example_ids,
+            )
+        }
+        None => {
+            super::check_print_source(&fields.bytes)?;
+            let mut shell = template_pkg::sanitize_source_word_bytes_with_mode(
+                &fields.bytes,
+                SlotExtractionRequest::StyleOnly,
+            )?;
+            authoring::prepare_source_stories(&fields.bytes, &mut shell)?;
+            shell.existing_meta = None;
+            shell.existing_item_id = None;
+            let mut blocks =
+                crate::docx_inspector::convert_ordinary_content(&fields.bytes, &mut profile)?;
+            // Source order is immutable within the session. The importer normally
+            // mints new IDs, so bind each ordinal to this pinned source instead.
+            for (index, block) in blocks.iter_mut().enumerate() {
+                let key = sha256_hex(format!("{draft_id}:{index}").as_bytes());
+                *block.id_mut() = format!("b-{}", &key[..32]);
             }
-            None => {
-                super::check_print_source(&fields.bytes)?;
-                let mut shell = template_pkg::sanitize_source_word_bytes_with_mode(
-                    &fields.bytes,
-                    SlotExtractionRequest::StyleOnly,
-                )?;
-                authoring::prepare_source_stories(&fields.bytes, &mut shell)?;
-                shell.existing_meta = None;
-                shell.existing_item_id = None;
-                let mut blocks =
-                    crate::docx_inspector::convert_ordinary_content(&fields.bytes, &mut profile)?;
-                // Source order is immutable within the session. The importer normally
-                // mints new IDs, so bind each ordinal to this pinned source instead.
-                for (index, block) in blocks.iter_mut().enumerate() {
-                    let key = sha256_hex(format!("{draft_id}:{index}").as_bytes());
-                    *block.id_mut() = format!("b-{}", &key[..32]);
-                }
-                (shell, blocks, None, None)
-            }
-        };
+            (shell, blocks, None, None, vec![])
+        }
+    };
     // Save As rewrites the profile identity. The observed content, native
     // draft identity and session stay constant through every replay.
-    let baseline = (&fields.session_id, draft_id, &blocks, &protection, &form);
+    let baseline = (
+        &fields.session_id,
+        draft_id,
+        &blocks,
+        &protection,
+        &form,
+        &example_ids,
+    );
     let base_hash = sha256_hex(&serde_json::to_vec(&baseline).map_err(|e| e.to_string())?);
     if let Some(changes) = changes {
         edits::apply(
@@ -140,6 +152,7 @@ pub(crate) fn prepare(
             &mut protection,
             &mut form,
             &mut profile,
+            &mut example_ids,
         )?;
     }
     style_store::validate_style_profile(&profile)?;
@@ -161,9 +174,9 @@ pub(crate) fn prepare(
     )?;
     // A plain heading omits redundant run segmentation on the wire.
     // Verify both the canonical content and the exact fixed identities.
-    let canonical =
-        serde_json::to_vec(&(&blocks, &protection, &form)).map_err(|e| e.to_string())?;
-    let bytes = authoring::encode(&writing, blocks, protection, form)?;
+    let canonical = serde_json::to_vec(&(&blocks, &protection, &form, &example_ids))
+        .map_err(|e| e.to_string())?;
+    let bytes = authoring::encode_master(&writing, blocks, protection, form, example_ids)?;
     let prospective = authoring::open(&bytes)?;
     let entry = &prospective.entry;
     if entry.id != profile.id
@@ -171,6 +184,7 @@ pub(crate) fn prepare(
             &prospective.blocks,
             &prospective.protection,
             &prospective.form,
+            &prospective.example_ids,
         ))
         .map_err(|e| e.to_string())?
             != canonical
@@ -197,6 +211,7 @@ pub(crate) struct CompiledMaster {
     pub base_hash: String,
     pub protection: Option<StudioDirectProtection>,
     pub form: Option<StudioFieldForm>,
+    pub example_ids: Vec<String>,
 }
 
 /// Print the exact writing shell and ordinary content accepted by save, keeping
@@ -227,6 +242,7 @@ pub(crate) fn compile(
         ledger,
         base_hash,
         form: master.form,
+        example_ids: master.example_ids,
         protection: master.protection.map(|p| StudioDirectProtection {
             prefix_ids: p.prefix_ids,
             suffix_ids: p.suffix_ids,

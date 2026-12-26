@@ -185,13 +185,18 @@ impl TemplateStudioSessionManager {
         if kind == Some(MasterKind::MultiBody) {
             return Err("多正文模板暂不支持在模板工作室编辑，请通过模板库新建文档".into());
         }
-        let (mut shell, entry, ordinary_blocks) = if kind == Some(MasterKind::Direct) {
+        let (mut shell, entry, ordinary_blocks, example_ids) = if kind == Some(MasterKind::Direct) {
             let master = template_pkg::authoring::open(&bytes)?;
             crate::style_store::validate_style_profile(&master.entry.profile)?;
-            (master.shell, master.entry, Some(master.blocks))
+            (
+                master.shell,
+                master.entry,
+                Some(master.blocks),
+                master.example_ids,
+            )
         } else {
             let (shell, entry) = template_pkg::validate_managed_odtpl_bytes(&bytes)?;
-            (shell, entry, None)
+            (shell, entry, None, vec![])
         };
         if entry.id != id
             || !entry
@@ -209,6 +214,7 @@ impl TemplateStudioSessionManager {
         let session_id = format!("lib-{}", Uuid::new_v4().simple());
         let info = StudioLibrarySessionInfo {
             ordinary_blocks,
+            example_ids,
             draft_doc_key: studio_draft_doc_key(&session_id),
             session_id: session_id.clone(),
             template_id: entry.id,

@@ -23,6 +23,7 @@ use std::io::Cursor;
 use uuid::Uuid;
 use zip::{CompressionMethod, ZipArchive};
 
+pub(crate) mod examples;
 pub(crate) mod multi_body;
 #[path = "authoring_stories.rs"]
 mod stories;
@@ -54,6 +55,8 @@ type Parts = BTreeMap<String, (Vec<u8>, CompressionMethod)>;
 struct Master {
     metadata: DotxMetadata,
     ordinary_blocks: Vec<DocBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    example_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     protection: Option<writing::Protection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,10 +66,36 @@ struct Master {
 pub(crate) struct OpenMaster {
     pub entry: DotxTemplateEntry,
     pub blocks: Vec<DocBlock>,
+    pub example_ids: Vec<String>,
     pub shell: SanitizedDotxShell,
     pub writing_bytes: Vec<u8>,
     pub protection: Option<writing::Protection>,
     pub form: Option<StudioFieldForm>,
+}
+
+fn strip_author_reports(meta: &mut DotxMetadata) -> Result<(), String> {
+    // Numbering decisions and explicit zero indents are live layout.
+    // Inspection reports and example headings are author data.
+    meta.diagnostics = None;
+    if let Some(report) = &mut meta.double_numbering {
+        if !matches!(
+            report.recommended_choice.as_str(),
+            "none" | "native" | "suppress"
+        ) {
+            return Err("模板标题编号策略无效".into());
+        }
+        report.summary.clear();
+        report.severity = None;
+        report.sample_actual_combined_preview = None;
+        report.sample_expected_heading = None;
+        for hit in &mut report.affected_roles {
+            hit.sample_format = None;
+            hit.expected_heading = None;
+            hit.actual_combined_preview = None;
+            hit.severity = None;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn writing_blocks(mut blocks: Vec<DocBlock>) -> Vec<DocBlock> {
@@ -158,6 +187,7 @@ fn write_parts(
     blocks: Vec<DocBlock>,
     protection: Option<writing::Protection>,
     form: Option<StudioFieldForm>,
+    example_ids: Vec<String>,
 ) -> Result<Parts, String> {
     stories::validate(shell)?;
     if !shell.fields.is_empty()
@@ -171,6 +201,7 @@ fn write_parts(
     let mut master = Master {
         metadata: writing.clone(),
         ordinary_blocks: blocks,
+        example_ids,
         protection,
         form,
     };
@@ -196,6 +227,12 @@ fn write_parts(
             .map_or(&[][..], |p| p.editable_field_keys.as_slice());
         form.validate(&master.ordinary_blocks, reserved)?;
     }
+    examples::validate(
+        &master.ordinary_blocks,
+        &master.example_ids,
+        master.protection.as_ref(),
+        master.form.as_ref(),
+    )?;
     let mut parts = assemble_dotx_zip_entries(shell, writing)?;
     pack_media(&mut parts, master.ordinary_blocks.iter_mut())?;
     let props = xml(&parts, PROPS)?.replace(ONEDOC_TEMPLATE_NS, NS);
@@ -250,16 +287,28 @@ fn pack_media<'a>(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn encode(
     writing_bytes: &[u8],
     blocks: Vec<DocBlock>,
     protection: Option<writing::Protection>,
     form: Option<StudioFieldForm>,
 ) -> Result<Vec<u8>, String> {
+    encode_master(writing_bytes, blocks, protection, form, vec![])
+}
+
+pub(crate) fn encode_master(
+    writing_bytes: &[u8],
+    blocks: Vec<DocBlock>,
+    protection: Option<writing::Protection>,
+    form: Option<StudioFieldForm>,
+    example_ids: Vec<String>,
+) -> Result<Vec<u8>, String> {
     let mut shell = super::sanitize_dotx_bytes(writing_bytes)?;
-    let meta = shell.existing_meta.take().ok_or("缺少写作版式")?;
+    let mut meta = shell.existing_meta.take().ok_or("缺少写作版式")?;
+    strip_author_reports(&mut meta)?;
     shell.existing_item_id = None;
-    let parts = write_parts(&shell, &meta, blocks, protection, form)?;
+    let parts = write_parts(&shell, &meta, blocks, protection, form, example_ids)?;
     serialize_dotx_zip_entries(&parts, true)
 }
 
@@ -391,6 +440,7 @@ pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
     let Master {
         mut metadata,
         mut ordinary_blocks,
+        example_ids,
         protection,
         form,
     } = serde_json::from_str(&text).map_err(|e| format!("模板内容无效：{e}"))?;
@@ -412,8 +462,12 @@ pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
         ordinary_blocks.clone(),
         protection.clone(),
         form.clone(),
+        example_ids.clone(),
     )?;
     verify_parts(&parts, &checked)?;
+    // Verify older masters byte for byte before discarding historical
+    // source diagnostics from both library entries and writing snapshots.
+    strip_author_reports(&mut metadata)?;
 
     let writing_bytes = super::write_sanitized_dotx_bytes(&shell, &metadata)?;
     let (shell, mut entry) = validate_managed_odtpl_bytes(&writing_bytes)?;
@@ -421,10 +475,12 @@ pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
         return Err("写作版式未通过旧版读取校验".into());
     }
     entry.source_kind = MASTER.into();
+    entry.example_count = (!example_ids.is_empty()).then_some(example_ids.len());
     entry.template_revision = Some(compute_template_revision(bytes));
     Ok(OpenMaster {
         entry,
         blocks: ordinary_blocks,
+        example_ids,
         shell,
         writing_bytes,
         protection,

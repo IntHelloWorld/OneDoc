@@ -6,6 +6,7 @@ import { pickImageFile } from "../../lib/tauri/runtime";
 import type { DocBlock } from "../../types/document";
 import type { StudioDirectContent, StudioDirectOperation, StudioFieldOccurrence } from "../../types/studioPageMap";
 import { getModalStackDepth, ModalDialog } from "../common/ModalDialog";
+import { DirectExampleActions } from "./DirectExampleActions";
 import { FixedRangeActions } from "./FixedRangeActions";
 import { DirectFieldActions } from "./DirectFieldActions";
 import { DirectStyleActions } from "./DirectStyleActions";
@@ -148,6 +149,7 @@ export function DirectContentEditor({ editor, feedback, editTrigger, emptyCurren
         disabled={disabled || stale} data-testid="studio-edit-remove" onClick={e => open("remove",e.currentTarget)}>
         <Trash2 size={14} />删除{target.label}
       </button>}
+      <DirectExampleActions editor={editor} feedback={feedback} />
       <FixedRangeActions editor={editor} feedback={feedback} />
       {(!feedback.selection || target || !feedback.assignable) &&
         <span role="status" title={hint} className="truncate text-slate-600">{hint}</span>}

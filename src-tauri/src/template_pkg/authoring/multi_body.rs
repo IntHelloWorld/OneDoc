@@ -250,27 +250,7 @@ impl Purpose {
         {
             return Err(INVALID.into());
         }
-        // Numbering decisions and explicit zero indents are live layout.
-        // Inspection reports and example headings are author data.
-        meta.diagnostics = None;
-        if let Some(report) = &mut meta.double_numbering {
-            if !matches!(
-                report.recommended_choice.as_str(),
-                "none" | "native" | "suppress"
-            ) {
-                return Err(INVALID.into());
-            }
-            report.summary.clear();
-            report.severity = None;
-            report.sample_actual_combined_preview = None;
-            report.sample_expected_heading = None;
-            for hit in &mut report.affected_roles {
-                hit.sample_format = None;
-                hit.expected_heading = None;
-                hit.actual_combined_preview = None;
-                hit.severity = None;
-            }
-        }
+        super::strip_author_reports(&mut meta)?;
         // Never carry a private input ZIP or a caller-selected compression method.
         let mut canonical = shell;
         canonical.existing_item_id = None;
@@ -318,6 +298,8 @@ pub(crate) fn open_master(bytes: &[u8], revision: &str) -> Result<OpenMaster, St
     let mut entry = crate::template_pkg::read_dotx_entry_from_bytes(&shell_bytes)?;
     entry.template_revision = Some(revision.into());
     entry.source_kind = MASTER.into();
+    entry.example_count =
+        (!master.body.example_ids.is_empty()).then_some(master.body.example_ids.len());
     Ok(OpenMaster {
         body: master.body,
         shell_bytes,

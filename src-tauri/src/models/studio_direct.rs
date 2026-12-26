@@ -8,6 +8,8 @@ use serde_json::Value;
 pub struct StudioDirectContent {
     pub base_hash: String,
     pub blocks: Vec<DocBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub example_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<StudioFieldForm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,6 +85,7 @@ pub enum StudioDirectOperation {
     First {
         block: Box<DocBlock>,
     },
+    SetExamples(StudioExampleChange),
     SetFixed {
         edge: StudioFixedEdge,
         index: usize,
@@ -113,6 +116,59 @@ pub enum StudioFixedEdge {
 pub enum StudioInsertSide {
     Before,
     After,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioExampleChange {
+    pub index: usize,
+    pub id: String,
+    pub ids: Vec<String>,
+    pub action: StudioExampleAction,
+    pub unlock_ids: Vec<String>,
+    pub unbind_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StudioExampleAction {
+    Mark,
+    Restore,
+    Neutral,
+    Remove,
+}
+
+pub(crate) fn whole_unit(block: &DocBlock) -> bool {
+    use super::{PictureHorizontal, PictureVertical};
+    match block {
+        DocBlock::Title { .. }
+        | DocBlock::Subtitle { .. }
+        | DocBlock::Heading { .. }
+        | DocBlock::PageBreak { .. } => true,
+        DocBlock::Paragraph { artwork, runs, .. } => {
+            artwork.is_none() && runs.iter().all(|r| r.math.is_none())
+        }
+        DocBlock::Table { caption, grid, .. } => caption.is_none() && grid.is_some(),
+        DocBlock::Image {
+            caption, layout, ..
+        } => {
+            caption.is_none()
+                && layout.as_ref().is_none_or(|layout| {
+                    layout.text.is_none()
+                        && layout.legacy_vml != Some(true)
+                        && layout.anchor.is_none_or(|anchor| {
+                            anchor.horizontal != PictureHorizontal::Margin
+                                && anchor.vertical != PictureVertical::Margin
+                        })
+                })
+        }
+        DocBlock::List { .. }
+        | DocBlock::Quote { .. }
+        | DocBlock::CodeBlock { .. }
+        | DocBlock::Divider { .. }
+        | DocBlock::Toc { .. }
+        | DocBlock::SectionBreak { .. } => false,
+    }
 }
 
 // Normal document readers accept historical spellings and ignore unknown

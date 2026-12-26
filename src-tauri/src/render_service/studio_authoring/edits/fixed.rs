@@ -1,39 +1,7 @@
 //! Authoring replaces one exact edge. The writing policy and the other edge
 //! remain native-owned. Range coordinates always refer to this replay step.
 use super::{DocBlock, Protection, STALE};
-use crate::models::{PictureHorizontal, PictureVertical, StudioFixedEdge};
-
-pub(super) fn whole_unit(block: &DocBlock) -> bool {
-    match block {
-        DocBlock::Title { .. }
-        | DocBlock::Subtitle { .. }
-        | DocBlock::Heading { .. }
-        | DocBlock::PageBreak { .. } => true,
-        DocBlock::Paragraph { artwork, runs, .. } => {
-            artwork.is_none() && runs.iter().all(|r| r.math.is_none())
-        }
-        DocBlock::Table { caption, grid, .. } => caption.is_none() && grid.is_some(),
-        DocBlock::Image {
-            caption, layout, ..
-        } => {
-            caption.is_none()
-                && layout.as_ref().is_none_or(|layout| {
-                    layout.text.is_none()
-                        && layout.legacy_vml != Some(true)
-                        && layout.anchor.is_none_or(|anchor| {
-                            anchor.horizontal != PictureHorizontal::Margin
-                                && anchor.vertical != PictureVertical::Margin
-                        })
-                })
-        }
-        DocBlock::List { .. }
-        | DocBlock::Quote { .. }
-        | DocBlock::CodeBlock { .. }
-        | DocBlock::Divider { .. }
-        | DocBlock::Toc { .. }
-        | DocBlock::SectionBreak { .. } => false,
-    }
-}
+use crate::models::{whole_unit, StudioFixedEdge};
 
 pub(super) fn assign(
     blocks: &[DocBlock],

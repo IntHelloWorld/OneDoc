@@ -74,7 +74,7 @@ function useDirectHistory(studio: Studio) {
     snapshot: StudioDirectContent, operation: StudioDirectOperation, restoreRange?: RangeRestore,
   ) {
     const changes = appendOperation(content.changes, snapshot, operation);
-    if (operation.type === "setFixed") {
+    if (operation.type === "setFixed" || operation.type === "setExamples") {
       record({ profile: draft, changes, restoreRange }, undefined, { ...current, restoreId: undefined, restoreRange });
       return;
     }

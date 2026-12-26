@@ -14,6 +14,7 @@ import type { useStyleStudioDraft } from "./useStyleStudioDraft";
 export interface StudioOverlayModalsProps {
   profile: StyleProfile;
   directChanges?: StudioDirectChanges;
+  exampleCount?: number;
   directAuthoring: boolean;
   studio: ReturnType<typeof useStyleStudioDraft>;
   studioSessionId?: string;
@@ -36,7 +37,7 @@ export interface StudioOverlayModalsProps {
 }
 
 export function StudioOverlayModals({
-  studio, profile, directAuthoring, directChanges,
+  studio, profile, directAuthoring, directChanges, exampleCount,
   studioSessionId, reviewedRevision, fieldRevision, fieldEdits, pendingDraft, previewStale, replacementReview,
   zoneSelection,
   extractionSourcePath,
@@ -51,6 +52,9 @@ export function StudioOverlayModals({
 }: StudioOverlayModalsProps) {
   // An unassigned attachment is a reference. Only explicit zoning can replace
   // an existing shell, including its saved field tokens and locked parts.
+  const exportExamples = studio.pendingDirectExport
+    ? studio.dotxTemplates.find(e => e.id === studio.pendingDirectExport?.templateId)?.exampleCount
+    : undefined;
   const sourceFilePath = zoneSelection ? extractionSourcePath ?? undefined : undefined;
   return (
     <>
@@ -101,6 +105,11 @@ export function StudioOverlayModals({
         <p className="my-4 text-sm text-slate-700 leading-6">
           「{studio.pendingDirectExport?.defaultName}」已保存的全部文字、表格和图片都会随模板导出。
           填写项的示例原文和初始值也会导出，请确认适合分享。未保存的修改不会导出。
+          {!!exportExamples &&
+            <strong className="mt-2 block text-amber-900" data-testid="studio-export-examples">
+              此模板还包含 {exportExamples} 项仅作示例的内容。
+              如需隐去示例，请先取消导出，在模板中删除或替换示例并保存。
+            </strong>}
         </p>
         <div className="flex justify-end gap-4 text-sm">
           <button type="button" autoFocus onClick={studio.cancelDirectExport}>取消</button>
@@ -126,6 +135,7 @@ export function StudioOverlayModals({
         open={Boolean(studio.saveDialog)}
         directAuthoring={directAuthoring}
         directChanges={directChanges}
+        exampleCount={exampleCount}
         forceCopy={studio.saveDialog === "copy"}
         previewStale={previewStale}
         replacementReview={replacementReview}

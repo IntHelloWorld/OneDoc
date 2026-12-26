@@ -31,7 +31,7 @@ const button = "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 f
 export function DirectFieldActions({ editor, target, pageCurrent, canEdit, listTrigger }: Props) {
   const [session, setSession] = useState<Session>();
   const [miss, setMiss] = useState<StudioDirectContent>();
-  const addable = target?.text && (target.block.type === "paragraph" || target.cell);
+  const addable = target?.text && !editor.content.exampleIds?.includes(target.block.id) && (target.block.type === "paragraph" || target.cell);
   const count = editor.content.form?.definitions.length;
   function open(trigger: HTMLButtonElement, add: boolean) {
     if (session || editor.disabled || getModalStackDepth()) return;

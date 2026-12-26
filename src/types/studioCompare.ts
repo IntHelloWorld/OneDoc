@@ -48,6 +48,7 @@ export interface OpenStudioLibrarySessionRequest {
 
 export interface StudioLibrarySessionInfo {
   ordinaryBlocks?: DocBlock[];
+  exampleIds?: string[];
   sessionId: string;
   draftDocKey: string;
   fieldRevision: number;

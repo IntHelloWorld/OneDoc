@@ -372,6 +372,7 @@ export interface MultiBodySession {
 }
 
 export interface DotxTemplateEntry {
+  exampleCount?: number;
   id: string;
   /** Only attached by the Store to the current checked writing snapshot. */
   multiBody?: MultiBodySession;

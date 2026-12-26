@@ -26,6 +26,7 @@ fn replay(baseline: Value, operations: Value) -> Result<Value, String> {
         &mut None,
         &mut None,
         &mut preset_modern_report(),
+        &mut vec![],
     )?;
     Ok(serde_json::to_value(blocks).unwrap())
 }
@@ -57,6 +58,7 @@ fn assign_role_replays_one_occurrence_preserving_runs_layout_and_fixed_membershi
         &mut protection,
         &mut None,
         &mut profile,
+        &mut vec![],
     )
     .unwrap();
     profile.validate_layout_references(&blocks).unwrap();

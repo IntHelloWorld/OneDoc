@@ -1,4 +1,4 @@
-import { LockKeyhole } from "lucide-react";
+import { BookOpen, LockKeyhole } from "lucide-react";
 import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import type { RailRange, RailUnit } from "../../lib/studioPageMap/selection";
 import type { PageFragment, TargetMap } from "../../lib/studioPageMap/targets";
@@ -110,6 +110,8 @@ export const WordRailPage = memo(function WordRailPage({
       unit, piece, fixed: page.identity.mode === "authoring" ? purpose(unit,content) : undefined,
     }))), [map,units,content,page.identity.mode]);
   const active = useMemo(() => new Set(selected?.units),[selected]);
+  const examples = useMemo(() => new Set(page.identity.mode === "authoring" ? content?.exampleIds : undefined),
+    [content,page.identity.mode]);
   const text = useMemo(() => textBoxes(map,selected),[map,selected]);
   const cells = useMemo(() => {
     const from = selected?.anchor.fragment?.cell;
@@ -125,19 +127,23 @@ export const WordRailPage = memo(function WordRailPage({
       {rows.map(({ unit, piece, fixed },i) => {
         const start = fixed && rows[i-1]?.fixed !== fixed;
         const end = fixed && rows[i+1]?.fixed !== fixed;
-        const label = fixed && (fixed === "prefix" ? "开头固定" : "结尾固定");
+        const example = examples.has(unit.owner.blockId);
+        const label = example ? "仅作示例" : fixed && (fixed === "prefix" ? "开头固定" : "结尾固定");
         return <div key={i} className="absolute inset-x-0 flex justify-center py-px"
-          role={fixed ? "img" : undefined} aria-label={label} title={label}
+          role={label ? "img" : undefined} data-example={example || undefined} aria-label={label} title={label}
           data-fixed-side={fixed}
           data-child-index={unit.owner.childIndex} data-complete={unit.complete}
           data-highlighted={active.has(unit) ? "selected" : hover === unit ? "hover" : undefined}
           style={{ top: piece.top * 100 / map.height + "%", height: (piece.bottom-piece.top) * 100 / map.height + "%" }}>
+          {example && !examples.has(rows[i-1]?.unit.owner.blockId) &&
+            <BookOpen aria-hidden size={14} className="absolute left-px top-0 z-10 rounded bg-teal-50 p-px text-teal-800" />}
           {fixed && <span aria-hidden className={"absolute inset-y-0 left-0 w-1 border-l-2 border-amber-600/70 "+
             (start ? "rounded-tl border-t-2 " : "")+(end ? "rounded-bl border-b-2" : "")} />}
           {start && <LockKeyhole aria-hidden data-testid="studio-rail-lock" size={14}
             className="absolute left-px top-0 z-10 rounded bg-amber-50 p-px text-amber-800" />}
           <div className={"rounded-full " + (active.has(unit) ? "w-2 bg-blue-600"
             : hover === unit ? "w-2 bg-sky-500"
+            : example ? "w-1 bg-teal-600/75"
             : fixed && unit.complete ? "w-1 bg-amber-500/75"
             : unit.complete ? "w-1 bg-slate-300" : "w-1 border border-dashed border-slate-400")} />
         </div>;

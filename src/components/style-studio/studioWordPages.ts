@@ -6,6 +6,7 @@ import { findFragments, hitPage, pagePoint, sameScale, type PageFragment, type P
   type TargetKind, type TargetMap } from "../../lib/studioPageMap/targets";
 import type { Point, StudioDirectContent, StudioWordLayout } from "../../types/studioPageMap";
 import { readPrintedPage } from "./studioPdfObjects";
+import { validateExamples } from "./directExamplePlan";
 import { validateStudioFields } from "./directFieldPlan";
 import { renderStudioPages } from "../../lib/tauri";
 import type { RenderStudioPagesRequest, StudioPagination } from "../../types/studioCompare";
@@ -320,6 +321,7 @@ export class StudioWordPages {
           throw new Error("页面内容与模板草稿不一致");
         }
         validateStudioFields(directContent);
+        validateExamples(directContent);
       }
       if (snapshot.directDraft?.changes && snapshot.directDraft.changes.baseHash !== directContent?.baseHash) {
         throw new Error("编辑所用的模板版本已失效");

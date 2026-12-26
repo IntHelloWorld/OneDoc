@@ -8,6 +8,7 @@ use crate::template_pkg::authoring::writing::Protection;
 use std::collections::HashSet;
 
 use crate::template_pkg::raster;
+mod examples;
 mod fields;
 mod fixed;
 mod role;
@@ -27,6 +28,7 @@ pub(super) fn apply(
     protection: &mut Option<Protection>,
     form: &mut Option<StudioFieldForm>,
     profile: &mut crate::models::StyleProfile,
+    example_ids: &mut Vec<String>,
 ) -> Result<(), String> {
     if changes.base_hash != base_hash {
         return Err(STALE.into());
@@ -66,10 +68,13 @@ pub(super) fn apply(
                 if protection
                     .as_ref()
                     .is_some_and(|p| p.prefix_ids.contains(&id) || p.suffix_ids.contains(&id))
-                    && !fixed::whole_unit(current)
+                    && !crate::models::whole_unit(current)
                 {
                     return Err("[OD_PROTECTED] 此图片版式会使固定范围无法完整选择或解除".into());
                 }
+            }
+            StudioDirectOperation::SetExamples(change) => {
+                examples::apply(change, blocks, example_ids, protection, form, &mut issued)?;
             }
             StudioDirectOperation::SetFixed {
                 edge,
@@ -158,6 +163,7 @@ pub(super) fn apply(
                 }
                 fields::remove(form, &id, unbind_ids)?;
                 blocks.remove(index);
+                example_ids.retain(|example| example != &id);
             }
             StudioDirectOperation::Update { index, id, block } => {
                 let current = target(blocks, index, &id)?;
@@ -168,6 +174,12 @@ pub(super) fn apply(
         if let Some(fixed) = protection.as_ref() {
             fixed.validate(blocks)?;
         }
+        crate::template_pkg::authoring::examples::validate(
+            blocks,
+            example_ids,
+            protection.as_ref(),
+            form.as_ref(),
+        )?;
     }
     Ok(())
 }

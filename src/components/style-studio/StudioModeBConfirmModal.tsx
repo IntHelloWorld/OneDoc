@@ -31,6 +31,7 @@ import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
 export interface StudioModeBConfirmModalProps {
   open: boolean;
   directChanges?: StudioDirectChanges;
+  exampleCount?: number;
   directAuthoring?: boolean;
   forceCopy?: boolean;
   previewStale?: boolean;
@@ -81,7 +82,7 @@ export function StudioModeBConfirmModal(props: StudioModeBConfirmModalProps) {
 }
 
 function StudioModeBConfirmModalBody({
-  directAuthoring, directChanges,
+  directAuthoring, directChanges, exampleCount,
   forceCopy = false,
   previewStale,
   replacementReview,
@@ -294,6 +295,10 @@ function StudioModeBConfirmModalBody({
             <p className="rounded-lg bg-blue-50 px-3 py-2 text-blue-900 leading-5">
               模板将保留全部文字、表格和图片，包括填写项的示例原文和初始值。保存前请核对个人信息。
               新文档的填写项只带入明确设置的初始值，未设置时留空。固定范围内也可填写，其他固定内容受保护。
+              {!!exampleCount && <strong className="mt-2 block text-amber-900" data-testid="studio-save-examples">
+                {exampleCount} 项仅作示例的内容会随模板保存和导出，新建文档不含这些示例。
+                分享前可取消保存，在页边选择示例，删除或替换为通用示例。
+              </strong>}
             </p>
           )}
           {!directAuthoring && hasStructuralChanges && !saveAsNew && (

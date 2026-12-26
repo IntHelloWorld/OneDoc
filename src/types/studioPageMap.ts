@@ -98,6 +98,7 @@ export interface PrintedPage {
 /** The native session owns the baseline and stable IDs. Content always
  * describes the validated master used for this particular Word print. */
 export interface StudioDirectContent {
+  exampleIds?: string[];
   form?: StudioFieldForm;
   baseHash: string;
   blocks: DocBlock[];
@@ -135,7 +136,9 @@ export interface StudioFieldForm {
 }
 
 export type FixedEdge = "prefix" | "suffix";
+export type ExampleAction = "mark" | "restore" | "neutral" | "remove";
 export type StudioDirectOperation =
+  | { type: "setExamples"; action: ExampleAction; index: number; id: string; ids: string[]; unbindIds: string[]; unlockIds: string[] }
   | { type: "assignRole"; index: number; id: string; role: "body" | "h1" | "h2" | "h3" | "h4" }
   | { type: "placePicture"; index: number; id: string; placement: PicturePlacementStyle }
   | { type: "setFixed"; edge: FixedEdge; index: number; id: string; ids: string[] }
