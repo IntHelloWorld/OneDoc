@@ -16,25 +16,33 @@ fn source(body: &MasterBody) -> CheckedDocument {
 }
 
 fn with_heading_style(body: &MasterBody, native: Option<(&str, usize)>) -> CheckedDocument {
+    configured_style(body, native, |_, _| {})
+}
+
+fn configured_style(
+    body: &MasterBody,
+    native: Option<(&str, usize)>,
+    configure: impl FnOnce(&mut String, &mut Option<DoubleNumberingReport>),
+) -> CheckedDocument {
     let dir = TempTestDir::new("multi-body-word");
     let mut profile = preset_modern_report();
     profile.id = "multi-body-word".into();
     profile.numbering.enabled = true;
     let mut layout = crate::docx_compiler::build_builtin_shell_seed(&profile).unwrap();
-    let report = native.map(|(format, start)| {
-        let styles = std::str::from_utf8(&layout.styles_xml).unwrap();
-        let at=styles.find("w:styleId=\"Heading1\"").unwrap();
-        let insert = styles[at..].replacen("<w:pPr>",r#"<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="71"/></w:numPr>"#,1);
-        layout.styles_xml = format!("{}{insert}",&styles[..at]).into_bytes();
-        let numbering=std::str::from_utf8(&layout.numbering_xml).unwrap();
-        let list=format!(r#"<w:abstractNum w:abstractNumId="71"><w:lvl w:ilvl="0"><w:start w:val="{start}"/><w:numFmt w:val="{format}"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>"#);
-        layout.numbering_xml = numbering.replacen("<w:num ",&format!("{list}<w:num "),1)
-            .replace("</w:numbering>",r#"<w:num w:numId="71"><w:abstractNumId w:val="71"/></w:num></w:numbering>"#).into_bytes();
+    let mut styles = String::from_utf8(layout.styles_xml).unwrap();
+    let mut report = native.map(|(format, start)| {
+        number_style(&mut styles, "Heading1");
+        let numbering = std::str::from_utf8(&layout.numbering_xml).unwrap();
+        let list = format!(r#"<w:abstractNum w:abstractNumId="71"><w:lvl w:ilvl="0"><w:start w:val="{start}"/><w:numFmt w:val="{format}"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>"#);
+        layout.numbering_xml = numbering.replacen("<w:num ", &format!("{list}<w:num "), 1)
+            .replace("</w:numbering>", r#"<w:num w:numId="71"><w:abstractNumId w:val="71"/></w:num></w:numbering>"#).into_bytes();
         serde_json::from_value(json!({
             "hasNativeHeadingNumbering":true,"recommendedChoice":"native","summary":"",
             "affectedRoles":[{"role":"h1","styleId":"Heading1","styleName":"heading 1","numId":"71","ilvl":0}]
         })).unwrap()
     });
+    configure(&mut styles, &mut report);
+    layout.styles_xml = styles.into_bytes();
     let shell =
         template_pkg::build_builtin_dotx_from_parts(layout, authoring::WRITING, report).unwrap();
     persistence_tests::seed(
@@ -90,8 +98,7 @@ fn bookmark(id: &str) -> String {
     format!("odtoc1{}", &block_bookmark_name(id)[2..])
 }
 
-#[test]
-fn check_native_labels_even_without_contents_and_refuse_a_divergent_or_unsupported_list() {
+fn two_headings(linked: bool) -> MasterBody {
     let mut body = synthetic(false);
     body.owners[0] = owner(
         1,
@@ -103,16 +110,150 @@ fn check_native_labels_even_without_contents_and_refuse_a_divergent_or_unsupport
         false,
         json!([{"type":"heading","id":"b","text":"Plan","level":1}]),
     );
+    if linked {
+        body.owners[0].blocks.insert(
+            0,
+            serde_json::from_value(
+                json!({"type":"toc","id":"contents","title":"Contents","maxLevel":1}),
+            )
+            .unwrap(),
+        );
+    }
+    body
+}
+
+const NUM_PR: &str = r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="71"/></w:numPr>"#;
+
+fn number_style(styles: &mut String, id: &str) {
+    let at = styles.find(&format!("w:styleId=\"{id}\"")).unwrap();
+    let ppr = at + styles[at..].find("<w:pPr>").unwrap() + "<w:pPr>".len();
+    styles.insert_str(ppr, NUM_PR);
+}
+
+fn inherit_heading_number(styles: &mut String) {
+    let at = styles.find("w:styleId=\"Heading1\"").unwrap();
+    let inherited = styles[at..].replacen(NUM_PR, "", 1).replacen(
+        r#"<w:basedOn w:val="Normal"/>"#,
+        r#"<w:basedOn w:val="Parent"/>"#,
+        1,
+    );
+    let parent = format!(
+        r#"<w:style w:type="paragraph" w:styleId="Parent"><w:name w:val="Parent"/><w:pPr>{NUM_PR}</w:pPr></w:style>"#
+    );
+    *styles = format!(
+        "{}{}",
+        &styles[..at],
+        inherited.replace("</w:styles>", &format!("{parent}</w:styles>"))
+    );
+}
+
+fn refused(source: &CheckedDocument, reason: &str) {
+    let error = WordProjection::new(source, source.doc(), source.assets(), 5)
+        .err()
+        .expect("unsafe projection");
+    assert!(error.contains(reason), "{error}");
+}
+
+#[test]
+fn undeclared_native_numbering_in_a_style_or_its_parent_must_not_double_the_label() {
     for linked in [false, true] {
-        if linked {
-            body.owners[0].blocks.insert(
-                0,
-                serde_json::from_value(
-                    json!({"type":"toc","id":"contents","title":"Contents","maxLevel":1}),
-                )
-                .unwrap(),
-            );
+        let body = two_headings(linked);
+        for inherited in [false, true] {
+            for missing in [false, true] {
+                let file = configured_style(&body, Some(("decimal", 1)), |styles, report| {
+                    if inherited {
+                        inherit_heading_number(styles);
+                    }
+                    if missing {
+                        *report = None;
+                    } else {
+                        report.as_mut().unwrap().affected_roles.clear();
+                    }
+                });
+                refused(&file, "原生标题");
+            }
         }
+        let inherited = configured_style(&body, Some(("decimal", 1)), |styles, _| {
+            inherit_heading_number(styles)
+        });
+        assert_eq!(project(&inherited).outline()[1].prefix.trim(), "2.");
+        let suppressed = configured_style(&body, Some(("decimal", 7)), |styles, report| {
+            inherit_heading_number(styles);
+            report.as_mut().unwrap().recommended_choice = "suppress".into();
+        });
+        let projection = project(&suppressed);
+        let children = body_children(&string(
+            &parts(&projection.measurement().1.docx),
+            "word/document.xml",
+        ));
+        let paragraph = &children[if linked { 6 } else { 2 }];
+        assert!(paragraph.contains("2.") && paragraph.contains(r#"<w:numId w:val="0""#));
+    }
+}
+
+#[test]
+fn fixed_prose_must_not_consume_the_active_heading_list() {
+    for linked in [false, true] {
+        let file = configured_style(&two_headings(linked), Some(("decimal", 1)), |styles, _| {
+            number_style(styles, "Normal");
+        });
+        refused(&file, "原生标题");
+        let unused = configured_style(&two_headings(linked), Some(("decimal", 1)), |styles, _| {
+            number_style(styles, "OneDocQuote");
+        });
+        assert_eq!(project(&unused).outline()[1].prefix.trim(), "2.");
+    }
+}
+
+#[test]
+fn every_contents_depth_needs_a_target_and_complete_fields() {
+    let mut body = two_headings(true);
+    body.owners[2].blocks.insert(
+        0,
+        serde_json::from_value(json!(
+            {"type":"toc","id":"details","title":"Detailed","maxLevel":2}
+        ))
+        .unwrap(),
+    );
+    for owner in [0, 2] {
+        let DocBlock::Heading { level, .. } = &mut body.owners[owner].blocks[1] else {
+            panic!("expected heading")
+        };
+        *level = 2;
+    }
+    refused(&source(&body), "目录");
+    let DocBlock::Heading { level, .. } = &mut body.owners[0].blocks[1] else {
+        panic!("expected heading")
+    };
+    *level = 1;
+    let mut projection = project(&source(&body));
+    let names = projection
+        .outline()
+        .iter()
+        .map(|h| bookmark(&h.block_id))
+        .collect::<Vec<_>>();
+    for _ in 0..2 {
+        if !projection.needs_measurement() {
+            break;
+        }
+        let token = projection.measurement().0.to_owned();
+        projection
+            .measure(&token, names.iter().cloned().zip([1, 2]), 2)
+            .unwrap();
+    }
+    let xml = string(
+        &parts(&projection.finish(Disabled).unwrap().docx),
+        "word/document.xml",
+    );
+    assert_eq!(xml.matches(&format!("PAGEREF {} ", names[0])).count(), 2);
+    assert_eq!(xml.matches(&format!("PAGEREF {} ", names[1])).count(), 1);
+    assert!(!xml.contains(r#"w:dirty="true""#));
+}
+
+#[test]
+fn check_native_labels_even_without_contents_and_refuse_a_divergent_or_unsupported_list() {
+    for linked in [false, true] {
+        let body = two_headings(linked);
         let file = with_heading_style(&body, Some(("decimal", 1)));
         let mut projection = project(&file);
         let names: Vec<_> = projection

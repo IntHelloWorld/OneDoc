@@ -189,7 +189,7 @@ impl List {
 
 #[derive(Default)]
 pub(super) struct NativeNumbers {
-    levels: HashMap<u8, (u32, usize)>,
+    levels: HashMap<u8, (u32, usize, String)>,
     lists: HashMap<u32, List>,
 }
 
@@ -217,7 +217,7 @@ impl NativeNumbers {
                 entry.insert(List::read(&nodes, num)?);
             }
             let level = result.lists[&num].level_for(id, style.ilvl)?;
-            result.levels.insert(depth, (num, level));
+            result.levels.insert(depth, (num, level, id.to_string()));
         }
         // A retained list can already have consumed one or more counters.
         // Do not presume its first editable member starts at the list origin.
@@ -246,12 +246,18 @@ impl NativeNumbers {
         }
     }
 
+    pub(super) fn binding(&self, depth: u8) -> Option<(&str, u32)> {
+        self.levels
+            .get(&depth)
+            .map(|(id, _, style)| (style.as_str(), *id))
+    }
+
     pub(super) fn next(
         &mut self,
         depth: u8,
         numbered: Option<bool>,
     ) -> Result<Option<String>, String> {
-        let Some(&(id, level)) = self.levels.get(&depth) else {
+        let Some(&(id, level, _)) = self.levels.get(&depth) else {
             return Ok(None);
         };
         if numbered == Some(false) {

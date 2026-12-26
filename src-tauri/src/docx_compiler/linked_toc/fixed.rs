@@ -221,6 +221,18 @@ impl Outline {
         id.is_none_or(|id| self.resolve(id).is_some_and(|s| !s.hidden))
     }
 
+    // An absent or unbound pStyle uses the document's default paragraph
+    // style. A broken inheritance chain cannot establish the effective list.
+    pub(super) fn paragraph_num_id(&self, id: Option<&str>) -> Result<Option<u32>, String> {
+        let style = id
+            .filter(|name| self.styles.contains_key(*name))
+            .or(self.default_paragraph.as_deref());
+        match style {
+            Some(name) => Ok(self.resolve(name).ok_or("原生标题编号样式继承无效")?.num_id),
+            None => Ok(None),
+        }
+    }
+
     pub(super) fn rows(
         &self,
         fragment: &str,

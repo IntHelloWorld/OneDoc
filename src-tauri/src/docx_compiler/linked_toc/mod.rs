@@ -1,5 +1,6 @@
 mod emit;
 mod fixed;
+mod labels;
 mod numbering;
 mod pages;
 
@@ -18,58 +19,6 @@ use crate::template_pkg::PrefixTocStyles;
 use fixed::{Outline, RunLook};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
-
-impl super::NativeTocPolicy<'_> {
-    /// Word omits the application prefix on native heading styles. Verify
-    /// every such heading, including those outside the visible TOC depth or
-    /// in a document without a TOC, against the shared ordered outline.
-    pub(super) fn check_native_labels(
-        &self,
-        doc: &DocDocument,
-        ctx: &StyleRefContext,
-        styles: &str,
-        shell: &crate::template_pkg::SanitizedDotxShell,
-    ) -> Result<(), String> {
-        let Self::MultiBody { outline, .. } = self else {
-            return Ok(());
-        };
-        if ctx.native_heading_styles.is_empty() || outline.is_empty() {
-            return Ok(());
-        }
-        let mut numbers = numbering::NativeNumbers::new(
-            ctx,
-            &Outline::parse(styles)?,
-            shell.numbering_xml.as_deref(),
-            &shell.prefix_xml,
-        )?;
-        const INVALID: &str = "多正文的原生标题编号与文档大纲不匹配，请检查模板的编号样式";
-        let mut expected = outline.iter();
-        for block in &doc.blocks {
-            if let DocBlock::Heading {
-                id,
-                level,
-                text,
-                numbered,
-                ..
-            } = block
-            {
-                let entry = expected.next().ok_or(INVALID)?;
-                if entry.block_id != *id || entry.level != *level {
-                    return Err(INVALID.into());
-                }
-                if let Some(label) = numbers.next(*level, *numbered)? {
-                    if label.trim_end() != entry.prefix.trim_end() || entry.text != *text {
-                        return Err(INVALID.into());
-                    }
-                }
-            }
-        }
-        if expected.next().is_some() {
-            return Err(INVALID.into());
-        }
-        Ok(())
-    }
-}
 
 #[derive(Clone, Debug)]
 enum Target {
@@ -117,10 +66,18 @@ pub(super) fn active_layout<'a>(
         if layout.is_some() || !shell.prefix_xml.is_empty() || !shell.suffix_xml.is_empty() {
             return Err("多正文版式不能携带额外的固定内容或模板目录".into());
         }
-        let active = super::media_renderer::editable_toc_depths(doc)
-            .next()
-            .is_some();
-        return Ok((active, active.then_some(&GENERATED)));
+        // Each field includes levels 1..=depth. A heading visible in the
+        // shallowest contents is therefore required for every field to close
+        // with at least one linked row, even when deeper fields have targets.
+        let Some(depth) = super::media_renderer::editable_toc_depths(doc).min() else {
+            return Ok((false, None));
+        };
+        if !doc.blocks.iter().any(|block| {
+            matches!(block, DocBlock::Heading { level, .. } if (*level).clamp(1, 4) <= depth)
+        }) {
+            return Err("目录范围内没有可定位的标题".into());
+        }
+        return Ok((true, Some(&GENERATED)));
     }
     let prefix = layout.is_some_and(|l| l.prefix_max_level.is_some());
     if !prefix

@@ -345,18 +345,15 @@ pub(super) fn compile_with_toc_policy(
     let meta_opt = shell.existing_meta.as_ref();
     let snapshot = meta_opt.map(|m| &m.profile).unwrap_or(effective_style);
     let role_map: DotxRoleMap = meta_opt.map(|m| m.role_map.clone()).unwrap_or_default();
-    let has_native_dn = meta_opt
-        .and_then(|m| m.double_numbering.as_ref())
-        .map(|d| d.has_native_heading_numbering)
-        .unwrap_or(false);
+    let report = meta_opt.and_then(|m| m.double_numbering.as_ref());
+    let has_native_dn = report.is_some_and(|d| d.has_native_heading_numbering);
 
     let heading_numbering_mode = options
         .heading_numbering_override
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .or_else(|| {
-            meta_opt
-                .and_then(|m| m.double_numbering.as_ref())
+            report
                 .map(|d| d.recommended_choice.as_str())
                 .filter(|s| *s == "native" || *s == "suppress")
         })
@@ -412,7 +409,7 @@ pub(super) fn compile_with_toc_policy(
         role_map,
         native_heading_styles: super::body_emitter::native_heading_styles(
             &heading_numbering_mode,
-            meta_opt.and_then(|m| m.double_numbering.as_ref()),
+            report,
             &request,
         ),
         suppress_heading_roles,
@@ -421,7 +418,7 @@ pub(super) fn compile_with_toc_policy(
         list_ordered_start_num_id: merged_num.ordered_start_num_id,
         toc_style_ids: toc_plan.style_ids,
     };
-    toc.check_native_labels(doc, &ctx, &working_styles, shell)?;
+    let labels = toc.check_native_labels(doc, &ctx, &working_styles, shell)?;
     let linked_toc = if let Some(layout) = layout {
         let toc = super::linked_toc::LinkedToc::build(
             layout,
@@ -641,6 +638,9 @@ pub(super) fn compile_with_toc_policy(
         image_bindings.len() as u64,
         toc.probe(),
     )?;
+    if let Some(labels) = labels {
+        labels.verify(&doc_xml, &ledger)?;
+    }
     entries.insert("word/document.xml".to_string(), (doc_xml, compression));
 
     let custom_props_opt = build_deliverable_custom_props_xml(
