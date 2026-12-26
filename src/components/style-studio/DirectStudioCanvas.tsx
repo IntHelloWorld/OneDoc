@@ -214,6 +214,12 @@ function SessionCanvas({
 
   function apply(index: number, id: string, change: DirectStyleChange) {
     styleTarget(index, id);
+    if ("tableLayouts" in change) {
+      if (!onApplyStyle || content?.blocks[index]?.type !== "table") throw Error("请重新选择表格。");
+      onApplyStyle(id, change, profile);
+      active.current = undefined;
+      return;
+    }
     const reviewed = inspection.current;
     if (!onApplyStyle || !reviewed?.profile || reviewed.state !== state || reviewed.id !== id) {
       throw Error("请先检查当前段落或图片的格式。");

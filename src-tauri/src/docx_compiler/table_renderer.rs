@@ -418,7 +418,9 @@ pub(super) fn emit_table_block(
 
         let has_header = !headers.is_empty() || header_runs.is_some_and(|hr| !hr.is_empty());
         let row_count = rows.len().max(row_runs.map_or(0, |rr| rr.len()));
-        for index in 0..(row_count + usize::from(has_header)) {
+        let height = row_count + usize::from(has_header);
+        for index in 0..height {
+            let rule_row = layout.map_or(index, |l| l.pattern_row(index, height));
             let body_index = index.checked_sub(usize::from(has_header));
             let header = body_index.is_none();
             let (texts, rich, spec) = match body_index {
@@ -460,7 +462,7 @@ pub(super) fn emit_table_block(
                 }
             }
             if let Some(layout) = layout {
-                write_row_options(w, layout, index, header)?;
+                write_row_options(w, layout, rule_row, header)?;
             } else if header && tbl_spec.repeat_header {
                 write_empty(w, "w:tblHeader", &[])?;
             }
@@ -500,7 +502,7 @@ pub(super) fn emit_table_block(
                 if let Some(kind) = merge {
                     write_empty(w, "w:vMerge", &[("w:val", kind)])?;
                 }
-                let cell = layout.map(|l| l.cell_style(index, c));
+                let cell = layout.map(|l| l.cell_style(rule_row, l.pattern_column(c, col_count)));
                 if let Some(cell) = &cell {
                     write_cell_options(w, cell)?;
                 } else if mapped_tbl_style.is_none() {

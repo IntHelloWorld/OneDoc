@@ -1,7 +1,8 @@
 import type { DocBlock } from "../../types/document";
 import type {
-  TableBorder, TableBorders, TableCellStyle, TableLayout, TableMargins, TableRowStyle,
+  TableBorder, TableBorders, TableCellStyle, TableLayout, TableMargins, TableRowStyle, TableReuse, TableRunRule,
 } from "../../types/layouts";
+import { runTypographyError } from "../odxml/runTypography";
 import { isLayoutId, isLayoutName, MAX_LAYOUT_TWIPS } from "./headingLayouts";
 import { isPlainObject } from "./pointer";
 
@@ -77,7 +78,27 @@ function validColumns(value: unknown): boolean {
   return sum <= MAX_LAYOUT_TWIPS;
 }
 
+function validPattern(value: unknown): value is TableReuse {
+  if (!isPlainObject(value) || !integer(value.columns, 64) || !value.columns ||
+      !integer(value.bodyRows, 4095) || (value.bodyRows + 1) * value.columns > 65536) return false;
+  if (!Object.hasOwn(value, "runs")) return Object.keys(value).length === 2;
+  if (Object.keys(value).length !== 3 || !Array.isArray(value.runs) ||
+      !value.runs.length || value.runs.length > 4096) return false;
+  let previous = -1;
+  for (const rule of value.runs) {
+    if (!isPlainObject(rule)) return false;
+    const { row, col, ...format } = rule;
+    if (!integer(row, value.bodyRows) || !integer(col, value.columns - 1)
+        || row * 64 + col <= previous || !validFields<Omit<TableRunRule, "row" | "col">>(format, {
+          bold: flag, italic: flag, underline: flag, color, typography: item => !runTypographyError(item),
+        })) return false;
+    previous = row * 64 + col;
+  }
+  return true;
+}
+
 const layoutChecks: Checks<Omit<TableLayout, "id" | "name">> = {
+  reuse: validPattern,
   widthTwips: twips,
   columnTwips: validColumns,
   fixed: flag, repeatHeader: flag, compactAfter: flag,
@@ -102,7 +123,7 @@ export function validateTableLayouts(value: unknown): string | null {
     if (!isLayoutName(name)) {
       return "表格版式名称需为 1–64 个字符，不能含控制字符或首尾空格";
     }
-    if (!Object.keys(settings).length) return "请至少设置一项表格版式属性";
+    if (!Object.keys(settings).some(k => k !== "reuse")) return "请至少设置一项表格版式属性";
     for (const [key, option] of Object.entries(settings)) {
       if (!Object.hasOwn(layoutChecks, key)) return `表格版式包含未知属性 “${key}”`;
       if (!layoutChecks[key as keyof typeof layoutChecks](option)) {
@@ -113,15 +134,23 @@ export function validateTableLayouts(value: unknown): string | null {
         return `表格版式 “${name}” 的属性 “${key}” 无效`;
       }
     }
+    const pattern = settings.reuse as TableReuse | undefined;
+    if (pattern && !fitsColumns(pattern.columns, item as unknown as TableLayout)) {
+      return "可复用表格的行列数与版式不一致";
+    }
   }
   return null;
+}
+
+function fitsColumns(columns: number, layout: TableLayout) {
+  if (layout.columnTwips) return layout.columnTwips.length === columns;
+  return layout.widthTwips === undefined || layout.widthTwips === 0 || layout.widthTwips >= columns;
 }
 
 export function fitsTableLayout(table: Table, layout: TableLayout): boolean {
   const columns = table.headers.length || table.rows[0]?.length;
   if (!columns) return false;
-  if (layout.columnTwips) return layout.columnTwips.length === columns;
-  return layout.widthTwips === undefined || layout.widthTwips === 0 || layout.widthTwips >= columns;
+  return fitsColumns(columns, layout);
 }
 
 export function resolveTableLayout(table: Table, layouts?: readonly TableLayout[]): TableLayout | undefined {
@@ -161,8 +190,23 @@ function mergeCell(base: TableCellStyle, next?: TableCellStyle): TableCellStyle 
   return merged;
 }
 
+/** Matches TableLayout::pattern_row and pattern_column in the Word compiler. */
+function patternIndex(index: number, count: number, sample: number) {
+  if (index === 0 || sample === 1) return 0;
+  if (index + 1 === count) return sample - 1;
+  return 1 + (index - 1) % Math.max(sample - 2, 1);
+}
+
+export function tablePattern(layout: TableLayout, height: number, width: number) {
+  const pattern = layout.reuse;
+  return {
+    row: (r: number) => pattern?.bodyRows ? patternIndex(r, height, pattern.bodyRows + 1) : r,
+    col: (c: number) => pattern ? patternIndex(c, width, pattern.columns) : c,
+  };
+}
+
 /** Index sparse rules once. The caller supplies physical row and logical origin column. */
-export function resolveTableStyles(layout: TableLayout) {
+export function resolveTableStyles(layout: TableLayout, height = 0, width = 0) {
   const defaults = {
     ...layout.rowDefaults,
     cell: mergeCell(layout.margins ? { margins: layout.margins } : {}, layout.rowDefaults?.cell),
@@ -171,11 +215,12 @@ export function resolveTableStyles(layout: TableLayout) {
     row, { ...defaults, ...style, cell: mergeCell(defaults.cell, style.cell) },
   ]));
   const cells = new Map(layout.cells?.map(rule => [rule.row * 64 + rule.col, rule.style]));
-  const row = (index: number) => rows.get(index) ?? defaults;
+  const pattern = tablePattern(layout, height, width);
+  const row = (index: number) => rows.get(pattern.row(index)) ?? defaults;
   return {
     row,
     cell(index: number, col: number): TableCellStyle {
-      return mergeCell(row(index).cell, cells.get(index * 64 + col));
+      return mergeCell(row(index).cell, cells.get(pattern.row(index) * 64 + pattern.col(col)));
     },
   };
 }

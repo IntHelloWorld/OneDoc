@@ -91,6 +91,60 @@ async function open(scope?:"reusable"|"once",role?:string) {
 }
 
 describe("inspecting and changing one verified selection",() => {
+  it.each(["example","form"])("captures a whole %s table without changing its content, bindings or permissions", kind => {
+    const key = "f_"+"c".repeat(32);
+    const content: StudioDirectContent = {
+      baseHash:"a".repeat(64), blocks:[
+        { id:"t",type:"table",headers:["Name","Age"],rows:[["PRIVATE","25"]],grid:{layoutRef:"imported"} },
+        paragraph,
+      ],
+      tableLayouts:[{id:"imported",name:"Original",columnTwips:[1000,2000],repeatHeader:true,
+        rows:[{row:0,style:{cell:{fill:"#007799"}}}]}],
+      ...(kind === "form" ? {
+        protection:{prefixIds:["t"],suffixIds:[],editableFieldKeys:[]},
+        form:{definitions:[{key,label:"Secret label"}],occurrences:[{
+          key, occurrenceId:"o_"+"d".repeat(32),blockId:"t",cell:{row:1,col:0},start:0,end:7,
+        }]},
+      } : {exampleIds:["t"]}),
+    };
+    const original = structuredClone(content);
+    const unit: RailUnit = {
+      owner:{ blockId:"t",childIndex:4,zone:"editable",paragraphStart:0,paragraphEnd:5,marks:[],
+        unit:{ordinal:0,kind:"table",pictureCount:0} },
+      kind:"table",complete:true,pieces:[],
+    };
+    const point = { unit,pageNumber:1 };
+    const canAssign = vi.fn(() => true);
+    const feedback: RailFeedback = {
+      selection:{anchor:point,focus:point,units:[unit],editable:false},assignable:true,canAssign,
+    };
+    const apply = vi.fn();
+    const editor = { content,commit:vi.fn(),disabled:false,style:{profile,inspect:vi.fn(),apply} };
+    const props = {editor,feedback,editTrigger:createRef<HTMLButtonElement>(),emptyCurrent:() => true};
+    const ui = render(<DirectContentEditor {...props} />);
+    const capture = (suffix = "") => screen.getByTestId("studio-capture-table"+suffix);
+    fireEvent.click(capture());
+    fireEvent.change(capture("-name"),{target:{value:"Current"}});
+    expect(screen.getByText(/固定 2 列/)).toBeTruthy();
+    canAssign.mockReturnValueOnce(false);
+    fireEvent.click(capture("-save"));
+    expect(screen.getByRole("alert").textContent).toContain("重新选择");
+    expect(apply).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("取消"));
+    fireEvent.click(capture());
+    fireEvent.change(capture("-name"),{target:{value:"Current"}});
+    fireEvent.click(capture("-save"));
+    expect(apply).toHaveBeenCalledExactlyOnceWith(0,"t",{tableLayouts:[
+      content.tableLayouts![0],
+      expect.objectContaining({name:"Current",columnTwips:[1000,2000],reuse:{columns:2,bodyRows:1}}),
+    ]});
+    expect(JSON.stringify(apply.mock.calls)).not.toMatch(/PRIVATE|Secret label|occurrenceId/);
+    expect(content).toEqual(original);
+    expect(editor.commit).not.toHaveBeenCalled();
+    ui.rerender(<DirectContentEditor {...props} feedback={{ ...feedback, assignable:false }} />);
+    expect(screen.queryByTestId("studio-capture-table")).toBeNull();
+  });
+
   it("requires an explicit destination and scope, shows provenance and exact units, cancels without edits", async () => {
     const {apply,commit,inspect,onOpenChange} = setup();
     await open();

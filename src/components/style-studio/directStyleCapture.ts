@@ -4,6 +4,7 @@ import type { TypographyRole } from "./styleStudioHelpers";
 import { sourceFormatRows } from "./studioFormatComparison";
 
 export type DirectStyleChange =
+  | { tableLayouts: NonNullable<StyleProfile["tableLayouts"]> }
   | { role: TypographyRole; spec: TextStyleSpec }
   | { placement: PicturePlacementStyle };
 
@@ -151,6 +152,7 @@ export function captureTextStyle(report: SourceFormatReport, profile: StyleProfi
 export function applyStyleChange(
   profile: StyleProfile, change: DirectStyleChange, inspected: StyleProfile,
 ): StyleProfile {
+  if ("tableLayouts" in change) return { ...profile, tableLayouts: change.tableLayouts };
   if ("role" in change) {
     return { ...profile, typography: { ...profile.typography, [change.role]: change.spec } };
   }

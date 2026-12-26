@@ -93,6 +93,39 @@ fn grid_widths(xml: &str) -> Vec<u16> {
 }
 
 #[test]
+fn reusable_tables_extend_body_rules_keep_outer_edges_and_print_new_caption() {
+    let mut profile = style();
+    profile.table_layouts = Some(
+        serde_json::from_value(json!([{
+            "id":"orders","name":"Orders","widthTwips":4000,"repeatHeader":true,
+            "reuse":{"columns":3,"bodyRows":2},
+            "rows":[
+                {"row":0,"style":{"cell":{"fill":"#135796","align":"center"}}},
+                {"row":1,"style":{"heightTwips":470,"cell":{"paragraphFill":"#CAFEAB"}}},
+                {"row":2,"style":{"cell":{"borders":{"bottom":{"size":18}}}}}
+            ],
+            "cells":[{"row":1,"col":1,"style":{"align":"right","fill":"#113377"}}]
+        }]))
+        .unwrap(),
+    );
+    let block = serde_json::from_value(json!({
+        "type":"table","id":"fresh","grid":{"layoutRef":"orders"},"caption":"Current figures",
+        "headers":["Item","Cost","Qty","Total"],
+        "rows":[["Book","2","3","6"],["Paper","4","2","8"],["Pen","6","1","6"]]
+    }))
+    .unwrap();
+    let xml = render(&profile, block);
+    assert!(xml.find("Current figures").unwrap() < xml.find("<w:tbl>").unwrap());
+    let tbl = inner(&xml, "tbl");
+    assert_eq!(grid_widths(tbl), [1000, 1000, 1000, 1000]);
+    assert_eq!(tbl.matches("135796").count(), 4);
+    assert_eq!(tbl.matches("113377").count(), 4);
+    assert_eq!(tbl.matches("CAFEAB").count(), 8);
+    assert_eq!(tbl.matches(r#"w:sz="18""#).count(), 4);
+    assert_eq!(tbl.matches("w:tblHeader").count(), 1);
+}
+
+#[test]
 fn named_layout_retains_narrow_offsets_spans_and_independent_row_options() {
     let xml = render(&style(), table("t", "narrow"));
     let tbl = inner(&xml, "tbl");

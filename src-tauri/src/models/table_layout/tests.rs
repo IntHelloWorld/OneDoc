@@ -12,6 +12,49 @@ fn layout(body: Value) -> Value {
 }
 
 #[test]
+fn reusable_layout_round_trip_rejects_data_and_invalid_formatting() {
+    let source = json!([layout(json!({
+        "columnTwips":[200,400], "reuse":{"bodyRows":2,"columns":2,"runs":[
+            {"row":0,"col":1,"bold":false,"typography":{"sizeHalfPt":23}},
+            {"row":2,"col":0,"color":"#123456"}
+        ]}
+    }))]);
+    let layouts = deserialize_layouts(&source).unwrap().unwrap();
+    assert_eq!(serde_json::to_value(&layouts).unwrap(), source);
+    for extra in [
+        json!({"text":"SECRET"}),
+        json!({"fieldRef":"old"}),
+        json!({"id":"cell"}),
+        json!({"src":"assets/private"}),
+        json!({"typography":{"text":"SECRET"}}),
+        json!({"color":"abc"}),
+        json!({"row":3}),
+        json!({"bold":null}),
+        json!({"col":2}),
+    ] {
+        let mut bad = source.clone();
+        bad[0]["reuse"]["runs"][0]
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        assert!(deserialize_layouts(&bad).is_err(), "{extra}");
+    }
+    for invalid in [
+        json!(null),
+        json!([2, 2]),
+        json!({"columns":3,"bodyRows":2}),
+        json!({"columns":2,"bodyRows":4096}),
+        json!({"columns":2,"bodyRows":2,"runs":[]}),
+        json!({"columns":2,"bodyRows":2,"runs":[{"row":0,"col":1}]}),
+        json!({"columns":2,"bodyRows":2,"runs":[[0,0,true]]}),
+    ] {
+        let mut bad = source.clone();
+        bad[0]["reuse"] = invalid;
+        assert!(deserialize_layouts(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn table_layout_cascade_keeps_zeroes_false_flags_and_independent_fills() {
     let source = json!([layout(json!({
         "widthTwips":0, "columnTwips":[1,31679], "fixed":false, "repeatHeader":false,

@@ -24,6 +24,12 @@ pub struct TableLayout {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_record"
+    )]
+    pub reuse: Option<TableReuse>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
     pub width_twips: Option<u16>,
@@ -285,7 +291,86 @@ pub struct TableCellRule {
     pub style: CellStyle,
 }
 
+/// Formatting for fresh data. No cell text, field keys, object references or
+/// master identities are part of this contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TableReuse {
+    pub columns: usize,
+    pub body_rows: usize,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "rules"
+    )]
+    pub runs: Option<Vec<TableRunRule>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TableRunRule {
+    pub row: usize,
+    pub col: usize,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub bold: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub italic: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub underline: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub color: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub typography: Option<super::RunTypography>,
+}
+
+// Keep outer edges at the edges and cycle interior styles. A single
+// representative body row supplies every new row. Never repeat a header.
+fn pattern_index(index: usize, count: usize, sample: usize) -> usize {
+    if index == 0 || sample == 1 {
+        0
+    } else if index + 1 == count {
+        sample - 1
+    } else {
+        1 + (index - 1) % sample.saturating_sub(2).max(1)
+    }
+}
+
 impl TableLayout {
+    pub(crate) fn pattern_row(&self, index: usize, height: usize) -> usize {
+        match &self.reuse {
+            Some(pattern) if pattern.body_rows > 0 => {
+                pattern_index(index, height, pattern.body_rows + 1)
+            }
+            _ => index,
+        }
+    }
+
+    pub(crate) fn pattern_column(&self, index: usize, width: usize) -> usize {
+        self.reuse.as_ref().map_or(index, |pattern| {
+            pattern_index(index, width, pattern.columns)
+        })
+    }
+
     pub fn row_style(&self, row: usize) -> RowStyle {
         let mut style = self.row_defaults.clone().unwrap_or_default();
         if let Some(rules) = &self.rows {

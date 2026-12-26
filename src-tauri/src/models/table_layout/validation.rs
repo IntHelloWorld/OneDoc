@@ -119,6 +119,9 @@ fn validate_layout(layout: &TableLayout) -> Result<(), String> {
     if layout.width_twips.is_some_and(|n| n > MAX_TWIPS) {
         return Err("表格宽度需在 0 至 31680 缇之间".into());
     }
+    if let Some(pattern) = &layout.reuse {
+        validate_pattern(layout, pattern)?;
+    }
     if let Some(widths) = &layout.column_twips {
         if !(1..=MAX_TABLE_GRID_COLUMNS).contains(&widths.len())
             || widths.contains(&0)
@@ -159,6 +162,49 @@ fn validate_layout(layout: &TableLayout) -> Result<(), String> {
             }
             previous = Some(coord);
             validate_cell(&rule.style)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_pattern(layout: &TableLayout, pattern: &super::TableReuse) -> Result<(), String> {
+    if !(1..=MAX_TABLE_GRID_COLUMNS).contains(&pattern.columns)
+        || pattern.body_rows >= MAX_TABLE_GRID_ROWS
+        || (pattern.body_rows + 1) * pattern.columns > crate::models::MAX_TABLE_GRID_SLOTS
+        || layout
+            .column_twips
+            .as_ref()
+            .is_some_and(|w| w.len() != pattern.columns)
+        || (layout.column_twips.is_none()
+            && layout
+                .width_twips
+                .is_some_and(|w| w != 0 && usize::from(w) < pattern.columns))
+    {
+        return Err("可复用表格的行列数与版式不一致".into());
+    }
+    if let Some(runs) = &pattern.runs {
+        if !(1..=MAX_RULES).contains(&runs.len()) {
+            return Err("表格文字格式规则数量无效".into());
+        }
+        let mut previous = None;
+        for rule in runs {
+            let coord = (rule.row, rule.col);
+            if rule.row > pattern.body_rows
+                || rule.col >= pattern.columns
+                || previous.is_some_and(|p| p >= coord)
+                || rule.color.as_ref().is_some_and(|c| !is_rgb(c))
+                || (rule.bold.is_none()
+                    && rule.italic.is_none()
+                    && rule.underline.is_none()
+                    && rule.color.is_none()
+                    && rule.typography.is_none())
+            {
+                return Err("表格文字格式规则或位置无效".into());
+            }
+            if let Some(typography) = &rule.typography {
+                typography.validate()?;
+            }
+            previous = Some(coord);
         }
     }
     Ok(())

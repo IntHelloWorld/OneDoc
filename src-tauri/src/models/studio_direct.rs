@@ -21,6 +21,8 @@ pub struct StudioPageSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StudioDirectContent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_layouts: Option<Vec<super::TableLayout>>,
     pub settings: StudioPageSettings,
     pub base_hash: String,
     pub blocks: Vec<DocBlock>,

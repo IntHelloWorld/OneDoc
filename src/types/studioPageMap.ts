@@ -1,5 +1,6 @@
 import type { HeaderFooterConfig, PageSetup, PicturePlacementStyle, TemplateHeaderFooterLockInfo } from "./style";
 import type { DocBlock } from "./document";
+import type { TableLayout } from "./layouts";
 
 /** CPs are half-open offsets in a Word story. They are never JavaScript
  * string indices. Measurements use physical points from the displayed page's
@@ -108,6 +109,7 @@ export interface StudioPageSettings {
 }
 
 export interface StudioDirectContent {
+  tableLayouts?: TableLayout[];
   exampleIds?: string[];
   settings?: StudioPageSettings;
   form?: StudioFieldForm;

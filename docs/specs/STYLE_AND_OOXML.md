@@ -251,6 +251,15 @@ A profile can define 1–32 `tableLayouts`. Each layout needs a unique `id` matc
 
 A named layout replaces preset table decoration. Preserve mapped native styles, use the profile's table text roles for unmapped typography and format empty paragraph marks. A specific cell alignment takes precedence over column alignment. Tables without a reference follow the existing renderer.
 
+#### Captured table styles
+
+An optional `reuse` record makes a named layout available for [independent table creation](./TEMPLATE_AUTHORING.md#two-table-jobs). It travels in the existing profile, fingerprint and whole-array override. A layout still needs a table setting in addition to `reuse`. The original layout stays in place so opening the source again preserves its ordered references.
+
+- `columns` (1–64) and `bodyRows` (0–4,095) describe the formatting pattern. The first physical row supplies the header. The rectangle including that row has at most 65,536 positions. Explicit `columnTwips` must match `columns` and require that exact column count on reuse. Without them the preferred width rule still applies.
+- Optional `runs` contains 1–4,096 unique, ordered, in-bounds `row`, `col` records. Each has at least one of `bold`, `italic`, `underline`, `color` (`#RRGGBB`) and `typography` (the existing run typography contract). Capture the first run at each origin. These formatting properties seed fresh text runs once. They cannot carry cell text, equations, assets, field references or block IDs.
+- For row and cell rules and initial run formatting, keep the first and last positions and cycle interior positions in source order. A single source column supplies all new columns. With two source columns the second supplies additional columns. The header remains at row zero. A single body row supplies all data rows. A header-only source leaves the body to ordinary defaults. A single output column uses the first source column.
+- Header, body and caption inherit the template's corresponding typography roles. A new caption prints above the table. No formula, merge, omission or source caption content is inferred from the sample. Relative column weights without a named explicit grid cannot be captured. Original tables retain their own rules, permissions and data.
+
 #### Static drawing paragraphs
 
 [Paragraph artwork](./OD_FORMAT_AND_ODXML.md#static-drawings-and-wrapping-shapes) retains a single body ledger entry and ordinary paragraph style precedence. A new `image/x-wmf` part and internal image relationship carry the validated inline display. Transparent rectangles precede runs, use column and paragraph offsets, sit outside cells and reserve space above and below. Neither form emits an embedding. Changing an artwork paragraph requires ordinary DOCX export. Browser printing cannot render the display. PDF export requires Word or LibreOffice.

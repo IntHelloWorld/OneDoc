@@ -80,9 +80,28 @@ export interface TableRowStyle {
 export interface TableRowRule { row: number; style: TableRowStyle }
 export interface TableCellRule { row: number; col: number; style: TableCellStyle }
 
+/** The first run's character formatting only. Values and field references
+ * never belong to a table layout. */
+export interface TableRunRule {
+  row: number;
+  col: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  color?: string;
+  typography?: RunTypography;
+}
+
+export interface TableReuse {
+  columns: number;
+  bodyRows: number;
+  runs?: TableRunRule[];
+}
+
 export interface TableLayout {
   id: string;
   name: string;
+  reuse?: TableReuse;
   widthTwips?: number;
   columnTwips?: number[];
   fixed?: boolean;

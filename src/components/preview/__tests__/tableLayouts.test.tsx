@@ -5,6 +5,7 @@ import { odXmlToBlocks } from "../../../lib/odxml";
 import { useAppStore } from "../../../store/useAppStore";
 import type { DocBlock } from "../../../types/document";
 import type { TableLayout } from "../../../types/layouts";
+import { getModalStackDepth } from "../../common/ModalDialog";
 import { PagedPreview } from "../PagedPreview";
 
 vi.mock("../../../lib/tauri/runtime", async (importOriginal) => ({
@@ -54,6 +55,92 @@ afterEach(() => {
 });
 
 describe("table layout selection in the editable preview", () => {
+  it("rejects a stale insertion after a new selection and keeps the original document unchanged", () => {
+    const blocks = [table, { ...table, id:"second" }];
+    useAppStore.setState({
+      activeFileKind:"od",activeFileName:"stale.od",activeFilePath:null,
+      document:{ ...initial.document,blocks },
+      effectiveStyle:{ ...initial.effectiveStyle,tableLayouts:[{...layout,reuse:{columns:3,bodyRows:1}}] },
+      selectedBlockIds:[table.id],pendingDiff:null,
+    });
+    render(<PagedPreview />);
+    fireEvent.click(screen.getByTestId("insert-styled-table"));
+    fireEvent.change(screen.getByTestId("styled-table-data"), {target:{value:"A\tB\tC\n1\t2\t3"}});
+    act(() => useAppStore.setState({selectedBlockIds:["second"]}));
+    fireEvent.click(screen.getByTestId("styled-table-confirm"));
+    expect(screen.getByRole("alert").textContent).toContain("插入位置");
+    expect(state().document.blocks).toBe(blocks);
+  });
+
+  it("inserts from detached named formats, validates dimensions before commit and edits the fresh table", () => {
+    const before: DocBlock[] = [
+      { type:"paragraph", id:"first", runs:[{text:"Before"}] },
+      { type:"paragraph", id:"last", runs:[{text:"After"}] },
+    ];
+    const tableLayouts: TableLayout[] = [
+      { ...layout, reuse:{ columns:3,bodyRows:1 } },
+      { id:"flex",name:"Flexible",widthTwips:0,reuse:{ columns:2,bodyRows:1,
+        runs:[{row:0,col:0,bold:true}] } },
+      { id:"internal",name:"Imported",widthTwips:0 },
+    ];
+    useAppStore.setState({
+      activeFileKind:"od", activeFileName:"report.od", activeFilePath:null,
+      document:{ ...initial.document, blocks:before },
+      effectiveStyle:{ ...initial.effectiveStyle, tableLayouts },
+      selectedBlockIds:["first"], pendingDiff:null,
+    });
+    const previewInput = vi.fn();
+    const { container } = render(<div style={{ transform:"scale(0.9)", overflow:"hidden" }}
+      onPaste={previewInput} onInput={previewInput} onChange={previewInput} onSubmit={previewInput} onWheel={previewInput}>
+      <PagedPreview />
+    </div>);
+    const trigger = screen.getByTestId("insert-styled-table");
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name:"按版式建表" });
+    expect(dialog.parentElement).toBe(document.body);
+    expect(getModalStackDepth()).toBe(1);
+    const input = screen.getByTestId("styled-table-data");
+    expect(document.activeElement).toBe(input);
+    fireEvent.paste(input);
+    fireEvent.wheel(input);
+    fireEvent.input(input, { target:{ value:"A\tB\tC\n1\t2\t3" } });
+    expect(within(dialog).getByRole("table", { name:"数据预览" }).textContent).toBe("ABC123");
+    fireEvent.keyDown(screen.getByTestId("styled-table-confirm"), { key:"Tab" });
+    expect(document.activeElement).toBe(screen.getByTestId("styled-table-layout"));
+    fireEvent.keyDown(input, { key:"Escape" });
+    expect(getModalStackDepth()).toBe(0);
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(trigger);
+    const select = screen.getByTestId<HTMLSelectElement>("styled-table-layout");
+    expect(Array.from(select.options, item => item.value)).toEqual(["compact","flex"]);
+    fireEvent.change(screen.getByTestId("styled-table-data"), { target:{ value:"A\tB\tC\tD\n1\t2\t3\t4\n5\t6\t7\t8\n" } });
+    expect(screen.getByRole("alert").textContent).toContain("3 列");
+    expect(screen.getByTestId<HTMLButtonElement>("styled-table-confirm").disabled).toBe(true);
+    expect(state().document.blocks).toEqual(before);
+    fireEvent.change(select, { target:{ value:"flex" } });
+    fireEvent.change(screen.getByTestId("styled-table-caption"), { target:{ value:"New caption" } });
+    fireEvent.click(screen.getByTestId("styled-table-confirm"));
+    expect(previewInput).not.toHaveBeenCalled();
+    expect(getModalStackDepth()).toBe(0);
+    const inserted = state().document.blocks[1];
+    expect(inserted).toMatchObject({type:"table",headers:["A","B","C","D"],caption:"New caption",
+      rows:[["1","2","3","4"],["5","6","7","8"]],grid:{layoutRef:"flex"}});
+    expect(state().document.blocks).toEqual([before[0],inserted,before[1]]);
+    expect(state().selectedBlockIds).toEqual([inserted.id]);
+    expect(state().odDocXml).toContain('data-layout-ref="flex"');
+    act(() => state().undo());
+    expect(state().document.blocks).toEqual(before);
+    act(() => state().redo());
+    const card = container.querySelector<HTMLElement>('[data-block-id="'+inserted.id+'"]')!;
+    fireEvent.doubleClick(card);
+    fireEvent.change(within(card).getByLabelText("第 2 行第 3 列"), { target:{value:"Edited"} });
+    fireEvent.click(within(card).getByText("完成编辑"));
+    expect(state().document.blocks[1]).toMatchObject({ caption:"New caption", grid:{ layoutRef:"flex" },
+      rows:[["1","2","Edited","4"],["5","6","7","8"]] });
+    act(() => state().undo());
+    expect(state().document.blocks).toEqual([before[0],inserted,before[1]]);
+  });
+
   it("commits a text edit and explicit layout on one grid as one reversible change", () => {
     const card = openTable();
     fireEvent.doubleClick(card);

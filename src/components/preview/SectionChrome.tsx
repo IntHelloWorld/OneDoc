@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import type { TemplateSnippet } from "../../types/style";
+import { StyledTableButton } from "./StyledTableButton";
 import { OneDocAiPrismIcon } from "../common/BrandIcons";
 import {
   pageNumberStyleLabel,
@@ -175,6 +176,7 @@ export function InsertToolbar({
           <ImagePlus className="w-3 h-3 text-[#64748B]" strokeWidth={1.5} />
           <span>图片</span>
         </button>
+        <StyledTableButton />
         <button
           type="button"
           onClick={onInsertToc}

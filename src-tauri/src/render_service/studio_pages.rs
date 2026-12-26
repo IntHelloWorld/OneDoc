@@ -437,6 +437,7 @@ impl TemplateStudioSessionManager {
                             master.bytes,
                             projection,
                             authoring.then_some(StudioDirectContent {
+                                table_layouts: master.effective_profile.table_layouts,
                                 settings: master.settings,
                                 base_hash: master.base_hash,
                                 blocks: master.doc.blocks,

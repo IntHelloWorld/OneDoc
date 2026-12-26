@@ -63,7 +63,7 @@ function cellBox(
 export function TableContent({ block, style, highlight, renderInput }: TableContentProps) {
   const layout = resolveTableGrid(block);
   const named = resolveTableLayout(block, style.tableLayouts);
-  const styles = named && resolveTableStyles(named);
+  const styles = named && layout && resolveTableStyles(named, layout.rows.length, layout.cells[0].length);
   const mode = style.table.style;
   const borderColor = style.table.borderColor || "#CBD5E1";
   const padV = Math.max(3, style.table.cellPaddingPt);

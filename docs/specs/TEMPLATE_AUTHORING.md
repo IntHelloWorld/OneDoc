@@ -106,6 +106,10 @@ Keep page size, margins, section starts, headers, footers, page numbers and head
 
 A form can also supply a reusable style. Capturing a style does not grant permission to change the form. For incompatible dimensions or a merge spanning a repeat boundary, explain the conflict before changing anything. An inserted row receives new identities and no previous writer's values. A reusable style must work with new data and supported changes in row and column counts.
 
+In the editor, select the complete table from the page strip and choose `保存表格版式`. Review its first-row header, cell alignment, borders, widths and caption behavior. Give it a distinct name. Marking the original table as example-only leaves the saved layout available in new documents. Saving the layout alone keeps the original table in its current role.
+
+In a new `.od` document, use `按版式建表` on the insert toolbar. Choose a style, enter an optional new caption and paste tab-separated rows, including a header and at least one data row. The preview explains incompatible column counts before insertion. Changing the input or layout rechecks the proposed dimensions. See [captured table styles](./STYLE_AND_OOXML.md#captured-table-styles) for the exact adaptation rules.
+
 ## 5. What will Word actually print?
 
 Use the same canvas for editing and preview. **Show marks** changes only the overlays. **Preview content** determines which content goes through the real export and rendering pipeline.

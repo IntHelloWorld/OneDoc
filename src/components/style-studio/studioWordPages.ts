@@ -8,6 +8,7 @@ import type { Point, StudioDirectContent, StudioWordLayout } from "../../types/s
 import { readPrintedPage } from "./studioPdfObjects";
 import { validateExamples } from "./directExamplePlan";
 import { validateStudioFields } from "./directFieldPlan";
+import { tableLayoutIssue, validateTableLayouts } from "../../lib/style/tableLayouts";
 import { cancelRender, renderStudioPages } from "../../lib/tauri";
 import type { RenderStudioPagesRequest, StudioPagination } from "../../types/studioCompare";
 
@@ -357,6 +358,9 @@ export class StudioWordPages {
         }
         validateStudioFields(directContent);
         validateExamples(directContent);
+        const issue = validateTableLayouts(directContent.tableLayouts)
+          ?? tableLayoutIssue(directContent.blocks, directContent.tableLayouts);
+        if (issue) throw Error(issue);
       }
       if (snapshot.mode === "authoring" && snapshot.directDraft?.changes
           && snapshot.directDraft.changes.baseHash !== directContent?.baseHash) {

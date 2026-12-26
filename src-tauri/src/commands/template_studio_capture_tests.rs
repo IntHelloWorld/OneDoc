@@ -81,6 +81,95 @@ fn capture_master() -> Vec<u8> {
 }
 
 #[test]
+fn named_table_formats_survive_example_removal_in_detached_writing() {
+    use crate::models::StudioPageMode::{Complete, Starting};
+    let tmp = TempTestDir::new("named-table-instance");
+    let dir = tmp.path();
+    let manager = TemplateStudioSessionManager::default();
+    let blocks = serde_json::from_value(json!([
+        {"type":"paragraph","id":"survivor","runs":[{"text":"Live"}]},
+        {"type":"table","id":"old-example","headers":["SECRET","Value"],"rows":[["A","B"]],"grid":{}}
+    ])).unwrap();
+    let mut req = open(dir, &manager, blocks, None);
+    let base = print(&manager, &req).unwrap();
+    req.effective_profile.table_layouts = Some(
+        serde_json::from_value(json!([
+            {"id":"fixed-table","name":"Exact","columnTwips":[2000,3000],
+                "reuse":{"columns":2,"bodyRows":1,"runs":[{"row":0,"col":0,"bold":true}]}},
+            {"id":"flex-table","name":"Flexible","widthTwips":0,"reuse":{"columns":2,"bodyRows":1},
+                "cells":[{"row":0,"col":0,"style":{"fill":"#134567"}}]}
+        ]))
+        .unwrap(),
+    );
+    let edited = submit(
+        &req,
+        &base.base_hash,
+        json!([
+            {"type":"setExamples","action":"mark","index":1,"id":"old-example","ids":["old-example"],
+                "unlockIds":[],"unbindIds":[]}
+        ]),
+    );
+    let saved = save_studio_request(dir, &manager, edited).unwrap().entry;
+    let reopened = open_library(dir, &manager, &saved);
+    let complete = proof(&manager, &reopened, Complete).unwrap();
+    let starting = proof(&manager, &reopened, Starting).unwrap();
+    assert_eq!(complete.doc.blocks, base.doc.blocks);
+    assert_eq!(starting.doc.blocks.len(), 1);
+    assert_eq!(
+        complete.effective_profile.table_layouts,
+        req.effective_profile.table_layouts
+    );
+    assert_eq!(
+        starting.effective_profile.table_layouts,
+        req.effective_profile.table_layouts
+    );
+    let path = dir.join("tables.od");
+    let issued = create(dir, &path, &saved).unwrap();
+    assert!(issued.assets.is_empty());
+    fs::remove_file(dir.join(format!("{}.dotx", saved.id))).unwrap();
+    let payload = od_format::read_od_file(&path).unwrap();
+    let entry = payload.native_template.unwrap();
+    let mut doc = payload.document;
+    assert_eq!(
+        payload.template_snapshot.table_layouts,
+        req.effective_profile.table_layouts
+    );
+    assert!(!serde_json::to_string(&doc).unwrap().contains("SECRET"));
+    doc.blocks.push(
+        serde_json::from_value(json!({
+            "type":"table","id":"new","headers":["X","Y","Z"],"rows":[["1","2","3"],["4","5","6"]],
+            "grid":{"layoutRef":"flex-table"},"caption":"Current"
+        }))
+        .unwrap(),
+    );
+    let shell = od_format::resolve_native_shell_for_export(
+        None,
+        &mut [&mut doc],
+        &payload.template_snapshot,
+        Some(&entry.id),
+        Some(&entry.shell_hash),
+        entry.template_revision.as_deref(),
+        None,
+        Some(&path),
+    )
+    .unwrap()
+    .unwrap();
+    let (bytes, _) = crate::docx_compiler::compile_docx_with_native_shell_and_ledger(
+        &doc,
+        &payload.template_snapshot,
+        &shell,
+        None,
+        None,
+        None,
+        CompressionMethod::Deflated,
+    )
+    .unwrap();
+    let xml = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
+    assert!(xml.contains("Current") && xml.contains("134567") && xml.contains("Live"));
+    assert!(!xml.contains("SECRET") && !xml.contains("old-example"));
+}
+
+#[test]
 fn capture_master_has_distinct_local_exceptions_and_independent_destinations() {
     let tmp = TempTestDir::new("style-master");
     let bytes = capture_master();

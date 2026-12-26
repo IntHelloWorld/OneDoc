@@ -13,6 +13,7 @@ import { DirectFormCells } from "./DirectFormCells";
 import type { RailWindow } from "./studioWordPages";
 import { DirectFieldActions } from "./DirectFieldActions";
 import { DirectStyleActions } from "./DirectStyleActions";
+import { DirectTableCapture } from "./DirectTableCapture";
 import type { DirectStyleContext } from "./directStyleCapture";
 import { onTarget } from "./directFieldPlan";
 import { DirectTableField, DirectTextField, type ReadBlock } from "./DirectEditorFields";
@@ -159,6 +160,7 @@ export function DirectContentEditor({ editor, feedback, sheet, editTrigger, empt
         <Trash2 size={14} />删除{target.label}
       </button>}
       <DirectExampleActions editor={editor} feedback={feedback} />
+      <DirectTableCapture editor={editor} feedback={feedback} />
       <FixedRangeActions editor={editor} feedback={feedback} />
       {(!feedback.selection || target || !feedback.assignable) &&
         <span role="status" title={hint} className="truncate text-slate-600">{hint}</span>}
