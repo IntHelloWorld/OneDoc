@@ -1,8 +1,9 @@
 import { cloneStyleProfile } from "../../../presets/stylePresets";
+import { sessionFor, stillActive } from "../../../store/services/multiBodySession";
 import { useAppStore } from "../../../store/useAppStore";
 import { autoFixLintIssues, lintDocument } from "../../docLinter";
 import {
-  FIXED_STYLE_ERROR, isProtectedWriting, STALE_WRITING_ERROR, writingChangeIssue, writingRevision,
+  FIXED_STYLE_ERROR, isMultiBodyWriting, isProtectedWriting, STALE_WRITING_ERROR, writingChangeIssue, writingRevision,
 } from "../../writingPolicy";
 import { findReferencesToChangedNumbers } from "../../numbering";
 import { buildChangedReferenceSummary } from "../../odxml/index";
@@ -17,10 +18,36 @@ import {
   type ToolExecutionOutcome,
 } from "./shared";
 
+// Never forward diagnostics from a rejected writing snapshot to either model.
+function checkLive(store: AgentStoreState): ToolExecutionOutcome | undefined {
+  const current = useAppStore.getState();
+  if (!stillActive(current, store) || current.styleStudioOpen) {
+    return toolErr({ error: STALE_WRITING_ERROR });
+  }
+  try {
+    const { recovery, recoveryIssue } = sessionFor(current);
+    if (recovery || recoveryIssue) return toolErr({ error: "[OD_PROTECTED] 请先处理恢复草稿。" });
+  } catch {
+    return toolErr({ error: STALE_WRITING_ERROR });
+  }
+}
+
 export function executeInspectStyleProfile(
   _args: Record<string, unknown>,
   store: AgentStoreState
 ): ToolExecutionOutcome {
+  if (isMultiBodyWriting(store)) {
+    const issue = checkLive(store);
+    if (issue) return issue;
+    const { page, typography, table, numbering } = store.effectiveStyle;
+    const { enabled, h1Pattern, h2Pattern, h3Pattern, h4Pattern } = numbering;
+    // Only formatting used for writing. Library entries, source metadata,
+    // header text, examples and authoring layouts are not tool context.
+    return toolOk({
+      readOnly: true, availableStyles: [],
+      activeStyle: { page, typography, table, numbering: { enabled, h1Pattern, h2Pattern, h3Pattern, h4Pattern } },
+    });
+  }
   const active = store.getActiveStyle();
   const all = store.getAllStyles().map((s) => ({
     id: s.id,
@@ -91,27 +118,48 @@ export async function executeLintDocument(
   args: Record<string, unknown>,
   store: AgentStoreState
 ): Promise<ToolExecutionOutcome> {
-  const ownershipErr = checkEditableDocumentOwnership();
-  if (ownershipErr) {
-    return toolErr({ error: ownershipErr });
-  }
   const checkFonts = Boolean(args.checkFonts);
   const autoFix = Boolean(args.autoFix);
+  const multiBody = isMultiBodyWriting(store);
+  if (multiBody) {
+    if (autoFix) return toolErr({ error: "[OD_PROTECTED] 多正文文档只支持检查，请按可写区域提交修改建议。" });
+    const issue = checkLive(store);
+    if (issue) return issue;
+    if (checkFonts && !isTauriRuntime()) return toolErr({ error: "[OD_PROTECTED] 请在桌面端检查已安装的字体。" });
+  } else {
+    const ownershipErr = checkEditableDocumentOwnership();
+    if (ownershipErr) return toolErr({ error: ownershipErr });
+  }
   let fontChecks: FontCheckResult[] | undefined;
   if (checkFonts && isTauriRuntime()) {
     try {
       fontChecks = await checkInstalledFonts(collectStyleFontList());
     } catch {
+      if (multiBody) return toolErr({ error: "[OD_PROTECTED] 字体检查未完成，请重试。" });
       fontChecks = undefined;
     }
   }
 
-  if (autoFix && writingRevision(store) !== writingRevision(useAppStore.getState())) {
+  if (multiBody) {
+    if (checkFonts) {
+      const issue = checkLive(store);
+      if (issue) return issue;
+    }
+    const report = lintDocument(store.document, store.effectiveStyle, { fontChecks });
+    // Report committed content only. Do not replace the user's lint state or
+    // offer repairs that would operate across fixed and writable content.
+    const issues = report.issues.map(({ suggestion: _omit, ...item }) => ({ ...item, autoFixable: false }));
+    return toolOk({ ok: true, readOnly: true, autoFixed: false, fixedCount: 0, report: { ...report, issues } });
+  }
+  const current = useAppStore.getState();
+  if (isMultiBodyWriting(current) || current.activeFilePath !== store.activeFilePath ||
+      current.document.id !== store.document.id || current.editRevision !== store.editRevision ||
+      current.styleVersion !== store.styleVersion || writingRevision(store) !== writingRevision(current)) {
     return toolErr({ error: STALE_WRITING_ERROR });
   }
-  const curDoc = useAppStore.getState().document;
-  const curStyle = useAppStore.getState().getActiveStyle();
-  const activeNative = useAppStore.getState().activeNativeTemplate;
+  const curDoc = current.document;
+  const curStyle = current.getActiveStyle();
+  const activeNative = current.activeNativeTemplate;
   const nativeTemplate =
     activeNative && activeNative.id === curStyle.id ? activeNative : null;
   let fixedCount = 0;
@@ -189,25 +237,42 @@ export async function executeLintDocument(
   });
 }
 
-export async function executeExportDocx(
-  args: Record<string, unknown>,
-  store: AgentStoreState
+async function exportFile(
+  format: "docx" | "pdf", args: Record<string, unknown>, store: AgentStoreState
 ): Promise<ToolExecutionOutcome> {
-  const filename = args.filename ? String(args.filename) : undefined;
-  const out = await store.exportActiveDocx(filename);
-  return out
-    ? toolOk({ ok: true, outputPath: out })
-    : toolErr({ ok: false, outputPath: null });
+  const multiBody = isMultiBodyWriting(store);
+  if (multiBody) {
+    const issue = checkLive(store);
+    if (issue) return issue;
+    if (!isTauriRuntime() || store.activeNativeTemplate?.multiBody?.pending) {
+      return toolErr({ error: "[OD_PROTECTED] 请在桌面端完成审阅后再导出。" });
+    }
+  }
+  if (args.filename !== undefined && (typeof args.filename !== "string" || !args.filename.trim())) {
+    return toolErr({ ok: false, code: "EXPORT_FAILED", error: "输出文件名无效。" });
+  }
+  const failed = () => toolErr({ ok: false, code: "EXPORT_FAILED", error: "导出取消或未确认生成文件。" });
+  try {
+    const result = format === "docx"
+      ? { ok: true, outputPath: await store.exportActiveDocx(args.filename) }
+      : await store.exportActivePdf(args.filename);
+    if (multiBody || isMultiBodyWriting(useAppStore.getState())) {
+      if (!multiBody) return toolErr({ error: STALE_WRITING_ERROR });
+      const issue = checkLive(store);
+      if (issue) return issue;
+    }
+    if (result && "fallbackPrint" in result && result.fallbackPrint) {
+      return toolErr({ ok: false, code: "PRINT_PENDING", fallbackPrint: true, error: "已转交打印，尚未确认保存 PDF 文件。" });
+    }
+    if (result?.ok !== true || typeof result.outputPath !== "string" || !result.outputPath.trim()) return failed();
+    return toolOk(multiBody ? { ok: true, outputPath: result.outputPath } : result);
+  } catch {
+    return failed();
+  }
 }
 
-export async function executeExportPdf(
-  args: Record<string, unknown>,
-  store: AgentStoreState
-): Promise<ToolExecutionOutcome> {
-  const filename = args.filename ? String(args.filename) : undefined;
-  const res = await store.exportActivePdf(filename);
-  if (!res) {
-    return toolErr({ ok: false, message: "用户取消导出或未生成输出路径" });
-  }
-  return res.ok || res.fallbackPrint ? toolOk(res) : toolErr(res);
-}
+export const executeExportDocx = (args: Record<string, unknown>, store: AgentStoreState) =>
+  exportFile("docx", args, store);
+
+export const executeExportPdf = (args: Record<string, unknown>, store: AgentStoreState) =>
+  exportFile("pdf", args, store);

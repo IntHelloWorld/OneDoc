@@ -33,6 +33,17 @@ export function estimateTranscriptTokens(messages: AgentMessage[]): number {
   return total;
 }
 
+function hasMultiBodyContext(message: AgentMessage): boolean {
+  if (message.role === "system") {
+    return extractTextFromAgentMessage(message).startsWith("[multi-body-v1]");
+  }
+  // Session reload reconstructs the leading system message. Before the next
+  // prompt, the persisted discovery results still identify the writing mode.
+  return message.role === "toolResult" &&
+    (message.toolName === "od_tree" || message.toolName === "od_read") &&
+    /"multiBody"\s*:\s*true\b/.test(extractTextFromAgentMessage(message));
+}
+
 function createCompactionAbortError(signal: AbortSignal): Error {
   if (signal.reason instanceof Error) {
     return signal.reason;
@@ -101,16 +112,19 @@ export async function compactAgentTranscript(params: {
   const older = rest.slice(0, rest.length - keepRecent);
   const recent = rest.slice(rest.length - keepRecent);
 
+  const multiBody = params.messages.some(hasMultiBodyContext);
   const historyDigest = older
     .map((m) => {
+      if (multiBody && m.role === "toolResult") return "[toolResult]: 已省略历史工具结果";
       const txt = extractTextFromAgentMessage(m).slice(0, 600);
       return `[${m.role}]: ${txt}`;
     })
     .join("\n");
 
   const summaryCtx: Context = {
-    systemPrompt:
-      "你是文档写作会话摘要压缩器。请将以下多轮对话与工具执行记录浓缩成精炼的中文上下文摘要，务必保留文档目标、已确定的样式规范、关键数据口径和重要结论。",
+    systemPrompt: multiBody
+      ? "你是文档写作会话摘要压缩器。请用中文保留多正文写作目标、用户要求和结论，不要转录源码、路径、区块 ID 或版本。继续编辑前需调用 od_tree 和 od_read 重新获取目标与 expectedRevision。"
+      : "你是文档写作会话摘要压缩器。请将以下多轮对话与工具执行记录浓缩成精炼的中文上下文摘要，务必保留文档目标、已确定的样式规范、关键数据口径和重要结论。",
     messages: [
       {
         role: "user",

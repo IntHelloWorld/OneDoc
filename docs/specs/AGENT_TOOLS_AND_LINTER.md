@@ -23,7 +23,7 @@
 | | `od_read` | `sectionId?`, `startLine?`, `endLine?` | Rejects read-only files; returns constrained XHTML slice with plain 1-based line numbers (`N: ...`) by section or line range, section `revision`, and document `docRevision` |
 | | `od_search` | `query*`, `regex?`, `caseSensitive?`, `maxResults?` (default `30`, cap `100`) | Rejects read-only files; searches in-memory working AST (including unsaved edits and `pendingDiff`) across computed headings, body text, lists, quotes, code blocks, tables, captions, and TOCs; returns `line`, `sectionId`, `sectionTitle`, `snippet`, and `docRevision` |
 | | `od_edit` | `summary*`, `edits*`, `sectionId?`, `expectedRevision?` | Rejects read-only files; executes single-snapshot atomic MultiEdit (`oldText` and/or `startLine`/`endLine`) and submits result to canvas `PendingDiff` review (see Section 3) |
-| | `od_write` | `summary*`, `xml*`, `sectionId?`, `expectedRevision?` | Rejects read-only files; omits `sectionId` for full-document drafting or targets `sectionId` for section rewrite (protecting existing heading line), submitting to `PendingDiff` review (see Section 3) |
+| | `od_write` | `summary*`, `xml*`, `ownerId?`, `sectionId?`, `expectedRevision?` | Submit a full document or section for review. Multi-body writes require an owner and revision (see Section 3.7). |
 | **Style & Linting** | `inspect_style_profile` | None | Returns the complete active `StyleProfile` (`activeStyle`) and all `availableStyles` (`id`, `name`, `category`) |
 | | `update_style_profile` | `styleId?`, `bodyFontZh?`, `bodySizePt?`, `bodyLineSpacingValue?`, `bodyFirstLineIndentChars?`, `tableStyle?`, `numberingEnabled?` | Switches the bound template or writes document-scoped RFC 6901 overrides. The machine template library under `<app_data_dir>/templates/*.dotx` stays unchanged. An incompatible heading layout makes the switch return `isError: true` before any requested tweaks run. Invalid overrides also return `isError: true`. |
 | | `lint_document` | `autoFix?`, `checkFonts?` | Rejects read-only files; runs `lintDocument` (optionally calling `check_installed_fonts`); when `autoFix: true`, runs `autoFixLintIssues`, updates the document, refreshes `lintReport`, and reports `staleReferences` |
@@ -31,7 +31,7 @@
 | | `read_workspace_file` | `path*`, `offset?` (default `0`), `limit?` (default `12000`, clamped `[100, 50000]`) | Desktop-only; dispatches by extension to `extract_od_text` / `extract_docx_text` / `extract_pdf_text` / `read_text_file`, returning paged slice plus `hasMore`/`truncated` |
 | | `search_workspace` | `query*`, `maxResults?` (default `30`) | Desktop-only with open workspace; invokes Rust `search_workspace` for cross-format full-text search |
 | **Export** | `export_docx` | `filename?` | Calls `store.exportActiveDocx`; opens native save dialog if `filename` is omitted; user cancel returns `isError: true` |
-| | `export_pdf` | `filename?` | Calls `store.exportActivePdf`; `res.ok || res.fallbackPrint` succeeds, while cancel or engine failure returns `isError: true` |
+| | `export_pdf` | `filename?` | Require a successful result with an output path. Deferred printing returns `PRINT_PENDING`. Cancellation and export failures return `EXPORT_FAILED`. |
 
 ---
 
@@ -117,6 +117,32 @@ Both `od_edit` and `od_write` require the current `expectedRevision` for every p
 The Agent can change ordinary content between the fixed ends, including either inner boundary. Keep at least one body block. Changes to sections, fixed structure, formatting, bindings or shared styles are refused. Whole-document writes can set only declared single-line field values of at most 4096 UTF-16 units. Section writes preserve fields. A protected review stages title and value changes with the proposed blocks. The Store verifies the complete proposal again before accepting a single change, accepting all changes or updating a pending review.
 
 Policy failures return `isError: true` and a result with `ok: false`, `code: "OD_PROTECTED"` and a readable `error`. Optimistic conflicts retain `conflict: true` and the current revision. A denied batch, automatic fix or style change leaves the editor and pending proposal intact with no undo entry. [Writing policy contracts](../../tests/contracts/writingPolicy.test.ts) exercise these paths through the registered tools.
+
+---
+
+### 3.7 Checked multi-body writing
+
+All thirteen tools share the [typed registry](../../src/lib/agent/toolRegistry.ts) in the browser and Sidecar. The following rules apply when the active file advertises [multiple writable spans](./OD_FORMAT_AND_ODXML.md#18-multiple-writable-spans). A broken binding or unresolved recovery cannot authorize changes. The [working view](../../src/lib/agent/executors/multiBodyTools.ts) reads the pending proposal when present. Committed data stays unchanged until the user accepts a decision.
+
+| Tool | Scope | Authority and result |
+| --- | --- | --- |
+| `od_tree` | Document | Return the virtual outline, revision, ordered targets and declared fields. |
+| `od_read` | Document, section or line slice | Include canonical block IDs and report intersecting targets, even when one heading spans several owners. |
+| `od_search` | Document | Search visible text including filled occurrences and fixed prose. Return a matching block once with its owner, heading and source lines. |
+| `od_edit` | Explicit blocks or values | Resolve all changes against one snapshot and submit a single atomic proposal. |
+| `od_write` | One writable owner | Parse full or section source strictly. Preserve the complete structure, other owners and fields. |
+| `inspect_style_profile` | Committed document | Inspect the active style without returning a library catalog. |
+| `lint_document` | Committed document | Report issues. Refuse automatic fixes because they have no per-block authority. |
+| `update_style_profile` | Unavailable | A shared style update could change protected text. |
+| `list_workspace_files` | Workspace | List visible tracked metadata. A listed path confers no writing authority. |
+| `read_workspace_file` | Other listed files | Read ordinary references through their native readers. Read the active package through the checked tools only. |
+| `search_workspace` | Other listed files | Filter native hits to visible references. An ordinary extractor cannot decode a multi-body package. |
+| `export_docx` | Committed document | Use [checked delivery](./IPC_AND_SIDECAR_RPC.md#checked-writing-output) only after review. |
+| `export_pdf` | Committed document | Require a confirmed saved path. A pending print produces no file receipt. |
+
+Each target reports `ownerId`, `blockId`, `writable`, `operations`, `startLine` and `endLine`. A section or line range only narrows a read. Both writes require `summary` and `expectedRevision`. Supply `od_read.revision` with the same `sectionId`, otherwise use `docRevision`. The opaque revision binds the canonical XML to the active document, native session, disk and writing revisions, generation and pending token. A section also binds its own ID. Re-read after every decision, undo, save or switch. Conflicts return `OD_REVISION_CONFLICT` and `conflict: true`. Invalid scope returns `OD_PROTECTED`. Both errors set `isError: true` and preserve the valid pending review.
+
+For each [batch edit](../../src/lib/agent/executors/multiBodyEdits.ts), name the writable `ownerId` and `blockId` together. Supply a unique `oldText` within that block or absolute source lines, plus a string `newText`. Remove the displayed line number prefix. Keep indentation, identifiers, markers and block boundaries. Disjoint edits can target different owners. To update a linked value, submit only `fieldKey` and plain `newText` in an item using the whole-document revision. All its occurrences share one decision. For `od_write`, supply top-level `ownerId` and `xml` copied from the corresponding read, preserving the final newline on whole-document writes. Native replay validates the same before-images, generation and parent token used to construct the proposal.
 
 ---
 

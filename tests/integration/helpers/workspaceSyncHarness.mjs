@@ -185,6 +185,11 @@ if (!globalThis.__ONEDOC_WORKSPACE_SYNC_HOOKS__) {
             export const exportDocxRedline = async () => "";
             export const exportPdf = async () => ({ ok: false, message: "unused" });
             export const extractDocxStyleProfile = async () => { throw new Error("unused"); };
+            export const extractDocxText = async () => { throw new Error("Unexpected DOCX extraction"); };
+            export const extractOdText = async () => { throw new Error("Unexpected OD extraction"); };
+            export const extractPdfText = async () => { throw new Error("Unexpected PDF extraction"); };
+            export const readTextFile = async () => { throw new Error("Unexpected file read"); };
+            export const searchWorkspace = async () => { throw new Error("Unexpected workspace search"); };
             export const importDocxToAstWithMapping = (...args) => b().importDocxToAstWithMapping(...args);
             export const pickDocxFile = async () => null;
             export const pickImportDotxFile = async () => null;

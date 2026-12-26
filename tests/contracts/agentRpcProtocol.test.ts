@@ -24,7 +24,7 @@ vi.mock("../../src/lib/tauri", async (importOriginal) => {
   const { createTauriAgentBridgeMock } = await import(
     "../setup/agentBridgeMock"
   );
-  return createTauriAgentBridgeMock(actual, bridge);
+  return { ...createTauriAgentBridgeMock(actual, bridge), multiBodySession: vi.fn(async () => null) };
 });
 
 const originalFetch = globalThis.fetch;
@@ -40,6 +40,73 @@ describe("agentRpcProtocol: Sidecar agent_event lifecycle & browser SSE / abort"
   afterEach(() => {
     vi.useRealTimers();
     globalThis.fetch = originalFetch;
+  });
+
+  it("answers a posted request during a session transition without invoking the next document's writer", async () => {
+    const { useAppStore } = await import("../../src/store/useAppStore");
+    const { ensurePiSidecarWired } = await import("../../src/lib/agent");
+    const { agentRuntime } = await import("../../src/lib/agent/runtimeState");
+    await ensurePiSidecarWired();
+    const exportActiveDocx = vi.fn(async () => "should-not-exist.docx");
+    useAppStore.setState({ exportActiveDocx });
+    agentRuntime.inFlightSessionTransitions++;
+    try {
+      await bridge.toolRequestHandler!({ name: "export_docx", callId: "late", args: {}, instanceId: 1 });
+      const reply = bridge.sentCommands.find(c => c.command.callId === "late");
+      expect(reply?.command.isError).toBe(true);
+      expect(JSON.parse(String(reply?.command.result)).code).toBe("OD_PROTECTED");
+      expect(exportActiveDocx).not.toHaveBeenCalled();
+    } finally {
+      agentRuntime.inFlightSessionTransitions--;
+    }
+  });
+
+  it("refuses calls from an earlier native session even after reopening at the same path", async () => {
+    const { useAppStore } = await import("../../src/store/useAppStore");
+    const { sendAgentPrompt } = await import("../../src/lib/agent");
+    const store = useAppStore.getState();
+    store.setProviderConfig({ ...store.providerConfig, mode: "custom", id: "custom",
+      api: "openai-completions", baseUrl: "http://127.0.0.1:11434/v1", apiKey: "", model: "qwen2.5" });
+    const exportActiveDocx = vi.fn(async () => "unexpected.docx");
+    const reopen = (sessionId: string) => useAppStore.setState({
+      activeFileKind: "od", activeFilePath: "C:/writing/file.od", exportActiveDocx,
+      activeNativeTemplate: { multiBody: { key: { sessionId } } } as typeof store.activeNativeTemplate,
+    });
+    reopen("original");
+    await sendAgentPrompt("Inspect");
+    const { agentRuntime } = await import("../../src/lib/agent/runtimeState");
+    expect(agentRuntime.toolBinding?.instanceId).toBe(1);
+    reopen("reopened");
+    await bridge.toolRequestHandler!({ name: "od_read", callId: "previous", args: {}, instanceId: 1 });
+    const reply = bridge.sentCommands.find(c => c.command.callId === "previous");
+    expect(reply?.command.isError).toBe(true);
+    expect(JSON.parse(String(reply?.command.result)).error).toContain("文档或版本已变更");
+    expect(exportActiveDocx).not.toHaveBeenCalled();
+  });
+
+  it("stops an old browser tool batch after switching and leaves a newer run active", async () => {
+    bridge.isTauri = false;
+    const { useAppStore } = await import("../../src/store/useAppStore");
+    const { sendAgentPrompt, switchDocumentSession } = await import("../../src/lib/agent");
+    const store = useAppStore.getState();
+    store.setProviderConfig({ ...store.providerConfig, mode: "custom", id: "custom",
+      api: "openai-completions", baseUrl: "http://127.0.0.1:11434/v1", apiKey: "", model: "qwen2.5" });
+    const exportActiveDocx = vi.fn(async () => {
+      await switchDocumentSession("next");
+      useAppStore.getState().setAgentRunning(true, "new-run");
+      return "first.docx";
+    });
+    useAppStore.setState({ exportActiveDocx });
+    const delta = { tool_calls: [0, 1].map(index => ({
+      index, id: "call-" + index, function: { name: "export_docx", arguments: "{}" },
+    })) };
+    globalThis.fetch = vi.fn(async () => new Response(makeSseStream([
+      "data: " + JSON.stringify({ choices: [{ delta }] }) + "\n\n", "data: [DONE]\n\n",
+    ]), { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+    await sendAgentPrompt("Export");
+    expect(exportActiveDocx).toHaveBeenCalledTimes(1);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().isAgentRunning).toBe(true);
   });
 
   it("handles full Pi Sidecar agent_event streaming lifecycle (thinking -> tool -> text -> agent_end)", async () => {

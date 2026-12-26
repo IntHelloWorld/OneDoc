@@ -22,12 +22,15 @@ import {
 import {
   acceptInboundSidecarInstance,
   agentRuntime,
+  toolDocumentKey,
   alignConfigRevisionFromServer,
   allocateNextConfigRevision,
   isSidecarInstanceExited,
   isStoredLegacyMigrationPending,
 } from "./runtimeState";
 import { executeTool } from "./toolRegistry";
+import { toolErr } from "./executors/shared";
+import { STALE_WRITING_ERROR } from "../writingPolicy";
 
 export async function ensurePiListenersWired(): Promise<void> {
   if (!isTauriRuntime()) return;
@@ -46,10 +49,19 @@ export async function ensurePiListenersWired(): Promise<void> {
           }
 
           try {
-            const outcome = await executeTool(
-              req.name,
-              JSON.stringify(req.args ?? {})
-            );
+            // A posted event can outlive the document even on the same
+            // Sidecar instance. Resolve its host call without entering the
+            // next document, including for tools without revision arguments.
+            const generation = agentRuntime.sessionTransitionGeneration;
+            const binding = agentRuntime.toolBinding;
+            const current = () => agentRuntime.sessionTransitionGeneration === generation &&
+              (!binding || (binding.instanceId === reqInstanceId &&
+                binding.documentKey === toolDocumentKey(useAppStore.getState())));
+            const stale = () => toolErr({ error: STALE_WRITING_ERROR });
+            const result = agentRuntime.inFlightSessionTransitions > 0 || !current()
+              ? stale()
+              : await executeTool(req.name, JSON.stringify(req.args ?? {}));
+            const outcome = current() ? result : stale();
             // Re-check instance before replying so a slow tool call from an exited
             // or superseded instance NEVER delivers a result to a restarted instance.
             if (

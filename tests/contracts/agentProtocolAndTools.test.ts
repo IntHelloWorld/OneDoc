@@ -105,7 +105,7 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
       },
       od_write: {
         label: "起草或整章重写 XML",
-        props: ["summary", "xml", "sectionId", "expectedRevision"],
+        props: ["summary", "ownerId", "xml", "sectionId", "expectedRevision"],
         required: ["summary", "xml"],
       },
       inspect_style_profile: { label: "查看样式规范", props: [], required: [] },

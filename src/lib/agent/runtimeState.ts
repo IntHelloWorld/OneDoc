@@ -4,6 +4,7 @@ import {
 } from "../providerCatalog";
 import { STORAGE_PROVIDER_KEY } from "../providerUtils";
 import type { ProviderConfig } from "../../types/agent";
+import type { AppState } from "../../store/types";
 import type {
   ActiveLoginIntent,
   PendingUnknownDeleteRecord,
@@ -58,7 +59,14 @@ export const timedOutRpcCommands = new Map<
   }
 >();
 
+/** A turn may edit its own working generation. Reopening even the same
+ * file creates a different native session and must retire its old calls. */
+export function toolDocumentKey(state: Pick<AppState, "activeFilePath" | "document" | "activeNativeTemplate">): string {
+  return JSON.stringify([state.activeFilePath, state.document.id, state.activeNativeTemplate?.multiBody?.key.sessionId]);
+}
+
 export const agentRuntime = {
+  toolBinding: null as { instanceId: number; documentKey: string } | null,
   evictedExitedInstanceWatermark: 0,
   listenersWiredPromise: null as Promise<void> | null,
   startSidecarPromise: null as Promise<void> | null,

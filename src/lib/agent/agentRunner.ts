@@ -23,6 +23,7 @@ import {
 } from "./rpcTransport";
 import {
   agentRuntime,
+  toolDocumentKey,
   allocateNextConfigRevision,
   isSidecarInstanceExited,
   isStoredLegacyMigrationPending,
@@ -213,13 +214,20 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
     isStreaming: !desktop,
   });
 
+  // Edits and chained proposals can advance the writing generation. Only
+  // a change of document binding or Agent session retires the whole turn.
+  const generation = desktop ? ++agentRuntime.sessionTransitionGeneration : agentRuntime.sessionTransitionGeneration;
+  const documentKey = toolDocumentKey(store);
+  const currentTurn = () => generation === agentRuntime.sessionTransitionGeneration &&
+    toolDocumentKey(useAppStore.getState()) === documentKey;
+
   // Primary path: Pi Agent Sidecar via Tauri JSONL RPC
   if (desktop) {
     agentRuntime.promptStartInFlight = true;
-    agentRuntime.sessionTransitionGeneration += 1;
     let promptStartedOnServer = false;
     try {
       await ensurePiSidecarWired();
+      if (!currentTurn()) return;
       const targetInstanceId = agentRuntime.currentSidecarInstanceId;
       if (
         targetInstanceId === null ||
@@ -239,6 +247,7 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
         undefined,
         { expectedInstanceId: targetInstanceId }
       );
+      if (!currentTurn()) return;
       const confirmedInstanceId = cfgAck.instanceId ?? targetInstanceId;
       const confirmedConfigRevision = cfgAck.data.configRevision;
       if (
@@ -250,6 +259,7 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
           `[SIDECAR_INSTANCE_MISMATCH] 已确认配置的 Sidecar 实例 #${confirmedInstanceId ?? 0} 已退出或变更，已拒绝向未配置的新实例发送 prompt`
         );
       }
+      agentRuntime.toolBinding = { instanceId: confirmedInstanceId, documentKey };
       const promptAck = await sendPiCommandWithAckMeta(
         {
           type: "prompt",
@@ -268,7 +278,7 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
         {
           expectedInstanceId: confirmedInstanceId,
           onAckValidated: (_ackData, ackInstanceId) => {
-            if (ackInstanceId !== confirmedInstanceId) {
+            if (!currentTurn() || ackInstanceId !== confirmedInstanceId) {
               return;
             }
             promptStartedOnServer = true;
@@ -282,6 +292,7 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
           },
         }
       );
+      if (!currentTurn()) return;
       const deliveredId = promptAck.instanceId ?? confirmedInstanceId;
       if (deliveredId !== confirmedInstanceId) {
         throw new Error(
@@ -299,6 +310,7 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
         latestStore.setAgentRunning(true, `pi-${Date.now()}`);
       }
     } catch (e) {
+      if (!currentTurn()) return;
       const latestStore = useAppStore.getState();
       latestStore.updateMessage(assistantMsgId, {
         error: e instanceof Error ? e.message : String(e),
@@ -335,17 +347,20 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
 
   try {
     for (let step = 0; step < 8; step++) {
+      if (!currentTurn()) return;
       if (!useAppStore.getState().isAgentRunning && step > 0) break;
 
       const prefixText = combinedText ? `${combinedText}\n\n` : "";
       const turn = await runSingleLlmTurn(
         historyMsgs,
         (chunkText) => {
+          if (!currentTurn()) return;
           useAppStore.getState().updateMessage(assistantMsgId, {
             content: `${prefixText}${chunkText}`,
           });
         },
         (partialTools) => {
+          if (!currentTurn()) return;
           const liveLogs: ToolExecutionLog[] = partialTools.map((t) => ({
             id: t.id,
             name: t.name || "calling...",
@@ -358,6 +373,7 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
         }
       );
 
+      if (!currentTurn()) return;
       if (turn.content) {
         combinedText = `${prefixText}${turn.content}`;
       }
@@ -390,6 +406,7 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
       });
 
       for (const tc of turn.toolCalls) {
+        if (!currentTurn() || !useAppStore.getState().isAgentRunning) return;
         const logIdx = allToolLogs.length;
         allToolLogs.push({
           id: tc.id,
@@ -402,6 +419,7 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
         });
 
         const outcome = await executeTool(tc.name, tc.arguments);
+        if (!currentTurn()) return;
         allToolLogs[logIdx] = {
           ...allToolLogs[logIdx],
           resultPreview: outcome.result.slice(0, 180),
@@ -422,6 +440,7 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
       historyMsgs[0] = { role: "system", content: buildSystemPrompt() };
     }
   } catch (e) {
+    if (!currentTurn()) return;
     useAppStore.getState().updateMessage(assistantMsgId, {
       content: combinedText,
       tools: allToolLogs,
@@ -429,7 +448,9 @@ export async function sendAgentPrompt(userPrompt: string): Promise<void> {
       error: String(e),
     });
   } finally {
-    useAppStore.getState().setAgentRunning(false, null);
-    useAppStore.getState().updateMessage(assistantMsgId, { isStreaming: false });
+    if (currentTurn()) {
+      useAppStore.getState().setAgentRunning(false, null);
+      useAppStore.getState().updateMessage(assistantMsgId, { isStreaming: false });
+    }
   }
 }

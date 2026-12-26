@@ -1,6 +1,7 @@
 import { toOpenAiToolSchemas } from "@onedoc/agent-protocol";
 import { useAppStore } from "../../store/useAppStore";
 import { validateProviderExecution } from "../providerValidation";
+import { isMultiBodyWriting } from "../writingPolicy";
 import { isPlainJsonActive } from "./executors/shared";
 import { isStoredLegacyMigrationPending } from "./runtimeState";
 
@@ -18,8 +19,24 @@ export interface ChatApiMessage {
 
 const AGENT_TOOLS = toOpenAiToolSchemas();
 
+// Both runtimes use this prompt. Keep the capability marker in sync with
+// Sidecar compaction and discover the live working copy through the tools.
+const MULTI_BODY_PROMPT = [
+  "[multi-body-v1]",
+  "你是 OneDoc 多正文文档写作助手。请用简洁的中文回复。仅操作当前写作副本，不读取模板原件。",
+  "先调用 od_tree 查看结构，再调用 od_read 获取最新内容。od_search 用于定位，章节、行号或相同文字不能证明目标可写。",
+  "依据 targets 的 ownerId、blockId、writable 和 operations 选择明确允许的目标。填写项以 fields 列出的 fieldKey 和当前值为准。目标不明确时先请用户指定。",
+  "od_edit 和 od_write 均必须提供 summary 和 expectedRevision。指定 sectionId 时，expectedRevision 使用 od_read 返回的 revision，否则使用 docRevision。",
+  "od_edit 的 edits 每项指定 ownerId 和 blockId，按 oldText 或绝对行号 startLine 与 endLine 定位，并提供 newText。填写项只传 fieldKey 和纯文本 newText。整批基于同一版本。",
+  "od_write 在顶层指定一个可写 ownerId，xml 使用读取的完整范围并去掉行号栏。保留所有 ID 和固定内容，只修改该区域，不调整模板和编号。",
+  "修改会进入审阅区，不代表已接受或保存。提交、审阅、撤销、切换文件或版本冲突后，重新调用 od_tree 和 od_read，禁止复用旧目标和版本。",
+  "工作区工具仅用于查找和阅读列出的参考文件。inspect_style_profile 和 lint_document 只读，不使用 update_style_profile 或 autoFix。",
+  "用户完成审阅后可在桌面端调用 export_docx 或 export_pdf。仅当成功返回实际 outputPath 时报告文件已生成，打印、取消或失败均不算成功。",
+].join("\n");
+
 export function buildSystemPrompt(): string {
   const state = useAppStore.getState();
+  if (isMultiBodyWriting(state)) return MULTI_BODY_PROMPT;
   const style = state.getActiveStyle();
   const doc = state.document;
   const selected = state.selectedBlockIds;

@@ -139,7 +139,10 @@ describe("checked multi-body writing sessions", () => {
     expect(state().templateUpgradeBanner).toBeNull();
     expect(state().updateOdDocXml(p.docXml)).toBe(false);
     expect(state().updateDocument({ ...p.document, blocks: [] })).toBe(false);
-    expect((await executeTool("od_tree", "{}")).isError).toBe(true);
+    const tree = await executeTool("od_tree", "{}");
+    expect(tree.isError).toBe(false);
+    expect(JSON.parse(tree.result).targets.map((t: { writable: boolean }) => t.writable))
+      .toEqual(fields ? [true, false, true, true] : [true, false, true]);
     expect(await state().exportActiveRedlineDocx()).toBeNull();
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
     const { container } = render(<><TitleBar /><MultiBodyReader /></>);

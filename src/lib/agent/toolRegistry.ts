@@ -1,5 +1,6 @@
 import type { OneDocToolName } from "@onedoc/agent-protocol";
 import { useAppStore } from "../../store/useAppStore";
+import { writingTool } from "./executors/multiBodyTools";
 import {
   executeOdEdit,
   executeOdRead,
@@ -32,11 +33,11 @@ export type { ToolExecutionOutcome, ToolExecutor };
  * `ONEDOC_TOOL_DEFINITIONS` (`@onedoc/agent-protocol`) MUST have an executor here.
  */
 export const TOOL_EXECUTORS: Record<OneDocToolName, ToolExecutor> = {
-  od_tree: executeOdTree,
-  od_read: executeOdRead,
-  od_search: executeOdSearch,
-  od_edit: executeOdEdit,
-  od_write: executeOdWrite,
+  od_tree: writingTool("od_tree", executeOdTree),
+  od_read: writingTool("od_read", executeOdRead),
+  od_search: writingTool("od_search", executeOdSearch),
+  od_edit: writingTool("od_edit", executeOdEdit),
+  od_write: writingTool("od_write", executeOdWrite),
   inspect_style_profile: executeInspectStyleProfile,
   list_workspace_files: executeListWorkspaceFiles,
   read_workspace_file: executeReadWorkspaceFile,

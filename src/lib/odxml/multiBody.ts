@@ -98,20 +98,29 @@ function rejectWarnings(warnings: XmlNormalizeWarning[]): void {
   if (warnings.length) reject(warnings[0].line ?? 1, "多正文源码不允许自动修复或丢弃信息");
 }
 
-function serialize(policy: MultiBodyPolicy, doc: DocDocument): string {
+function serialize(policy: MultiBodyPolicy, doc: DocDocument, lineMap?: Map<string, [number, number]>): string {
   const issue = multiBodyIssue(policy, doc);
   if (issue) throw new Error(issue);
   const parts = [START];
   const fields = serializeFieldsBlock(doc.fields);
   if (fields) parts.push(fields);
+  let line = 3 + (fields ? fields.split("\n").length : 0);
   let index = 0;
   for (const owner of policy.owners) {
     parts.push(`  <od-owner id="${owner.id}">`);
+    line++;
     while (index < doc.blocks.length && multiBodyOwnerId(doc.blocks[index].id) === owner.id) {
       const block = doc.blocks[index++];
-      parts.push(serializeBlock(block, { includeIds: true }, "    "));
+      const text = serializeBlock(block, { includeIds: true }, "    ");
+      parts.push(text);
+      if (lineMap) {
+        const start = line;
+        line += text.split("\n").length;
+        lineMap.set(block.id, [start, line - 1]);
+      }
     }
     parts.push("  </od-owner>");
+    line++;
   }
   parts.push(END);
   return parts.join("\n");
@@ -153,8 +162,8 @@ export function multiBodyFromXml(policy: MultiBodyPolicy, base: DocDocument, xml
 }
 
 /** A byte-stable XML string alone cannot prove that the writer retained every typed property. */
-export function multiBodyToXml(policy: MultiBodyPolicy, doc: DocDocument): string {
-  const xml = serialize(policy, doc);
+export function multiBodyToXml(policy: MultiBodyPolicy, doc: DocDocument, lineMap?: Map<string, [number, number]>): string {
+  const xml = serialize(policy, doc, lineMap);
   const parsed = multiBodyFromXml(policy, doc, xml);
   if (!deepEqual(doc, parsed)) {
     const changed = doc.blocks.findIndex((block, i) => !deepEqual(block, parsed.blocks[i]));

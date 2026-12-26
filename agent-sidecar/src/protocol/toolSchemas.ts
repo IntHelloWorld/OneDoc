@@ -7,14 +7,14 @@ export const ONEDOC_TOOL_DEFINITIONS = [
     name: "od_tree",
     label: "读取文档章节大纲",
     description:
-      "【首选】获取当前 .od/语义文档的虚拟章节大纲（含每节 sectionId、计算后的 displayNumber、标题、起止行号、块数、字数）、总行数、文档版本号 docRevision、内嵌图片资产文件名清单，以及绑定模板名称、类别与多级标题自动编号状态（numberingEnabled 等）。",
+      "【首选】获取当前文档的虚拟章节大纲、行号、docRevision 与资源清单。多正文另返回 targets（ownerId、blockId、writable、operations）和 fields。章节和行号只定位，不授权。",
     parameters: { type: "object", properties: {} },
   },
   {
     name: "od_read",
     label: "读取文档 XML 切片",
     description:
-      "【首选】按虚拟章节 ID（sectionId）或 1-based 行号区间（startLine/endLine）读取当前文档的干净受限 XHTML 语义源码切片（无 id、自动编号开启时无 <num>），返回带标准纯行号栏的内容、节级 revision 与整篇 docRevision。",
+      "【首选】按 sectionId 或起止行号读取带行号的源码、节级 revision 与整篇 docRevision。多正文返回带原始 id 的源码、targets 和 fields，仅按允许的目标修改。普通文档返回无 id 的受限 XHTML。",
     parameters: {
       type: "object",
       properties: {
@@ -66,7 +66,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
     name: "od_edit",
     label: "精准批量编辑文档 XML",
     description:
-      "【首选】基于同一份当前文档快照执行单处或批量原子编辑（MultiEdit）。每项 edit 可用唯一匹配的 oldText 定位，或用 startLine/endLine 行号定位（使用行号时必须在顶层提供 expectedRevision）。所有 edit 基于同一原始快照匹配且区间互不重叠，任一项失败整批拒绝。newText 严禁写 id 与 style/font/size/class 等细节样式属性；自动编号开启时标题无需手写编号。提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf 及纯文本 .json。",
+      "【首选】在同一快照上按唯一 oldText 或绝对行号原子编辑，拒绝重叠和部分成功。行号或多正文必须提供 expectedRevision。多正文每项用 ownerId 与 blockId 指定可写块并保留原有标识，或单独用 fieldKey 改值。普通文档不得写 id。请勿添加细节样式。结果提交审阅。",
     parameters: {
       type: "object",
       properties: {
@@ -79,6 +79,9 @@ export const ONEDOC_TOOL_DEFINITIONS = [
           items: {
             type: "object",
             properties: {
+              ownerId: { type: "string", description: "多正文可写区域标识，配合 blockId 使用" },
+              blockId: { type: "string", description: "多正文中限定本项匹配的唯一块标识" },
+              fieldKey: { type: "string", description: "独立填写项键，只与纯文本 newText 配合，更新所有联动位置" },
               oldText: {
                 type: "string",
                 description:
@@ -96,7 +99,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
               newText: {
                 type: "string",
                 description:
-                  "替换后的新受限 XHTML 语义片段（严禁写 id 与 style/font/size/class 等细节样式属性；删除内容必须显式传空字符串）",
+                  "替换片段。删除文字显式传空字符串。多正文保留原有标识及标记，普通文档禁止写 id，填写值传单行纯文本",
               },
             },
             required: ["newText"],
@@ -120,15 +123,16 @@ export const ONEDOC_TOOL_DEFINITIONS = [
     name: "od_write",
     label: "起草或整章重写 XML",
     description:
-      "【首选】用于整篇起草文档（省略 sectionId，写入完整 <od-doc version=\"1\">...</od-doc>）或整章重写指定章节（传入 sectionId；若原节首块为标题，请以同级标题开头，否则自动保留原标题行）。严禁编写 id 与 style/font/size 等细节样式属性，启用自动编号时标题无需手写编号。提交至画布可视 Diff 审阅。禁止用于外部只读 .docx/.pdf 及纯文本 .json。",
+      "【首选】按完整源码或 sectionId 起草，提交审阅。多正文必须传 ownerId 与 expectedRevision，逐字保留区域、原有 id、块类型和顺序，只改所选可写区域。普通文档用无 id 的 od-doc 或章节片段，不写细节样式。",
     parameters: {
       type: "object",
       properties: {
         summary: { type: "string", description: "本次起草或整章重写的简短中文摘要" },
+        ownerId: { type: "string", description: "多正文必填，仅授权修改此可写区域" },
         xml: {
           type: "string",
           description:
-            "受限 XHTML 语义源码（整篇起草传完整 <od-doc version=\"1\">...</od-doc>；指定 sectionId 时若原节以标题开头请以同级标题开头，否则自动保留原标题行；严禁写 id 与 style/font/size 等细节样式属性）",
+            "普通文档传完整 od-doc 或章节片段。多正文传 od_read 的规范源码（去行号、保留缩进、标识和换行）",
         },
         sectionId: {
           type: "string",
