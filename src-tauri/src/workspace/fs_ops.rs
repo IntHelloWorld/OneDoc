@@ -1,4 +1,6 @@
-use super::rules::{detect_kind, should_ignore, MAX_TREE_DEPTH};
+use super::rules::{
+    detect_kind, private_artifact, private_path, public_path, should_ignore, MAX_TREE_DEPTH,
+};
 use crate::common::fs_io::write_exclusive_new_file;
 use crate::models::{FileTreeNode, WorkspaceFileContent};
 use base64::engine::general_purpose::STANDARD;
@@ -38,6 +40,18 @@ where
         return Ok(Vec::new());
     }
     let is_root = dir == root;
+    // Classify children of directory aliases by their actual parent, including
+    // Windows junctions that do not present as symbolic links.
+    let real_dir = if is_root {
+        public_path(dir)?
+    } else {
+        match dir.canonicalize() {
+            Ok(target) if private_path(&target) => return Ok(Vec::new()),
+            Ok(target) => target,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format_scan_io_error(false, "读取目录位置失败", &e)),
+        }
+    };
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if !is_root && e.kind() == std::io::ErrorKind::NotFound => {
@@ -56,7 +70,10 @@ where
         };
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if should_ignore(&name) {
+        if should_ignore(&name)
+            || private_artifact(&path)
+            || private_artifact(&real_dir.join(&name))
+        {
             continue;
         }
         let rel_raw = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
@@ -72,6 +89,21 @@ where
             Err(e) => return Err(format_scan_io_error(false, "读取目录项元数据失败", &e)),
         };
 
+        let link = match entry.file_type() {
+            Ok(kind) => kind.is_symlink(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format_scan_io_error(false, "读取目录项类型失败", &e)),
+        };
+        if link && !meta.is_dir() {
+            let target = match path.canonicalize() {
+                Ok(target) => target,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(format_scan_io_error(false, "读取链接目标失败", &e)),
+            };
+            if private_path(&target) || detect_kind(&path) != detect_kind(&target) {
+                continue;
+            }
+        }
         if meta.is_dir() {
             let children = build_tree_with_metadata(root, &path, depth + 1, read_meta)?;
             dirs.push(FileTreeNode {

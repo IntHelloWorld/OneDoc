@@ -56,6 +56,98 @@ fn test_sample_workspace_smoke_and_docx_zip() {
 }
 
 #[test]
+fn workspace_references_exclude_studio_proofs_from_direct_reads_and_search() {
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+    let app = config["identifier"].as_str().unwrap();
+    assert!(rules::should_ignore(app));
+    let dir = TempTestDir::new("onedoc_reference_visibility");
+    let root = dir.path();
+    let marker = "PrivateProofSentinel";
+    let ordinary = root.join("render-cache").join("ordinary.txt");
+    fs::create_dir_all(ordinary.parent().unwrap()).unwrap();
+    fs::write(&ordinary, "PublicReference").unwrap();
+    assert_eq!(
+        fs::read_to_string(reference_path(ordinary.to_str().unwrap()).unwrap()).unwrap(),
+        "PublicReference"
+    );
+    for name in [
+        "private.odtpl",
+        "library.dotx",
+        "com.onedoc.desktop/studio-sessions/id/normalized-source.docx",
+        "COM.ONEDOC.DESKTOP/render-cache/page.meta.json",
+        "com.onedoc.desktop/render-cache/tmp/onedoc_rs_in_123.docx",
+        "com.onedoc.desktop/render-cache/legacy-docx/private.docx",
+        "com.onedoc.desktop/template-edits/source.docx",
+        "onedoc_render_cache/print.pdf",
+        "onedoc_rs_out_123.pdf",
+        "onedoc_rw_doc_123/print.docx",
+        "onedoc_rw_lo_123/source.docx",
+        "onedoc_rw_conv_123/legacy.doc",
+        "onedoc_word_pdf_123/source.docx",
+        "onedoc_lo_123/export_source.docx",
+        "onedoc_browser_pdf_123/profile/history.json",
+    ] {
+        let file = root.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, marker).unwrap();
+        assert!(reference_path(file.to_str().unwrap()).is_err(), "{name}");
+    }
+    let source = root.join(app).join("studio-sessions/id");
+    let disguised_root = source.to_str().unwrap();
+    assert!(scan_workspace(disguised_root).is_err());
+    assert!(search_workspace(disguised_root, marker, None, None).is_err());
+    let root = root.to_str().unwrap();
+    let tree = scan_workspace(root).unwrap();
+    assert_eq!(tree.len(), 1);
+    assert_eq!(tree[0].children.as_ref().unwrap()[0].name, "ordinary.txt");
+    assert!(search_workspace(root, marker, None, None)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        search_workspace(root, "PublicReference", None, None)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn isolated_desktop_identifier_does_not_expose_generated_references() {
+    let dir = TempTestDir::new("onedoc_isolated_desktop");
+    let root = dir.path().join("alternate.application");
+    let key = "a".repeat(64);
+    for path in [
+        format!("render-cache/{key}.pdf"),
+        format!("render-cache/{key}.meta.json"),
+        "render-cache/tmp/staging.docx".into(),
+        "render-cache/legacy-docx/legacy.docx".into(),
+        "template-edits/tpl-edit-abc123.docx".into(),
+        "studio-sessions/custom-id/normalized-source.docx".into(),
+    ] {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "PrivateProofSentinel").unwrap();
+        assert!(reference_path(file.to_str().unwrap()).is_err());
+    }
+    let folder = root.join("render-cache");
+    let alias = folder.join("other").join("..").join(format!("{key}.pdf"));
+    fs::create_dir(folder.join("other")).unwrap();
+    assert!(!rules::private_path(&alias));
+    assert!(reference_path(alias.to_str().unwrap()).is_err());
+    fs::write(folder.join("notes.txt"), "public").unwrap();
+    let files = scan_workspace(folder.to_str().unwrap()).unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0].name, "other");
+    assert_eq!(files[1].name, "notes.txt");
+    assert!(
+        search_workspace(root.to_str().unwrap(), "PrivateProofSentinel", None, None)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn test_json_treated_as_txt_and_lockfiles_ignored() {
     let tmp_dir = TempTestDir::new("onedoc_workspace_json_txt_test");
     let tmp = tmp_dir.path();

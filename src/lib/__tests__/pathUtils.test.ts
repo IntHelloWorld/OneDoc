@@ -8,6 +8,16 @@ import {
 } from "../pathUtils";
 
 describe("pathUtils", () => {
+  it("omits Studio artifacts without hiding similarly named project folders", () => {
+    const root = "C:/work";
+    expect(isWorkspaceTrackedPath("C:\\work\\app\\studio-sessions\\custom\\normalized-source.docx", root)).toBe(false);
+    expect(isWorkspaceTrackedPath(root + "/render-cache/" + "a".repeat(64) + ".pdf", root)).toBe(false);
+    expect(isWorkspaceTrackedPath(root + "/render-cache/notes.pdf", root)).toBe(true);
+    expect(isWorkspaceTrackedPath(root + "/studio-sessions/notes.docx", root)).toBe(true);
+    expect(isWorkspaceTrackedPath("/work/onedoc_rs_out_abc.pdf", "/work")).toBe(false);
+    expect(isWorkspaceTrackedPath("/work/a\\onedoc_rs_out_abc.pdf", "/work")).toBe(true);
+  });
+
   it("tracks .doc alongside .docx, .od, .pdf, .md, .txt, and .json inside workspace bounds", () => {
     const ws = "C:\\Work\\Project";
     expect(isWorkspaceTrackedPath("C:\\Work\\Project\\report.doc", ws, "win32")).toBe(true);

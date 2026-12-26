@@ -1,4 +1,4 @@
-use super::rules::{detect_kind, should_ignore};
+use super::rules::{detect_kind, private_artifact, public_path, reference_path, should_ignore};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,8 @@ pub struct WorkspaceSearchHit {
 pub(super) const MAX_PLAIN_TEXT_SEARCH_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB
 
 fn read_searchable_lines(path: &Path, kind: &str) -> Option<Vec<String>> {
-    let path_str = path.to_string_lossy();
+    let path_str = reference_path(path.to_str()?).ok()?;
+    let path = Path::new(&path_str);
     match kind {
         "md" => {
             let content = fs::read_to_string(path).ok()?;
@@ -111,6 +112,7 @@ pub fn search_workspace(
     if !root.exists() || !root.is_dir() {
         return Err("工作区目录不存在".to_string());
     }
+    public_path(root)?;
 
     let clean_query = query.trim();
     if clean_query.is_empty() {
@@ -129,7 +131,7 @@ pub fn search_workspace(
                 return true;
             }
             let name = entry.file_name().to_string_lossy();
-            !should_ignore(&name)
+            !should_ignore(&name) && !private_artifact(entry.path())
         });
 
     for entry in walker.flatten() {

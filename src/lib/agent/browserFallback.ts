@@ -3,6 +3,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { validateProviderExecution } from "../providerValidation";
 import { isMultiBodyWriting } from "../writingPolicy";
 import { isPlainJsonActive } from "./executors/shared";
+import { referenceAttachments } from "./executors/workspaceTools";
 import { isStoredLegacyMigrationPending } from "./runtimeState";
 
 export interface ChatApiMessage {
@@ -40,7 +41,7 @@ export function buildSystemPrompt(): string {
   const style = state.getActiveStyle();
   const doc = state.document;
   const selected = state.selectedBlockIds;
-  const attached = state.attachedFiles;
+  const attached = referenceAttachments(state);
   const isReadOnlyExternal =
     state.activeFileKind === "docx" || state.activeFileKind === "pdf";
   const isPlainJson = isPlainJsonActive();

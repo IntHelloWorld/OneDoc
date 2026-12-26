@@ -91,6 +91,68 @@ beforeEach(() => {
 });
 
 describe("Direct masters and writing snapshots", () => {
+  it("publishes only the native writing projection through the first change, undo and recovery", async () => {
+    const library = {
+      ...master, templateRevision: "authoring", exampleCount: 2,
+      doubleNumbering: {
+        ...master.doubleNumbering!, summary: "PRIVATE_REPORT", sampleExpectedHeading: "PRIVATE_HEADING",
+      },
+    };
+    useAppStore.setState({
+      dotxTemplates: [library], autoSaveEnabled: false,
+      odAssets: { "assets/PRIVATE_OLD.png": "data:private" },
+      undoStack: [{ ...store().document, title: "PRIVATE_HISTORY" }],
+    });
+    const old = store().document;
+    const activation: string[] = [];
+    const unsubscribe = useAppStore.subscribe(s => {
+      if (s.document === old && s.activeFilePath === "C:/ws/a.od") return;
+      activation.push(JSON.stringify([
+        s.document, s.odDocXml, s.odAssets, s.odManifest, s.activeNativeTemplate,
+        s.undoStack, s.redoStack, s.pendingDiff, s.pendingOdRecoveryDraft, s.odCorruptError,
+      ]));
+    });
+    try {
+      bridge.writeOdFile.mockImplementationOnce(async (path: string, draft: DocDocument) => {
+        expect(draft.blocks).toEqual([]);
+        expect(draft.fields).toBeUndefined();
+        expect(activation).toEqual([]);
+        return {
+          path, manifest: { docId: draft.id }, diskRevision: "live-disk", writingTemplate: writing,
+          assets: { "assets/kept.png": "data:live" }, warnings: [],
+          document: {
+            ...draft, blocks: [
+              { type: "paragraph", id: "body", runs: [{ text: "Writing text" }] },
+              { type: "image", id: "image", src: "assets/kept.png" },
+            ],
+          },
+        };
+      });
+      expect(await store().createNewDocumentFile("draft", "od", { nativeEntry: library })).toBe(true);
+      expect(JSON.stringify(bridge.writeOdFile.mock.calls)).not.toContain("PRIVATE");
+      expect(activation.length).toBeGreaterThan(0);
+      expect(store().activeNativeTemplate).toBe(writing);
+      expect(store().undoStack).toEqual([]);
+      expect(store().odAssets).toEqual({ "assets/kept.png": "data:live" });
+      const xml = store().odDocXml;
+      expect(xml).toContain("Writing text");
+      expect(store().updateOdDocXml(xml.replace("Writing text", "New text"))).toBe(true);
+      expect(store().undoStack).toHaveLength(1);
+      await store().undo();
+      expect(store().odDocXml).toContain("Writing text");
+      const broken = store().odDocXml.slice(0, -4);
+      expect(store().updateOdDocXml(broken)).toBe(false);
+      store().flushOdRecoveryDraft();
+      await vi.waitFor(() => expect(bridge.saveRecoveryDraft).toHaveBeenCalledWith(expect.objectContaining({
+        xml: broken, docId: store().document.id, diskRevision: "live-disk",
+      })));
+      expect(JSON.stringify(bridge.saveRecoveryDraft.mock.calls)).not.toContain("PRIVATE");
+      expect(activation.join("")).not.toContain("PRIVATE");
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("keeps a writing snapshot independent on reopen, same-hash reimport and upgrade", async () => {
     useAppStore.setState({ dotxTemplates: [master] });
     bridge.readOdFile.mockResolvedValue({

@@ -179,9 +179,11 @@ pub async fn check_installed_fonts(fonts: Vec<String>) -> Result<Vec<FontCheckRe
 
 #[tauri::command]
 pub async fn extract_pdf_text(path: String) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || pdf_reader::extract_pdf_text(&path))
-        .await
-        .map_err(|e| format!("PDF 解析任务失败: {e}"))?
+    tokio::task::spawn_blocking(move || {
+        pdf_reader::extract_pdf_text(&crate::workspace::reference_path(&path)?)
+    })
+    .await
+    .map_err(|e| format!("PDF 解析任务失败: {e}"))?
 }
 
 fn validate_external_url(url: &str) -> Result<&str, String> {

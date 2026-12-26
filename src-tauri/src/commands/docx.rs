@@ -160,6 +160,9 @@ async fn extract_docx_text_inner(
     manager: &RenderServiceManager,
     path: String,
 ) -> Result<String, String> {
+    let path = tokio::task::spawn_blocking(move || crate::workspace::reference_path(&path))
+        .await
+        .map_err(|e| format!("检查 Word 参考文件失败: {e}"))??;
     let resolved = resolve_word_path_string(manager, &path).await?;
     tokio::task::spawn_blocking(move || docx_inspector::extract_docx_text(&resolved))
         .await
@@ -234,6 +237,16 @@ mod tests {
             .await
             .expect("async extract_docx_text should succeed");
         assert!(extracted_text.contains("异步解析验证正文段落内容"));
+
+        let proof_dir = tmp.path().join("com.onedoc.desktop/studio-sessions/active");
+        std::fs::create_dir_all(&proof_dir).unwrap();
+        let proof = proof_dir.join("normalized-source.docx");
+        std::fs::copy(&docx_path, &proof).unwrap();
+        assert!(
+            extract_docx_text_inner(&manager, proof.to_string_lossy().into_owned())
+                .await
+                .is_err()
+        );
 
         let extracted_style = extract_docx_style_profile_inner(&manager, path_str, style)
             .await

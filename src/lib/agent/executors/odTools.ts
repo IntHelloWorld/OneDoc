@@ -1,4 +1,6 @@
 import type { DocBlock } from "../../../types/document";
+import { collectReferencedAssetPaths } from "../../../store/services/assetManager";
+import { isWritingSnapshot } from "../../writingPolicy";
 import {
   applyAtomicBatchXmlEdits,
   buildChangedReferenceSummary,
@@ -58,7 +60,10 @@ export function executeOdTree(
         charCount: s.charCount,
       }));
   // Asset filenames ONLY — NEVER expose base64 data URIs!
-  const assets = Object.keys(store.odAssets).sort();
+  const live = isWritingSnapshot(store.activeNativeTemplate)
+    ? collectReferencedAssetPaths([snapshot.blocks])
+    : undefined;
+  const assets = Object.keys(store.odAssets).filter(path => !live || live.has(path)).sort();
   // Slim template metadata ONLY — NEVER dump font/size/margin/color noise!
   const template = {
     id: activeStyle.id,

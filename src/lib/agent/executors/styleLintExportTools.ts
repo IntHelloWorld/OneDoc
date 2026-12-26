@@ -3,7 +3,7 @@ import { sessionFor, stillActive } from "../../../store/services/multiBodySessio
 import { useAppStore } from "../../../store/useAppStore";
 import { autoFixLintIssues, lintDocument } from "../../docLinter";
 import {
-  FIXED_STYLE_ERROR, isMultiBodyWriting, isProtectedWriting, STALE_WRITING_ERROR, writingChangeIssue, writingRevision,
+  FIXED_STYLE_ERROR, isMultiBodyWriting, isProjectionMaster, isProtectedWriting, STALE_WRITING_ERROR, writingChangeIssue, writingRevision,
 } from "../../writingPolicy";
 import { findReferencesToChangedNumbers } from "../../numbering";
 import { buildChangedReferenceSummary } from "../../odxml/index";
@@ -49,7 +49,10 @@ export function executeInspectStyleProfile(
     });
   }
   const active = store.getActiveStyle();
-  const all = store.getAllStyles().map((s) => ({
+  // A direct master is available only in the creation picker. Never advertise
+  // its title as an Agent style option, even beside a detached snapshot.
+  const masters = new Set(store.dotxTemplates.filter(isProjectionMaster).map(entry => entry.id));
+  const all = store.getAllStyles().filter(style => !masters.has(style.id)).map((s) => ({
     id: s.id,
     name: s.name,
     category: s.category,

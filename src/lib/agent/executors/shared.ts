@@ -129,32 +129,6 @@ export function flattenTree(
   return out;
 }
 
-export function normalizePathSlashes(p: string): string {
-  return p.replace(/\\/g, "/");
-}
-
-export function resolveWorkspacePath(inputPath: string): string {
-  const store = useAppStore.getState();
-  const flat = flattenTree(store.fileTree);
-  const normInput = normalizePathSlashes(inputPath.trim());
-  const matched =
-    flat.find(
-      (f) =>
-        f.path === inputPath ||
-        f.relativePath === inputPath ||
-        normalizePathSlashes(f.path) === normInput ||
-        normalizePathSlashes(f.relativePath) === normInput
-    ) ?? null;
-  if (matched) return matched.path;
-
-  const isAbs = /^[a-zA-Z]:[\\/]|^\\\\|^\//.test(inputPath);
-  if (!isAbs && store.workspacePath) {
-    const sep = store.workspacePath.includes("/") && !store.workspacePath.includes("\\") ? "/" : "\\";
-    return `${store.workspacePath.replace(/[\\/]+$/, "")}${sep}${inputPath.replace(/^[\\/]+/, "")}`;
-  }
-  return inputPath;
-}
-
 export function collectStyleFontList(): string[] {
   return collectProfileFontList(useAppStore.getState().effectiveStyle);
 }

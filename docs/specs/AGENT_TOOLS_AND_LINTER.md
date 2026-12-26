@@ -24,14 +24,20 @@
 | | `od_search` | `query*`, `regex?`, `caseSensitive?`, `maxResults?` (default `30`, cap `100`) | Rejects read-only files; searches in-memory working AST (including unsaved edits and `pendingDiff`) across computed headings, body text, lists, quotes, code blocks, tables, captions, and TOCs; returns `line`, `sectionId`, `sectionTitle`, `snippet`, and `docRevision` |
 | | `od_edit` | `summary*`, `edits*`, `sectionId?`, `expectedRevision?` | Rejects read-only files; executes single-snapshot atomic MultiEdit (`oldText` and/or `startLine`/`endLine`) and submits result to canvas `PendingDiff` review (see Section 3) |
 | | `od_write` | `summary*`, `xml*`, `ownerId?`, `sectionId?`, `expectedRevision?` | Submit a full document or section for review. Multi-body writes require an owner and revision (see Section 3.7). |
-| **Style & Linting** | `inspect_style_profile` | None | Returns the complete active `StyleProfile` (`activeStyle`) and all `availableStyles` (`id`, `name`, `category`) |
+| **Style & Linting** | `inspect_style_profile` | None | Returns the active `StyleProfile` (`activeStyle`) and selectable `availableStyles` (`id`, `name`, `category`). Exclude creation-only masters from the choices. |
 | | `update_style_profile` | `styleId?`, `bodyFontZh?`, `bodySizePt?`, `bodyLineSpacingValue?`, `bodyFirstLineIndentChars?`, `tableStyle?`, `numberingEnabled?` | Switches the bound template or writes document-scoped RFC 6901 overrides. The machine template library under `<app_data_dir>/templates/*.dotx` stays unchanged. An incompatible heading layout makes the switch return `isError: true` before any requested tweaks run. Invalid overrides also return `isError: true`. |
 | | `lint_document` | `autoFix?`, `checkFonts?` | Rejects read-only files; runs `lintDocument` (optionally calling `check_installed_fonts`); when `autoFix: true`, runs `autoFixLintIssues`, updates the document, refreshes `lintReport`, and reports `staleReferences` |
-| **Workspace Reference Files** | `list_workspace_files` | None | Flattens current workspace tree and lists all supported files (`.od`/`.docx`/`.md`/`.txt`/`.json`/`.pdf`) with paths and kinds |
+| **Workspace Reference Files** | `list_workspace_files` | None | Lists tracked references from the current workspace tree with paths and kinds. Excludes private application data, templates and render artifacts. |
 | | `read_workspace_file` | `path*`, `offset?` (default `0`), `limit?` (default `12000`, clamped `[100, 50000]`) | Desktop-only; dispatches by extension to `extract_od_text` / `extract_docx_text` / `extract_pdf_text` / `read_text_file`, returning paged slice plus `hasMore`/`truncated` |
 | | `search_workspace` | `query*`, `maxResults?` (default `30`) | Desktop-only with open workspace; invokes Rust `search_workspace` for cross-format full-text search |
 | **Export** | `export_docx` | `filename?` | Calls `store.exportActiveDocx`; opens native save dialog if `filename` is omitted; user cancel returns `isError: true` |
 | | `export_pdf` | `filename?` | Require a successful result with an output path. Deferred printing returns `PRINT_PENDING`. Cancellation and export failures return `EXPORT_FAILED`. |
+
+### Reference visibility during writing
+
+Both Agent runtimes use the same [reference checks](../../src/lib/agent/executors/workspaceTools.ts). Resolve a relative or absolute request against the scanned tree before dispatch. Ordinary sessions also allow an explicitly attached supported reference or the active read-only Word, PDF or JSON file. Keep the [multi-body restrictions](#37-checked-multi-body-writing) on reading the active document. Apply the [private path exclusions](./IPC_AND_SIDECAR_RPC.md#workspace-reference-boundary) to attachments in the system prompt, direct reads and listings. Search results use the scanned file metadata and count only eligible matches. Discard replies after the workspace, document, tree or attachments change. Native error details stay out of tool replies.
+
+For a detached direct writing snapshot, derive the outline and counts from the current writing blocks including any pending proposal. Limit `od_tree.assets` to filenames referenced by those blocks. Media retained only for undo and master numbering reports stay outside tool context.
 
 ---
 

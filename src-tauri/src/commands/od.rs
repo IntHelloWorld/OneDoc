@@ -245,9 +245,11 @@ pub async fn compile_od_preview_base64(
 
 #[tauri::command]
 pub async fn extract_od_text(path: String) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || od_format::extract_od_text(Path::new(&path)))
-        .await
-        .map_err(|e| format!("提取 .od 文本任务失败: {e}"))?
+    tokio::task::spawn_blocking(move || {
+        od_format::extract_od_text(Path::new(&crate::workspace::reference_path(&path)?))
+    })
+    .await
+    .map_err(|e| format!("提取 .od 文本任务失败: {e}"))?
 }
 
 #[tauri::command]

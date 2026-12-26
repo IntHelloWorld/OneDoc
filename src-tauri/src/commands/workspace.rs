@@ -44,10 +44,15 @@ pub async fn read_workspace_file(path: String) -> Result<WorkspaceFileContent, S
 }
 
 #[tauri::command]
-pub async fn read_text_file(path: String) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || workspace::read_text_file(&path))
-        .await
-        .map_err(|e| format!("读取文本文件任务失败: {e}"))?
+pub async fn read_text_file(path: String, reference: Option<bool>) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        if reference == Some(true) {
+            return workspace::read_text_file(&workspace::reference_path(&path)?);
+        }
+        workspace::read_text_file(&path)
+    })
+    .await
+    .map_err(|e| format!("读取文本文件任务失败: {e}"))?
 }
 
 #[tauri::command]
@@ -97,6 +102,20 @@ mod tests {
     use crate::test_support::TempTestDir;
 
     #[tokio::test]
+    async fn reference_reads_recheck_paths_without_changing_plain_file_io() {
+        let dir = TempTestDir::new("onedoc_reference_text");
+        let path = dir
+            .path()
+            .join("com.onedoc.desktop/render-cache/page.meta.json");
+        let path = path.to_str().unwrap().to_owned();
+        write_text_file(path.clone(), "private".into(), Some(true))
+            .await
+            .unwrap();
+        assert_eq!(read_text_file(path.clone(), None).await.unwrap(), "private");
+        assert!(read_text_file(path, Some(true)).await.is_err());
+    }
+
+    #[tokio::test]
     async fn test_async_workspace_io_commands_roundtrip_and_errors() {
         let tmp = TempTestDir::new("onedoc_cmd_workspace_async");
         let file = tmp.path().join("note.md");
@@ -108,7 +127,7 @@ mod tests {
         let conflict = write_text_file(file_str.clone(), "覆盖".to_string(), Some(true)).await;
         assert!(conflict.is_err(), "create_new on existing file must error");
 
-        let txt = read_text_file(file_str.clone()).await.unwrap();
+        let txt = read_text_file(file_str.clone(), None).await.unwrap();
         assert_eq!(txt, "第一行内容");
 
         let ws_file = read_workspace_file(file_str.clone()).await.unwrap();

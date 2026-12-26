@@ -25,11 +25,17 @@
 | `unwatch_workspace` | `async` | `watchId` | `boolean` | Stops the watch only when `watchId` matches the active or pending watch and returns `true` |
 | `get_workspace_watch_status` | `async` | `watchId` | `WorkspaceWatchStatus` | Reports watch lifecycle state (`active` / `stopped` / `superseded` / `detached_emit_error` / `detached_task_exited` / `unknown`) |
 | `read_workspace_file` | `async` (`spawn_blocking`) | `path` | `WorkspaceFileContent` | Classifies extension; `.od`/`.docx` return empty text (handled by dedicated commands), `.pdf` extracts text via `lopdf`, other types read UTF-8 |
-| `read_text_file` | `async` (`spawn_blocking`) | `path` | `string` | Reads UTF-8 text file directly (Known Limitation: accepts arbitrary absolute paths; see [ADR-0010](../adr/0010-security-boundaries-and-image-policy.md)) |
+| `read_text_file` | `async` (`spawn_blocking`) | `path`, `reference?` | `string` | The Agent sets `reference: true` to enforce the reference checks below. Plain reads retain the [known limitation](../adr/0010-security-boundaries-and-image-policy.md) of accepting arbitrary absolute paths. |
 | `write_text_file` | `async` (`spawn_blocking`) | `path`, `content`, `createNew?` | `void` | Writes UTF-8 text; when `createNew: true`, fails if target already exists, otherwise creates parent dirs and overwrites |
 | `read_file_base64` | `async` (`spawn_blocking`) | `path` | `string` | Reads file bytes as standard Base64 (used to feed read-only `.docx` to `docx-preview`) |
 | `search_workspace` | `async` (`spawn_blocking`) | `rootPath`, `query`, `maxResults?`, `caseSensitive?` | `WorkspaceSearchHit[]` | Full-text search across `.od`/`.docx`/`.pdf`/`.md`/`.txt`/`.json`; max depth `8`, plain-text cap `2 MiB` per file, `maxResults` clamped to `[1, 500]` (default `50`) |
 | `create_sample_workspace` | `async` (`spawn_blocking`) | `targetDir` | `string` | Generates sample workspace (sample `.od`, `.docx`, `.md` files) and returns canonical directory path |
+
+##### Workspace reference boundary
+
+The [workspace rules](../../src-tauri/src/workspace/rules.rs) exclude the default application data directory `com.onedoc.desktop`, the temporary render cache and OneDoc worker staging names from scans and searches. For installations with a custom application identifier, the rules also recognize `studio-sessions/<id>/normalized-source.docx`, generated template edit copies, hash-named render PDFs and metadata, and the staging and conversion subdirectories of `render-cache`. Other files such as `render-cache/notes.txt` in a project remain available.
+
+The native reference readers `extract_od_text`, `extract_docx_text`, `extract_pdf_text` and `read_text_file` with `reference: true` check the requested and canonical paths before reading. Both must have the same supported workspace file kind. A symbolic link to a template or a private render cannot make it a reference. For legacy Word inputs the check precedes conversion to the application's internal cache. See [Agent reference visibility](./AGENT_TOOLS_AND_LINTER.md#reference-visibility-during-writing) for request authorization.
 
 #### B. `.od` Package & Restricted Local Image Reader ([documentApi.ts](../../src/lib/tauri/documentApi.ts))
 

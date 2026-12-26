@@ -62,8 +62,8 @@ export async function readWorkspaceFile(
   return invoke<WorkspaceFileContent>("read_workspace_file", { path });
 }
 
-export async function readTextFile(path: string): Promise<string> {
-  return invoke<string>("read_text_file", { path });
+export async function readTextFile(path: string, opts?: { reference: true }): Promise<string> {
+  return invoke<string>("read_text_file", { path, ...opts });
 }
 
 export async function writeTextFile(

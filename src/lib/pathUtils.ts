@@ -214,6 +214,19 @@ export function getRelativeSegmentsWithinRoot(
   return fileSegs.slice(rootSegs.length);
 }
 
+// Keep reference visibility and workspace deletion detection aligned with
+// workspace/rules.rs. A private render omitted by a scan is never a deletion.
+export function isPrivateReferencePath(path: string, platform?: string): boolean {
+  const normalized = cleanPathPreservingCase(path, platform);
+  if (/(^|\/)studio-sessions\/[^/]+\/normalized-source\.docx$/i.test(normalized) ||
+      /(^|\/)render-cache\/(tmp|legacy-docx)(\/|$)/i.test(normalized) ||
+      /(^|\/)render-cache\/[a-f0-9]{64}\.(pdf|meta\.json)$/i.test(normalized) ||
+      /(^|\/)template-edits\/[^/]*-edit-[^/]*\.docx$/i.test(normalized)) return true;
+  return normalized.split("/").some(part =>
+    /^(?:com\.onedoc\.desktop|onedoc_render_cache)$/i.test(part) ||
+    /^onedoc_(?:rs_(?:in|out)|rw_(?:doc|lo|conv)|word_pdf|browser_pdf|lo)_/i.test(part));
+}
+
 export function isWorkspaceTrackedPath(
   filePath: string,
   workspacePath: string,
@@ -232,7 +245,7 @@ export function isWorkspaceTrackedPath(
       return false;
     }
   }
-  return TRACKED_EXT_RE.test(segments[segments.length - 1]);
+  return TRACKED_EXT_RE.test(segments[segments.length - 1]) && !isPrivateReferencePath(filePath, platform);
 }
 
 export function normalizePathSlashes(p: string): string {
