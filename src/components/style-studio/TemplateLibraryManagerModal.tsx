@@ -281,11 +281,11 @@ function LibraryManagerBody({
                   const displayName = entry.name || entry.profile.name;
                   const multiBody = entry.sourceKind === "multibody_master";
                   const isActive =
-                    !multiBody && entryIntent !== "tune_active_doc" && activeTemplateId === entry.id;
+                    entryIntent !== "tune_active_doc" && activeTemplateId === entry.id;
                   const isNative = isNativeShellTemplateEntry(entry);
                   const hasUpgradeSession =
                     activeEditCopySession?.templateId === entry.id;
-                  const dirty = !multiBody && isDirtyDraft && activeTemplateId === entry.id;
+                  const dirty = isDirtyDraft && activeTemplateId === entry.id;
                   const pending = pendingWrite?.entry.id === entry.id ? pendingWrite : null;
                   const stale = pending && pending.entry.templateRevision !== entry.templateRevision;
                   const isRenaming = !multiBody && !dirty && !stale && pending?.kind === "rename";
@@ -357,7 +357,7 @@ function LibraryManagerBody({
                           </div>
                         )}
                         {multiBody && <p className="mt-1 text-[11px] text-slate-600">
-                          多正文模板可从侧栏新建文档，暂不支持编辑模板。
+                          可调整中间固定范围。修改后另存为新模板，保留原版本。
                         </p>}
                         {dirty || stale ? (
                           <p role="status" className="mt-1 text-[11px] text-amber-800">
@@ -369,8 +369,7 @@ function LibraryManagerBody({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1 shrink-0">
-                        {!multiBody && <>
-                        {hasUpgradeSession ? (
+                        {!multiBody && hasUpgradeSession ? (
                           <button
                             type="button"
                             disabled={busyAction}
@@ -394,7 +393,7 @@ function LibraryManagerBody({
                           <span>编辑</span>
                         </button>
 
-                        <button
+                        {!multiBody && <><button
                           type="button"
                           disabled={busyAction}
                           onClick={() => void onDuplicateCustomTemplate(entry)}

@@ -15,8 +15,8 @@ export function validateExamples(content: StudioDirectContent) {
       throw Error(invalid);
     }
   }
-  if (i !== exampleIds.length || protection?.prefixIds.some(id => examples.has(id)) ||
-      protection?.suffixIds.some(id => examples.has(id)) || form?.occurrences.some(o => examples.has(o.blockId))) {
+  if (i !== exampleIds.length || (!content.owners && (protection?.prefixIds.some(id => examples.has(id)) ||
+      protection?.suffixIds.some(id => examples.has(id)))) || form?.occurrences.some(o => examples.has(o.blockId))) {
     throw Error(invalid);
   }
 }
@@ -51,12 +51,22 @@ export function examplePlan(content: StudioDirectContent, range: RailRange): Exa
   if (form?.repeatRows?.some(rule => ids.includes(rule.blockId))) {
     return { requests:[], issue:"请先取消重复行设置，再将表格设为示例。" };
   }
+  if (content.owners) {
+    const selected = new Set(ids);
+    const owners = content.owners.filter(o => o.blockIds.some(id => selected.has(id)));
+    if (owners.length !== 1 || owners[0].fixed) return { requests:[] };
+  }
   const marked = new Set(exampleIds);
   const request: ExampleOperation = {
     type:"setExamples", index, id:ids[0], ids, action:"mark", unlockIds:[], unbindIds:[],
   };
   if (ids.every(id => marked.has(id))) {
-    return { requests: [{ ...request, action:"restore" }, { ...request, action:"neutral" }, { ...request, action:"remove" }] };
+    const owner = content.owners?.find(o => o.blockIds.includes(ids[0]));
+    const removable = !owner || content.blocks.some(b => b.type !== "section_break" && b.type !== "page_break"
+      && !ids.includes(b.id) && owner.blockIds.includes(b.id));
+    const requests:ExampleOperation[] = [{ ...request, action:"restore" }, { ...request, action:"neutral" }];
+    if (removable) requests.push({ ...request, action:"remove" });
+    return { requests };
   }
   if (protection) {
     const p = protection.prefixIds.length;

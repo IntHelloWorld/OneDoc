@@ -7,7 +7,7 @@ import { getModalStackDepth, ModalDialog } from "../common/ModalDialog";
 import type { DirectEditorContext } from "./DirectContentEditor";
 import { DirectStyleDetails, StyleLocalDetails } from "./DirectStyleDetails";
 import { Field } from "./LayoutFields";
-import { STALE_TARGET, type EditTarget } from "./directEditTarget";
+import { isFixed, STALE_TARGET, type EditTarget } from "./directEditTarget";
 import type { DirectStyleContext } from "./directStyleCapture";
 import { currentRole, labelFor, reviewStyle, type Scope, type StyleBlock, type StyleReview } from "./directStyleReview";
 import { ROLE_LABELS, type TypographyRole } from "./styleStudioHelpers";
@@ -164,7 +164,7 @@ function StyleDialog({ request, editor, close }: {
   const title = picture ? "图片版式" : "提取与应用样式";
   const text = block.type === "image" ? block.alt : block.type === "heading"
     ? block.text : block.runs.map(r => r.text).join("");
-  const fixed = content.protection?.prefixIds.includes(block.id) || content.protection?.suffixIds.includes(block.id);
+  const fixed = isFixed(content,block.id);
   const target = picture ? "图片版式" : role && labelFor(role);
   const ready = report && !stale && !failure && !error && !disabled && (review.single || review.reusable);
   const once = scope === "once";

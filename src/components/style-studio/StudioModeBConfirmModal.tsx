@@ -34,6 +34,7 @@ export interface StudioModeBConfirmModalProps {
   exampleCount?: number;
   directAuthoring?: boolean;
   forceCopy?: boolean;
+  interiorSave?: boolean;
   previewStale?: boolean;
   replacementReview?: string;
   useActiveDocumentSource?: boolean;
@@ -83,7 +84,7 @@ export function StudioModeBConfirmModal(props: StudioModeBConfirmModalProps) {
 
 function StudioModeBConfirmModalBody({
   directAuthoring, directChanges, exampleCount,
-  forceCopy = false,
+  forceCopy = false, interiorSave = false,
   previewStale,
   replacementReview,
   useActiveDocumentSource,
@@ -119,7 +120,7 @@ function StudioModeBConfirmModalBody({
   onSaveSuccess,
   onClose,
 }: StudioModeBConfirmModalProps) {
-  const mustCreateNew = forceCopy || isBuiltinSource || isNewDraft || !templateId;
+  const mustCreateNew = interiorSave || forceCopy || isBuiltinSource || isNewDraft || !templateId;
   const [saveAsNew, setSaveAsNew] = useState(mustCreateNew);
   const [applyToLibrary, setApplyToLibrary] = useState(
     hasStructuralChanges || mustCreateNew || defaultApplyToLibrary
@@ -290,6 +291,9 @@ function StudioModeBConfirmModalBody({
 
           {directAuthoring && !studioSessionId && <p role="alert" className="text-rose-700">
             模板草稿已失效，请取消并重新加载。
+          </p>}
+          {interiorSave && <p data-testid="studio-interior-save" className="rounded-lg bg-amber-50 px-3 py-2 leading-5 text-amber-950">
+            本次固定范围和正文归属将另存为新模板。原模板及已创建的文档保持不变。
           </p>}
           {directAuthoring && (
             <p className="rounded-lg bg-blue-50 px-3 py-2 text-blue-900 leading-5">

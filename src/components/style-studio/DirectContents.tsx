@@ -35,6 +35,7 @@ export function DirectContents({ content, blocks, library, numbering, stage, lay
   const [target, setTarget] = useState("");
   const [selected, setSelected] = useState("");
   const [requested, setRequested] = useState("");
+  const fixed = new Set(content.owners?.flatMap(o => o.fixed ? o.blockIds : []));
   const items = blocks.filter(b => b.type === "toc");
   const toc = items.find(b => b.id === selected) ?? items[0];
   const anchors = locations(content, blocks);
@@ -64,7 +65,8 @@ export function DirectContents({ content, blocks, library, numbering, stage, lay
       onChange={e => setSelected(e.target.value)}>
       {items.map((item, i) => <option key={item.id} value={item.id}>{i + 1}. {item.title ?? "目录"}</option>)}
     </select>}
-    {toc ? <div className="grid grid-cols-[1fr_8rem] gap-3">
+    {toc && fixed.has(toc.id) && <p className="text-amber-800">此目录位于固定范围内。请先调整固定范围。</p>}
+    {toc ? <fieldset disabled={fixed.has(toc.id)} className="grid grid-cols-[1fr_8rem] gap-3">
       <label className="space-y-1">目录标题
         <input aria-label="目录标题" value={toc.title ?? ""} className={UI_INPUT_CLS} placeholder="目录"
           onChange={e => stage(toc.id, false, { ...toc, title: e.target.value || undefined })} />
@@ -75,9 +77,9 @@ export function DirectContents({ content, blocks, library, numbering, stage, lay
           {[1, 2, 3, 4].map(n => <option key={n} value={n}>至 {n} 级</option>)}
         </select>
       </label>
-    </div> : <Location {...{ content, blocks }} value={id ?? ""} onChange={setTarget} />}
+    </fieldset> : <Location {...{ content, blocks }} value={id ?? ""} onChange={setTarget} />}
     <div className="flex flex-wrap items-center gap-2">
-      <button type="button" className={UI_BTN_SECONDARY_CLS} disabled={!toc && !id} onClick={() => {
+      <button type="button" className={UI_BTN_SECONDARY_CLS} disabled={toc ? fixed.has(toc.id) : !id} onClick={() => {
         if (toc) {
           stage(toc.id, false, toc);
           setRequested(toc.id);
@@ -87,7 +89,7 @@ export function DirectContents({ content, blocks, library, numbering, stage, lay
           setRequested(key);
         }
       }}>{toc ? "重建链接目录" : "在此之前插入目录"}</button>
-      {toc && <button type="button" className="px-2 text-slate-600 hover:text-red-700"
+      {toc && <button type="button" disabled={fixed.has(toc.id)} className="px-2 text-slate-600 hover:text-red-700"
         onClick={() => stage(toc.id, false)}>移除目录</button>}
       {requested && requested === toc?.id && <span role="status" className="text-blue-700">已安排重建，应用后重新排版</span>}
     </div>

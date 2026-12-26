@@ -54,7 +54,8 @@ interface LocationProps {
 export function locations(content: StudioDirectContent, blocks: DocBlock[]): DocBlock[] {
   const start = content.protection?.prefixIds.length ?? 0;
   const end = blocks.length - (content.protection?.suffixIds.length ?? 0);
-  return blocks.slice(start, end).filter(b => b.type !== "section_break" && b.type !== "page_break");
+  const fixed = new Set(content.owners?.flatMap(o => o.fixed ? o.blockIds : []));
+  return blocks.slice(start, end).filter(b => b.type !== "section_break" && b.type !== "page_break" && !fixed.has(b.id));
 }
 
 export function Location({ content, blocks, value, onChange }: LocationProps) {
@@ -99,10 +100,11 @@ export function DirectStructure({ content, blocks, stage }: Props) {
   const choices = locations(content, blocks);
   const id = choices.some(b => b.id === target) ? target : choices[0]?.id;
   const index = blocks.findIndex(b => b.id === id);
-  const previous = blocks[index - 1];
+  const prior = blocks[index - 1];
+  const previous = prior && content.owners?.some(o => o.fixed && o.blockIds.includes(prior.id)) ? undefined : prior;
   const section = previous?.type === "section_break" ? previous : undefined;
   const pageBreak = previous?.type === "page_break";
-  const guarded = !!content.protection || !!content.form;
+  const guarded = !content.owners && (!!content.protection || !!content.form);
   const locked = content.settings!.headerFooterLock.locked;
   const markers = blocks.filter(b => b.type === "section_break" || b.type === "page_break");
   const change = (patch: Partial<Section>) => {
@@ -112,6 +114,9 @@ export function DirectStructure({ content, blocks, stage }: Props) {
     <p className="leading-relaxed text-slate-600">选择从哪一段开始使用新版式。分节设置延续到下一处明确指定的设置。分页符只换页。</p>
     {guarded && <p className="rounded-lg bg-amber-50 p-3 leading-5 text-amber-900">
       此模板有固定范围或填写项，须保留连续正文。仍可在正文中分页。
+    </p>}
+    {content.owners && <p className="rounded-lg bg-blue-50 p-3 leading-5 text-blue-900">
+      只调整正文中的版式。分节和分页不会改变固定范围或新增正文区。
     </p>}
     {markers.length > 0 && <div className="flex flex-wrap gap-2">
       {markers.map(marker => {
@@ -126,7 +131,7 @@ export function DirectStructure({ content, blocks, stage }: Props) {
       })}
     </div>}
     <Location {...{ content, blocks }} value={id ?? ""} onChange={setTarget} />
-    {section || pageBreak
+    {previous && (section || pageBreak)
       ? <button type="button" className={UI_BTN_SECONDARY_CLS} onClick={() => stage(previous.id, false)}>
         {section ? (index === 1 ? "移除首节设置" : "移除分节符") : "移除分页符"}</button>
       : <div className="flex flex-wrap gap-2">

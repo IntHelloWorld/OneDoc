@@ -59,6 +59,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
     busy, dirty, view, setView, history, properties, setProperties, closeProperties,
     resetting, setResetting, save, saveBlocked, pick, create,
   } = controls;
+  const saveCopy = master?.sourceKind === "multibody_master" || !!history.changes?.operations.some(o => o.type === "applyRange");
   const closeReset = useStudioConfirmationFocus(resetting);
   const closeSettings = () => {
     setEditingPage(undefined);
@@ -152,8 +153,8 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
             <FilePlus2 size={15} />新建文档
           </button>}
           {!empty && <button type="button" className={UI_BTN_COBALT_CLS} disabled={saveBlocked}
-            title="保存模板 (Ctrl+S)" onClick={save} data-testid="studio-primary-save-btn">
-            <Save size={15} />保存模板
+            title={saveCopy ? "另存为新模板 (Ctrl+S)" : "保存模板 (Ctrl+S)"} onClick={save} data-testid="studio-primary-save-btn">
+            <Save size={15} />{saveCopy ? "另存为新模板" : "保存模板"}
           </button>}
         </header>
 

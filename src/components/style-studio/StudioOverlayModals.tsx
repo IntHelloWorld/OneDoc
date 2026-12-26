@@ -137,6 +137,8 @@ export function StudioOverlayModals({
         directChanges={directChanges}
         exampleCount={exampleCount}
         forceCopy={studio.saveDialog === "copy"}
+        interiorSave={studio.matchedDraftNativeTemplate?.sourceKind === "multibody_master" ||
+          !!directChanges?.operations.some(o => o.type === "applyRange")}
         previewStale={previewStale}
         replacementReview={replacementReview}
         templateId={!studio.isNewDraft && !studio.isBuiltinDraft ? studio.draft.id : undefined}

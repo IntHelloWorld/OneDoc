@@ -208,7 +208,13 @@ describe("the current multi-body writer owns local edits while files open", () =
   it.each([true, false])("uses a built-in for implicit library management (installed=%s)", installed => {
     if (!installed) useAppStore.setState({ dotxTemplates: [] });
     state().openTemplateStudio({ mode: "edit_library", templateId: master.id });
-    expect(state().styleStudioOpen).toBe(false);
+    expect(state().styleStudioOpen).toBe(installed);
+    if (installed) {
+      const opened = buildInitialStudioSnapshot(state());
+      expect(opened.entryIntent).toBe("edit_saved_template");
+      expect(opened.draft).toEqual(master.profile);
+      state().closeTemplateStudio();
+    }
     state().openTemplateStudio({ mode: "edit_library" });
     expect(state().styleStudioOpen).toBe(true);
     const snapshot = buildInitialStudioSnapshot(state());
@@ -309,6 +315,9 @@ describe("New document from an installed multi-body template", () => {
   it("keeps the master unavailable as a style, a Word edit copy or a numbering target", async () => {
     const before = state().document;
     state().openTemplateStudio({ mode: "edit_library", templateId: master.id });
+    expect(state().styleStudioOpen).toBe(true);
+    state().closeTemplateStudio();
+    state().openTemplateStudio({ mode:"tune_active_doc", templateId:master.id });
     expect(state().styleStudioOpen).toBe(false);
     expect(state().switchDocumentTemplate(master.id)).toBe(false);
     expect(await state().startEditDotxInWord(master.id)).toBeNull();

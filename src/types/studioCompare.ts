@@ -98,6 +98,43 @@ export interface StudioDirectDraft {
   headingNumberingMode?: string;
 }
 
+export interface StudioRangeImpact {
+  revision: { masterRevision:string; generation:number };
+  moves: {
+    blockId:string;
+    fromOwner:string;
+    toOwner:string;
+    wasFixed:boolean;
+    nowFixed:boolean;
+  }[];
+  retiredOwnerIds:string[];
+  tableIds:string[];
+  anchorIds:string[];
+  sectionIds:string[];
+  occurrenceIds:string[];
+  singleWritableSpan:boolean;
+}
+
+export type StudioRangeEdit =
+  | { type:"fix"; ids:string[] }
+  | { type:"resize" | "release"; ownerId:string; ids:string[] };
+
+export interface StudioRangeRequest {
+  sessionId:string;
+  revision:number;
+  generation:string;
+  inputSha256:string;
+  directDraft:StudioDirectDraft;
+  action:StudioRangeEdit
+    | { type:"confirm"; reviewId:string; impact:StudioRangeImpact }
+    | { type:"cancel"; reviewId:string };
+}
+
+export type StudioRangeReply =
+  | { type:"review"; reviewId:string; impact:StudioRangeImpact }
+  | { type:"confirmed"; receipt:string }
+  | { type:"cancelled" };
+
 export type RenderStudioPagesRequest = {
   mapPages?: number[];
   sessionId: string;

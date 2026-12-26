@@ -3,11 +3,12 @@ import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "reac
 import { isSafeRasterDataUri } from "../../lib/imagePolicy";
 import { readLocalImageDataUri } from "../../lib/tauri/documentApi";
 import { pickImageFile } from "../../lib/tauri/runtime";
+import type { StudioRangeRequest } from "../../types/studioCompare";
 import type { DocBlock } from "../../types/document";
 import type { StudioDirectContent, StudioDirectOperation, StudioFieldOccurrence } from "../../types/studioPageMap";
 import { getModalStackDepth, ModalDialog } from "../common/ModalDialog";
 import { DirectExampleActions } from "./DirectExampleActions";
-import { FixedRangeActions } from "./FixedRangeActions";
+import { InteriorRangeActions } from "./InteriorRangeActions";
 import type { CellOperation } from "./directCellPlan";
 import { DirectRepeatRow } from "./DirectRepeatRow";
 import { DirectFormCells } from "./DirectFormCells";
@@ -22,6 +23,7 @@ import { resolveDirectTarget, STALE_TARGET, type EditTarget } from "./directEdit
 import type { RailFeedback } from "./useWordRailGesture";
 
 export interface DirectEditorContext {
+  rangeSource?: Omit<StudioRangeRequest,"action">;
   content: StudioDirectContent;
   style?: DirectStyleContext;
   commit(operation: StudioDirectOperation, range?: readonly [string, string]): void;
@@ -96,9 +98,12 @@ function actions(content: StudioDirectContent, feedback: RailFeedback) {
     const start = policy?.prefixIds.length ?? 0;
     const end = content.blocks.length - (policy?.suffixIds.length ?? 0);
     const index = target.index;
-    const before = index >= start && index <= end;
-    const after = index+1 >= start && index+1 <= end;
-    const remove = target.removable && (!policy || (index >= start && index < end && end-start > 1));
+    const owner = content.owners?.find(o => o.blockIds.includes(target.block.id));
+    const before = owner ? !owner.fixed : index >= start && index <= end;
+    const after = owner ? !owner.fixed : index+1 >= start && index+1 <= end;
+    const remove = target.removable && (owner ? !owner.fixed && content.blocks.some(b =>
+      b.id !== target.block.id && b.type !== "page_break" && b.type !== "section_break" && owner.blockIds.includes(b.id))
+      : !policy || (index >= start && index < end && end-start > 1));
     return {
       target, before, after, remove,
       hint: target.wholeTable ? "编辑单元格，请切换到「单元格」并点击格内。"
@@ -165,7 +170,7 @@ export function DirectContentEditor({ editor, feedback, sheet, editTrigger, empt
       </button>}
       <DirectExampleActions editor={editor} feedback={feedback} />
       <DirectTableCapture editor={editor} feedback={feedback} />
-      <FixedRangeActions editor={editor} feedback={feedback} />
+      <InteriorRangeActions editor={editor} feedback={feedback} />
       {(!feedback.selection || target || !feedback.assignable) &&
         <span role="status" title={hint} className="truncate text-slate-600">{hint}</span>}
     </div>

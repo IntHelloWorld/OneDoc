@@ -4,7 +4,7 @@ import type {
 import { repeatIssue } from "../../lib/repeatRows";
 import { resolveTableGrid, type TableGridLayout } from "../../lib/tableGrid";
 import { validOccurrenceId, validSingleLine, writingMarkerIssue } from "../../lib/writingFields";
-import { boundary, type EditTarget, STALE_TARGET, type TextPosition } from "./directEditTarget";
+import { boundary, isFixed, type EditTarget, STALE_TARGET, type TextPosition } from "./directEditTarget";
 
 export function onTarget(target: EditTarget, at: StudioFieldOccurrence): boolean {
   return at.blockId === target.block.id && (target.wholeTable ||
@@ -24,7 +24,7 @@ export function fieldLocations(content: StudioDirectContent) {
       const index = positions.get(at.blockId);
       if (index === undefined) throw Error(STALE_TARGET);
       const block = blocks[index];
-      const scope = index < prefix ? "开头固定" : index >= suffix ? "结尾固定" : "正文";
+      const scope = index < prefix ? "开头固定" : index >= suffix ? "结尾固定" : isFixed(content,at.blockId) ? "中间固定" : "正文";
       const { cell, start, end } = at;
       let text: string;
       if (cell && block.type === "table") {
@@ -77,24 +77,25 @@ function conflicts({ start, end }: TextPosition, at: TextPosition): boolean {
     ? start <= at.end && end >= at.start : start < at.end && end > at.start;
 }
 
-function checkFieldScope({ blocks, protection }: Pick<StudioDirectContent, "blocks" | "protection">) {
+function checkFieldScope({ blocks, protection, owners }: StudioDirectContent) {
   if (protection !== undefined && (!protection || !Array.isArray(protection.prefixIds) ||
       !Array.isArray(protection.suffixIds) || !Array.isArray(protection.editableFieldKeys))) throw Error(invalidForm);
   const p = protection?.prefixIds.length ?? 0;
   const q = blocks.length - (protection?.suffixIds.length ?? 0);
   if (p >= q || protection?.prefixIds.some((id,i) => blocks[i].id !== id) ||
       protection?.suffixIds.some((id,i) => blocks[q+i].id !== id)) throw Error(invalidForm);
-  if (blocks.some((block,i) => i >= p && i < q && block.type === "section_break")) {
+  if (!owners && blocks.some((block,i) => i >= p && i < q && block.type === "section_break")) {
     throw Error("正文包含分节符，无法保护填写项的位置。请先在原稿中调整分节。");
   }
 }
 
 /** Check the native master graph before a page becomes actionable. The
  * master's proof offsets are deliberately absent from a writer's markers. */
-export function validateStudioFields({ blocks, protection, form }: StudioDirectContent): void {
+export function validateStudioFields(content: StudioDirectContent): void {
+  const { blocks, protection, form, owners } = content;
   if (writingMarkerIssue(blocks)) throw Error(invalidForm);
   if (form === undefined) return;
-  checkFieldScope({ blocks, protection });
+  checkFieldScope(content);
   if (!form || Object.keys(form).length !== (form.repeatRows === undefined ? 2 : 3) ||
       !Array.isArray(form.definitions) || !form.definitions.length || form.definitions.length > 256 ||
       !Array.isArray(form.occurrences) || !form.occurrences.length || form.occurrences.length > 1024) {
@@ -137,7 +138,7 @@ export function validateStudioFields({ blocks, protection, form }: StudioDirectC
           !Number.isSafeInteger(col) || col < 0) throw Error(invalidForm);
       const layout = grids.get(blockId) ?? resolveTableGrid(block);
       const slot = layout?.cells[row]?.[col];
-      if (!layout || !slot || (slot.paragraphs && !fixed?.has(blockId))) throw Error(invalidForm);
+      if (!layout || !slot || (slot.paragraphs && (owners || !fixed?.has(blockId)))) throw Error(invalidForm);
       grids.set(blockId,layout);
       const body = row - Number(!!block.headers.length);
       text = (body < 0 ? block.headers : block.rows[body])[col];
@@ -176,6 +177,9 @@ export function bindPosition(
 ): Extract<StudioDirectOperation, { type: "bind" }> {
   checkFieldScope(content);
   const block = content.blocks[index];
+  if (content.owners && cell && block.type === "table" && resolveTableGrid(block)?.cells[cell.row]?.[cell.col]?.paragraphs) {
+    throw Error("中间固定模板暂不支持多段单元格的填写权限。");
+  }
   if (cell && content.form?.repeatRows?.some(r => r.blockId === block.id && r.patternRow === cell.row)) {
     throw Error("请先取消重复行设置，再更改样板行的填写权限。");
   }

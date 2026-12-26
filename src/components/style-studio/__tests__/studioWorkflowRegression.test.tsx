@@ -313,6 +313,24 @@ describe("manual studio workflow across the overlay and application store", () =
     ]);
   });
 
+  it("opens a pinned multibody library revision only for independent Save As", async () => {
+    const master = { ...entry,sourceKind:"multibody_master" };
+    useAppStore.setState({ dotxTemplates:[master] });
+    native.openStudioDraftSession.mockResolvedValueOnce({
+      sessionId:"pinned",draftDocKey:"copy",fieldRevision:0,ordinaryBlocks:[],
+      templateId:master.id,templateRevision:master.templateRevision!,shellHash:master.shellHash,
+    });
+    useAppStore.getState().openTemplateStudio({ mode:"edit_library",templateId:master.id });
+    render(<TemplateStudioOverlay />);
+    await screen.findByTestId("direct-sheet");
+    expect(screen.getByTestId("studio-primary-save-btn").textContent).toContain("另存为");
+    await confirmSave("确认保存");
+    const request = native.saveStudioTemplate.mock.calls[0][0];
+    expect(request).toMatchObject({ sessionId:"pinned",directAuthoring:true,upgradeCurrentDocument:false });
+    expect(request.templateId).toBeUndefined();
+    expect(request.expectedRevision).toBeUndefined();
+  });
+
   it("saves an unmarked pinned source, reopens its master, discloses the export and creates only from the writing snapshot", async () => {
     const master = { ...entry, sourceKind: "direct_master", shellHash: "shared", templateRevision: "master-1" };
     const writing = { ...master, sourceKind: "direct_writing", templateRevision: "writing-1" };

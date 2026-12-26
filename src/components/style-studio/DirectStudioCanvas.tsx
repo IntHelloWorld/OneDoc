@@ -255,7 +255,7 @@ function SessionCanvas({
       throw Error("当前页面已更新，请重新选择。");
     }
     const firstPage = state.railWindow?.pages[0].identity.pageNumber;
-    if ((operation.type === "setFixed" || operation.type === "setExamples") && (!range || !firstPage)) {
+    if ((operation.type === "setFixed" || operation.type === "setExamples" || operation.type === "applyRange") && (!range || !firstPage)) {
       throw Error("请重新选择完整范围。");
     }
     onCommit(content, operation, range && firstPage ? { ids: range, firstPage } : undefined);
@@ -284,6 +284,11 @@ function SessionCanvas({
       location={location?.state === state ? location : undefined}
       editor={current && !preview && onCommit && content && (state.railWindow || !content.blocks.length)
         ? {
+          rangeSource: state.railWindow && state.page && printed.current ? {
+            sessionId:session.sessionId, revision:state.page.identity.revision,
+            generation:state.page.identity.generation, inputSha256:state.page.identity.inputSha256,
+            directDraft:printed.current,
+          } : undefined,
           content, commit, commitCells: onCommitCells && commitCells, locate, onOpenChange, disabled: !editable,
           style: onApplyStyle ? { profile, headingMode: headingNumberingMode, inspect, apply } : undefined,
           ...(state.page?.identity.revision === restoreRevision.current && { restoreId, restoreRange: restoreRange?.ids }),

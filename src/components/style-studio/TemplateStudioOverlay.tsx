@@ -1,4 +1,4 @@
-import { isWritingSnapshot } from "../../lib/writingPolicy";
+import { isProjectionMaster, isWritingSnapshot } from "../../lib/writingPolicy";
 import { StudioRangeConfirmation, useStudioRangeGuard } from "./StudioRangeConfirmation";
 import { useStudioHistory, useStudioWindowClose } from "./useStudioHistory";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -56,7 +56,7 @@ function TemplateStudioOverlayBody() {
   useEffect(() => { if (!fresh) setLegacy(false); }, [fresh]);
   // Pin the reviewed entry until an explicit switch, reload or successful save.
   const master = useMemo(() => studio.entryIntent === "edit_saved_template" &&
-    studio.matchedDraftNativeTemplate?.sourceKind === "direct_master"
+    isProjectionMaster(studio.matchedDraftNativeTemplate)
     ? studio.matchedDraftNativeTemplate : undefined, [studio.draftResetSeq]);
   if ((fresh && !legacy) || master) {
     return <DirectStudioWorkspace key={studio.draftResetSeq} studio={studio} master={master}

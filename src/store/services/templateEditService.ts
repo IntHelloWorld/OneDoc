@@ -488,9 +488,12 @@ export function createTemplateEditActions(
       }
       const before = get();
       const existing = before.dotxTemplates.find(item => item.id === request.templateId);
-      if (before.dotxTemplates.some(item => item.sourceKind === "multibody_master" &&
-          (item.id === request.templateId || item.id === request.sourceNativeTemplateId))) {
-        return { result: null, error: "多正文模板暂不支持在模板工作室修改。" };
+      const rangeChange = !!request.directChanges?.operations.some(o => o.type === "applyRange");
+      const fromMulti = before.dotxTemplates.some(item => item.sourceKind === "multibody_master" &&
+        (item.id === request.effectiveProfile.id || item.id === request.sourceNativeTemplateId));
+      if (existing?.sourceKind === "multibody_master" ||
+          ((rangeChange || fromMulti) && (!request.directAuthoring || request.templateId || request.expectedRevision))) {
+        return { result: null, error: "涉及中间固定范围的修改须另存为新模板。" };
       }
       if (request.directAuthoring && (!isTauriRuntime() || !request.sessionId ||
           !request.applyToLibrary || request.upgradeCurrentDocument)) {
@@ -543,8 +546,10 @@ export function createTemplateEditActions(
       // A successful native write may outlive its originating Studio or document.
       // Only the library update can follow the caller into another session.
       const sameTarget = switchSeq === ctx.openSwitchSeq && sameStudioTarget(before, latest);
-      if (res.entry.sourceKind === "multibody_master" ||
-          Boolean(request.directAuthoring) !== (res.entry.sourceKind === "direct_master") ||
+      if (Boolean(request.directAuthoring) !== isProjectionMaster(res.entry) ||
+          (res.entry.sourceKind === "multibody_master" && !(fromMulti || rangeChange)) ||
+          (fromMulti && !rangeChange && res.entry.sourceKind !== "multibody_master") ||
+          ((rangeChange || fromMulti) && before.dotxTemplates.some(item => item.id === res.entry.id)) ||
           (request.directAuthoring && (res.upgradedCurrentDocument || !res.appliedToLibrary))) {
         return { result: null, error: "保存结果与所选模板用途不一致，已保留当前文档。" };
       }

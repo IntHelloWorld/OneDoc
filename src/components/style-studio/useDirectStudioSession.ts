@@ -1,3 +1,4 @@
+import { isProjectionMaster } from "../../lib/writingPolicy";
 import { useLayoutEffect, useState } from "react";
 import { closeStudioDraftSession, isTauriRuntime, openStudioDraftSession } from "../../lib/tauri";
 import type { StudioDraftSessionInfo, StudioLibrarySessionInfo } from "../../types/studioCompare";
@@ -31,7 +32,7 @@ export function useDirectStudioSession({
   const identity = JSON.stringify([resetKey, path, libraryEntry?.id, attempt]);
   const invalid = !isTauriRuntime() ? "请在桌面版 OneDoc 中打开模板。"
     : Boolean(path) === Boolean(libraryEntry) ? "请选择一份 Word 文档或一个已保存的模板。"
-    : libraryEntry && libraryEntry.sourceKind !== "direct_master" ? "当前模板不支持直接编辑。"
+    : libraryEntry && !isProjectionMaster(libraryEntry) ? "当前模板不支持直接编辑。"
     : undefined;
   const library = useLibrarySession(identity, invalid ? undefined : libraryEntry);
 

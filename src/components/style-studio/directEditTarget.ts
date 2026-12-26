@@ -28,6 +28,7 @@ export interface EditTarget {
 }
 
 export function isFixed(content: StudioDirectContent, id: string): boolean {
+  if (content.owners) return content.owners.some(o => o.fixed && o.blockIds.includes(id));
   const edges = content.protection;
   return !!edges && (edges.prefixIds.includes(id) || edges.suffixIds.includes(id));
 }

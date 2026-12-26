@@ -29,6 +29,7 @@ export interface RailFeedback {
   /** Bound to the committed gesture, its original transforms and its live viewer. */
   canEdit?(): boolean;
   canAssign?(): boolean;
+  canReview?(): boolean;
   dragging?: boolean;
   reason?: "escape" | "capture" | "scale" | "stale" | "miss" | "incomplete";
 }
@@ -248,7 +249,9 @@ function bind(
       sheet.pages.every((p,i) => port.contains(p.canvas) && !changed(canvasTransform(p.canvas,zoom),i));
     const canEdit = () => editable && unchanged() && viewer.canUse(sheet,selection);
     const canAssign = () => assignable && unchanged() && viewer.canAssign(sheet,selection,content);
-    show({ selection, editable, assignable, hover: selection.focus, canEdit, canAssign });
+    const canReview = authoring && content && !assignable && viewer.canAssign(sheet,selection,content,true)
+      ? () => unchanged() && viewer.canAssign(sheet,selection,content,true) : undefined;
+    show({ selection, editable, assignable, hover: selection.focus, canEdit, canAssign, canReview });
   }
 
   function up(event: PointerEvent) {
@@ -374,7 +377,7 @@ function bind(
       const focus = start === end ? anchor : stripWitness(end,views,end < start);
       if (anchor && focus) {
         const range = sheet.rail.range(anchor.point,focus.point);
-        if (range && (single || viewer.canAssign(sheet,range,content))) {
+        if (range && (single || viewer.canAssign(sheet,range,content,true))) {
           baseline = views.map(anchored);
           commit(range);
           reveal(focus.local);

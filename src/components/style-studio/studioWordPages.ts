@@ -1,12 +1,13 @@
 import { getDocument, GlobalWorkerOptions, type PDFDocumentLoadingTask, type PDFDocumentProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { hasAssignableHosts, ParagraphRail, type RailRange } from "../../lib/studioPageMap/selection";
+import { hasAssignableHosts, hasRangeHosts, ParagraphRail, type RailRange } from "../../lib/studioPageMap/selection";
 import { resolvePage } from "../../lib/studioPageMap";
 import { findFragments, hitPage, pagePoint, sameScale, type PageFragment, type PageTransform,
   type TargetKind, type TargetMap } from "../../lib/studioPageMap/targets";
 import type { Point, StudioDirectContent, StudioWordLayout } from "../../types/studioPageMap";
 import { readPrintedPage } from "./studioPdfObjects";
 import { validateExamples } from "./directExamplePlan";
+import { validateStudioOwners } from "./interiorRangePlan";
 import { validateStudioFields } from "./directFieldPlan";
 import { tableLayoutIssue, validateTableLayouts } from "../../lib/style/tableLayouts";
 import { cancelRender, renderStudioPages } from "../../lib/tauri";
@@ -356,6 +357,7 @@ export class StudioWordPages {
             || new Set(directContent.blocks.map(b => b.id)).size !== directContent.blocks.length) {
           throw new Error("页面内容与模板草稿不一致");
         }
+        validateStudioOwners(directContent);
         validateStudioFields(directContent);
         validateExamples(directContent);
         const issue = validateTableLayouts(directContent.tableLayouts)
@@ -434,10 +436,10 @@ export class StudioWordPages {
     return this.currentRange(window,range)?.editable === true;
   }
 
-  canAssign(window: RailWindow, range: RailRange, content: StudioDirectContent) {
+  canAssign(window: RailWindow, range: RailRange, content: StudioDirectContent, interior = false) {
     if (!content || this.visible.directContent !== content) return false;
     const current = this.currentRange(window,range);
-    return !!current && hasAssignableHosts(current,content);
+    return !!current && (interior ? hasRangeHosts(current,content) : hasAssignableHosts(current,content));
   }
 
   /** References can be inspected. Proofs cannot be picked at all. */

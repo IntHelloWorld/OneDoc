@@ -29,7 +29,7 @@ export function DirectRepeatRow(props: Props) {
   const [session,setSession] = useState<Session>();
   const [issue,setIssue] = useState("");
   const { block } = target;
-  if (!fixedGrid(editor.content,target) || block.type !== "table" ||
+  if (editor.content.owners || !fixedGrid(editor.content,target) || block.type !== "table" ||
       (block.headers.length && target.cell?.row === 0)) return null;
   const rule = editor.content.form?.repeatRows?.find(r => r.blockId === block.id);
   function open(trigger: HTMLButtonElement) {

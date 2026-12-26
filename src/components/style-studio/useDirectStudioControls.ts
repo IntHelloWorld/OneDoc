@@ -29,7 +29,7 @@ type History = { past: EditState[]; future: EditState[] };
 function appendOperation(
   changes: StudioDirectChanges | undefined, content: StudioDirectContent, operation: StudioDirectOperation,
 ): StudioDirectChanges {
-  if (operation.type !== "setPage" && (operation.type === "first" ? content.blocks.length > 0
+  if (operation.type !== "setPage" && operation.type !== "applyRange" && (operation.type === "first" ? content.blocks.length > 0
         : content.blocks[operation.index]?.id !== operation.id)) {
     throw new Error("模板内容已更改，请重新选择。");
   }
@@ -94,7 +94,7 @@ function useDirectHistory(studio: Studio) {
       throw Error("请从页面与目录设置调整版式。");
     }
     const changes = appendOperation(content.changes, snapshot, operation);
-    if (operation.type === "setFixed" || operation.type === "setExamples") {
+    if (operation.type === "setFixed" || operation.type === "setExamples" || operation.type === "applyRange") {
       record({ profile: draft, changes, restoreRange }, undefined, { ...current, restoreId: undefined, restoreRange });
       return;
     }

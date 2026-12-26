@@ -1,3 +1,4 @@
+import { isFixed } from "./directEditTarget";
 import { isAssignableBlock } from "../../lib/studioPageMap/selection";
 import { stripAutoNumberingPrefix } from "../../lib/numbering";
 import { MAX_HEADING_LAYOUTS, METRIC_KEYS, resolveHeadingLayout } from "../../lib/style/headingLayouts";
@@ -87,8 +88,8 @@ function assignmentIssue(
 }
 
 function scopeText(content: StudioDirectContent, role: TypographyRole) {
-  const prefix = content.protection?.prefixIds.length ?? 0;
-  const suffix = content.blocks.length - (content.protection?.suffixIds.length ?? 0);
+  const fixedIds = new Set(content.owners?.flatMap(o => o.fixed ? o.blockIds : []) ??
+    [...content.protection?.prefixIds ?? [],...content.protection?.suffixIds ?? []]);
   let count = 0;
   let fixed = 0;
   const matches = (b: DocBlock) => {
@@ -98,10 +99,10 @@ function scopeText(content: StudioDirectContent, role: TypographyRole) {
     if (role === "tableCell") return b.type === "table" && b.rows.length > 0;
     return b.type === "heading" ? role === "h"+b.level : role === b.type;
   };
-  content.blocks.forEach((block,i) => {
+  content.blocks.forEach(block => {
     if (!matches(block)) return;
     count++;
-    if (i < prefix || i >= suffix) fixed++;
+    if (fixedIds.has(block.id)) fixed++;
   });
   const existing = count ? "可能影响模板中的 "+count+" 项"+(fixed ? "（其中 "+fixed+" 项固定）" : "")+"。"
     : "模板中还没有使用该样式的内容。";
@@ -121,7 +122,7 @@ export function reviewStyle(
     if (scope === "once") {
       if (!placement) return { issue:"尚未提取图片版式。请先从示例图片更新模板版式。" };
       const next = placePicture(block,placement,profile);
-      const fixed = content.protection?.prefixIds.includes(id) || content.protection?.suffixIds.includes(id);
+      const fixed = isFixed(content,id);
       if (fixed && !isAssignableBlock(next)) return { issue:"此版式无法在页边定位，不能用于固定图片。" };
       return {
         single:{ type:"placePicture", index, id, placement },

@@ -242,7 +242,8 @@ describe("E10-T05 silent local save and export-only .odtpl leak audit", () => {
     const row = await screen.findByTestId("studio-library-row-" + master.id);
     expect(row.textContent).toContain(master.name);
     expect(screen.getByDisplayValue(entry.name)).toBeTruthy();
-    for (const action of ["rename", "duplicate", "edit"]) {
+    expect(screen.getByTestId("studio-library-edit-" + master.id)).toBeTruthy();
+    for (const action of ["rename", "duplicate"]) {
       expect(screen.queryByTestId("studio-library-" + action + "-" + master.id)).toBeNull();
     }
     expect(screen.getByTestId("studio-library-delete-" + master.id)).toBeTruthy();

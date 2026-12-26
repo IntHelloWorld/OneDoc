@@ -1,4 +1,4 @@
-import { isWritingSnapshot } from "../../lib/writingPolicy";
+import { isProjectionMaster, isWritingSnapshot } from "../../lib/writingPolicy";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { cloneStyleProfile } from "../../presets/stylePresets";
 import { resolveNumberingSchemeId } from "../../lib/numbering";
@@ -300,7 +300,7 @@ export function useStyleStudioDraft() {
   // Populate Header/Footer fixed-zone lock info automatically for Word native templates.
   useEffect(() => {
     const seq = ++hfAuditSeqRef.current;
-    if (!previewTemplate || previewTemplate.sourceKind === "direct_master" ||
+    if (!previewTemplate || isProjectionMaster(previewTemplate) ||
         isWritingSnapshot(previewTemplate) || !isTauriRuntime()) {
       setHeaderFooterLock(undefined);
       return;

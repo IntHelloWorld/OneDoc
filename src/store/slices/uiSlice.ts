@@ -165,10 +165,12 @@ export function createUiSlice(set: StoreSet, get: StoreGet): UiSlice {
       target.intent = "browse_builtin";
     }
     const entry = dotxTemplates.find(t => t.id === target.templateId);
-    if (entry?.sourceKind === "multibody_master" ||
-        (multiBody && (target.mode === "tune_active_doc" || target.templateId === templateSnapshot.id ||
-          (target.mode === "edit_library" && !entry && !BUILTIN_STYLE_PRESETS.some(p => p.id === target.templateId))))) {
-      state.showToast("info", "多正文模板暂不支持在模板工作室编辑。");
+    const installedMaster = entry?.sourceKind === "multibody_master";
+    if (installedMaster ? target.mode !== "edit_library" || !!target.sourceDocxPath ||
+          (target.intent !== undefined && target.intent !== "edit_saved_template")
+        : multiBody && (target.mode === "tune_active_doc" || target.templateId === templateSnapshot.id ||
+          (target.mode === "edit_library" && !entry && !BUILTIN_STYLE_PRESETS.some(p => p.id === target.templateId)))) {
+      state.showToast("info", "请从模板库打开已保存的多正文模板，不能改写当前文档的模板快照。");
       return;
     }
     set({

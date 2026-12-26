@@ -108,7 +108,14 @@ export interface StudioPageSettings {
   nativePrefixes?: Record<string, string>;
 }
 
+export interface StudioOwner {
+  id: string;
+  fixed: boolean;
+  blockIds: string[];
+}
+
 export interface StudioDirectContent {
+  owners?: StudioOwner[];
   tableLayouts?: TableLayout[];
   exampleIds?: string[];
   settings?: StudioPageSettings;
@@ -152,6 +159,7 @@ export interface StudioFieldForm {
 export type FixedEdge = "prefix" | "suffix";
 export type ExampleAction = "mark" | "restore" | "neutral" | "remove";
 export type StudioDirectOperation =
+  | { type: "applyRange"; receipt: string }
   | ({ type: "setRepeatRow"; index: number; id: string } & Omit<RepeatRowRule, "blockId">)
   | { type: "clearRepeatRow"; index: number; id: string }
   | { type: "setExamples"; action: ExampleAction; index: number; id: string; ids: string[]; unbindIds: string[]; unlockIds: string[] }

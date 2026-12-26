@@ -2,7 +2,7 @@ import { middle } from "../../lib/studioPageMap/targets";
 import { resolveTableGrid } from "../../lib/tableGrid";
 import { validSingleLine } from "../../lib/writingFields";
 import type { StudioDirectContent, StudioDirectOperation, StudioFieldOccurrence } from "../../types/studioPageMap";
-import { STALE_TARGET, type EditTarget } from "./directEditTarget";
+import { isFixed, STALE_TARGET, type EditTarget } from "./directEditTarget";
 import { bindPosition } from "./directFieldPlan";
 import type { RailWindow } from "./studioWordPages";
 
@@ -31,8 +31,10 @@ export interface PermissionCell {
 export function fixedGrid(content: StudioDirectContent, target: Pick<EditTarget, "index" | "block">) {
   const { block, index } = target;
   const edges = content.protection;
-  if (!edges || block.type !== "table" || !block.grid || block.caption !== undefined ||
+  if (block.type !== "table" || !block.grid || block.caption !== undefined ||
       content.blocks[index] !== block || content.exampleIds?.includes(block.id)) return false;
+  if (content.owners) return isFixed(content,block.id);
+  if (!edges) return false;
   const suffix = content.blocks.length - edges.suffixIds.length;
   return edges.prefixIds.length < suffix &&
     (edges.prefixIds[index] === block.id || edges.suffixIds[index-suffix] === block.id);
@@ -56,7 +58,7 @@ export function permissionCells(content: StudioDirectContent, target: EditTarget
       const row = cell.row - 1;
       const col = cell.col - 1;
       const origin = layout.cells[row]?.[col];
-      if (row < offset || !origin || (origin.colSpan ?? 1) !== cell.span ||
+      if (row < offset || !origin || (origin.paragraphs && content.owners) || (origin.colSpan ?? 1) !== cell.span ||
           (origin.rowSpan ?? 1) !== cell.rowSpan) continue;
       const id = cell.row + "-" + cell.col;
       if (verified.has(id)) continue;

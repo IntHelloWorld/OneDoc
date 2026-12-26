@@ -100,7 +100,10 @@ interface Props {
 function purpose(unit: RailUnit, content?: StudioDirectContent) {
   const policy = content?.protection;
   const { blockId,zone,unit: member } = unit.owner;
-  if (!policy || !member || zone !== "editable" || content.blocks[member.ordinal]?.id !== blockId) return;
+  if (!content || !member || zone !== "editable" || content.blocks[member.ordinal]?.id !== blockId) return;
+  const owner = content.owners?.find(o => o.fixed && o.blockIds.includes(blockId));
+  if (owner && owner !== content.owners![0] && owner !== content.owners!.at(-1)) return "interior";
+  if (!policy) return;
   const suffix = member.ordinal - (content.blocks.length - policy.suffixIds.length);
   if (policy.prefixIds[member.ordinal] === blockId) return "prefix";
   if (policy.suffixIds[suffix] === blockId) return "suffix";
@@ -140,7 +143,7 @@ export const WordRailPage = memo(function WordRailPage({
         const start = fixed && rows[i-1]?.fixed !== fixed;
         const end = fixed && rows[i+1]?.fixed !== fixed;
         const example = examples.has(unit.owner.blockId);
-        const label = example ? "仅作示例" : fixed && (fixed === "prefix" ? "开头固定" : "结尾固定");
+        const label = example ? "仅作示例" : fixed && (fixed === "prefix" ? "开头固定" : fixed === "interior" ? "中间固定" : "结尾固定");
         return <div key={i} className="absolute inset-x-0 flex justify-center py-px"
           role={label ? "img" : undefined} data-example={example || undefined} aria-label={label} title={label}
           data-fixed-side={fixed}

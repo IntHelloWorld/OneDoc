@@ -157,6 +157,28 @@ export function hasAssignableHosts(range: RailRange, content: StudioDirectConten
   });
 }
 
+/** The native interior review accepts entire typed hosts, including section
+ * boundaries and verified anchor groups. Broader structural coverage applies
+ * only to whole units selected in the strip, never to guessed text offsets. */
+export function hasRangeHosts(range:RailRange,content:StudioDirectContent) {
+  if (hasAssignableHosts(range,content)) return true;
+  if (range.anchor.fragment || range.focus.fragment) return false;
+  const first = range.units[0]?.owner.unit?.ordinal;
+  if (first === undefined) return false;
+  return range.units.every(({ owner,complete },i) => {
+    const block = content.blocks[first+i];
+    const { unit } = owner;
+    if (!complete || owner.zone !== "editable" || unit?.ordinal !== first+i || block?.id !== owner.blockId) return false;
+    if (block.type === "table") return unit.kind === "table";
+    if (block.type === "image") return unit.kind === "picture" && unit.pictureCount === 1;
+    if (block.type === "section_break" || block.type === "page_break") return unit.kind === "boundary" && !unit.pictureCount;
+    if (block.type === "paragraph" && block.artwork) {
+      return unit.kind === "paragraph" && unit.pictureCount === (block.artwork.kind === "inline" ? 1 : block.artwork.shapes.length);
+    }
+    return unit.kind === "paragraph" && !unit.pictureCount;
+  });
+}
+
 /** Immutable membership belongs to one bounded, ordered window of printed pages.
  * Ordinal adjacency catches skipped compiler spans, including zero-width ones.
  * CP adjacency catches holes in Word's main story, even when XML IDs look adjacent. */

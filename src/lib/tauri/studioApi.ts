@@ -12,6 +12,8 @@ import type {
   StudioDraftSessionInfo,
   RenderStudioPagesRequest,
   StudioPagination,
+  StudioRangeReply,
+  StudioRangeRequest,
 } from "../../types/studioCompare";
 import type {
   ApplyFixedZoneFieldRewritesRequest,
@@ -88,6 +90,10 @@ export async function renderStudioPages(
   request: RenderStudioPagesRequest
 ): Promise<StudioPagination> {
   return invoke<StudioPagination>("render_studio_pages", { request });
+}
+
+export function reviewStudioRange(request: StudioRangeRequest): Promise<StudioRangeReply> {
+  return invoke<StudioRangeReply>("review_studio_range", { request });
 }
 
 export async function inspectDocxBodyStructure(
