@@ -5,7 +5,7 @@ mod pages;
 
 use super::body_emitter::{EmissionLedger, StyleRefContext};
 use super::bookmarks::{
-    block_bookmark_name, inject_preview_bookmarks_into_doc_xml, inject_toc_targets,
+    inject_preview_bookmarks_into_doc_xml, inject_toc_targets, toc_bookmark_name,
     BookmarkInjectionMode,
 };
 use super::bookmarks_package::collect_existing_bookmarks;
@@ -18,6 +18,58 @@ use crate::template_pkg::PrefixTocStyles;
 use fixed::{Outline, RunLook};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
+
+impl super::NativeTocPolicy<'_> {
+    /// Word omits the application prefix on native heading styles. Verify
+    /// every such heading, including those outside the visible TOC depth or
+    /// in a document without a TOC, against the shared ordered outline.
+    pub(super) fn check_native_labels(
+        &self,
+        doc: &DocDocument,
+        ctx: &StyleRefContext,
+        styles: &str,
+        shell: &crate::template_pkg::SanitizedDotxShell,
+    ) -> Result<(), String> {
+        let Self::MultiBody { outline, .. } = self else {
+            return Ok(());
+        };
+        if ctx.native_heading_styles.is_empty() || outline.is_empty() {
+            return Ok(());
+        }
+        let mut numbers = numbering::NativeNumbers::new(
+            ctx,
+            &Outline::parse(styles)?,
+            shell.numbering_xml.as_deref(),
+            &shell.prefix_xml,
+        )?;
+        const INVALID: &str = "多正文的原生标题编号与文档大纲不匹配，请检查模板的编号样式";
+        let mut expected = outline.iter();
+        for block in &doc.blocks {
+            if let DocBlock::Heading {
+                id,
+                level,
+                text,
+                numbered,
+                ..
+            } = block
+            {
+                let entry = expected.next().ok_or(INVALID)?;
+                if entry.block_id != *id || entry.level != *level {
+                    return Err(INVALID.into());
+                }
+                if let Some(label) = numbers.next(*level, *numbered)? {
+                    if label.trim_end() != entry.prefix.trim_end() || entry.text != *text {
+                        return Err(INVALID.into());
+                    }
+                }
+            }
+        }
+        if expected.next().is_some() {
+            return Err(INVALID.into());
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Debug)]
 enum Target {
@@ -50,8 +102,26 @@ pub(super) struct LinkedToc {
 pub(super) fn active_layout<'a>(
     shell: &'a crate::template_pkg::SanitizedDotxShell,
     doc: &DocDocument,
+    multi_body: bool,
 ) -> Result<(bool, Option<&'a NativeTocLayout>), String> {
+    // A detached v4 shell has no retained TOC or authored row variants.
+    // Use the compiler's own paragraph roles and link each row by instance ID.
+    static GENERATED: NativeTocLayout = NativeTocLayout {
+        title_style: None,
+        prefix_max_level: None,
+        hyperlink_style: None,
+        levels: Vec::new(),
+    };
     let layout = shell.managed_slot_meta().native_toc.as_ref();
+    if multi_body {
+        if layout.is_some() || !shell.prefix_xml.is_empty() || !shell.suffix_xml.is_empty() {
+            return Err("多正文版式不能携带额外的固定内容或模板目录".into());
+        }
+        let active = super::media_renderer::editable_toc_depths(doc)
+            .next()
+            .is_some();
+        return Ok((active, active.then_some(&GENERATED)));
+    }
     let prefix = layout.is_some_and(|l| l.prefix_max_level.is_some());
     if !prefix
         && shell
@@ -207,7 +277,7 @@ impl LinkedToc {
             }
         }
         for row in &mut rows {
-            let base = format!("odtoc1{}", &block_bookmark_name(&row.key)[2..]);
+            let base = toc_bookmark_name(&row.key);
             row.bookmark = base.clone();
             let mut seq = 0usize;
             while !names.insert(row.bookmark.clone()) {

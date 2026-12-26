@@ -21,6 +21,81 @@ pub(super) struct SectionPlan<'a> {
     pub(super) blocks: Vec<&'a DocBlock>,
 }
 
+/// Fill inherited geometry only on the disposable multi-body projection.
+/// Neither an owner boundary nor a continued section restarts page numbers.
+pub(super) fn resolve_writing_sections(
+    blocks: &mut [DocBlock],
+    style: &StyleProfile,
+) -> Result<(), String> {
+    let mut last_orientation = None;
+    let mut last_format = None;
+    let mut last_first_page = None;
+    let hf = &style.header_footer;
+    let mut last_footer = if hf.show_footer {
+        hf.footer_text.clone()
+    } else {
+        String::new()
+    };
+    let mut leading = true;
+    let mut configured = false;
+    for block in blocks {
+        let DocBlock::SectionBreak {
+            break_type,
+            orientation,
+            page_number_style,
+            page_number_start,
+            different_first_page,
+            footer_text,
+            ..
+        } = block
+        else {
+            leading = false;
+            continue;
+        };
+        if leading && configured {
+            return Err("多正文文档包含冲突的起始分节设置".into());
+        }
+        configured = true;
+        if *page_number_start == Some(0) {
+            return Err("多正文分节起始页码必须为正数".into());
+        }
+        if !matches!(
+            break_type.as_deref(),
+            None | Some("nextPage" | "continuous" | "evenPage" | "oddPage")
+        ) || !matches!(
+            orientation.as_deref(),
+            None | Some("portrait" | "landscape")
+        ) || !matches!(
+            page_number_style.as_deref(),
+            None | Some("decimal" | "lowerRoman" | "upperRoman" | "none")
+        ) {
+            return Err("多正文文档包含不支持的分节设置".into());
+        }
+        if orientation.is_none() {
+            orientation.clone_from(&last_orientation);
+        }
+        if page_number_style.is_none() {
+            page_number_style.clone_from(&last_format);
+        }
+        if different_first_page.is_none() {
+            *different_first_page = last_first_page;
+        }
+        // A visibility transition replaces only the default footer. Carry
+        // its text across that transition even without another text edit.
+        if let Some(text) = footer_text {
+            last_footer.clone_from(text);
+        } else if (page_number_style.as_deref() == Some("none"))
+            != (last_format.as_deref() == Some("none"))
+        {
+            *footer_text = Some(last_footer.clone());
+        }
+        last_orientation.clone_from(orientation);
+        last_format.clone_from(page_number_style);
+        last_first_page = *different_first_page;
+    }
+    Ok(())
+}
+
 pub(super) fn split_into_sections(blocks: &[DocBlock]) -> Vec<SectionPlan<'_>> {
     let mut sections = vec![SectionPlan {
         cfg: SectionConfig::default(),

@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 mod persistence_tests;
+mod word_tests;
 
 const PROOF: &str = "PRIVATE_PROOF";
 const EXAMPLE: &str = "PRIVATE_EXAMPLE";

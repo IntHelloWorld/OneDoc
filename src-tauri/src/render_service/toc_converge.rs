@@ -214,6 +214,53 @@ fn filter_toc_pages(
     (subset, complete)
 }
 
+/// Multi-body output cannot publish partial or estimated pages. Retain
+/// the measurement stream until duplicate destinations have been checked.
+pub(super) fn checked_linked_pages(
+    doc: &DocDocument,
+    origin: &NativeTocOrigin,
+    physical: impl IntoIterator<Item = (String, usize)>,
+    total: usize,
+) -> Result<BTreeMap<String, usize>, String> {
+    const INVALID: &str = "多正文目录缺少有效的分页或书签定位信息";
+    let NativeTocOrigin::Linked(rows) = origin else {
+        return Err(INVALID.into());
+    };
+    if rows.is_empty() || total == 0 {
+        return Err(INVALID.into());
+    }
+    let mut bookmarks = BTreeMap::new();
+    for (name, page) in physical {
+        if !(1..=total).contains(&page)
+            || bookmarks.insert(name.to_ascii_lowercase(), page).is_some()
+        {
+            return Err(INVALID.into());
+        }
+    }
+    let mut last = 0;
+    let mut origin_name = None;
+    for row in rows {
+        if row.physical_origin.as_deref() != origin_name {
+            origin_name = row.physical_origin.as_deref();
+            let start = *bookmarks.get(origin_name.ok_or(INVALID)?).ok_or(INVALID)?;
+            if start < last {
+                return Err(INVALID.into());
+            }
+            last = start;
+        }
+        let page = *bookmarks.get(&row.destination).ok_or(INVALID)?;
+        if page < last {
+            return Err(INVALID.into());
+        }
+        last = page;
+    }
+    let result = compute_printed_heading_pages_with_origin(doc, &bookmarks, Some(origin));
+    if result.len() != rows.len() || result.values().any(|&v| v == 0) {
+        return Err(INVALID.into());
+    }
+    Ok(result)
+}
+
 impl RenderServiceManager {
     /// A retained contents field has no editable block. Resolve the same pinned
     /// shell as the render worker before starting any truth-render rounds.

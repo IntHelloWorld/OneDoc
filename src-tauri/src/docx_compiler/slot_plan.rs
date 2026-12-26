@@ -1,4 +1,5 @@
 use super::body_emitter::{BodySection, BodyZoneRanges, EmissionLedger};
+use super::numbering_xml::{build_footer_xml_with_opts, build_header_xml_with_text};
 use super::ooxml_patch::{
     ct_sectpr_order, patch_sect_pr_xml, split_direct_children, OdIdAllocator,
 };
@@ -245,28 +246,19 @@ fn replace_direct_inline_sect_pr(el_xml: &str, new_sect_pr: &str) -> Result<Stri
     Ok(out)
 }
 
-fn alloc_empty_hf_part(
+fn alloc_hf_part(
     is_header: bool,
+    xml: Vec<u8>,
     alloc: &mut OdIdAllocator,
     doc_rels: &mut Vec<SanitizedRel>,
     entries: &mut BTreeMap<String, (Vec<u8>, CompressionMethod)>,
     overrides: &mut BTreeMap<String, String>,
     compression: CompressionMethod,
 ) -> String {
-    let (filename, rel_type, ct, xml) = if is_header {
-        (
-            alloc.alloc_header_filename(),
-            REL_HEADER,
-            CT_HEADER,
-            format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:hdr xmlns:w=\"{W_NS}\"><w:p/></w:hdr>"),
-        )
+    let (filename, rel_type, ct) = if is_header {
+        (alloc.alloc_header_filename(), REL_HEADER, CT_HEADER)
     } else {
-        (
-            alloc.alloc_footer_filename(),
-            REL_FOOTER,
-            CT_FOOTER,
-            format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:ftr xmlns:w=\"{W_NS}\"><w:p/></w:ftr>"),
-        )
+        (alloc.alloc_footer_filename(), REL_FOOTER, CT_FOOTER)
     };
     let rid = alloc.alloc_rid();
     doc_rels.push(SanitizedRel {
@@ -275,7 +267,7 @@ fn alloc_empty_hf_part(
         target: filename.clone(),
     });
     overrides.insert(format!("/word/{filename}"), ct.to_string());
-    entries.insert(format!("word/{filename}"), (xml.into_bytes(), compression));
+    entries.insert(format!("word/{filename}"), (xml, compression));
     rid
 }
 
@@ -428,7 +420,17 @@ fn apply_anti_bleed_and_pg_start(
             if !missing {
                 return;
             }
-            let rid = alloc_empty_hf_part(is_hdr, alloc, doc_rels, entries, overrides, compression);
+            let kind = if is_hdr { "hdr" } else { "ftr" };
+            let xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:{kind} xmlns:w=\"{W_NS}\"><w:p/></w:{kind}>");
+            let rid = alloc_hf_part(
+                is_hdr,
+                xml.into_bytes(),
+                alloc,
+                doc_rels,
+                entries,
+                overrides,
+                compression,
+            );
             let tag = if is_hdr {
                 "headerReference"
             } else {
@@ -460,9 +462,75 @@ fn apply_anti_bleed_and_pg_start(
     Ok(format!("{}{body}{}", split.open_tag, split.close_tag))
 }
 
+/// A writer's section can replace only the default header or footer. Keep
+/// the other story, including first/even variants, on its original part.
+fn inherit_stories(
+    patched: &str,
+    prior: &str,
+    cfg: &super::sections::SectionConfig,
+    style: &StyleProfile,
+    mut allocate: impl FnMut(bool, Vec<u8>) -> String,
+) -> Result<String, String> {
+    let mut result = split_direct_children(patched)?;
+    let previous = split_direct_children(prior)?;
+    let story = |name: &str| matches!(name, "headerReference" | "footerReference");
+    result.children.retain(|(name, _)| !story(name));
+    for (name, xml) in previous.children {
+        let replace = match name.as_str() {
+            "headerReference" => cfg.header_text.is_some(),
+            "footerReference" => cfg.footer_text.is_some(),
+            _ => continue,
+        };
+        if !replace || !default_story(&xml)? {
+            result.children.push((name, xml));
+        }
+    }
+    if let Some(text) = cfg.header_text.as_deref() {
+        let rid = allocate(true, build_header_xml_with_text(style, Some(text))?);
+        result.children.push((
+            "headerReference".into(),
+            format!(r#"<w:headerReference w:type="default" r:id="{rid}"/>"#),
+        ));
+    }
+    if let Some(text) = cfg.footer_text.as_deref() {
+        let hf = &style.header_footer;
+        let show_page = match cfg.page_number_style.as_deref() {
+            Some(format) => !format.eq_ignore_ascii_case("none"),
+            None => hf.show_footer && hf.show_page_number,
+        };
+        let rid = allocate(
+            false,
+            build_footer_xml_with_opts(style, Some(text), show_page, false)?,
+        );
+        result.children.push((
+            "footerReference".into(),
+            format!(r#"<w:footerReference w:type="default" r:id="{rid}"/>"#),
+        ));
+    }
+    result
+        .children
+        .sort_by_key(|(name, _)| ct_sectpr_order(name));
+    let body: String = result.children.into_iter().map(|(_, xml)| xml).collect();
+    Ok(format!("{}{body}{}", result.open_tag, result.close_tag))
+}
+
+fn default_story(xml: &str) -> Result<bool, String> {
+    let mut reader = Reader::from_str(xml);
+    let (Event::Empty(tag) | Event::Start(tag)) = reader.read_event().map_err(|e| e.to_string())?
+    else {
+        return Err("分节的页眉页脚引用无效".into());
+    };
+    match attr_val(&tag, "w:type").as_deref() {
+        Some("default") => Ok(true),
+        Some("first" | "even") => Ok(false),
+        _ => Err("分节的页眉页脚类型无效".into()),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_slot_assembly_plan<F>(
     shell: &SanitizedDotxShell,
+    multi_body: bool,
     prefix_xml: &str,
     suffix_xml: &str,
     sections: &[BodySection],
@@ -535,11 +603,13 @@ where
 
     let hf_override_global = effective_style.header_footer != snapshot.header_footer;
     let mut section_sect_prs = Vec::with_capacity(sections.len());
+    let mut previous_format = None;
     for (s_idx, sec) in sections.iter().enumerate() {
-        let sec_has_hf_override = sec.cfg.header_text.is_some()
-            || sec.cfg.footer_text.is_some()
-            || sec.cfg.different_first_page.is_some()
-            || (s_idx == 0 && hf_override_global);
+        let sec_has_hf_override = !multi_body
+            && (sec.cfg.header_text.is_some()
+                || sec.cfg.footer_text.is_some()
+                || sec.cfg.different_first_page.is_some()
+                || (s_idx == 0 && hf_override_global));
         let hf_refs = if sec_has_hf_override {
             Some(alloc_section_hf(
                 s_idx, &sec.cfg, alloc, doc_rels, entries, overrides,
@@ -552,6 +622,19 @@ where
             .map(|r| r.different_first_page)
             .or(sec.cfg.different_first_page);
 
+        // Hiding the footer PAGE field keeps the printed format for
+        // PAGEREF and does not introduce a new counter.
+        let mut continued;
+        let cfg = if multi_body && sec.cfg.page_number_style.as_deref() == Some("none") {
+            continued = sec.cfg.clone();
+            continued.page_number_style.clone_from(&previous_format);
+            &continued
+        } else {
+            if multi_body {
+                previous_format.clone_from(&sec.cfg.page_number_style);
+            }
+            &sec.cfg
+        };
         let mut patched = patch_sect_pr_xml(
             base_slot_sect_pr,
             Some(&snapshot.page),
@@ -565,7 +648,7 @@ where
             {
                 None
             } else {
-                Some(&sec.cfg)
+                Some(cfg)
             },
         )?;
 
@@ -587,6 +670,28 @@ where
             strip_pg_num_start_if_unrequested(&mut split.children);
             let body: String = split.children.into_iter().map(|(_, s)| s).collect();
             patched = format!("{}{body}{}", split.open_tag, split.close_tag);
+        }
+        if multi_body {
+            patched = inherit_stories(
+                &patched,
+                section_sect_prs
+                    .last()
+                    .map(String::as_str)
+                    .unwrap_or(base_slot_sect_pr),
+                &sec.cfg,
+                effective_style,
+                |header, bytes| {
+                    alloc_hf_part(
+                        header,
+                        bytes,
+                        alloc,
+                        doc_rels,
+                        entries,
+                        overrides,
+                        compression,
+                    )
+                },
+            )?;
         }
         section_sect_prs.push(patched);
     }

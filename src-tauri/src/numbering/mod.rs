@@ -22,8 +22,8 @@ pub use numerals::{
 };
 pub use parser::{split_heading_num_prefix, strip_auto_numbering_prefix};
 pub use plan::{
-    compute_heading_display, compute_heading_numbers, diff_heading_numbers,
-    renumber_document_headings, resolve_heading_display_text_for_export,
+    compute_heading_display, compute_heading_numbers, diff_heading_numbers, multi_body_outline,
+    renumber_document_headings, resolve_heading_display_text_for_export, OwnedHeading,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

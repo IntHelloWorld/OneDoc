@@ -12,6 +12,7 @@ mod field_xml;
 mod inline_math;
 mod linked_toc;
 mod media_renderer;
+mod multi_body;
 mod native_shell;
 mod numbering_xml;
 mod ooxml_patch;
@@ -44,6 +45,8 @@ pub use builtin_shell::{build_builtin_shell_seed, compile_builtin_dotx_bytes};
 pub(crate) use deliverable_props::sanitize_deliverable_custom_props_bytes;
 pub use field_emitter::FieldOutputMode;
 pub(crate) use media_renderer::{collect_toc_heading_estimates, validate_picture_sources};
+pub(crate) use multi_body::compile_multi_body;
+pub use multi_body::{BlockPlacement, BodyPlacement, OwnerPlacement};
 pub use native_shell::{
     compile_docx_bytes_with_native_shell, compile_docx_to_file_with_native_shell,
     compile_docx_to_file_with_native_shell_and_options, compile_docx_with_native_shell_and_options,
@@ -66,13 +69,21 @@ use zip::CompressionMethod;
 
 enum NativeTocPolicy<'a> {
     Normal(Option<&'a std::sync::OnceLock<NativeTocOrigin>>),
+    MultiBody {
+        probe: Option<&'a std::sync::OnceLock<NativeTocOrigin>>,
+        outline: &'a [crate::numbering::OwnedHeading],
+    },
     ReadOnly,
 }
 
 impl<'a> NativeTocPolicy<'a> {
+    fn multi_body(&self) -> bool {
+        matches!(self, Self::MultiBody { .. })
+    }
+
     fn probe(self) -> Option<&'a std::sync::OnceLock<NativeTocOrigin>> {
         match self {
-            Self::Normal(probe) => probe,
+            Self::Normal(probe) | Self::MultiBody { probe, .. } => probe,
             Self::ReadOnly => None,
         }
     }

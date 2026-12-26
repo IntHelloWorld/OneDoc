@@ -94,6 +94,28 @@ The snapshot binds the full revision of the reconstructed v2 layout in `layoutRe
 
 Check the exact package revision before opening. Retain the 64-entry, 8 MiB compressed and expanded package limits and 2 MiB managed XML limit. Limit expanded body pictures to 8 MiB before deduplication. Reconstruct the complete allowlisted archive from the sanitized layout and typed data and compare deterministic ZIP bytes, including relationships and inventory. Reopen prospective bytes and verify the detached projection through strict ODXML before publication. The master revision and the embedded writing revision identify different archives. An independent trusted pin is required to detect wholesale replacement.
 
+#### Compiling a multi-body document
+
+[WordProjection](../../src-tauri/src/render_service/multi_body_word.rs) owns one committed native generation. Recheck its embedded revision, detached policy, bindings and live pictures before compilation. Read the profile and sanitized layout from that snapshot. Expand linked values, including fixed table cells, on a disposable copy. Compile the ordered stream once per layout pass. Neither an owner transition nor a literal numbered instruction emits any extra block, section, page break or counter event.
+
+The [physical map](../../src-tauri/src/docx_compiler/multi_body.rs) checks the emission ledger against the packaged `word/document.xml`. Owners cover consecutive block and direct body child ranges, zero-based and half-open. The final body `w:sectPr` belongs only to the section map. Reject gaps, repeated ownership, lost picture anchors and inconsistent destinations. The map remains outside the deliverable.
+
+| Logical item | Physical placement |
+| --- | --- |
+| Blank writing start | One paragraph with its retained paragraph properties |
+| Captioned table | Caption, table and spacer belong to one block. Target the first cell of the table. |
+| Initial section configuration | Empty range and an anchor on the next content block |
+| Later section change | One paragraph closes the preceding section. The break configures the following section and can share its first content anchor. |
+| Heading or contents block | The heading owns its paragraph. The contents block owns the title, field paragraphs and generated rows. |
+
+Inherit orientation, number format, first-page settings and story references across real section changes. Replace only explicitly changed default stories. Keep first and even references. An explicit positive page restart applies once. Hiding the default footer page field preserves the printed format.
+
+The [Rust](../../src-tauri/src/numbering/plan.rs) and [TypeScript](../../src/lib/numbering/planner.ts) outlines validate ownership, then derive labels in document order. Unnumbered subtrees cross owner boundaries. A move keeps the instance ID, so number-reference detection can compare the old and new labels without rewriting fixed text. [Linked contents](../../src-tauri/src/docx_compiler/linked_toc/mod.rs) resolve the emitted heading by instance ID even for duplicate titles. Keep its `odtoc1` bookmark and `PAGEREF` links in the deliverable. Preview adds transient block and section probes.
+
+If the template relies on native heading lists, resolve the emitted styles and list counters for every affected heading, even outside the contents depth or in a document without contents. Keep native lists whose visible number and title agree with the ordered outline. Refuse unsupported list definitions and discrepancies before rendering.
+
+For linked contents, measure the exact preview identified by the projection, generation, round and DOCX digest. `measurement_destinations()` includes each required heading and any separate section origin. Supply the complete stream of physical destinations before deduplication. The projection and [page check](../../src-tauri/src/render_service/toc_converge.rs) reject stale measurements, missing or duplicate names, reversed destinations and pages outside the measured document. Compute printed numbers relative to the measured section origin and explicit restart. Recompile with updated caches until the measured numbers match the current rows. Fail after three unsuccessful rounds. A document without linked contents needs no such feedback. Check the native session and revision again before publishing any result.
+
 #### Capturing a built-in role
 
 Use the effective properties of the current compiled paragraph or the explicitly chosen run. Convert half-points to points, twentieths of a point to points, hundredths of a character to characters, and automatic line units to multiples of 240ths. Transfer a line rule only with its matching value. Prefer Word's active setting when a hanging indent or line-based spacing makes another measurement ineffective. Preserve destination settings for mixed, unknown and unsupported properties. Run exceptions, named layouts, grid settings, list definitions and role bindings stay in their own scope. Capturing typography never assigns content purpose or transfers a Word style ID.

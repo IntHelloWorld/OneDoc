@@ -396,7 +396,7 @@ pub(super) fn compile_with_toc_policy(
         ordered_list_count,
     )?;
 
-    let (has_toc, layout) = super::linked_toc::active_layout(shell, doc)?;
+    let (has_toc, layout) = super::linked_toc::active_layout(shell, doc, toc.multi_body())?;
     let toc_plan = plan_native_toc_styles(
         &working_styles,
         role_map.body.as_deref(),
@@ -421,6 +421,7 @@ pub(super) fn compile_with_toc_policy(
         list_ordered_start_num_id: merged_num.ordered_start_num_id,
         toc_style_ids: toc_plan.style_ids,
     };
+    toc.check_native_labels(doc, &ctx, &working_styles, shell)?;
     let linked_toc = if let Some(layout) = layout {
         let toc = super::linked_toc::LinkedToc::build(
             layout,
@@ -494,7 +495,7 @@ pub(super) fn compile_with_toc_policy(
     let converged = options.field_cache_hints.is_some_and(|h| h.converged);
     let settings_policy = if !has_toc || matches!(toc, super::NativeTocPolicy::ReadOnly) {
         UpdateFieldsPolicy::Preserve
-    } else if converged {
+    } else if converged || toc.multi_body() {
         UpdateFieldsPolicy::Strip
     } else {
         UpdateFieldsPolicy::Enable
@@ -569,6 +570,7 @@ pub(super) fn compile_with_toc_policy(
 
     let plan = build_slot_assembly_plan(
         shell,
+        toc.multi_body(),
         &transformed.prefix_xml,
         &transformed.suffix_xml,
         &body.sections,
@@ -593,7 +595,6 @@ pub(super) fn compile_with_toc_policy(
         },
     )?;
 
-    // Prepare root <w:document> attributes ensuring drawing/relationship namespaces exist
     let mut doc_attrs = shell.doc_root_attrs.clone();
     for (k, v) in [
         ("xmlns:w", W_NS),

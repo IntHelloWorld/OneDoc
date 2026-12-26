@@ -275,7 +275,7 @@ pub(super) fn emit_body_fragment_with_mode(
             }
         } else {
             seen_non_section = true;
-            let count = count_iter.next().unwrap_or(0);
+            let count = count_iter.next().ok_or("文档块缺少对应的输出计数")?;
             let start = cursor;
             cursor += count;
             // All blocks with >= 1 emitted element start with a non-complex-field element
@@ -289,7 +289,9 @@ pub(super) fn emit_body_fragment_with_mode(
             });
         }
     }
-    debug_assert!(count_iter.next().is_none());
+    if count_iter.next().is_some() {
+        return Err("文档输出包含无法关联的正文元素".into());
+    }
 
     Ok((
         BodyFragment {

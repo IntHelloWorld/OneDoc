@@ -16,9 +16,11 @@ export {
   diffHeadingNumbers,
   isUnnumberedHeadingTitle,
   matchesConfiguredUnnumberedTitle,
+  multiBodyOutline,
   renumberDocumentHeadings,
   type ComputedHeadingDisplay,
   type HeadingPlanEntry,
+  type OwnedHeading,
 } from "./planner";
 export {
   checkHeadingNumberingCompliance,

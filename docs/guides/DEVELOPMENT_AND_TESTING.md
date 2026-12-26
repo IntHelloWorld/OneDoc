@@ -156,6 +156,8 @@ The [multi-body contract](../specs/OD_FORMAT_AND_ODXML.md#18-multiple-writable-s
 
 For [checked writing sessions](../specs/IPC_AND_SIDECAR_RPC.md#checked-writing-sessions), run `cargo test --manifest-path src-tauri/Cargo.toml --lib -- commands::multi_body commands::od::recovery_tests`. Exercise the desktop with independent copies of both synthetic documents. Stage approved changes on both sides, close, reopen, restore and verify the saved copy. Repeat with a replaced source, a stale recovery revision and an existing Save As destination. Compare prior files and drafts byte for byte. Keep session evidence in `.agent-acceptance/`.
 
+For [multi-body Word assembly](../specs/STYLE_AND_OOXML.md#compiling-a-multi-body-document), run `cargo test --manifest-path src-tauri/Cargo.toml --lib word_tests` to inspect packaged XML, relationships, section carriers and controlled pagination feedback. Run `cargo test --manifest-path src-tauri/Cargo.toml --test multi_body_outline` and `npx vitest run tests/contracts/multiBodyOutline.golden.test.ts` against the shared `multi-body/outline.json` vector in addition to the five numbering fixtures. Measure real Word pages separately during desktop acceptance.
+
 The inline equation grammar shares accepted and rejected expressions under `src-tauri/tests/fixtures/odxml/inline-math.json`. Run `tests/contracts/inlineMath.test.ts` and the Rust `inline_math` tests together. For desktop changes, edit a variable between unchanged text and a number, reopen the saved document, export and verify native editing in Word. For legacy inputs verify the decoded structure and the absence of embedded parts and linked targets in addition to testing the layout warning.
 
 ### 3.1 Test Directory Layout & Engineering Constraints

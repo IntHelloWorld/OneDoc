@@ -41,6 +41,12 @@ pub fn block_bookmark_name(block_id: &str) -> String {
     format!("od{}", encode_base32_15bytes(&first15))
 }
 
+/// Permanent destinations are distinct from removable preview anchors.
+/// Unlike the paragraph position and display label, the instance ID survives reflow.
+pub(super) fn toc_bookmark_name(block_id: &str) -> String {
+    format!("odtoc1{}", &block_bookmark_name(block_id)[2..])
+}
+
 /// Computes the deterministic table stride bookmark name (`"od" + base32_24 + "r" + row_idx`).
 pub fn table_row_bookmark_name(block_id: &str, row_idx: usize) -> String {
     format!("{}r{row_idx}", block_bookmark_name(block_id))

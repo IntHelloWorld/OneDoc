@@ -8,7 +8,7 @@ use crate::test_support::TempTestDir;
 use std::fs;
 use std::path::Path;
 
-fn seed(path: &Path, master_bytes: &[u8]) -> CheckedDocument {
+pub(super) fn seed(path: &Path, master_bytes: &[u8]) -> CheckedDocument {
     let master = open_master(master_bytes, &compute_template_revision(master_bytes)).unwrap();
     let a = master
         .initialize_writing("Proposal", "2026-12-01T00:00:00Z")

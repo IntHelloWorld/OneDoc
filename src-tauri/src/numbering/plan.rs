@@ -4,7 +4,9 @@ use super::numerals::{
 use super::parser::{split_heading_num_prefix, strip_auto_numbering_prefix};
 use super::unnumbered::{matches_configured_unnumbered_title, UnnumberedMatch};
 use super::{ComputedHeadingDisplay, HeadingRenumberChange};
-use crate::models::{slice_heading_runs, DocBlock, HeadingNumbering, TextRun};
+use crate::models::{
+    slice_heading_runs, DocBlock, DocDocument, HeadingNumbering, MultiBodyPolicy, TextRun,
+};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone)]
@@ -219,6 +221,54 @@ pub fn compute_heading_numbers(
         }
     }
     result
+}
+
+/// The document, including fixed headings, supplies a single counter stream.
+/// A section page restart never restarts the heading state machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedHeading {
+    pub owner_id: String,
+    pub block_id: String,
+    pub level: u8,
+    pub prefix: String,
+    pub text: String,
+}
+
+pub fn multi_body_outline(
+    policy: &MultiBodyPolicy,
+    doc: &DocDocument,
+    numbering: &HeadingNumbering,
+) -> Result<Vec<OwnedHeading>, String> {
+    policy.validate_document(doc)?;
+    let display = compute_heading_display(&doc.blocks, numbering);
+    let mut result = Vec::new();
+    for block in &doc.blocks {
+        if let DocBlock::Heading {
+            id,
+            level,
+            text,
+            num_prefix,
+            ..
+        } = block
+        {
+            let (prefix, title) = display_parts(
+                id,
+                *level,
+                text,
+                num_prefix.as_deref(),
+                numbering,
+                Some(&display),
+            );
+            result.push(OwnedHeading {
+                owner_id: policy.block_owner_id(id)?,
+                block_id: id.clone(),
+                level: *level,
+                prefix: prefix.to_owned(),
+                text: title.to_owned(),
+            });
+        }
+    }
+    Ok(result)
 }
 
 /// Deterministically recompute `num_prefix` for all managed numbered headings in the document.

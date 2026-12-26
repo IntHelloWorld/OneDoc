@@ -1,6 +1,7 @@
-import type { DocBlock, HeadingRenumberChange } from "../../types/document";
+import type { DocBlock, DocDocument, HeadingRenumberChange } from "../../types/document";
+import { multiBodyIssue, multiBodyOwnerId } from "../multiBodyPolicy";
 import { withHeadingPrefix } from "../headingRuns";
-import type { HeadingNumbering } from "../../types/style";
+import type { HeadingNumbering, MultiBodyPolicy } from "../../types/style";
 import {
   NON_NUMBERED_HEADING_RE,
   OPTIONAL_INTRO_HEADING_RE,
@@ -305,6 +306,34 @@ export function computeHeadingDisplay(
         entry.managed && entry.shouldNumber ? entry.expectedPrefix : "",
       text: entry.cleanText,
     });
+  }
+  return result;
+}
+
+export interface OwnedHeading extends ComputedHeadingDisplay {
+  ownerId: string;
+  blockId: string;
+  level: HeadingBlock["level"];
+}
+
+/** One document-wide outline. Owner changes and printed-page restarts are not counter events. */
+export function multiBodyOutline(
+  policy: MultiBodyPolicy,
+  doc: DocDocument,
+  numbering: HeadingNumbering,
+): OwnedHeading[] {
+  const issue = multiBodyIssue(policy, doc);
+  if (issue) throw new Error(issue);
+  const display = computeHeadingDisplay(doc.blocks, numbering);
+  const result: OwnedHeading[] = [];
+  for (const block of doc.blocks) {
+    if (block.type !== "heading") continue;
+    const ownerId = multiBodyOwnerId(block.id);
+    if (!ownerId) throw new Error("标题缺少所属正文区");
+    const managed = numbering.enabled && getPatternForLevel(block.level, numbering).trim() !== "";
+    const label = managed ? display.get(block.id) : { prefix: block.numPrefix ?? "", text: block.text };
+    if (!label) throw new Error("标题缺少编号信息");
+    result.push({ ownerId, blockId: block.id, level: block.level, ...label });
   }
   return result;
 }

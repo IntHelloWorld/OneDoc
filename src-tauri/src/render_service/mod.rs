@@ -6,6 +6,7 @@ mod com_win;
 mod doc_convert;
 mod engines;
 mod manager;
+pub mod multi_body_word;
 mod pipeline;
 mod protocol;
 mod state;
