@@ -115,7 +115,7 @@ Named [table layouts](../specs/STYLE_AND_OOXML.md#named-table-layouts) belong to
 
 ### 2.2 Frontend 6-Layer Acyclic Architecture (`src/`)
 
-[scripts/check-cycles.mjs](../../scripts/check-cycles.mjs) (`npm run check:cycles`) enforces **0 circular dependencies and 0 DAG violations** on every frontend verification run:
+[scripts/check-cycles.mjs](../../scripts/check-cycles.mjs) (`npm run check:cycles`) enforces **0 circular dependencies and 0 DAG violations** on frontend source changes and full verification runs:
 
 - **Strict downward layers:** `UI (App.tsx, components/*, hooks/*)` → `Agent (lib/agent/*)` → `Store (store/*)` → `Tauri API (lib/tauri/*)` → `PureLib (lib/* pure algorithms)` → `Types & Presets (types/*, presets/*)`.
 - **Subsystem roles:**
@@ -134,6 +134,10 @@ An isolated Node.js ESM service (built artifact `agent-sidecar/dist/server.js`, 
 - **Tool bridge & session store:** [tools.ts](../../agent-sidecar/src/tools.ts) (`HostToolBridge` invoking host tools sequentially with exact boolean `isError`), [sessionStore.ts](../../agent-sidecar/src/sessionStore.ts), and [sessionCompaction.ts](../../agent-sidecar/src/sessionCompaction.ts).
 
 ---
+
+### 2.4 Local verification
+
+[The verification runner](../../scripts/verify.mjs) operates outside the application. It shares the frontend import parser with the dependency checker, maps emitted Sidecar modules to source and pairs Rust module consumers with cross-language contracts. Linked worktrees share successful full-run evidence under the Git common directory. Incremental TypeScript state stays under `node_modules/.cache/`. Neither location is application data. See the [selection and reuse rules](../guides/DEVELOPMENT_AND_TESTING.md#21-selecting-tests-during-development).
 
 ## 3. Three-Channel Preview & Editing Pipeline
 

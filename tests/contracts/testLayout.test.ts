@@ -628,11 +628,17 @@ describe("Test directory layout & isolation contract", () => {
       "package.json"
     );
     const testIntegrationCmd = rootPkg.scripts?.["test:integration"] ?? "";
-    expect(testIntegrationCmd).toContain("tests/integration/**/*.test.mjs");
+    expect(testIntegrationCmd).toBe("npm run build:sidecar && npm run test:integration:built");
+    expect(rootPkg.scripts?.["test:integration:built"]).toBe('node --test "tests/integration/**/*.test.mjs"');
+    expect(rootPkg.scripts?.["test:sidecar"]).toBe("npm run build:sidecar && npm --prefix agent-sidecar test");
+    expect(sidecarPkg.scripts?.build).toBe("tsc -p tsconfig.json");
 
     const verifyFeCmd = rootPkg.scripts?.["verify:fe"] ?? "";
-    expect(verifyFeCmd).toContain("npm run test:fe");
-    expect(verifyFeCmd).toContain("npm run test:sidecar");
-    expect(verifyFeCmd).toContain("npm run test:integration");
+    expect(verifyFeCmd.split(" && ")).toEqual([
+      "npm run typecheck:fe", "npm run test:fe", "npm run test:sidecar",
+      "npm run test:integration:built", "npm run check:cycles", "npm run check:file-size", "vite build",
+    ]);
+    expect(rootPkg.scripts?.verify).toBe("node scripts/verify.mjs full");
+    expect(rootPkg.scripts?.["verify:changed"]).toBe("node scripts/verify.mjs changed");
   });
 });

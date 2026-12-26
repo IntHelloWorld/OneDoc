@@ -103,8 +103,10 @@ Per [ADR-0010](../adr/0010-security-boundaries-and-image-policy.md), this reposi
 
 | Script | Scope & Pass Criteria |
 | :--- | :--- |
+| `npm run verify:changed` | Development checks selected from the Git diff. Use `-- --dry-run` to inspect the plan or `-- --base <ref>` to set the comparison point. |
 | `npm run verify` | **Authoritative full-stack gate:** runs `verify:fe` → `test:rust` → `check:rust` → `check:docs` sequentially; all stages MUST exit `0` |
-| `npm run verify:fe` | Combined frontend, Sidecar & integration gate: `typecheck` → `test:fe` → `test:sidecar` → `test:integration` → `check:cycles` → `check:file-size` → `vite build` |
+| `npm run verify -- --reuse` | Repeat the full gate on an already verified commit. Revalidate a matching local result and rerun `check:docs`, or run the full stack on a miss. |
+| `npm run verify:fe` | `typecheck:fe` → `test:fe` → `test:sidecar` → `test:integration:built` → `check:cycles` → `check:file-size` → `vite build`. Sidecar's single `tsc -p tsconfig.json` build type-checks and emits JS for both Node suites. |
 | `npm run typecheck` | Frontend `tsc --noEmit` (covering `src/`, `tests/contracts/`, `tests/setup/`) + Sidecar `tsc --noEmit -p tsconfig.json` (including `@onedoc/agent-protocol` alias resolution) |
 | `npm run test:fe` | Full `vitest run` suite (`src/**/__tests__/`, `tests/contracts/`, `tests/scripts/`) |
 | `npm run test:sidecar` | `npm run build:sidecar` + glob-discovered `agent-sidecar/test/{unit,integration}/**/*.test.mjs` (`node:test`) + `test/smoke/rpc-smoke.mjs` |
@@ -116,6 +118,31 @@ Per [ADR-0010](../adr/0010-security-boundaries-and-image-policy.md), this reposi
 | `npm run check:docs` | [scripts/verify-docs.mjs](../../scripts/verify-docs.mjs): enforces all 8 documentation & task-workspace invariants (`INV-1`–`INV-8`); pass `--write` to sync `AUTO-GEN` blocks |
 | `npm run build` | Builds Sidecar, verifies frontend `tsc --noEmit`, and runs `vite build` |
 | `npm run tauri build` | Builds Windows desktop executables/installers (note Known Limitation on host `node` Sidecar runtime in [OVERVIEW.md](../architecture/OVERVIEW.md)) |
+
+### 2.1 Selecting tests during development
+
+Run `npm run verify:changed` while iterating. [The planner](../../scripts/verify/changed.mjs) uses the merge base with local `main` on a task branch and the local `origin/main` ref on `main`. Without the remote ref, `main` uses `HEAD`. No fetch occurs. Use `npm run verify:changed -- --base HEAD --dry-run` to preview only local edits. All comparisons include staged, unstaged and non-ignored untracked paths. A missing base fails explicitly. An empty diff reports no work.
+
+| Changed input | Checks selected |
+| --- | --- |
+| Project Markdown or task records only | Git whitespace checks and `check:docs` |
+| Frontend source | Incremental TypeScript check, dependency boundaries and affected Vitest files. An uncovered source expands to the full Vitest suite. CSS also triggers the production Vite build. |
+| Sidecar or Node integration | [Reverse imports](../../scripts/verify/node-tests.mjs) map emitted JS to TypeScript. Explicit rules cover generated Agent and workspace entrypoints, IPC mocks and RPC smoke. Shared helpers select their consumers. Unmapped modules expand the relevant Node suites. |
+| Rust module or test | [Module consumers and contract pairs](../../scripts/verify/rust.mjs), formatting, one filtered library run and selected integration binaries. A missing library filter expands to all Cargo tests. Filtering reduces test execution and can still require recompiling the crate. |
+| Shared fixtures, IPC, numbering, ODXML or style | Pair the native and TypeScript readers even when they load data directly from disk. |
+| Core models, shared Agent protocol, verification scripts, configuration, deleted code, renames of code or unknown inputs | Run the full gate. |
+
+The planner combines all changed paths before execution. It uses the existing TypeScript parser for static imports, type dependencies, re-exports and literal dynamic imports so the preview can list the same files Vitest will run. It builds the Sidecar at most once when selected tests need emitted JS. Workspace-only Node tests load frontend sources directly. The standalone `test:sidecar` and `test:integration` commands each build first. Reserve `test:integration:built` for the combined gate.
+
+When adding runtime-generated imports, file readers, native module dependencies or shared fixtures, update the relevant selection rules and the `tests/scripts/verify*.test.ts` regression suites. Static selection can miss these edges. Check the planned tests and run additional suites for the changed behavior when necessary. A targeted pass never substitutes for full verification or the required desktop tier.
+
+### 2.2 Reusing a successful full run
+
+Run `npm run verify` on the final clean task commit after rebasing. After a fast-forward, use `npm run verify -- --reuse` before pushing the same commit. Keep the existing clean-tree, fetch, ancestry, outgoing-diff and independent review checks. For a fresh rerun, milestone verification or Epic archival, omit `--reuse`.
+
+[The full gate](../../scripts/verify/full.mjs) stores a local success record under `<git-common-dir>/onedoc-verify/<HEAD>.json`, shared by linked worktrees. Reuse requires a clean index and working tree, the same commit, matching platform, tool versions, installed npm lock metadata, build environment and local configuration, and a successful result less than six hours old. Rechecking never extends the window. Missing or invalid evidence, changed inputs, linked `node_modules` directories, or external fixture and executable overrides require a fresh run. Recreate dependencies and run fresh if installed files were edited in place. No environment values are stored in the record.
+
+The runner invalidates a reusable result before rechecking, verifies inputs again on completion and always runs the branch-sensitive documentation checks including `INV-8`. Failed, interrupted, dirty, partial and preview runs cannot issue a success record. Reuse certifies the test result only. Build the application separately when a new worktree needs local artifacts.
 
 ---
 
