@@ -197,15 +197,25 @@ fn typing_coalesces_locally_undo_restores_the_selection_and_save_keeps_history()
     let temp = TempTestDir::new("edit-coalesce");
     let dir = temp.path();
     let (reg, v) = seed(dir);
-    let type_text = |v: &Value, i, text: &str| {
+    // Disk revision checks can wait behind unrelated test writers. Only the
+    // interval between keystrokes should determine this editor's undo groups.
+    let start = std::time::Instant::now();
+    let type_text = |v: &Value, i, text: &str, ms| {
+        reg.entries
+            .lock()
+            .unwrap()
+            .get_mut(key(v)["sessionId"].as_str().unwrap())
+            .unwrap()
+            .editor
+            .test_commit_time = Some(start + std::time::Duration::from_millis(ms));
         let mut req = edit(v, vec![replace(v, i, text)]);
         req["typing"] = json!(true);
         req["selection"] = json!([block(v, i)["id"]]);
         call(&reg, dir, req).unwrap()
     };
-    let a = type_text(&v, 0, "P");
-    let b = type_text(&a, 0, "Plan");
-    let c = type_text(&b, 2, "Plan");
+    let a = type_text(&v, 0, "P", 0);
+    let b = type_text(&a, 0, "Plan", 799);
+    let c = type_text(&b, 2, "Plan", 800);
     let stale = action(&c, "undo");
     let d = call(&reg, dir, stale.clone()).unwrap();
     assert_eq!(d["document"], b["document"]);
@@ -226,6 +236,11 @@ fn typing_coalesces_locally_undo_restores_the_selection_and_save_keeps_history()
     assert_eq!(j["multiBody"]["dirty"], false);
     let reopened = open(&reg, dir, Path::new(v["path"].as_str().unwrap()));
     assert_eq!(reopened["document"], j["document"]);
+
+    let first = type_text(&reopened, 0, "Plans", 1_000);
+    let next = type_text(&first, 0, "Plans today", 1_800);
+    let undone = call(&reg, dir, action(&next, "undo")).unwrap();
+    assert_eq!(undone["document"], first["document"]);
 }
 
 #[test]

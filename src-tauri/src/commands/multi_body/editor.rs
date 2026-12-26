@@ -49,6 +49,8 @@ pub(super) struct Editor {
     undo: Vec<Arc<Frame>>,
     redo: Vec<Arc<Frame>>,
     typing: Option<(String, Instant)>,
+    #[cfg(test)]
+    pub(super) test_commit_time: Option<Instant>,
     pending: Option<Arc<Proposal>>,
 }
 
@@ -112,6 +114,8 @@ impl Editor {
             undo: vec![],
             redo: vec![],
             typing: None,
+            #[cfg(test)]
+            test_commit_time: None,
             pending: None,
         }
     }
@@ -149,7 +153,10 @@ impl Editor {
     }
 
     pub fn commit(&mut self, result: Frame, owner: Option<String>) {
+        #[cfg(not(test))]
         let now = Instant::now();
+        #[cfg(test)]
+        let now = self.test_commit_time.take().unwrap_or_else(Instant::now);
         let coalesce = self.typing.as_ref().is_some_and(|(prev, time)| {
             Some(prev) == owner.as_ref() && now.duration_since(*time) < Duration::from_millis(800)
         });
