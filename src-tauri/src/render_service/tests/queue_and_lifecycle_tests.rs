@@ -278,15 +278,240 @@ async fn test_cancel_render_cancels_active_job_without_tripping_circuit() {
         .unwrap()
     });
 
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while mgr.tracked_office_pids().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("worker reported its current PID");
     let cancel_res = mgr.cancel_render("od:cancel", Some(11));
     assert!(cancel_res.cancelled_active);
 
-    let render_res = h.await.unwrap();
+    let render_res = tokio::time::timeout(Duration::from_secs(1), h)
+        .await
+        .expect("known PID cancels immediately")
+        .unwrap();
     assert!(!render_res.ok);
     assert_eq!(render_res.cancelled, Some(true));
     assert_eq!(stats.kill_count.load(Ordering::SeqCst), 1);
     assert!(!mgr.get_render_engines().circuit_broken);
+}
+
+async fn cancel_during_activation(reconnect: bool, pid: Option<u32>, withhold: bool) {
+    use super::super::transport::RenderSourceInput;
+    use tokio::sync::Notify;
+    use tokio::time::timeout;
+
+    let tmp = TempTestDir::new("onedoc_cancel_activation");
+    let begun = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (spawner, stats) = ScriptedSpawner::new(vec![Behavior::Activating {
+        begun: begun.clone(),
+        release: release.clone(),
+        reconnect,
+        pid,
+    }]);
+    let mgr = RenderServiceManager::with_deps(
+        Some((tmp.path().to_path_buf(), 1024 * 1024, 32)),
+        Arc::new(SharedScriptedSpawner(spawner)),
+        word_prober(),
+        None,
+        RenderServiceConfig {
+            max_consecutive_failures: 1,
+        },
+    );
+    let output = Arc::new(std::sync::OnceLock::new());
+    let source = RenderSourceInput::PrebuiltDocxBytes {
+        bytes: minimal_docx_bytes("activation"),
+        writing_pages: Some(output.clone()),
+    };
+    let runner = mgr.clone();
+    let task = tokio::spawn(async move {
+        runner
+            .enqueue_render_job(
+                "od:activation".into(),
+                Some(1),
+                source,
+                Some(RenderEngineKind::Word),
+                RenderMarkupMode::Final,
+                RenderFieldsMode::None,
+                if withhold { 250 } else { 10_000 },
+            )
+            .await
+            .unwrap()
+    });
+    timeout(Duration::from_secs(2), begun.notified())
+        .await
+        .unwrap();
+    assert!(mgr.tracked_office_pids().is_empty());
+    assert!(mgr.cancel_render("od:activation", Some(1)).cancelled_active);
+    tokio::task::yield_now().await;
+    if !withhold {
+        release.notify_one();
+    }
+    let response = timeout(Duration::from_secs(2), task)
+        .await
+        .expect("stop on current ownership, response or original deadline")
+        .unwrap();
+    assert_eq!(response.cancelled, Some(true));
+    assert!(!response.ok && response.pdf_path.is_none() && output.get().is_none());
+    assert_eq!(stats.executed_requests.lock().unwrap().len(), 1);
+    let expected: Vec<_> = pid.filter(|_| !withhold).into_iter().collect();
+    assert_eq!(
+        stats.killed_office_pids.lock().unwrap().as_slice(),
+        &[expected]
+    );
+    assert!(!mgr.get_render_engines().circuit_broken);
+}
+
+#[tokio::test]
+async fn cancel_waits_for_the_current_cold_or_reconnected_host_only() {
+    cancel_during_activation(false, Some(95_003), false).await;
+    cancel_during_activation(true, Some(95_004), false).await;
+}
+
+#[tokio::test]
+async fn cancellation_discards_late_success_and_respects_original_timeout() {
+    cancel_during_activation(false, None, false).await;
+    cancel_during_activation(false, Some(95_005), true).await;
+}
+
+#[tokio::test]
+async fn cancellation_in_the_reply_poll_wins_before_publication_or_failure() {
+    for behavior in [
+        Behavior::Success {
+            delay_ms: 0,
+            pages: 1,
+            office_pids: vec![95_006],
+        },
+        Behavior::Fail("late failure".to_string()),
+        Behavior::TransportError,
+    ] {
+        let tmp = TempTestDir::new("onedoc_cancel_reply");
+        let (spawner, stats) = ScriptedSpawner::new(vec![behavior]);
+        let mgr = RenderServiceManager::with_deps(
+            Some((tmp.path().to_path_buf(), 1024 * 1024, 32)),
+            Arc::new(SharedScriptedSpawner(spawner)),
+            word_prober(),
+            None,
+            RenderServiceConfig {
+                max_consecutive_failures: 1,
+            },
+        );
+        let owner = mgr.clone();
+        *stats.before_reply.lock().unwrap() = Some(Box::new(move || {
+            assert!(owner.cancel_render("od:reply", Some(1)).cancelled_active);
+        }));
+        let output = Arc::new(std::sync::OnceLock::new());
+        let result = mgr
+            .enqueue_render_job(
+                "od:reply".into(),
+                Some(1),
+                super::super::transport::RenderSourceInput::PrebuiltDocxBytes {
+                    bytes: minimal_docx_bytes("cancelled reply"),
+                    writing_pages: Some(output.clone()),
+                },
+                Some(RenderEngineKind::Word),
+                RenderMarkupMode::Final,
+                RenderFieldsMode::None,
+                5_000,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.cancelled, Some(true));
+        assert!(!result.ok && output.get().is_none());
+        assert!(!mgr.get_render_engines().circuit_broken);
+        assert_eq!(stats.spawn_count.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn cancellation_before_dispatch_never_polls_worker_request() {
+    let tmp = TempTestDir::new("onedoc_cancel_before_send");
+    let (spawner, stats) = ScriptedSpawner::new(vec![]);
+    let mgr = RenderServiceManager::with_deps(
+        Some((tmp.path().to_path_buf(), 1024 * 1024, 32)),
+        Arc::new(SharedScriptedSpawner(spawner)),
+        word_prober(),
+        None,
+        RenderServiceConfig::default(),
+    );
+    let manager = Arc::downgrade(&mgr.inner);
+    *mgr.inner.progress_sink.lock().unwrap() = Some(Arc::new(move |event| {
+        if event.stage == RenderStage::Rendering {
+            let owner = RenderServiceManager {
+                inner: manager.upgrade().unwrap(),
+            };
+            assert!(
+                owner
+                    .cancel_render(&event.doc_key, event.request_id)
+                    .cancelled_active
+            );
+        }
+    }));
+    let result = mgr
+        .enqueue_render_job(
+            "od:notdispatched".into(),
+            Some(1),
+            super::super::transport::RenderSourceInput::PrebuiltDocxBytes {
+                bytes: minimal_docx_bytes("never sent"),
+                writing_pages: None,
+            },
+            Some(RenderEngineKind::Word),
+            RenderMarkupMode::Final,
+            RenderFieldsMode::None,
+            5_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.cancelled, Some(true));
+    assert!(stats.executed_requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn shutdown_preserves_owned_pids_until_concurrent_cancellation_takes_them() {
+    let (spawner, stats) = ScriptedSpawner::new(vec![]);
+    let killed: Arc<Mutex<Vec<Vec<u32>>>> = Arc::default();
+    let record = killed.clone();
+    let mgr = RenderServiceManager::with_deps_and_killer(
+        None,
+        Arc::new(SharedScriptedSpawner(spawner)),
+        word_prober(),
+        None,
+        Arc::new(move |pids| record.lock().unwrap().push(pids.to_vec())),
+        RenderServiceConfig::default(),
+    );
+    let inner = mgr.inner.clone();
+    assert!(mgr.inner.set_worker_session_procs(
+        Some(50_001),
+        Some(Arc::new(move || {
+            // Graceful wait sees that the dispatcher has taken the child.
+            inner.kill_and_clear_session(&mut None);
+            assert!(!inner.set_worker_session_procs(Some(50_002), None));
+            true
+        })),
+    ));
+    mgr.inner.procs.lock().unwrap().office_pids = vec![95_007];
+    mgr.stop_sync();
+    assert_eq!(*killed.lock().unwrap(), vec![vec![95_007]]);
+    let late = mgr
+        .enqueue_render_job(
+            "od:after-stop".into(),
+            Some(2),
+            super::super::transport::RenderSourceInput::PrebuiltDocxBytes {
+                bytes: minimal_docx_bytes("after shutdown"),
+                writing_pages: None,
+            },
+            Some(RenderEngineKind::Word),
+            RenderMarkupMode::Final,
+            RenderFieldsMode::None,
+            5_000,
+        )
+        .await
+        .unwrap();
+    assert_eq!(late.cancelled, Some(true));
+    assert!(stats.executed_requests.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

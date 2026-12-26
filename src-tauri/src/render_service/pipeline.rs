@@ -6,12 +6,15 @@ use super::state::{
 };
 use super::transport::{
     prepare_docx_bytes_offloaded, PreparedDocx, RenderSourceInput, WorkerSession,
+    GRACEFUL_STOP_WAIT_MS,
 };
 use super::{DetectedRenderEngine, RenderDocxPdfResult, RenderEngineKind, RenderStage};
 use std::fs;
+use std::future::poll_fn;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -186,6 +189,9 @@ impl RenderServiceInner {
             cache.lookup(&key_hash)
         };
         if let Some(hit) = hit {
+            if let Some(cancelled) = self.claim_publication(job, engine_info.kind, started) {
+                return Ok(cancelled);
+            }
             let elapsed = started.elapsed().as_millis() as u64;
             self.emit_stage(
                 &job.doc_key,
@@ -243,6 +249,34 @@ impl RenderServiceInner {
             started,
         )
         .await
+    }
+
+    // The single dispatcher owns the active slot until this point. Serialize
+    // the decision to publish with cancel_render, without locking over disk IO.
+    fn claim_publication(
+        &self,
+        job: &QueuedJob,
+        engine: RenderEngineKind,
+        started: Instant,
+    ) -> Option<RenderDocxPdfResult> {
+        let active = self
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active
+            .take()
+            .expect("dispatcher owns active render");
+        debug_assert_eq!(active.doc_key, job.doc_key);
+        debug_assert_eq!(active.request_id, job.request_id);
+        (active.cancelled || self.is_shutting_down()).then(|| {
+            self.emit_terminal_cancelled(
+                &job.doc_key,
+                job.request_id,
+                Some(engine),
+                started.elapsed().as_millis() as u64,
+            );
+            cancelled_result(job.request_id, false, None)
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -310,24 +344,53 @@ impl RenderServiceInner {
             timeout_ms: Some(job.timeout_ms),
         };
 
-        let procs_ref = &self.procs;
+        let owned = AtomicBool::new(false);
         let mut on_pids = |ev: WorkerPidsEvent| {
-            if !ev.pids.is_empty() {
-                let mut g = procs_ref.lock().unwrap_or_else(|e| e.into_inner());
-                g.office_pids = ev.pids;
+            if ev.id == worker_req_id && ev.engine == engine_info.kind {
+                owned.store(!ev.pids.is_empty(), Ordering::Relaxed);
+                self.procs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .office_pids = ev.pids;
             }
         };
 
         let outcome = {
             let active_sess = session.as_mut().expect("session spawned");
-            tokio::select! {
+            let mut request = active_sess.run_render(req, &mut on_pids);
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(job.timeout_ms);
+            let mut dispatched = false;
+            let outcome = tokio::select! {
+                biased;
                 _ = cancel_notify.notified() => WorkerExecOutcome::Cancelled,
-                _ = tokio::time::sleep(Duration::from_millis(job.timeout_ms)) => WorkerExecOutcome::TimedOut,
-                res = active_sess.run_render(req, &mut on_pids) => match res {
+                _ = tokio::time::sleep_until(deadline) => WorkerExecOutcome::TimedOut,
+                res = poll_fn(|cx| {
+                    dispatched = true;
+                    request.as_mut().poll(cx)
+                }) => match res {
                     Ok(resp) => WorkerExecOutcome::Done(resp),
                     Err(e) => WorkerExecOutcome::TransportError(e),
                 }
+            };
+            if matches!(outcome, WorkerExecOutcome::Cancelled)
+                && dispatched
+                && engine_info.kind != RenderEngineKind::LibreOffice
+            {
+                // COM starts out of process. Killing the worker before it
+                // reports ownership can strand Word. Drain this same request,
+                // including buffered reconnect events, never its output.
+                let grace =
+                    tokio::time::Instant::now() + Duration::from_millis(GRACEFUL_STOP_WAIT_MS);
+                let drain = poll_fn(|cx| {
+                    if request.as_mut().poll(cx).is_ready() || owned.load(Ordering::Relaxed) {
+                        Poll::Ready(())
+                    } else {
+                        Poll::Pending
+                    }
+                });
+                let _ = tokio::time::timeout_at(deadline.min(grace), drain).await;
             }
+            outcome
         };
 
         match outcome {
@@ -357,7 +420,10 @@ impl RenderServiceInner {
                     started,
                     msg,
                 );
-                if res.needs_user_open_in_word.is_none() && !self.is_shutting_down() {
+                if res.cancelled.is_none()
+                    && res.needs_user_open_in_word.is_none()
+                    && !self.is_shutting_down()
+                {
                     let _ = self.spawn_worker_into(session);
                 }
                 Ok(res)
@@ -386,8 +452,11 @@ impl RenderServiceInner {
                     let pdf = tokio::task::spawn_blocking(move || {
                         super::protocol::read_studio_pdf(&staging_pdf)
                     })
-                    .await
-                    .map_err(|e| format!("读取页面任务失败: {e}"))??;
+                    .await;
+                    if let Some(cancelled) = self.claim_publication(job, resp.engine, started) {
+                        return Ok(cancelled);
+                    }
+                    let pdf = pdf.map_err(|e| format!("读取页面任务失败: {e}"))??;
                     output
                         .set(super::transport::StudioPageOutput {
                             layout: resp.layout,
@@ -432,6 +501,9 @@ impl RenderServiceInner {
                 };
                 let pages = resp.pages.or(parsed_pages);
                 let version = resp.engine_version.or_else(|| engine_info.version.clone());
+                if let Some(cancelled) = self.claim_publication(job, resp.engine, started) {
+                    return Ok(cancelled);
+                }
                 let cached_path =
                     match cache.put(key_hash, &pdf_bytes, pages, resp.engine, version.as_deref()) {
                         Ok(p) => p,
@@ -480,9 +552,13 @@ impl RenderServiceInner {
         &self,
         session: &mut Option<Box<dyn WorkerSession>>,
     ) -> Result<(), String> {
-        let new_sess = self.spawner.spawn()?;
+        let mut new_sess = self.spawner.spawn()?;
+        if !self.set_worker_session_procs(new_sess.worker_pid(), new_sess.shutdown_handler()) {
+            // Shutdown won the race with spawn. No render request was sent.
+            new_sess.kill_session(&[]);
+            return Err("渲染服务正在关闭".into());
+        }
         self.instance_seq.fetch_add(1, Ordering::AcqRel);
-        self.set_worker_session_procs(new_sess.worker_pid(), new_sess.shutdown_handler());
         *session = Some(new_sess);
         Ok(())
     }
@@ -495,6 +571,9 @@ impl RenderServiceInner {
         started: Instant,
         msg: String,
     ) -> RenderDocxPdfResult {
+        if let Some(cancelled) = self.claim_publication(job, engine, started) {
+            return cancelled;
+        }
         let circuit_now = self.record_failure(engine, &msg);
         let elapsed = started.elapsed().as_millis() as u64;
         self.emit_terminal_failed(

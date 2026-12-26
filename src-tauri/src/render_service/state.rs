@@ -225,11 +225,15 @@ impl RenderServiceInner {
         &self,
         pid: Option<u32>,
         shutdown_handler: Option<ShutdownHandler>,
-    ) {
+    ) -> bool {
         let mut procs = self.procs.lock().unwrap_or_else(|e| e.into_inner());
+        if procs.shutting_down {
+            return false;
+        }
         procs.worker_pid = pid;
         procs.shutdown_handler = shutdown_handler;
         procs.office_pids.clear();
+        true
     }
 
     pub(super) fn is_shutting_down(&self) -> bool {

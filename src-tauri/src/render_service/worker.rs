@@ -255,28 +255,19 @@ impl WorkerComSession {
             .as_ref()
             .is_some_and(|h| h.engine == engine && h.is_alive_clean());
         if !reuse {
-            self.shutdown();
-            let host = super::com_win::OfficeComHost::spawn(engine)?;
-            let ev = WorkerPidsEvent {
-                id: req_id,
-                event: "worker_pids".to_string(),
-                engine,
-                word_pid: host.primary_pid(),
-                pids: host.owned_pids.clone(),
-            };
-            write_json_line(out, &ev);
-            self.host = Some(host);
-        } else if let Some(ref host) = self.host {
-            let ev = WorkerPidsEvent {
-                id: req_id,
-                event: "worker_pids".to_string(),
-                engine,
-                word_pid: host.primary_pid(),
-                pids: host.owned_pids.clone(),
-            };
-            write_json_line(out, &ev);
+            self.release_host(engine, req_id, out);
+            self.host = Some(super::com_win::OfficeComHost::spawn(engine)?);
         }
-        Ok(self.host.as_ref().expect("host initialized"))
+        let host = self.host.as_ref().expect("host initialized");
+        let ev = WorkerPidsEvent {
+            id: req_id,
+            event: "worker_pids".to_string(),
+            engine,
+            word_pid: host.primary_pid(),
+            pids: host.owned_pids.clone(),
+        };
+        write_json_line(out, &ev);
+        Ok(host)
     }
 
     fn with_warm_com_retry<F>(
@@ -390,6 +381,22 @@ impl WorkerComSession {
     fn shutdown(&mut self) {}
 }
 
+impl WorkerComSession {
+    // A retry can replace a host under the same request ID. Report the
+    // release even if the next engine fails before opening a document.
+    fn release_host(&mut self, engine: RenderEngineKind, id: u64, out: &mut impl Write) {
+        self.shutdown();
+        let ev = WorkerPidsEvent {
+            id,
+            event: "worker_pids".to_string(),
+            engine,
+            word_pid: None,
+            pids: Vec::new(),
+        };
+        write_json_line(out, &ev);
+    }
+}
+
 pub fn run_render_worker_from_stdio() -> i32 {
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -487,7 +494,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
                 }
 
                 if engine == RenderEngineKind::LibreOffice {
-                    com_session.shutdown();
+                    com_session.release_host(engine, req.id, &mut out);
                     let pages = render_with_libreoffice(src_docx, dst_pdf, timeout_ms)?;
                     return Ok(WorkerRenderOutcome {
                         environment_sha256: None,
@@ -578,7 +585,7 @@ pub fn run_render_worker_from_stdio() -> i32 {
                 copy_bytes_stripping_ads(src_doc, &clean_src)?;
 
                 let outcome = if engine == RenderEngineKind::LibreOffice {
-                    com_session.shutdown();
+                    com_session.release_host(engine, req.id, &mut out);
                     convert_doc_with_libreoffice(&clean_src, dst_docx, timeout_ms)?;
                     WorkerRenderOutcome {
                         environment_sha256: None,

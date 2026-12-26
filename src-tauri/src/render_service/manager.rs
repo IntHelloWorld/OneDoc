@@ -195,7 +195,9 @@ impl RenderServiceManager {
         };
 
         if let Some(notify) = active_cancel_notify {
-            notify.notify_waiters();
+            // There is one dispatcher. Keep the permit if compilation has
+            // finished but the worker future has not yet been polled.
+            notify.notify_one();
         }
 
         CancelRenderResult {
@@ -250,6 +252,9 @@ impl RenderServiceManager {
 
         let superseded_job = {
             let mut q = self.inner.queue.lock().unwrap_or_else(|e| e.into_inner());
+            if self.inner.is_shutting_down() {
+                return Ok(cancelled_result(request_id, false, None));
+            }
             let prev = q.pending_by_key.insert(doc_key.clone(), job);
             if prev.is_none() {
                 q.pending_order.push_back(doc_key.clone());
@@ -280,16 +285,25 @@ impl RenderServiceManager {
     }
 
     pub fn stop_sync(&self) {
-        let (worker_pid, office_pids, shutdown_handler) = {
+        let shutdown_handler = {
             let mut procs = self.inner.procs.lock().unwrap_or_else(|e| e.into_inner());
+            if procs.shutting_down {
+                return;
+            }
             procs.shutting_down = true;
-            let worker_pid = procs.worker_pid.take();
-            let office_pids = std::mem::take(&mut procs.office_pids);
-            let shutdown_handler = procs.shutdown_handler.take();
-            (worker_pid, office_pids, shutdown_handler)
+            procs.shutdown_handler.take()
         };
 
+        // Cancellation can force-stop the worker while graceful shutdown is
+        // waiting. Keep ownership available to whichever path cleans up first.
         let graceful_ok = shutdown_handler.is_some_and(|cb| cb());
+        let (worker_pid, office_pids) = {
+            let mut procs = self.inner.procs.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                procs.worker_pid.take(),
+                std::mem::take(&mut procs.office_pids),
+            )
+        };
         if !graceful_ok {
             if !office_pids.is_empty() {
                 (self.inner.pid_killer)(&office_pids);
@@ -302,7 +316,7 @@ impl RenderServiceManager {
         let mut q = self.inner.queue.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref mut act) = q.active {
             act.cancelled = true;
-            act.cancel_notify.notify_waiters();
+            act.cancel_notify.notify_one();
         }
         for (_, job) in q.pending_by_key.drain() {
             let _ = job
@@ -333,6 +347,9 @@ impl RenderServiceManager {
         loop {
             let next_job = {
                 let mut q = self.inner.queue.lock().unwrap_or_else(|e| e.into_inner());
+                if self.inner.is_shutting_down() {
+                    break;
+                }
                 let popped = loop {
                     let Some(next_key) = q.pending_order.pop_front() else {
                         break None;

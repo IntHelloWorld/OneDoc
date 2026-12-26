@@ -252,7 +252,7 @@ impl RenderServiceInner {
                 .expect("isolated session initialized");
             let run_res = {
                 let mut on_pids = |ev: WorkerPidsEvent| {
-                    if !ev.pids.is_empty() {
+                    if ev.id == worker_req_id && ev.engine == engine_info.kind {
                         *pids_ref.lock().unwrap_or_else(|e| e.into_inner()) = ev.pids;
                     }
                 };

@@ -35,7 +35,7 @@ pub(super) const DEFAULT_RENDER_TIMEOUT_MS: u64 = 25_000;
 const MIN_RENDER_TIMEOUT_MS: u64 = 50;
 const MAX_RENDER_TIMEOUT_MS: u64 = 120_000;
 pub(super) const MAX_EXTERNAL_DOCX_BYTES: u64 = 128 * 1024 * 1024;
-const GRACEFUL_STOP_WAIT_MS: u64 = 4_200;
+pub(super) const GRACEFUL_STOP_WAIT_MS: u64 = 4_200;
 
 pub(super) trait WorkerSession: Send {
     fn worker_pid(&self) -> Option<u32>;

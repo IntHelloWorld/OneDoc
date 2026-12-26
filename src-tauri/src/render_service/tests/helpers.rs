@@ -64,7 +64,14 @@ pub(super) enum Behavior {
         delay_ms: u64,
         office_pids: Vec<u32>,
     },
+    Activating {
+        begun: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+        reconnect: bool,
+        pid: Option<u32>,
+    },
     Fail(String),
+    TransportError,
 }
 
 pub(super) struct FakeProber {
@@ -94,6 +101,7 @@ pub(super) fn word_prober() -> Arc<dyn EngineProber> {
 
 #[derive(Default)]
 pub(super) struct FakeStats {
+    pub(super) before_reply: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub(super) spawn_count: AtomicUsize,
     pub(super) executed_requests: Mutex<Vec<WorkerRequest>>,
     pub(super) killed_office_pids: Mutex<Vec<Vec<u32>>>,
@@ -178,7 +186,41 @@ impl WorkerSession for ScriptedSession {
             };
 
             let engine = req.engine.unwrap_or(RenderEngineKind::Word);
-            match behavior {
+            let behavior = if let Behavior::Activating {
+                begun,
+                release,
+                reconnect,
+                pid,
+            } = behavior
+            {
+                let event = |id, word_pid: Option<u32>| WorkerPidsEvent {
+                    id,
+                    event: "worker_pids".to_string(),
+                    engine,
+                    word_pid,
+                    pids: word_pid.into_iter().collect(),
+                };
+                if reconnect {
+                    on_pids(event(req.id, Some(95_001)));
+                }
+                on_pids(event(req.id, None));
+                on_pids(event(req.id + 1, Some(95_002)));
+                begun.notify_one();
+                release.notified().await;
+                if pid.is_some() {
+                    on_pids(event(req.id, pid));
+                    return std::future::pending().await;
+                }
+                Behavior::Success {
+                    delay_ms: 0,
+                    pages: 1,
+                    office_pids: vec![],
+                }
+            } else {
+                behavior
+            };
+            let response = match behavior {
+                Behavior::Activating { .. } => unreachable!(),
                 Behavior::Success {
                     delay_ms,
                     pages,
@@ -249,7 +291,12 @@ impl WorkerSession for ScriptedSession {
                     word_pid: None,
                     error: Some(msg),
                 }),
+                Behavior::TransportError => Err("worker stdout EOF".to_string()),
+            };
+            if let Some(hook) = self.spawner.stats.before_reply.lock().unwrap().take() {
+                hook();
             }
+            response
         })
     }
 

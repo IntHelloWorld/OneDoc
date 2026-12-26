@@ -3,6 +3,21 @@ use crate::common::crypto::sha256_hex;
 use crate::test_support::TempTestDir;
 
 #[test]
+fn switching_to_libreoffice_reports_release_before_rendering() {
+    use super::super::protocol::{parse_worker_outbound_line, WorkerOutboundFrame};
+    let mut session = WorkerComSession::new();
+    let mut out = Vec::new();
+    session.release_host(RenderEngineKind::LibreOffice, 81, &mut out);
+    let line = std::str::from_utf8(&out).unwrap();
+    let WorkerOutboundFrame::Pids(event) = parse_worker_outbound_line(line).unwrap() else {
+        panic!("expected a PID release");
+    };
+    assert_eq!(event.id, 81);
+    assert_eq!(event.engine, RenderEngineKind::LibreOffice);
+    assert!(event.word_pid.is_none() && event.pids.is_empty());
+}
+
+#[test]
 fn writing_worker_requires_the_queued_digest_even_for_another_zip() {
     let tmp = TempTestDir::new("writing-input-replacement");
     let source = tmp.path().join("queued.docx");
