@@ -4,39 +4,21 @@ import { findMultiBodyText, type MultiBodyText, type MultiBodyTextRange } from "
 import { useAppStore } from "../../store/useAppStore";
 import type { MultiBodySession } from "../../types/style";
 import { LOCKED_SELECTION } from "./usePreviewBlockActions";
+import { mapWriterText } from "./multiBodyDom";
 
 /** Use CSS highlights instead of rewriting runs, including a match across linked values. */
 function showMatch(root: HTMLElement, match: MultiBodyTextRange, text: string) {
   const block = root.querySelector<HTMLElement>('[data-block-id="' + match.blockId + '"]')!;
   const content = block.querySelector<HTMLElement>("[data-writer-content]")!;
   block.dataset.findStart = String(match.start);
-  const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
-  const range = document.createRange();
-  let cursor = 0;
-  let target: HTMLElement = block;
-  let current: Node | null;
-  let started = false;
-  while ((current = walker.nextNode())) {
-    const value = current.textContent!;
-    const position = text.indexOf(value, cursor);
-    if (position < 0) continue;
-    cursor = position + value.length;
-    if (!started && cursor > match.start) {
-      range.setStart(current, Math.max(0, match.start - position));
-      target = current.parentElement!;
-      started = true;
-    }
-    if (started && cursor >= match.end) {
-      range.setEnd(current, Math.max(0, match.end - position));
-      if (typeof Highlight !== "undefined") CSS.highlights.set("writer-match", new Highlight(range));
-      break;
-    }
-  }
+  const range = mapWriterText(content, text)?.range(match);
+  const target = range?.startContainer.parentElement ?? block;
+  if (range && typeof Highlight !== "undefined") CSS.highlights.set("writer-match", new Highlight(range));
   target.scrollIntoView?.({ block: "center", inline: "nearest" });
   // A single paragraph can be longer than the viewport. Center the first
   // highlighted line rather than the paragraph or the entire table.
   const scroll = root.closest<HTMLElement>("[data-writer-scroll]");
-  const first = range.getClientRects?.()[0];
+  const first = range?.getClientRects?.()[0];
   if (scroll && first) {
     const viewport = scroll.getBoundingClientRect();
     scroll.scrollTop += first.top + first.height / 2 - (viewport.top + viewport.height / 2);

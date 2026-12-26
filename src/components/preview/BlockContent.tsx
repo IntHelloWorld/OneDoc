@@ -143,7 +143,7 @@ function BlockContentImpl({
               {renderHighlightedText(block.title, highlight)}
             </div>
           )}
-          <div className="whitespace-pre-wrap">
+          <div data-writer-newline={block.title ? "" : undefined} className="whitespace-pre-wrap">
             {renderHighlightedText(block.text, highlight)}
           </div>
         </div>
@@ -160,7 +160,7 @@ function BlockContentImpl({
           }}
         >
           {block.language && (
-            <div className="text-[8pt] uppercase tracking-wider text-[#94A3B8] mb-1.5 select-none">
+            <div data-writer-decoration="" className="text-[8pt] uppercase tracking-wider text-[#94A3B8] mb-1.5 select-none">
               {block.language}
             </div>
           )}
@@ -196,18 +196,18 @@ function BlockContentImpl({
               color: style.colors.primary,
             }}
           >
-            <span>{block.title || "目录"}</span>
+            <span data-writer-decoration={block.title ? undefined : ""}>{block.title || "目录"}</span>
             <span className="no-print text-[10px] font-normal text-[#94A3B8]">
               1–{maxLevel} 级标题 · 点击跳转
             </span>
           </div>
 
           {entries.length === 0 ? (
-            <p className="text-xs text-[#94A3B8] italic py-2">
+            <p data-writer-decoration="" className="text-xs text-[#94A3B8] italic py-2">
               暂无标题区块，添加 H1–H{maxLevel} 标题后将自动填充目录。
             </p>
           ) : (
-            <ul className="space-y-1">
+            <ul data-writer-decoration="" className="space-y-1">
               {entries.map((h) => {
                 const label = getHeadingDisplayText(
                   h,
@@ -250,7 +250,7 @@ function BlockContentImpl({
 
     case "section_break":
       return (
-        <div className="my-2 px-3 py-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF]/65 text-xs text-[#1D4ED8] flex items-center gap-2">
+        <div data-writer-decoration="" className="my-2 px-3 py-1.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF]/65 text-xs text-[#1D4ED8] flex items-center gap-2">
           <SeparatorHorizontal className="w-3.5 h-3.5 text-[#2563EB] shrink-0" strokeWidth={1.5} />
           <span>
             分节{block.label ? ` · ${block.label}` : ""} ·{" "}
@@ -279,7 +279,7 @@ function BlockContentImpl({
     case "page_break": {
       const layout = resolveParagraphLayout(block.layoutRef, style.paragraphLayouts);
       return (
-        <div className="my-6 flex items-center gap-3 select-none"
+        <div data-writer-decoration="" className="my-6 flex items-center gap-3 select-none"
           style={layout && paragraphLayoutCss(layout, true)}>
           <div className="flex-1 border-t border-dashed border-[#CBD5E1]" />
           <span className="text-[10px] font-medium tracking-wide text-[#64748B] px-2.5 py-0.5 bg-[#F2F4F7] border border-[rgba(15,23,42,0.08)] rounded-full">

@@ -13,6 +13,7 @@ export interface InlineDraft {
   before: WritingParagraph;
   offset: number;
   initial: string;
+  selection?: { start: number; end: number };
 }
 
 interface Props {
@@ -30,7 +31,8 @@ export function MultiBodyInline({ draft, feedback, finish }: Props) {
   const composing = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const previous = useRef(draft.initial);
-  const formatted = useRef(mergeRuns(editTextRuns(before.runs, draft.initial, { caret: draft.offset })));
+  const formatted = useRef(mergeRuns(editTextRuns(before.runs, draft.initial,
+    { caret: draft.offset, selection: draft.selection })));
   useLayoutEffect(() => {
     const area = input.current!;
     // While a local draft owns the caret, a toolbar click must not save the

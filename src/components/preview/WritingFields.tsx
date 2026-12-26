@@ -46,7 +46,7 @@ export function WritingValue({ id, render }: { id: string; render?: (value: stri
     <span title={field.readOnly ? field.label : field.label + " · 在文档字段表单中填写"}
       className="rounded-sm bg-sky-50 print:bg-transparent">
       {text ? (render ? render(text) : text) :
-        <span className="no-print px-1 text-xs text-sky-800">〔{field.label}〕</span>}
+        <span data-writer-decoration="" className="no-print px-1 text-xs text-sky-800">〔{field.label}〕</span>}
     </span>
   );
 }

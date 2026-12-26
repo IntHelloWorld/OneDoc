@@ -8,6 +8,7 @@ import type { DocBlock } from "../../../types/document";
 import type { MultiBodySession } from "../../../types/style";
 import { DocumentCanvas } from "../../canvas/DocumentCanvas";
 import { OutlinePanel } from "../../sidebar/OutlinePanel";
+import { mapWriterText } from "../multiBodyDom";
 
 vi.mock("@tauri-apps/api/core", async original => ({
   ...await original<typeof import("@tauri-apps/api/core")>(), invoke: vi.fn().mockResolvedValue(null),
@@ -205,6 +206,91 @@ describe("continuous multi-body gestures", () => {
     expect(feedback()).toContain("固定");
     expect(edit).not.toHaveBeenCalled();
     expect(command).not.toHaveBeenCalled();
+  });
+
+  it.each(["cut", "Delete"])("clips %s to element child boundaries even in the first formatted run", async action => {
+    const styled: DocBlock = { id: child(1, 3), type: "paragraph",
+      runs: [{ text: "first", bold: true }, { text: "last", italic: true }] };
+    useAppStore.setState({ document: { ...state().document, blocks: blocks.map((b, i) => i === 2 ? styled : b) } });
+    const { nodes, content, clip } = mount();
+    const range = document.createRange();
+    range.selectNodeContents(content[2].querySelector("p > span")!);
+    window.getSelection()!.addRange(range);
+    await act(async () => {
+      if (action === "cut") fireEvent.cut(nodes[2], { clipboardData: clip });
+      else fireEvent.keyDown(nodes[2], { key: "Delete" });
+    });
+    if (action === "cut") expect(clip.setData).toHaveBeenCalledWith("text/plain", "first");
+    expect(edit.mock.calls[0][1]).toEqual([{ kind: "replace", before: styled, ownerId: owner(1),
+      after: { ...styled, runs: [{ text: "last", italic: true }] } }]);
+    expect(command).not.toHaveBeenCalled();
+  });
+
+  it("excludes the language label and empty-field hints in both DOM directions", () => {
+    const code: DocBlock = { id: child(1, 3), type: "code_block", language: "js", code: "const js = 42" };
+    const host: DocBlock = { id: child(2), type: "paragraph", runs: [
+      { text: "\uFFFC", fieldRef: ref }, { text: "〔姓名〕后面的文字" },
+    ] };
+    const doc = { ...state().document, blocks: blocks.map((b, i) => i === 2 ? code : i === 3 ? host : b) };
+    delete doc.fields;
+    useAppStore.setState({ document: doc });
+    const { nodes, content, clip } = mount();
+    const codeNode = content[2].querySelector("code")!.firstChild!;
+    const selection = document.createRange();
+    selection.setStart(codeNode, 11);
+    selection.setEnd(codeNode, 13);
+    window.getSelection()!.addRange(selection);
+    fireEvent.copy(nodes[2], { clipboardData: clip });
+    expect(clip.setData).toHaveBeenCalledWith("text/plain", "42");
+    const mapping = mapWriterText(content[2], code.code)!;
+    expect(mapping.range({ start: 6, end: 8 })!.startContainer).toBe(codeNode);
+    expect(mapping.range({ start: 11, end: 13 })!.toString()).toBe("42");
+    const resolved = mapWriterText(content[3], "〔姓名〕后面的文字")!.range({ start: 0, end: 4 })!;
+    expect(resolved.startContainer.parentElement!.closest("[data-writer-decoration]")).toBeNull();
+    expect(resolved.toString()).toBe("〔姓名〕");
+  });
+
+  it("types over a selection in one draft without issuing a stale first-character edit", async () => {
+    const { nodes, content } = mount();
+    const text = document.createTreeWalker(content[2], NodeFilter.SHOW_TEXT).nextNode()!;
+    const range = document.createRange();
+    range.setStart(text, 1);
+    range.setEnd(text, 3);
+    window.getSelection()!.addRange(range);
+    fireEvent.keyDown(nodes[2], { key: "a" });
+    const input = screen.getByTestId("multi-body-inline") as HTMLTextAreaElement;
+    expect(input.value).toBe("Nath");
+    expect(input.selectionStart).toBe(2);
+    expect(edit).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "Nabth", selectionStart: 3, selectionEnd: 3 } });
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter", ctrlKey: true }); });
+    expect(edit).toHaveBeenCalledOnce();
+    expect(edit.mock.calls[0][1][0].after.runs).toEqual([{ text: "Nabth", bold: true }]);
+  });
+
+  it.each(["paste", "cut"])("keeps the correct paragraph caret after partial %s", async action => {
+    const { nodes, content, clip } = mount();
+    const text = document.createTreeWalker(content[2], NodeFilter.SHOW_TEXT).nextNode()!;
+    const range = document.createRange();
+    range.setStart(text, 1);
+    range.setEnd(text, 3);
+    window.getSelection()!.addRange(range);
+    clip.getData.mockReturnValueOnce("a");
+    await act(async () => {
+      if (action === "paste") fireEvent.paste(nodes[2], { clipboardData: clip });
+      else fireEvent.cut(nodes[2], { clipboardData: clip });
+    });
+    const edited = edit.mock.calls[0][1][0].after;
+    act(() => useAppStore.setState({
+      document: { ...state().document, blocks: blocks.map((b, i) => i === 2 ? edited : b) },
+      activeNativeTemplate: { ...state().activeNativeTemplate!, multiBody: {
+        ...session, key: { ...session.key, generation: 3 }, selection: [edited.id],
+      } },
+    }));
+    fireEvent.keyDown(nodes[2], { key: "Enter" });
+    const input = screen.getByTestId("multi-body-inline") as HTMLTextAreaElement;
+    expect(input.value).toBe(action === "paste" ? "Nath" : "Nth");
+    expect(input.selectionStart).toBe(action === "paste" ? 2 : 1);
   });
 
   it("replaces a paragraph selection with independent styled text and refuses pasted markers", () => {

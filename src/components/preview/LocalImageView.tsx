@@ -154,7 +154,7 @@ export function LocalImageView({
           </div>
         ) : drawing
       ) : remoteHttpUrl ? (
-        <div
+        <div data-writer-decoration=""
           onClick={(e) => e.stopPropagation()}
           style={{
             width: block.widthMm ? `${block.widthMm}mm` : "100%",
@@ -195,7 +195,7 @@ export function LocalImageView({
           </button>
         </div>
       ) : declaredOdAsset ? (
-        <div
+        <div data-writer-decoration=""
           style={{
             width: block.widthMm ? `${block.widthMm}mm` : "100%",
             maxWidth: "100%",
@@ -211,7 +211,7 @@ export function LocalImageView({
           </span>
         </div>
       ) : (
-        <div
+        <div data-writer-decoration=""
           style={{
             width: block.widthMm ? `${block.widthMm}mm` : "100%",
             maxWidth: "100%",

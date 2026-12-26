@@ -5,6 +5,9 @@ import { useAppStore } from "../../store/useAppStore";
 import type { MultiBodySession } from "../../types/style";
 import { isTextParagraph, useMultiBodyBlockActions } from "./usePreviewBlockActions";
 import type { InlineDraft } from "./MultiBodyInline";
+import { mapWriterText } from "./multiBodyDom";
+
+const UNMAPPED = "请选择文档中的文字，不能编辑提示或生成的标签。";
 
 interface SelectionRange {
   blocks: MultiBodyTextBlock[];
@@ -20,41 +23,28 @@ function element(root: HTMLElement, id: string) {
   return root.querySelector<HTMLElement>('[data-block-id="' + id + '"]');
 }
 
-// Only projected text can leave the writer. Match DOM text nodes in reading order,
-// accounting for synthetic separators between e.g. table cells and list items.
-function offset(content: HTMLElement, node: Node, position: number, text: string, edge: number) {
-  if (!content.contains(node)) return edge;
-  const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
-  let start = 0;
-  let current: Node | null;
-  while ((current = walker.nextNode())) {
-    const value = current.textContent!;
-    const index = text.indexOf(value, start);
-    if (index < 0) continue;
-    if (node === current) return index + position;
-    if (node.contains(current) && node.childNodes[position]?.contains(current)) return index;
-    start = index + value.length;
-  }
-  return start;
-}
-
-function readRange(root: HTMLElement, projected: MultiBodyText): SelectionRange | undefined {
+function readRange(root: HTMLElement, projected: MultiBodyText): SelectionRange | null | undefined {
   const selection = window.getSelection();
   if (!selection?.rangeCount || selection.isCollapsed) return;
   const range = selection.getRangeAt(0);
   if (!range.intersectsNode(root)) return;
   const nodes = contents(root);
-  const start = nodes.findIndex(node => range.intersectsNode(node));
-  if (start < 0) return;
-  let end = nodes.length - 1;
-  while (end > start && !range.intersectsNode(nodes[end])) end--;
-  const blocks = projected.blocks.slice(start, end + 1);
-  const last = blocks[blocks.length - 1];
-  return {
-    blocks,
-    start: offset(nodes[start], range.startContainer, range.startOffset, blocks[0].text, 0),
-    end: offset(nodes[end], range.endContainer, range.endOffset, last.text, last.text.length),
-  };
+  const first = nodes.findIndex(node => range.intersectsNode(node));
+  if (first < 0) return null;
+  let last = nodes.length - 1;
+  while (last > first && !range.intersectsNode(nodes[last])) last--;
+  const blocks = projected.blocks.slice(first, last + 1);
+  const final = blocks[blocks.length - 1];
+  const startMap = nodes[first].contains(range.startContainer)
+    ? mapWriterText(nodes[first], blocks[0].text) : undefined;
+  const start = nodes[first].contains(range.startContainer)
+    ? startMap?.offset(range.startContainer, range.startOffset) : 0;
+  const end = nodes[last].contains(range.endContainer)
+    ? (first === last && startMap ? startMap : mapWriterText(nodes[last], final.text))
+      ?.offset(range.endContainer, range.endOffset)
+    : final.text.length;
+  if (start === undefined || end === undefined || (first === last && end <= start)) return null;
+  return { blocks, start, end };
 }
 
 function plainText({ blocks, start, end }: SelectionRange) {
@@ -126,7 +116,7 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
         !document.activeElement?.matches("input,textarea")) focus(session.selection[0]);
   }, [session, inputOpen]);
 
-  function start(block: MultiBodyTextBlock, location?: number, insert = "") {
+  function start(block: MultiBodyTextBlock, location?: number, insert = "", end?: number) {
     if (!actions.permitted([block])) return;
     const before = useAppStore.getState().document.blocks.find(b => b.id === block.id)!;
     if (before.type !== "paragraph") {
@@ -142,8 +132,9 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
     point(block.id);
     window.getSelection()?.removeAllRanges();
     const position = Math.min(location ?? caret.current.get(block.id) ?? block.text.length, block.text.length);
-    const initial = block.text.slice(0, position) + insert + block.text.slice(position);
-    setInline({ key: session.key, ownerId: block.ownerId, before, initial, offset: position + insert.length });
+    const initial = block.text.slice(0, position) + insert + block.text.slice(end ?? position);
+    setInline({ key: session.key, ownerId: block.ownerId, before, initial, offset: position + insert.length,
+      ...(end !== undefined && { selection: { start: position, end } }) });
   }
 
   function finish(id: string, position: number, direction?: number, split?: boolean) {
@@ -176,7 +167,25 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
     const selection = window.getSelection();
     const content = element(root.current!, block.id)?.querySelector<HTMLElement>("[data-writer-content]");
     if (content && selection?.anchorNode && content.contains(selection.anchorNode)) {
-      caret.current.set(block.id, offset(content, selection.anchorNode, selection.anchorOffset, block.text, 0));
+      const at = mapWriterText(content, block.text)?.offset(selection.anchorNode, selection.anchorOffset);
+      if (at !== undefined) caret.current.set(block.id, at);
+    }
+  }
+
+  async function replace(range: SelectionRange, text: string) {
+    const { blocks: selected, start, end } = range;
+    const applied = await actions.replace(selected, text, start, end);
+    const state = useAppStore.getState();
+    if (!applied || selected.length !== 1 || state.activeNativeTemplate?.multiBody?.key.sessionId !== session.key.sessionId) return;
+    const index = state.document.blocks.findIndex(block => block.id === selected[0].id);
+    if (index < 0) return;
+    const lines = text.split(/\r\n?|\n/);
+    const target = state.document.blocks[index + lines.length - 1];
+    if (!target || multiBodyOwnerId(target.id) !== selected[0].ownerId) return;
+    caret.current.set(target.id, lines.length === 1 ? start + text.length : lines[lines.length - 1].length);
+    if (lines.length > 1) {
+      point(target.id);
+      focus(target.id);
     }
   }
 
@@ -191,7 +200,7 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
     const all = mod && e.key.toLowerCase() === "a";
     const inside = target instanceof Node && rootEl.contains(target);
     const range = readRange(rootEl, projected);
-    if (!inside && !(target === document.body && (all || range))) return;
+    if (!inside && !(target === document.body && (all || range !== undefined))) return;
     const id = target.closest<HTMLElement>("[data-block-id]")?.dataset.blockId;
     const index = Math.max(0, blocks.findIndex(block => block.id === id));
     const block = blocks[index];
@@ -209,6 +218,7 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
       const next = direction ? index + direction : e.key === "Home" ? 0 : blocks.length - 1;
       if (!blocks[next]) return;
       if (e.altKey && direction) {
+        if (range === null) { message(UNMAPPED); return; }
         if (range && (!actions.permitted(range.blocks) || range.blocks.length !== 1 ||
             range.blocks[0].id !== block.id)) return;
         void actions.move(block, blocks[next], direction < 0 ? "before" : "after");
@@ -230,8 +240,13 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
       message("");
     } else if (remove || e.key === "Enter" || e.key.length === 1) {
       e.preventDefault();
-      if (range) {
-        void actions.replace(range.blocks, remove ? "" : e.key === "Enter" ? "\n" : e.key, range.start, range.end);
+      if (range === null) message(UNMAPPED);
+      else if (range) {
+        if (remove || e.key === "Enter") void replace(range, remove ? "" : "\n");
+        else if (actions.permitted(range.blocks)) {
+          if (range.blocks.length === 1) start(range.blocks[0], range.start, e.key, range.end);
+          else message("请在一个段落内选择要替换的文字。");
+        }
       } else if (remove) {
         if (actions.permitted([block])) message("请先选中要删除的文字，不能跨段删除。");
       } else if (id) start(block, undefined, e.key === "Enter" ? "" : e.key);
@@ -247,16 +262,17 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
       if (!article || !e.clipboardData || (e.target as Element)?.closest?.("input,textarea,[contenteditable=true]")) return;
       const range = readRange(article, projected);
       const target = (e.target as Element)?.closest?.("[data-block-id]") as HTMLElement | null;
-      if (!range && (!target || !article.contains(target))) return;
+      if (range === undefined && (!target || !article.contains(target))) return;
       e.preventDefault();
+      if (range === null) { message(UNMAPPED); return; }
       const block = blocks.find(value => value.id === target?.dataset.blockId);
       if (e.type === "paste") {
         const text = e.clipboardData.getData("text/plain");
         if (!text) return;
-        if (range) void actions.replace(range.blocks, text, range.start, range.end);
+        if (range) void replace(range, text);
         else if (block) {
           const at = Math.min(caret.current.get(block.id) ?? block.text.length, block.text.length);
-          void actions.replace([block], text, at, at);
+          void replace({ blocks: [block], start: at, end: at }, text);
         }
         return;
       }
@@ -276,7 +292,7 @@ export function useMultiBodySelection(projected: MultiBodyText, session: MultiBo
           message("请在一个纯文本段落中剪切文字，或选择完整段落。");
           return;
         }
-        void actions.replace(range.blocks, "", range.start, range.end);
+        void replace(range, "");
       }
       e.clipboardData.setData("text/plain", range ? plainText(range) : block!.text);
     };
