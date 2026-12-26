@@ -115,7 +115,8 @@ git commit --only -m "chore(tasks): <verb> <IDs>" -- .agent-tasks/
      1. 当前正处于 `main` 分支，且工作区与暂存区全部干净；
      2. 先执行 `git fetch origin` 并检查 `git merge-base --is-ancestor origin/main main`——**若远端领先或已分叉立即停止报错，绝不自动合并或强推**；
      3. 门禁在当前 `HEAD` 全部通过：若 `origin/main..HEAD` 仅涉及 `.agent-tasks/` 改动跑通 `npm run check:docs`（`INV-1`–`INV-8`），若含任何非任务文件改动必须跑通完整 `npm run verify`；
-     4. 仅执行 `git push origin main`，**任何情况下严禁对 `main` 使用 `-f` 或 `--force-with-lease`**；遇到 SSH/凭据错误立即停止报告，不循环重试。
+     4. 仅执行 `git push origin main`，**任何情况下严禁对 `main` 使用 `-f` 或 `--force-with-lease`**。
+   - **SSH connection closure (all branches)** — If SSH reports a closed connection during a fetch or push, retry the interrupted operation up to three times after the initial attempt (four attempts total). Stop on success. Block and report if all three retries fail. Before resending a push, fetch and check the target ref. If the intended update or deletion already took effect, treat it as successful. Otherwise recheck the verified revision and branch guardrails. A closed connection during this check consumes the current retry and never starts a new retry budget. Stop and report immediately on other failures, including credential errors, host key failures and unexpected remote changes.
 3. **禁止重写/混并看板提交**：禁止对已生成的 `chore(tasks): ...` 提交执行 `git commit --amend`、`squash` 并入业务提交，或把业务改动混入 `chore(tasks)` 提交。
 
 ---
