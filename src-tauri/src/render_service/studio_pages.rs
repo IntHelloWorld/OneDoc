@@ -37,6 +37,29 @@ fn draft_hash(draft: &StudioDirectDraft) -> Result<String, String> {
 }
 
 impl TemplateStudioSessionManager {
+    /// Invalidate a cancelled page request even between native preparation,
+    /// TOC measurements and final print. Preserve the revision high-water mark.
+    pub(crate) fn cancel_render(
+        &self,
+        manager: &RenderServiceManager,
+        key: &str,
+        request_id: Option<u64>,
+    ) -> Result<crate::render_service::CancelRenderResult, String> {
+        let Some(session) = key.trim().strip_prefix("studio-pages:") else {
+            return Ok(manager.cancel_render(key, request_id));
+        };
+        let mut guard = self.inner.lock().map_err(|_| "Studio 会话锁已损坏")?;
+        if let Some(entry) = guard.sessions.get_mut(session) {
+            if let Some((revision, generation)) = &mut entry.page_request {
+                if request_id.is_none_or(|id| id == *revision) {
+                    *generation = Uuid::new_v4();
+                    entry.direct_print = None;
+                }
+            }
+        }
+        Ok(manager.cancel_render(key, request_id))
+    }
+
     /// Recompile the current direct print without starting Word. A child index
     /// is only meaningful inside that exact document and ledger. Also pin the
     /// draft because changing unused styles can leave identical Word bytes.
@@ -75,7 +98,12 @@ impl TemplateStudioSessionManager {
             )
         };
         fields.check_disk()?;
-        let master = studio_authoring::compile_with_hints(&fields, *draft.clone(), hints.as_ref())?;
+        let master = studio_authoring::compile(
+            &fields,
+            *draft.clone(),
+            StudioPageMode::Authoring,
+            hints.as_ref(),
+        )?;
         let block = master.doc.blocks.get(*index).ok_or(STALE)?;
         if block.id() != id
             || &master.base_hash != base_hash
@@ -151,41 +179,40 @@ impl TemplateStudioSessionManager {
         &self,
         manager: &RenderServiceManager,
         fields: &StudioFields,
-        generation: Uuid,
+        ticket: (u64, Uuid),
         draft: &StudioDirectDraft,
+        view: StudioPageMode,
         environment: &mut Option<String>,
     ) -> Result<(studio_authoring::CompiledMaster, Option<FieldCacheHints>), String> {
-        let mut hints: Option<FieldCacheHints> = None;
-        for _ in 0..3 {
+        let (revision, generation) = ticket;
+        let snapshot = fields.clone();
+        let request = draft.clone();
+        let mut master = tokio::task::spawn_blocking(move || {
+            snapshot.check_disk()?;
+            studio_authoring::compile(&snapshot, request, view, None)
+        })
+        .await
+        .map_err(|e| format!("生成模板页面失败: {e}"))??;
+        let mut previous: Option<FieldCacheHints> = None;
+        for round in 0..3 {
             self.check_page_ticket(fields, generation)?;
-            let snapshot = fields.clone();
-            let request = draft.clone();
-            let (mut master, previous) = tokio::task::spawn_blocking(move || {
-                snapshot.check_disk()?;
-                let input = if let Some(h) = &hints {
-                    studio_authoring::compile_with_hints(&snapshot, request, Some(h))?
-                } else {
-                    studio_authoring::compile(&snapshot, request)?
-                };
-                Ok::<_, String>((input, hints))
-            })
-            .await
-            .map_err(|e| format!("生成模板页面失败: {e}"))??;
             let NativeTocOrigin::Linked(rows) = &master.origin else {
                 if previous.is_some() {
                     return Err(STALE.into());
                 }
                 return Ok((master, None));
             };
-            self.check_page_ticket(fields, generation)?;
             let pdf = manager
                 .writing_pages(
-                    &format!("studio-toc:{generation}"),
+                    &page_key(&fields.session_id),
+                    Some(revision),
                     master.bytes.clone(),
                     environment,
+                    || self.check_page_ticket(fields, generation).is_ok(),
                 )
-                .await?;
+                .await;
             self.check_page_ticket(fields, generation)?;
+            let pdf = pdf?;
             let mut labels = BTreeMap::new();
             for row in rows {
                 let value = match &previous {
@@ -204,7 +231,7 @@ impl TemplateStudioSessionManager {
                 }
                 labels.insert(row.key.clone(), value);
             }
-            let (master, next) = tokio::task::spawn_blocking(move || {
+            let (measured, next) = tokio::task::spawn_blocking(move || {
                 let NativeTocOrigin::Linked(rows) = &master.origin else {
                     return Err(STALE.to_string());
                 };
@@ -233,9 +260,23 @@ impl TemplateStudioSessionManager {
             .await
             .map_err(|e| format!("读取目录页码失败: {e}"))??;
             if next.heading_pages == labels && previous.as_ref() == Some(&next) {
-                return Ok((master, previous));
+                return Ok((measured, previous));
             }
-            hints = Some(next);
+            if round == 2 {
+                break;
+            }
+            self.check_page_ticket(fields, generation)?;
+            let snapshot = fields.clone();
+            let (recompiled, hints) = tokio::task::spawn_blocking(move || {
+                snapshot.check_disk()?;
+                let mut master = measured;
+                master.recompile(&next)?;
+                Ok::<_, String>((master, next))
+            })
+            .await
+            .map_err(|e| format!("更新目录页码失败: {e}"))??;
+            master = recompiled;
+            previous = Some(hints);
         }
         Err("目录页码未收敛，请检查分节并重新排版".into())
     }
@@ -276,9 +317,11 @@ impl TemplateStudioSessionManager {
             {
                 PageSource::Reference
             }
-            (StudioPageMode::Authoring, None, Some(draft))
-                if request.document_id == studio_draft_doc_key(&session_id) =>
-            {
+            (
+                StudioPageMode::Authoring | StudioPageMode::Complete | StudioPageMode::Starting,
+                None,
+                Some(draft),
+            ) if request.document_id == studio_draft_doc_key(&session_id) => {
                 PageSource::Direct(draft)
             }
             (
@@ -294,7 +337,11 @@ impl TemplateStudioSessionManager {
             _ => return Err("页面视图与文档来源不匹配".into()),
         };
 
+        let authoring = request.mode == StudioPageMode::Authoring;
         if let Some(pages) = &request.map_pages {
+            if !authoring && matches!(source, PageSource::Direct(_)) {
+                return Err("模板预览不允许请求编辑定位".into());
+            }
             crate::render_service::word_layout::validate_requested_pages(pages)?;
         }
         let generation = Uuid::new_v4();
@@ -332,6 +379,9 @@ impl TemplateStudioSessionManager {
             {
                 return Err(STALE.into());
             }
+            if let Some((revision, _)) = entry.page_request {
+                render_mgr.cancel_render(&page_key(&session_id), Some(revision));
+            }
             entry.page_request = Some((request.revision, generation));
             entry.direct_print = None;
             (
@@ -346,7 +396,14 @@ impl TemplateStudioSessionManager {
         let mut environment = None;
         let (direct, hints) = if let PageSource::Direct(draft) = &source {
             let (master, hints) = self
-                .measure_contents(render_mgr, &fields, generation, draft, &mut environment)
+                .measure_contents(
+                    render_mgr,
+                    &fields,
+                    (request.revision, generation),
+                    draft,
+                    request.mode,
+                    &mut environment,
+                )
                 .await?;
             (Some(master), hints)
         } else {
@@ -358,7 +415,7 @@ impl TemplateStudioSessionManager {
             tokio::task::spawn_blocking(move || {
                 snapshot.check_disk()?;
                 let direct_hash = if let PageSource::Direct(draft) = &source {
-                    Some(draft_hash(draft)?)
+                    authoring.then(|| draft_hash(draft)).transpose()?
                 } else {
                     None
                 };
@@ -379,7 +436,7 @@ impl TemplateStudioSessionManager {
                         (
                             master.bytes,
                             projection,
-                            Some(StudioDirectContent {
+                            authoring.then_some(StudioDirectContent {
                                 settings: master.settings,
                                 base_hash: master.base_hash,
                                 blocks: master.doc.blocks,
@@ -438,7 +495,13 @@ impl TemplateStudioSessionManager {
             )
             .await?;
         self.check_page_ticket(&fields, generation)?;
-        if !result.ok || result.cached || result.engine != Some(RenderEngineKind::Word) {
+        if !result.ok
+            || result.cached
+            || result.engine != Some(RenderEngineKind::Word)
+            || result.cancelled == Some(true)
+            || result.superseded == Some(true)
+            || result.degraded_to_approx == Some(true)
+        {
             return Err(result
                 .error
                 .unwrap_or_else(|| "Microsoft Word 页面排版已取消".into()));

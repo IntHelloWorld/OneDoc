@@ -515,7 +515,12 @@ fn draft_pages(
     };
     let pages = manager
         .with_fields(req.session_id.as_ref().unwrap(), 0, |fields| {
-            crate::render_service::studio_authoring::compile(fields, draft)
+            crate::render_service::studio_authoring::compile(
+                fields,
+                draft,
+                crate::models::StudioPageMode::Authoring,
+                None,
+            )
         })
         .unwrap();
     crate::render_service::check_print_source(&pages.bytes).unwrap();

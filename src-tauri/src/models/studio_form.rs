@@ -148,7 +148,11 @@ pub(crate) fn host_text<'a>(
 // A large shared paragraph is scanned once. The caller orders occurrences
 // by host and UTF-16 start, with no overlap. Keep a byte cursor at the next
 // complete grapheme so adjacent spans share the same boundary.
-fn check_spans<'a>(text: &'a str, spans: &[&StudioFieldOccurrence]) -> Result<&'a str, String> {
+fn check_spans<'a>(
+    text: &'a str,
+    spans: &[&StudioFieldOccurrence],
+    mut visit: impl FnMut(&StudioFieldOccurrence, &str),
+) -> Result<&'a str, String> {
     let mut source = text.graphemes(true);
     let mut offset = 0;
     let mut byte = 0;
@@ -171,6 +175,7 @@ fn check_spans<'a>(text: &'a str, spans: &[&StudioFieldOccurrence]) -> Result<&'
         if proof.contains(invalid_char) {
             return Err(RANGE.into());
         }
+        visit(item, proof);
     }
     Ok(proof)
 }
@@ -181,7 +186,7 @@ impl StudioFieldOccurrence {
             return Err(LINK.into());
         }
         let text = host_text(block, self.cell.as_ref(), &mut None)?;
-        check_spans(&text, &[self]).map(str::to_owned)
+        check_spans(&text, &[self], |_, _| {}).map(str::to_owned)
     }
 
     pub(crate) fn conflicts(&self, other: &Self) -> bool {
@@ -230,11 +235,9 @@ impl StudioFieldForm {
                 return Err(LINK.into());
             }
         }
-        let hosts: HashMap<_, _> = blocks.iter().map(|b| (b.id(), b)).collect();
         let mut ids = HashSet::new();
         let mut used = HashSet::new();
-        let mut ordered: Vec<_> = self.occurrences.iter().collect();
-        for o in &ordered {
+        for o in &self.occurrences {
             if !keys.contains(&o.key)
                 || !valid_occurrence_id(&o.occurrence_id)
                 || !ids.insert(&o.occurrence_id)
@@ -243,21 +246,69 @@ impl StudioFieldForm {
             }
             used.insert(&o.key);
         }
-        ordered.sort_unstable_by_key(|o| (&o.block_id, &o.cell, o.start, o.end));
+        if keys != used {
+            return Err(LINK.into());
+        }
+        self.visit_spans(blocks, |_, _| {})
+    }
+
+    fn visit_spans(
+        &self,
+        blocks: &[DocBlock],
+        mut visit: impl FnMut(&StudioFieldOccurrence, &str),
+    ) -> Result<(), String> {
+        let hosts: HashMap<_, _> = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id(), i))
+            .collect();
+        let mut ordered: Vec<_> = self.occurrences.iter().collect();
+        ordered.sort_unstable_by_key(|o| (hosts.get(o.block_id.as_str()), &o.cell, o.start, o.end));
         for group in ordered.chunk_by(|a, b| a.block_id == b.block_id) {
-            let block = hosts.get(group[0].block_id.as_str()).ok_or(HOST)?;
+            let block = &blocks[*hosts.get(group[0].block_id.as_str()).ok_or(HOST)?];
             let mut layout = None;
             for spans in group.chunk_by(|a, b| a.cell == b.cell) {
                 if spans.windows(2).any(|pair| pair[0].conflicts(pair[1])) {
                     return Err(LINK.into());
                 }
                 let text = host_text(block, spans[0].cell.as_ref(), &mut layout)?;
-                check_spans(&text, spans)?;
+                check_spans(&text, spans, &mut visit)?;
             }
         }
-        if keys != used {
-            return Err(LINK.into());
-        }
         Ok(())
+    }
+
+    /// A disposable form contains only the locations that must change for
+    /// complete printing. Preserve identical selections and their styled runs.
+    pub(crate) fn for_complete_proof(mut self, blocks: &[DocBlock]) -> Result<Self, String> {
+        let mut counts = HashMap::new();
+        for at in &self.occurrences {
+            *counts.entry(at.key.clone()).or_insert(0usize) += 1;
+        }
+        let mut values = HashMap::new();
+        let mut unchanged = HashSet::new();
+        self.visit_spans(blocks, |at, text| {
+            if text.trim().is_empty() {
+                return;
+            }
+            // A single original selection is already representative, even
+            // if longer than an editable value. Never duplicate such a span.
+            if counts[&at.key] == 1
+                || (valid_value(text)
+                    && values
+                        .entry(at.key.clone())
+                        .or_insert_with(|| text.to_owned())
+                        == text)
+            {
+                unchanged.insert(at.occurrence_id.clone());
+            }
+        })?;
+        self.occurrences
+            .retain(|o| !unchanged.contains(&o.occurrence_id));
+        self.definitions.retain_mut(|d| {
+            d.initial = Some(values.remove(&d.key).unwrap_or_else(|| d.label.clone()));
+            self.occurrences.iter().any(|o| o.key == d.key)
+        });
+        Ok(self)
     }
 }

@@ -317,3 +317,103 @@ async fn direct_contents_reinspect_the_verified_pagination_and_discard_stale_inp
     render.stop_sync();
     missing.stop_sync();
 }
+
+#[tokio::test]
+async fn direct_proof_toc_keeps_the_same_destination_during_each_fresh_measurement() {
+    use crate::models::{
+        OpenStudioLibrarySessionRequest, RenderStudioPagesRequest, StudioDirectDraft,
+        StudioPageMode,
+    };
+    let tmp = TempTestDir::new("direct-proof-toc");
+    let dir = tmp.path();
+    let mut profile = preset_modern_report();
+    profile.id = "tpl-two-proofs".into();
+    let seed = crate::docx_compiler::build_builtin_shell_seed(&profile).unwrap();
+    let shell =
+        template_pkg::build_builtin_dotx_from_parts(seed, authoring::WRITING, None).unwrap();
+    let blocks = serde_json::from_value(json!([
+        {"type":"toc","id":"contents","maxLevel":1},
+        {"type":"paragraph","id":"sample","runs":[{"text":"PRIVATE_BODY"}]},
+        {"type":"heading","id":"live","level":1,"text":"Live"}
+    ]))
+    .unwrap();
+    let bytes =
+        authoring::encode_master(&shell, blocks, None, None, vec!["sample".into()]).unwrap();
+    let entry = authoring::open(&bytes).unwrap().entry;
+    fs::write(dir.join("tpl-two-proofs.dotx"), &bytes).unwrap();
+    let studio = TemplateStudioSessionManager::default();
+    let session = studio
+        .open_library_session(
+            dir.into(),
+            OpenStudioLibrarySessionRequest {
+                template_id: entry.id,
+                expected_revision: entry.template_revision.unwrap(),
+                expected_shell_hash: entry.shell_hash,
+            },
+        )
+        .unwrap();
+    let mut request = RenderStudioPagesRequest {
+        document_id: studio_session::studio_draft_doc_key(&session.session_id),
+        session_id: session.session_id,
+        revision: 0,
+        expected_field_revision: 0,
+        engine: "word".into(),
+        timeout_ms: None,
+        map_pages: None,
+        mode: StudioPageMode::Complete,
+        draft: None,
+        direct_draft: Some(Box::new(StudioDirectDraft {
+            effective_profile: entry.profile,
+            heading_numbering_mode: None,
+            changes: None,
+        })),
+    };
+    let mut destinations = Vec::new();
+    for (revision, mode, label) in [
+        (1, StudioPageMode::Complete, 5),
+        (2, StudioPageMode::Starting, 3),
+        (3, StudioPageMode::Starting, 2),
+    ] {
+        request.revision = revision;
+        request.mode = mode;
+        let cache = dir.join(format!("cache-{revision}"));
+        let (render, worker) = manager(
+            &cache,
+            vec![RoundPdfScript {
+                total_pages: label,
+                outlines: vec![("@first-linked-heading".into(), label)],
+            }],
+            true,
+        );
+        let result = studio.render_pages(&render, request.clone()).await.unwrap();
+        assert!(result.direct_content.is_none() && result.layout.is_none());
+        let inputs = worker.captured_inputs();
+        assert_eq!(inputs.len(), 3);
+        let target = |i: usize| {
+            inputs[i]
+                .document_xml
+                .split(" PAGEREF ")
+                .nth(1)
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(target(0), target(1));
+        assert_eq!(target(1), target(2));
+        assert!(!destinations.contains(&target(0)));
+        destinations.push(target(0));
+        assert!(inputs[1].document_xml.contains(&format!(">{label}</w:t>")));
+        assert_eq!(inputs[1].document_xml, inputs[2].document_xml);
+        for input in inputs {
+            assert_eq!(
+                input.document_xml.contains("PRIVATE_BODY"),
+                mode == StudioPageMode::Complete
+            );
+            assert_eq!(input.fields, Some(RenderFieldsMode::None));
+        }
+        assert_cache_dir_clean(&cache);
+        render.stop_sync();
+    }
+}

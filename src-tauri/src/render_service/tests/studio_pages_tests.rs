@@ -311,7 +311,7 @@ async fn direct_pages_print_only_pinned_content_and_reject_mixed_inputs() {
         bad["directDraft"][key] = serde_json::json!({});
         assert!(serde_json::from_value::<RenderStudioPagesRequest>(bad).is_err());
     }
-    for key in ["draft", "directDraft", "zoneSelection"] {
+    for key in ["draft", "directDraft", "zoneSelection", "mapPages"] {
         let mut bad = json.clone();
         bad[key] = serde_json::Value::Null;
         assert!(serde_json::from_value::<RenderStudioPagesRequest>(bad).is_err());
@@ -328,13 +328,14 @@ async fn direct_pages_print_only_pinned_content_and_reject_mixed_inputs() {
     assert_ne!(page.input_sha256, reference.input_sha256);
 
     let mut bad = Vec::new();
-    for mode in [
-        StudioPageMode::Reference,
-        StudioPageMode::Complete,
-        StudioPageMode::Starting,
-    ] {
+    bad.push(RenderStudioPagesRequest {
+        mode: StudioPageMode::Reference,
+        ..req.clone()
+    });
+    for mode in [StudioPageMode::Complete, StudioPageMode::Starting] {
         bad.push(RenderStudioPagesRequest {
             mode,
+            map_pages: Some(vec![1]),
             ..req.clone()
         });
     }
@@ -441,6 +442,9 @@ async fn direct_edits_use_the_pinned_word_baseline_and_never_queue_a_stale_plan(
         .contains("STUDIO_PAGE_STALE"));
     assert!(another.stats.executed_requests.lock().unwrap().is_empty());
 }
+
+#[path = "studio_proof_tests.rs"]
+mod proof_tests;
 
 #[tokio::test]
 async fn inspect_direct_print_checks_revision_draft_logical_owner_and_child_without_word() {

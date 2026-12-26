@@ -82,6 +82,18 @@ fn detached_document_and_compiled_output_have_only_live_hosts_and_shared_image()
     let library = dir.join(format!("{}.dotx", entry.id));
     let before = fs::read(&library).unwrap();
     let reopened = open_library(dir, &manager, &entry);
+    let starting = proof(&manager, &reopened, crate::models::StudioPageMode::Starting).unwrap();
+    assert_clean(&starting.bytes);
+    assert_eq!(starting.doc.blocks.len(), 5);
+    assert!(parts(&starting.bytes).values().any(|v| v == &picture(11)));
+    assert!(
+        starting.form.is_none() && starting.protection.is_none() && starting.example_ids.is_empty()
+    );
+    let complete = proof(&manager, &reopened, crate::models::StudioPageMode::Complete).unwrap();
+    assert!(
+        complete.form.is_none() && complete.protection.is_none() && complete.example_ids.is_empty()
+    );
+    assert_eq!(complete.doc.blocks, baseline.doc.blocks);
     let proof = print(&manager, &reopened).unwrap();
     assert_eq!(proof.doc.blocks, baseline.doc.blocks);
     assert_eq!(proof.example_ids, ["h", "p", "i", "c", "t", "s"]);
@@ -89,6 +101,7 @@ fn detached_document_and_compiled_output_have_only_live_hosts_and_shared_image()
     assert_eq!(graph.occurrences.len(), 1);
     assert_eq!(graph.definitions[0].initial, None);
     let printed = parts(&proof.bytes);
+    assert_eq!(parts(&complete.bytes), printed);
     let xml = String::from_utf8_lossy(&printed["word/document.xml"]);
     for value in [
         "PRIVATE_TITLE",

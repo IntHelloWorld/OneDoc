@@ -19,10 +19,11 @@ pub async fn render_docx_pdf(
 #[tauri::command]
 pub async fn cancel_render(
     manager: State<'_, RenderServiceManager>,
+    studio: State<'_, crate::render_service::TemplateStudioSessionManager>,
     doc_key: String,
     request_id: Option<u64>,
 ) -> Result<CancelRenderResult, String> {
-    Ok(manager.cancel_render(&doc_key, request_id))
+    studio.cancel_render(&manager, &doc_key, request_id)
 }
 
 #[tauri::command]

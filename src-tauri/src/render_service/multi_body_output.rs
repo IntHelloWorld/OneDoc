@@ -23,8 +23,10 @@ impl RenderServiceManager {
     pub(super) async fn writing_pages(
         &self,
         doc_key: &str,
+        request_id: Option<u64>,
         bytes: Vec<u8>,
         expected_environment: &mut Option<String>,
+        is_current: impl FnOnce() -> bool,
     ) -> Result<Vec<u8>, String> {
         let (bytes, digest) = tokio::task::spawn_blocking(move || {
             check_print_source(&bytes)?;
@@ -33,11 +35,14 @@ impl RenderServiceManager {
         })
         .await
         .map_err(|e| format!("验证 Word 输入失败: {e}"))??;
+        if !is_current() {
+            return Err(STALE.into());
+        }
         let output = Arc::new(OnceLock::new());
         let result = self
             .enqueue_render_job(
                 doc_key.to_owned(),
-                None,
+                request_id,
                 RenderSourceInput::PrebuiltDocxBytes {
                     bytes,
                     writing_pages: Some(output.clone()),
@@ -97,7 +102,13 @@ impl RenderServiceManager {
             let (round, input) = projection.measurement();
             let stamp = round.to_owned();
             let bytes = self
-                .writing_pages(&doc_key, input.docx.clone(), &mut environment)
+                .writing_pages(
+                    &doc_key,
+                    None,
+                    input.docx.clone(),
+                    &mut environment,
+                    &is_current,
+                )
                 .await?;
             (projection, measured) = tokio::task::spawn_blocking(move || {
                 let mut result = observe(&bytes, &projection.measurement_destinations())?;
@@ -132,7 +143,7 @@ impl RenderServiceManager {
             });
         }
         let bytes = self
-            .writing_pages(&doc_key, final_docx, &mut environment)
+            .writing_pages(&doc_key, None, final_docx, &mut environment, &is_current)
             .await?;
         tokio::task::spawn_blocking(move || {
             let final_pages = observe(&bytes, &projection.linked_destinations())?;

@@ -191,6 +191,27 @@ impl WorkerSession for TocScriptedSession {
                 .expect("document.xml inside staged docx")
                 .read_to_string(&mut doc_xml)
                 .expect("read document.xml");
+            let mut script = {
+                let scripts = spawner.scripts.lock().unwrap_or_else(|e| e.into_inner());
+                scripts
+                    .get(idx)
+                    .cloned()
+                    .unwrap_or_else(|| scripts.last().expect("at least 1 script").clone())
+            };
+            // A fresh writing projection issues unpredictable IDs. Resolve
+            // this fixture's destination from the actual staged PAGEREF.
+            for (name, _) in &mut script.outlines {
+                if name == "@first-linked-heading" {
+                    *name = doc_xml
+                        .split(" PAGEREF ")
+                        .nth(1)
+                        .unwrap()
+                        .split_whitespace()
+                        .next()
+                        .unwrap()
+                        .to_owned();
+                }
+            }
             spawner
                 .captured
                 .lock()
@@ -200,14 +221,6 @@ impl WorkerSession for TocScriptedSession {
                     fields: req.fields,
                     markup: req.markup,
                 });
-
-            let script = {
-                let scripts = spawner.scripts.lock().unwrap_or_else(|e| e.into_inner());
-                scripts
-                    .get(idx)
-                    .cloned()
-                    .unwrap_or_else(|| scripts.last().expect("at least 1 script").clone())
-            };
             let pairs: Vec<(&str, usize)> = script
                 .outlines
                 .iter()

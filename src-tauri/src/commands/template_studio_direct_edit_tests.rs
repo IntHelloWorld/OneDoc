@@ -14,6 +14,8 @@ mod fixed_range_tests;
 mod inline_tests;
 #[path = "template_studio_page_settings_tests.rs"]
 mod page_settings_tests;
+#[path = "template_studio_proof_tests.rs"]
+mod proof_tests;
 
 const P: &str = "b-11111111111111111111111111111111";
 const T: &str = "b-22222222222222222222222222222222";
@@ -35,6 +37,14 @@ fn print(
     manager: &TemplateStudioSessionManager,
     req: &StudioTemplateSaveRequest,
 ) -> Result<CompiledMaster, String> {
+    proof(manager, req, crate::models::StudioPageMode::Authoring)
+}
+
+fn proof(
+    manager: &TemplateStudioSessionManager,
+    req: &StudioTemplateSaveRequest,
+    mode: crate::models::StudioPageMode,
+) -> Result<CompiledMaster, String> {
     manager.with_fields(req.session_id.as_ref().unwrap(), 0, |fields| {
         compile(
             fields,
@@ -43,6 +53,8 @@ fn print(
                 heading_numbering_mode: req.heading_numbering_mode.clone(),
                 changes: req.direct_changes.clone(),
             },
+            mode,
+            None,
         )
     })
 }

@@ -8,7 +8,7 @@ use crate::docx_compiler::{
 };
 use crate::models::{
     DocBlock, DocDocument, StudioDirectChanges, StudioDirectDraft, StudioDirectProtection,
-    StudioFieldForm, StyleProfile,
+    StudioFieldForm, StudioPageMode, StyleProfile,
 };
 use crate::od_format;
 use crate::style_store;
@@ -29,24 +29,29 @@ pub(crate) struct PreparedMaster {
 
 pub(crate) fn initialize_writing(
     doc: &mut DocDocument,
-    blocks: Vec<DocBlock>,
-    form: Option<StudioFieldForm>,
-    protection: Option<authoring::writing::Protection>,
+    master: &authoring::OpenMaster,
 ) -> Result<Option<crate::models::WritingPolicy>, String> {
+    let blocks = master.projected_blocks();
     let old_ids = blocks.iter().map(|b| b.id().to_owned()).collect::<Vec<_>>();
     doc.blocks = authoring::writing_blocks(blocks);
-    let form = form
+    let form = master
+        .form
+        .clone()
         .map(|source| crate::models::WritingFieldForm::initialize(source, &old_ids, doc))
         .transpose()?;
-    let guarded = protection.is_some() || form.is_some();
+    let guarded = master.protection.is_some() || form.is_some();
     let canonical = validate_projection(&doc.blocks)?;
     if guarded {
         doc.blocks = canonical;
-        let protection = protection.unwrap_or_else(|| authoring::writing::Protection {
-            prefix_ids: vec![],
-            suffix_ids: vec![],
-            editable_field_keys: vec![],
-        });
+        let protection =
+            master
+                .protection
+                .clone()
+                .unwrap_or_else(|| authoring::writing::Protection {
+                    prefix_ids: vec![],
+                    suffix_ids: vec![],
+                    editable_field_keys: vec![],
+                });
         Ok(Some(protection.bind(doc, form)?))
     } else {
         Ok(None)
@@ -66,12 +71,7 @@ pub(crate) fn validate_master(master: &authoring::OpenMaster) -> Result<(), Stri
             fields: None,
             updated_at: String::new(),
         };
-        initialize_writing(
-            &mut doc,
-            master.projected_blocks(),
-            master.form.clone(),
-            master.protection.clone(),
-        )?;
+        initialize_writing(&mut doc, master)?;
     }
     Ok(())
 }
@@ -94,6 +94,17 @@ fn validate_projection(blocks: &[DocBlock]) -> Result<Vec<DocBlock>, String> {
 }
 
 pub(crate) fn prepare(
+    fields: &StudioFields,
+    profile: StyleProfile,
+    mode: Option<&str>,
+    changes: Option<StudioDirectChanges>,
+) -> Result<PreparedMaster, String> {
+    let prepared = build_master(fields, profile, mode, changes)?;
+    validate_master(&prepared.master)?;
+    Ok(prepared)
+}
+
+fn build_master(
     fields: &StudioFields,
     mut profile: StyleProfile,
     mode: Option<&str>,
@@ -242,7 +253,6 @@ pub(crate) fn prepare(
         return Err("可编辑模板重开校验失败".into());
     }
 
-    validate_master(&prospective)?;
     Ok(PreparedMaster {
         bytes,
         settings,
@@ -252,7 +262,23 @@ pub(crate) fn prepare(
     })
 }
 
+fn representative_values(doc: &mut DocDocument, form: StudioFieldForm) -> Result<(), String> {
+    let changes = form.for_complete_proof(&doc.blocks)?;
+    if changes.occurrences.is_empty() {
+        return Ok(());
+    }
+    let ids = doc
+        .blocks
+        .iter()
+        .map(|b| b.id().to_owned())
+        .collect::<Vec<_>>();
+    let projected = crate::models::WritingFieldForm::initialize(changes, &ids, doc)?;
+    projected.project(doc)
+}
+
 pub(crate) struct CompiledMaster {
+    shell: template_pkg::SanitizedDotxShell,
+    numbering_mode: Option<String>,
     pub effective_profile: StyleProfile,
     pub settings: crate::models::StudioPageSettings,
     pub origin: crate::docx_compiler::NativeTocOrigin,
@@ -265,18 +291,51 @@ pub(crate) struct CompiledMaster {
     pub example_ids: Vec<String>,
 }
 
-/// Print the exact writing shell and ordinary content accepted by save, keeping
-/// master identities for geometry. Only document creation mints writing IDs.
-pub(crate) fn compile(
-    fields: &StudioFields,
-    draft: StudioDirectDraft,
-) -> Result<CompiledMaster, String> {
-    compile_with_hints(fields, draft, None)
+fn print(
+    doc: &DocDocument,
+    profile: &StyleProfile,
+    shell: &template_pkg::SanitizedDotxShell,
+    mode: Option<&str>,
+    hints: Option<&crate::models::FieldCacheHints>,
+) -> Result<
+    (
+        Vec<u8>,
+        EmissionLedger,
+        crate::docx_compiler::NativeTocOrigin,
+    ),
+    String,
+> {
+    let probe = std::sync::OnceLock::new();
+    let (bytes, ledger) = compile_read_only_native_docx(doc, profile, shell, mode, hints, &probe)?;
+    Ok((
+        bytes,
+        ledger,
+        probe.into_inner().ok_or("未取得目录页码起点")?,
+    ))
 }
 
-pub(super) fn compile_with_hints(
+impl CompiledMaster {
+    /// Keep one frozen projection across measurement rounds. A second
+    /// construction would assign fresh writing IDs and invalidate all hints.
+    pub(super) fn recompile(
+        &mut self,
+        hints: &crate::models::FieldCacheHints,
+    ) -> Result<(), String> {
+        (self.bytes, self.ledger, self.origin) = print(
+            &self.doc,
+            &self.effective_profile,
+            &self.shell,
+            self.numbering_mode.as_deref(),
+            Some(hints),
+        )?;
+        Ok(())
+    }
+}
+
+pub(crate) fn compile(
     fields: &StudioFields,
     mut draft: StudioDirectDraft,
+    view: StudioPageMode,
     hints: Option<&crate::models::FieldCacheHints>,
 ) -> Result<CompiledMaster, String> {
     draft.effective_profile.id = fields.direct_draft_id()?;
@@ -286,7 +345,19 @@ pub(super) fn compile_with_hints(
         base_hash,
         mut settings,
         ..
-    } = prepare(fields, draft.effective_profile, mode, draft.changes)?;
+    } = match view {
+        StudioPageMode::Reference => return Err("原稿不能使用模板编辑草稿".into()),
+        StudioPageMode::Authoring | StudioPageMode::Complete => {
+            prepare(fields, draft.effective_profile, mode, draft.changes)?
+        }
+        StudioPageMode::Starting => {
+            // Construction below performs the normal field and writing
+            // preflight on the actual instance passed to the compiler.
+            let prepared = build_master(fields, draft.effective_profile, mode, draft.changes)?;
+            validate_projection(&prepared.master.blocks)?;
+            prepared
+        }
+    };
     if let Some(report) = master.entry.double_numbering.as_ref().filter(|r| {
         r.has_native_heading_numbering
             && mode.map_or(r.recommended_choice != "suppress", |m| m == "native")
@@ -303,37 +374,55 @@ pub(super) fn compile_with_hints(
             })
             .collect();
     }
-    let doc = DocDocument {
+    let mut doc = DocDocument {
         id: super::studio_session::studio_draft_doc_key(&fields.session_id),
-        title: master.entry.name,
-        style_profile_id: master.entry.id,
-        blocks: master.blocks,
+        title: master.entry.name.clone(),
+        style_profile_id: master.entry.id.clone(),
+        blocks: Vec::new(),
         fields: None,
         updated_at: String::new(),
     };
-    let probe = std::sync::OnceLock::new();
-    let (bytes, ledger) = compile_read_only_native_docx(
-        &doc,
-        &master.entry.profile,
-        &master.shell,
-        mode,
-        hints,
-        &probe,
-    )?;
+    if view == StudioPageMode::Starting {
+        let policy = initialize_writing(&mut doc, &master)?;
+        if let Some(form) = policy.and_then(|p| p.form) {
+            form.project(&mut doc)?;
+        }
+    } else {
+        doc.blocks = master.blocks;
+        if view == StudioPageMode::Complete {
+            if let Some(form) = &master.form {
+                representative_values(&mut doc, form.clone())?;
+            }
+        }
+    }
+    let authoring = view == StudioPageMode::Authoring;
+    if !authoring {
+        settings.prior_contents.clear();
+    }
+    let (bytes, ledger, origin) = print(&doc, &master.entry.profile, &master.shell, mode, hints)?;
     Ok(CompiledMaster {
-        origin: probe.into_inner().ok_or("未取得目录页码起点")?,
+        shell: master.shell,
+        numbering_mode: draft.heading_numbering_mode,
+        origin,
         settings,
         effective_profile: master.entry.profile,
         bytes,
         doc,
         ledger,
         base_hash,
-        form: master.form,
-        example_ids: master.example_ids,
-        protection: master.protection.map(|p| StudioDirectProtection {
-            prefix_ids: p.prefix_ids,
-            suffix_ids: p.suffix_ids,
-            editable_field_keys: p.editable_field_keys,
-        }),
+        form: master.form.filter(|_| authoring),
+        example_ids: if authoring {
+            master.example_ids
+        } else {
+            Vec::new()
+        },
+        protection: master
+            .protection
+            .filter(|_| authoring)
+            .map(|p| StudioDirectProtection {
+                prefix_ids: p.prefix_ids,
+                suffix_ids: p.suffix_ids,
+                editable_field_keys: p.editable_field_keys,
+            }),
     })
 }

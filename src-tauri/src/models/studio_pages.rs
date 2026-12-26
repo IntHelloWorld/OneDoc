@@ -71,7 +71,11 @@ pub struct RenderStudioPagesRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub direct_draft: Option<Box<StudioDirectDraft>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub map_pages: Option<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
