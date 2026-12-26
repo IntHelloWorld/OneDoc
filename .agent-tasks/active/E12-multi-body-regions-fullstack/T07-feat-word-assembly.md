@@ -30,11 +30,11 @@ Tier 0. Run `npm run verify` and record the result. If a change affects live UI,
 
 - **Claimant / Session** — Codex / E12 word
 - **Claimed At** — `2026-12-26T18:07:46+08:00`
-- **Branch / Base SHA / Worktree** — `task/E12-T07-word-assembly` / `b46d74c` / `E:/Projects/OneDoc-E12-word`
-- **Modified / Uncommitted** — Three local commits, also integrated into the T08 stack.
-- **Last Green Command** — `npm run verify` on `3e517ab`. Independent review passed.
-- **Blocker** — T05 publication stopped after the SSH connection closed on port 22. Resume remote operations when connectivity is restored. Keep all local task branches until the corresponding main push succeeds.
-- **Next First Action** — After T06 lands, rebase on main and verify the Word package and ownership tests before publication.
+- **Branch / Base SHA / Worktree** — `main` / `10e79fd` / main checkout.
+- **Modified / Uncommitted** — None. The code is on the published main branch.
+- **Last Green Command** — `npm run verify` and `npm run verify -- --reuse` on the published revision.
+- **Blocker** — None.
+- **Next First Action** — Retain the evidence for the final E12 review.
 - **Decisions** — Retain the physical ledger, numbered heading review and exact DrawingML and VML picture binding.
 
 ## 进度日志（追加写）
@@ -45,3 +45,4 @@ Original planning entries at `5413f88` use the previous task numbers.
 - `2026-12-20` — Planned the scope and acceptance criteria for E12-T11.
 - `2026-12-20` — Consolidated both scopes and their acceptance criteria under E12-T07 in the revised plan.
 - `2026-12-26` — Reviewed local revision `3e517ab`. Tier 0 passed in `verify-vml.log`. Real Office rendering follows in T08 and T13. Evidence in `.agent-acceptance/2026-12-26-E12-T07/`. Publication pending.
+- `2026-12-26` — Landed `10e79fd [fix] Validate multi-body VML and DrawingML pictures against their embedded assets`. Verified the clean revision and published by fast-forward. See `.agent-acceptance/2026-12-26-E12/landing/` for the final checks.

@@ -36,7 +36,7 @@
 | `E12-T04` | `文档持久化与旧版兼容验证` | `[feat]` | `DONE` | `E12-T02`, `E12-T03` | `e315311 [feat] Bind multi-body documents to checked snapshots and guarded publication` | [T04](./active/E12-multi-body-regions-fullstack/T04-feat-document-compatibility.md) |
 | `E12-T05` | `保存、另存与崩溃恢复` | `[feat]` | `DONE` | `E12-T04` | `b46d74c [feat] Bind desktop saving and draft recovery to checked multi-body sessions` | [T05](./active/E12-multi-body-regions-fullstack/T05-feat-save-recovery.md) |
 | `E12-T06` | `编辑保护、撤销与差异审阅` | `[feat]` | `DONE` | `E12-T05` | `55a6c5c [test] Check the multi-body typing window with deterministic keystroke times` | [T06](./active/E12-multi-body-regions-fullstack/T06-feat-editing-review.md) |
-| `E12-T07` | `Word 编译、编号与目录` | `[feat]` | `IN_REVIEW` | `E12-T04` | `Codex / task/E12-T07-word-assembly` | [T07](./active/E12-multi-body-regions-fullstack/T07-feat-word-assembly.md) |
+| `E12-T07` | `Word 编译、编号与目录` | `[feat]` | `DONE` | `E12-T04` | `10e79fd [fix] Validate multi-body VML and DrawingML pictures against their embedded assets` | [T07](./active/E12-multi-body-regions-fullstack/T07-feat-word-assembly.md) |
 | `E12-T08` | `预览、PDF 与普通导出` | `[feat]` | `IN_REVIEW` | `E12-T06`, `E12-T07` | `Codex / task/E12-T08-preview-export` | [T08](./active/E12-multi-body-regions-fullstack/T08-feat-preview-export.md) |
 | `E12-T10` | `Agent 多正文读写` | `[feat]` | `IN_REVIEW` | `E12-T06`, `E12-T08` | `Codex / task/E12-T10-agent-targets` | [T10](./active/E12-multi-body-regions-fullstack/T10-feat-agent-targets.md) |
 | `E12-T11` | `连续正文编辑体验` | `[feat]` | `IN_REVIEW` | `E12-T06`, `E12-T08` | `Codex / task/E12-T11-continuous-writer` | [T11](./active/E12-multi-body-regions-fullstack/T11-feat-continuous-writer.md) |
