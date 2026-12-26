@@ -10,6 +10,7 @@ mod pipeline;
 mod protocol;
 mod state;
 pub(crate) mod studio_authoring;
+pub use studio_authoring::multi_body;
 pub(crate) mod studio_bake;
 mod studio_page_input;
 pub(crate) use studio_page_input::check_print_source;

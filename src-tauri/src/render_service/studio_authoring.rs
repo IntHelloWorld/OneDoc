@@ -15,6 +15,8 @@ use crate::style_store;
 use crate::template_pkg::{self, authoring, SlotExtractionRequest};
 
 mod edits;
+pub mod multi_body;
+pub mod ranges;
 pub(crate) mod raster;
 
 pub(crate) struct PreparedMaster {

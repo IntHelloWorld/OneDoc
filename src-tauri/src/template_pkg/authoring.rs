@@ -23,6 +23,7 @@ use std::io::Cursor;
 use uuid::Uuid;
 use zip::{CompressionMethod, ZipArchive};
 
+pub(crate) mod multi_body;
 #[path = "authoring_stories.rs"]
 mod stories;
 #[path = "writing.rs"]
@@ -85,7 +86,7 @@ pub(crate) fn writing_blocks(mut blocks: Vec<DocBlock>) -> Vec<DocBlock> {
     blocks
 }
 
-fn validate_content(meta: &DotxMetadata, blocks: &mut [DocBlock]) -> Result<(), String> {
+fn validate_content(meta: &DotxMetadata, blocks: &[DocBlock]) -> Result<(), String> {
     validate_template_id(&meta.template_id)?;
     if meta.template_id != meta.profile.id
         || meta.meta_version != 3
@@ -101,16 +102,21 @@ fn validate_content(meta: &DotxMetadata, blocks: &mut [DocBlock]) -> Result<(), 
     {
         return Err("直接制模元数据不完整或包含尚未支持的权限".into());
     }
+    validate_blocks(blocks)?;
+    meta.profile.validate_layout_references(blocks)
+}
+
+fn validate_blocks(blocks: &[DocBlock]) -> Result<(), String> {
     let mut ids = HashSet::new();
-    for block in &mut *blocks {
+    for block in blocks {
         if block.has_field_refs() {
             return Err("母版原文不能包含写作文档专用的填写标记".into());
         }
-        let id = block.id_mut();
+        let id = block.id();
         if id.is_empty()
             || id.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}') != id
             || id.len() > 128
-            || !ids.insert(id.clone())
+            || !ids.insert(id)
         {
             return Err("模板内容标识无效或重复".into());
         }
@@ -129,8 +135,7 @@ fn validate_content(meta: &DotxMetadata, blocks: &mut [DocBlock]) -> Result<(), 
         block.validate_picture_layout()?;
         block.validate_table_grid()?;
     }
-    validate_paragraph_artwork(blocks)?;
-    meta.profile.validate_layout_references(blocks)
+    validate_paragraph_artwork(blocks)
 }
 
 fn xml_part(parts: &mut Parts, name: &str, bytes: Vec<u8>) {
@@ -172,7 +177,7 @@ fn write_parts(
     let meta = &mut master.metadata;
     meta.meta_version = 3;
     meta.source_kind = MASTER.into();
-    validate_content(meta, &mut master.ordinary_blocks)?;
+    validate_content(meta, &master.ordinary_blocks)?;
     if let Some(protection) = &master.protection {
         protection.validate(&master.ordinary_blocks)?;
     }
@@ -192,9 +197,28 @@ fn write_parts(
         form.validate(&master.ordinary_blocks, reserved)?;
     }
     let mut parts = assemble_dotx_zip_entries(shell, writing)?;
+    pack_media(&mut parts, master.ordinary_blocks.iter_mut())?;
+    let props = xml(&parts, PROPS)?.replace(ONEDOC_TEMPLATE_NS, NS);
+    xml_part(&mut parts, PROPS, props.into_bytes());
+    xml_part(
+        &mut parts,
+        CUSTOM,
+        build_doc_props_custom_xml(&[], &meta.template_id, &meta.shell_hash, 3)?,
+    );
+    let json = serde_json::to_string(&master).map_err(|e| format!("序列化可编辑模板失败：{e}"))?;
+    let item = format!("{HEADER}{}{FOOTER}", escape_xml_text(&json)).into_bytes();
+    validate_custom_xml_extension_size(&item)?;
+    xml_part(&mut parts, ITEM, item);
+    Ok(parts)
+}
+
+fn pack_media<'a>(
+    parts: &mut Parts,
+    blocks: impl Iterator<Item = &'a mut DocBlock>,
+) -> Result<(), String> {
     let mut types = String::new();
     let mut rels = String::new();
-    for block in &mut master.ordinary_blocks {
+    for block in blocks {
         if let DocBlock::Image { id, src, .. } = block {
             if !src.starts_with("data:image/") {
                 return Err(format!("模板图片 {id} 缺少有效内嵌资源"));
@@ -218,23 +242,12 @@ fn write_parts(
             parts.insert(part, (bytes, CompressionMethod::Stored));
         }
     }
-    let props = xml(&parts, PROPS)?.replace(ONEDOC_TEMPLATE_NS, NS);
-    let content_types = xml(&parts, TYPES)?.replace("</Types>", &format!("{types}</Types>"));
+    let content_types = xml(parts, TYPES)?.replace("</Types>", &format!("{types}</Types>"));
     let relationships =
-        xml(&parts, RELS)?.replace("</Relationships>", &format!("{rels}</Relationships>"));
-    xml_part(&mut parts, TYPES, content_types.into_bytes());
-    xml_part(&mut parts, RELS, relationships.into_bytes());
-    xml_part(&mut parts, PROPS, props.into_bytes());
-    xml_part(
-        &mut parts,
-        CUSTOM,
-        build_doc_props_custom_xml(&[], &meta.template_id, &meta.shell_hash, 3)?,
-    );
-    let json = serde_json::to_string(&master).map_err(|e| format!("序列化可编辑模板失败：{e}"))?;
-    let item = format!("{HEADER}{}{FOOTER}", escape_xml_text(&json)).into_bytes();
-    validate_custom_xml_extension_size(&item)?;
-    xml_part(&mut parts, ITEM, item);
-    Ok(parts)
+        xml(parts, RELS)?.replace("</Relationships>", &format!("{rels}</Relationships>"));
+    xml_part(parts, TYPES, content_types.into_bytes());
+    xml_part(parts, RELS, relationships.into_bytes());
+    Ok(())
 }
 
 pub(crate) fn encode(
@@ -349,46 +362,18 @@ pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
         protection,
         form,
     } = serde_json::from_str(&text).map_err(|e| format!("模板内容无效：{e}"))?;
-    validate_content(&metadata, &mut ordinary_blocks)?;
-
-    let mut expanded_size = 0u64;
-    for block in &mut ordinary_blocks {
-        if let DocBlock::Image { id, src, .. } = block {
-            let (image, _) = parts
-                .get(&format!("customXml/{src}"))
-                .ok_or_else(|| format!("模板图片 {id} 缺少内部资源"))?;
-            expanded_size = expanded_size.saturating_add(image.len() as u64);
-            if expanded_size > super::MAX_TEMPLATE_SOURCE_TOTAL_BYTES
-                || sniff_image_format(image).is_none()
-            {
-                return Err(format!("模板图片 {id} 格式无效或展开超过总大小限制"));
-            }
-            *src = asset_bytes_to_data_uri(src, image);
-        }
-    }
+    validate_content(&metadata, &ordinary_blocks)?;
+    unpack_media(
+        &parts,
+        ordinary_blocks.iter_mut(),
+        super::MAX_TEMPLATE_SOURCE_TOTAL_BYTES,
+    )?;
 
     // The provisional v2 package is read only by the sanitizer. Rebuilding it
     // from the resulting allowlist strips all private parts and stale metadata.
     metadata.meta_version = ONEDOC_META_VERSION;
     metadata.source_kind = WRITING.into();
-    let legacy = build_custom_xml_parts(&metadata)?;
-    let mut provisional = parts.clone();
-    provisional.retain(|name, _| !name.starts_with(MEDIA));
-    xml_part(&mut provisional, ITEM, legacy.item_xml);
-    xml_part(&mut provisional, PROPS, legacy.item_props_xml);
-    xml_part(&mut provisional, RELS, legacy.item_rels_xml);
-    xml_part(
-        &mut provisional,
-        CUSTOM,
-        build_doc_props_custom_xml(
-            &[],
-            &metadata.template_id,
-            &metadata.shell_hash,
-            ONEDOC_META_VERSION,
-        )?,
-    );
-    let mut shell = super::sanitize_dotx_bytes(&serialize_dotx_zip_entries(&provisional, true)?)?;
-    shell.existing_item_id = None;
+    let shell = recover_shell(&parts, &metadata)?;
     let checked = write_parts(
         &shell,
         &metadata,
@@ -413,4 +398,47 @@ pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
         protection,
         form,
     })
+}
+
+fn unpack_media<'a>(
+    parts: &Parts,
+    blocks: impl Iterator<Item = &'a mut DocBlock>,
+    limit: u64,
+) -> Result<(), String> {
+    let mut expanded_size = 0u64;
+    for block in blocks {
+        if let DocBlock::Image { id, src, .. } = block {
+            let (image, _) = parts
+                .get(&format!("customXml/{src}"))
+                .ok_or_else(|| format!("模板图片 {id} 缺少内部资源"))?;
+            expanded_size = expanded_size.saturating_add(image.len() as u64);
+            if expanded_size > limit || sniff_image_format(image).is_none() {
+                return Err(format!("模板图片 {id} 格式无效或展开超过总大小限制"));
+            }
+            *src = asset_bytes_to_data_uri(src, image);
+        }
+    }
+    Ok(())
+}
+
+fn recover_shell(parts: &Parts, metadata: &DotxMetadata) -> Result<SanitizedDotxShell, String> {
+    let legacy = build_custom_xml_parts(metadata)?;
+    let mut provisional = parts.clone();
+    provisional.retain(|name, _| !name.starts_with(MEDIA));
+    xml_part(&mut provisional, ITEM, legacy.item_xml);
+    xml_part(&mut provisional, PROPS, legacy.item_props_xml);
+    xml_part(&mut provisional, RELS, legacy.item_rels_xml);
+    xml_part(
+        &mut provisional,
+        CUSTOM,
+        build_doc_props_custom_xml(
+            &[],
+            &metadata.template_id,
+            &metadata.shell_hash,
+            ONEDOC_META_VERSION,
+        )?,
+    );
+    let mut shell = super::sanitize_dotx_bytes(&serialize_dotx_zip_entries(&provisional, true)?)?;
+    shell.existing_item_id = None;
+    Ok(shell)
 }

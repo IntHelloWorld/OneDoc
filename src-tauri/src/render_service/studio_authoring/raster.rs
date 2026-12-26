@@ -14,15 +14,21 @@ pub(crate) fn validate(src: &str) -> Result<(), String> {
         return Err(INVALID.into());
     }
     let (bytes, ext, mime) = decode_data_uri_image(src)?;
-    if bytes.len() as u64 > MAX_DOTX_ARCHIVE_BYTES
-        || !src.starts_with(&format!("data:{mime};base64,"))
+    if !src.starts_with(&format!("data:{mime};base64,"))
         || sniff_image_format(&bytes) != Some((ext, mime))
     {
         return Err(INVALID.into());
     }
-    match ext {
-        "png" => decode_png(&bytes),
-        "jpg" => decode_jpeg(&bytes),
+    validate_bytes(&bytes)
+}
+
+pub(super) fn validate_bytes(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() as u64 > MAX_DOTX_ARCHIVE_BYTES {
+        return Err(INVALID.into());
+    }
+    match sniff_image_format(bytes) {
+        Some(("png", _)) => decode_png(bytes),
+        Some(("jpg", _)) => decode_jpeg(bytes),
         _ => Err(INVALID),
     }
     .map_err(str::to_owned)
