@@ -23,7 +23,7 @@
 | `E14-T16` | `切换完整示例和新建文档的 Word 真实预览` | `[feat]` | `DONE` | `E14-T14`, `E14-T15` | `2558491 [feat] Switch between complete and starting Word proofs in Studio` | [T16](./active/E14-direct-template-authoring/T16-feat-word-proof.md) |
 | `E14-T17` | `在固定表格中开放指定单元格填写` | `[feat]` | `DONE` | `E14-T12`, `E14-T16` | `899933f [feat] Set and enforce fill permissions for fixed form cells` | [T17](./active/E14-direct-template-authoring/T17-feat-form-cells.md) |
 | `E14-T18` | `按指定样板行新增数据行，保留表头与固定列` | `[feat]` | `TODO` | `E14-T17` | - | [T18](./active/E14-direct-template-authoring/T18-feat-repeat-rows.md) |
-| `E14-T19` | `提取可复用表格样式，以新数据从零建表` | `[feat]` | `TODO` | `E14-T13`, `E14-T16` | - | [T19](./active/E14-direct-template-authoring/T19-feat-new-tables.md) |
+| `E14-T19` | `提取可复用表格样式，以新数据从零建表` | `[feat]` | `DONE` | `E14-T13`, `E14-T16` | `62e3173 [feat] Capture reusable table layouts and build fresh tables from new data` | [T19](./active/E14-direct-template-authoring/T19-feat-new-tables.md) |
 | `E14-T20` | `让写作 Agent 按模板权限填写、增行和生成新表` | `[feat]` | `TODO` | `E14-T18`, `E14-T19` | - | [T20](./active/E14-direct-template-authoring/T20-feat-agent-writing.md) |
 | `E14-T21` | `验证固定段落前后独立写作，按专项契约接入` | `[feat]` | `TODO` | `E14-T02`, `E14-T11`, `E14-T20`, `E12` | - | [T21](./active/E14-direct-template-authoring/T21-feat-interior-locks.md) |
 | `E14-T22` | `实测并优化长文档首屏、悬停、跨页拖选和重排` | `[perf]` | `TODO` | `E14-T09`, `E14-T16`, `E14-T18`, `E14-T19` | - | [T22](./active/E14-direct-template-authoring/T22-perf-long-documents.md) |
