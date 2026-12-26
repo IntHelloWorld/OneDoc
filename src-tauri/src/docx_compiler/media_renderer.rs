@@ -343,13 +343,21 @@ pub(super) fn emit_toc_block(
 ) -> Result<(), String> {
     let style_ref = mode.style_ref_ctx();
     let body_style_id = mode.body_style_id();
+    // A direct template already has editable TOC paragraphs. Preserve their
+    // exact order, spacing, tabs and runs when adding links and page fields.
+    let mut destinations = None;
     if let Some(ctx) = style_ref {
         if let Some(toc) = &ctx.linked_toc {
-            return toc.emit(elements, title, max_level, field_cache_hints, ctx);
+            if !ctx.direct {
+                return toc.emit(elements, title, max_level, field_cache_hints, ctx);
+            }
+            destinations = Some(toc.destinations());
         }
     }
-    let converged = field_cache_hints.is_some_and(|h| h.converged);
     let max_lvl = max_level.unwrap_or(3).clamp(1, 4);
+    let empty_direct = style_ref.is_some_and(|ctx| ctx.direct)
+        && !heading_previews.iter().any(|h| h.level <= max_lvl);
+    let converged = empty_direct || field_cache_hints.is_some_and(|h| h.converged);
     let toc_title = title
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -438,7 +446,11 @@ pub(super) fn emit_toc_block(
     toc_item_spec.first_line_indent_chars = 0.0;
     toc_item_spec.size_pt = toc_item_spec.size_pt.min(11.5);
 
-    if filtered.is_empty() {
+    if empty_direct {
+        // Keep the field and row position writable. No sample message,
+        // page number or link belongs to an outline with no targets.
+        push_raw_element(elements, |w| write_empty(w, "w:p", &[]))?;
+    } else if filtered.is_empty() {
         push_raw_element(elements, |w| {
             start_el(w, "w:p", &[])?;
             if style_ref.is_some() {
@@ -472,6 +484,14 @@ pub(super) fn emit_toc_block(
                 .and_then(|hints| hints.heading_pages.get(&h.block_id).copied())
                 .unwrap_or(h.approx_page);
             let page_str = page_num.to_string();
+            let destination = destinations
+                .as_ref()
+                .map(|links| links.get(h.block_id.as_str()).ok_or("目录标题缺少链接目标"))
+                .transpose()?;
+            let anchor = destination.map(|(name, _)| *name);
+            let label = destination
+                .and_then(|(_, label)| label.as_deref())
+                .unwrap_or(&h.display_text);
 
             push_raw_element(elements, |w| {
                 start_el(w, "w:p", &[])?;
@@ -508,20 +528,29 @@ pub(super) fn emit_toc_block(
                 }
                 end_el(w, "w:pPr")?;
 
-                let mut title_run = TextRun::plain(&h.display_text);
+                let mut title_run = TextRun::plain(label);
                 if h.level == 1 {
                     title_run.bold = Some(true);
                 }
                 if style_ref.is_some() {
+                    if let Some(name) = anchor {
+                        start_el(w, "w:hyperlink", &[("w:anchor", name), ("w:history", "1")])?;
+                    }
                     write_styleref_run(w, &title_run, (toc_item_spec.size_pt - 1.0).max(8.5))?;
                     start_el(w, "w:r", &[])?;
                     write_empty(w, "w:tab", &[])?;
                     end_el(w, "w:r")?;
+                    if let Some(name) = anchor {
+                        super::linked_toc::LinkedToc::page_reference(w, name, !converged)?;
+                    }
                     write_styleref_run(
                         w,
                         &TextRun::plain(&page_str),
                         (toc_item_spec.size_pt - 1.0).max(8.5),
                     )?;
+                    if anchor.is_some() {
+                        super::linked_toc::LinkedToc::end_reference(w)?;
+                    }
                 } else {
                     write_run(w, &toc_item_spec, &title_run)?;
 

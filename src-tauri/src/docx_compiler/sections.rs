@@ -21,7 +21,7 @@ pub(super) struct SectionPlan<'a> {
     pub(super) blocks: Vec<&'a DocBlock>,
 }
 
-/// Fill inherited geometry only on the disposable multi-body projection.
+/// Fill inherited geometry only on a disposable writing projection.
 /// Neither an owner boundary nor a continued section restarts page numbers.
 pub(super) fn resolve_writing_sections(
     blocks: &mut [DocBlock],
@@ -84,9 +84,14 @@ pub(super) fn resolve_writing_sections(
         // its text across that transition even without another text edit.
         if let Some(text) = footer_text {
             last_footer.clone_from(text);
-        } else if (page_number_style.as_deref() == Some("none"))
-            != (last_format.as_deref() == Some("none"))
-        {
+        } else if page_number_style.as_deref().is_some_and(|style| {
+            let was_visible = last_format
+                .as_deref()
+                .map_or(hf.show_footer && hf.show_page_number, |prior| {
+                    prior != "none"
+                });
+            (style != "none") != was_visible
+        }) {
             *footer_text = Some(last_footer.clone());
         }
         last_orientation.clone_from(orientation);

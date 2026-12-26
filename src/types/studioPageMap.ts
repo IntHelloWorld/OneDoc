@@ -1,4 +1,4 @@
-import type { PicturePlacementStyle } from "./style";
+import type { HeaderFooterConfig, PageSetup, PicturePlacementStyle, TemplateHeaderFooterLockInfo } from "./style";
 import type { DocBlock } from "./document";
 
 /** CPs are half-open offsets in a Word story. They are never JavaScript
@@ -97,8 +97,19 @@ export interface PrintedPage {
 
 /** The native session owns the baseline and stable IDs. Content always
  * describes the validated master used for this particular Word print. */
+export interface StudioPageSettings {
+  page: PageSetup;
+  headerFooter: HeaderFooterConfig;
+  headerFooterLock: TemplateHeaderFooterLockInfo;
+  priorContents: Record<string, string[]>;
+  printedLabels: Record<string,string>;
+  nativeLevels?: number[];
+  nativePrefixes?: Record<string, string>;
+}
+
 export interface StudioDirectContent {
   exampleIds?: string[];
+  settings?: StudioPageSettings;
   form?: StudioFieldForm;
   baseHash: string;
   blocks: DocBlock[];
@@ -139,6 +150,9 @@ export type FixedEdge = "prefix" | "suffix";
 export type ExampleAction = "mark" | "restore" | "neutral" | "remove";
 export type StudioDirectOperation =
   | { type: "setExamples"; action: ExampleAction; index: number; id: string; ids: string[]; unbindIds: string[]; unlockIds: string[] }
+  | { type: "setPage"; page: PageSetup; headerFooter: HeaderFooterConfig }
+  | { type: "layout"; index: number; id: string; insert: boolean; block?: Extract<DocBlock, { type: "section_break" | "toc" | "page_break" }> }
+  | { type: "numberHeading"; index: number; id: string; enabled: boolean; migration?: { before: string; after: string } }
   | { type: "assignRole"; index: number; id: string; role: "body" | "h1" | "h2" | "h3" | "h4" }
   | { type: "placePicture"; index: number; id: string; placement: PicturePlacementStyle }
   | { type: "setFixed"; edge: FixedEdge; index: number; id: string; ids: string[] }

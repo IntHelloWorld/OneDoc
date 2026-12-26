@@ -206,7 +206,12 @@ pub(super) fn inspect(xml: &str, table: bool) -> Result<Evidence<'_>, String> {
 
 // A generated TOC may span multiple source paragraphs. Only replace its
 // cache, never independent text before the field or after the closing mark.
-pub(super) fn contents(group: &[(String, String)], id: String) -> Result<DocBlock, String> {
+pub(super) fn contents(
+    group: &[(String, String)],
+    id: String,
+    prior: &mut Vec<String>,
+) -> Result<DocBlock, String> {
+    let mut cached = String::new();
     let mut depth = 0usize;
     let mut instruction = String::new();
     let mut result = false;
@@ -233,6 +238,7 @@ pub(super) fn contents(group: &[(String, String)], id: String) -> Result<DocBloc
                         in_para = true;
                     }
                     b"pPr" => in_properties = matches!(event, Event::Start(_)),
+                    b"tab" if !in_properties && depth > 0 && result => cached.push('\t'),
                     b"tab" if !in_properties && (depth == 0 || !result) => {
                         return Err("目录域外含制表符".into())
                     }
@@ -262,6 +268,9 @@ pub(super) fn contents(group: &[(String, String)], id: String) -> Result<DocBloc
                     if instr && depth == 1 && !result {
                         instruction.push_str(&s);
                     }
+                    if text && result && depth > 0 {
+                        cached.push_str(&s);
+                    }
                     if text && (depth == 0 || !result) {
                         if kind == "sdt" && in_para && !title_complete && depth == 0 && !complete {
                             title.push_str(&s);
@@ -271,6 +280,10 @@ pub(super) fn contents(group: &[(String, String)], id: String) -> Result<DocBloc
                     }
                 }
                 Event::End(e) if e.local_name().as_ref() == b"p" => {
+                    if !cached.trim().is_empty() {
+                        prior.push(std::mem::take(&mut cached));
+                    }
+                    cached.clear();
                     if !complete && depth == 0 {
                         if title_complete || title.trim().is_empty() {
                             return Err("目录开始前含独立段落".into());

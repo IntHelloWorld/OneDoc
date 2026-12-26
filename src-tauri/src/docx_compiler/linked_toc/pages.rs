@@ -40,6 +40,17 @@ fn roman(mut value: usize, lowercase: bool) -> Result<String, String> {
     Ok(out)
 }
 
+impl LinkedPage {
+    pub(crate) fn printed_label(&self, value: usize) -> Result<String, String> {
+        match self.format {
+            PageFormat::LowerRoman => roman(value, true),
+            PageFormat::UpperRoman => roman(value, false),
+            PageFormat::Decimal => Ok(value.to_string()),
+            PageFormat::Unsupported => Err(BAD_CACHE.into()),
+        }
+    }
+}
+
 impl LinkedToc {
     pub(super) fn format_page_labels(
         &self,

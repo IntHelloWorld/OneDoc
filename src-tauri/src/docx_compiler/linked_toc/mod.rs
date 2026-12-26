@@ -34,9 +34,22 @@ struct Row {
     level: u8,
     title: String,
     prefix: String,
+    native: bool,
     look: RunLook,
     bookmark: String,
     estimate: usize,
+}
+
+impl Row {
+    fn native_prefix(&self) -> Option<String> {
+        self.native.then(|| {
+            if self.prefix.is_empty() {
+                String::new()
+            } else {
+                format!("{} ", self.prefix)
+            }
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -88,10 +101,36 @@ pub(super) fn active_layout<'a>(
         return Err("固定目录缺少与当前模板匹配的格式信息，请重新制模".into());
     }
     let active = prefix || doc.blocks.iter().any(|b| matches!(b, DocBlock::Toc { .. }));
+    if active
+        && layout.is_none()
+        && shell
+            .existing_meta
+            .as_ref()
+            .is_some_and(|m| m.source_kind == crate::template_pkg::authoring::WRITING)
+    {
+        let any = super::media_renderer::editable_toc_depths(doc)
+            .max()
+            .is_some_and(|depth| {
+                doc.blocks
+                    .iter()
+                    .any(|b| matches!(b, DocBlock::Heading {level,..} if *level <= depth))
+            });
+        return Ok((any, any.then_some(&GENERATED)));
+    }
     Ok((active, layout.filter(|_| active)))
 }
 
 impl LinkedToc {
+    pub(super) fn destinations(&self) -> HashMap<&str, (&str, Option<String>)> {
+        self.rows
+            .iter()
+            .map(|r| {
+                let label = r.native_prefix().map(|prefix| prefix + &r.title);
+                (r.key.as_str(), (r.bookmark.as_str(), label))
+            })
+            .collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn build(
         layout: &NativeTocLayout,
@@ -210,6 +249,7 @@ impl LinkedToc {
                 level,
                 title,
                 prefix: prefix.trim_end().to_string(),
+                native: native.is_some(),
                 look,
                 bookmark: String::new(),
                 estimate,
@@ -287,7 +327,10 @@ impl LinkedToc {
         }
         let mut origins = BTreeMap::new();
         let refs = self.rows.iter().map(|r| (r.key.clone(), r.estimate));
-        let pages = linked_origins(&xml, &targets, refs, probe.map(|_| &mut origins))?;
+        let mut pages = linked_origins(&xml, &targets, refs, probe.map(|_| &mut origins))?;
+        for (page, row) in pages.iter_mut().zip(&self.rows) {
+            page.native_prefix = row.native_prefix();
+        }
         let xml = self.format_page_labels(xml, &pages)?;
         if let Some(probe) = probe {
             probe

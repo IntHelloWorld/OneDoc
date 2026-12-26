@@ -80,7 +80,7 @@ fn parse_raw_sect_pr(sect_xml: &str) -> RawSectMeta {
                             meta.gutter_mm = Some(twips_to_mm(v));
                         }
                     }
-                    "titlePg" => meta.title_pg = true,
+                    "titlePg" => meta.title_pg = super::theme::parse_on_off_attr(e),
                     "docGrid" => {
                         if let Some(gt) = attr_val(e, "w:type") {
                             let mapped = match gt.as_str() {
@@ -322,12 +322,6 @@ pub fn inspect_sanitized_dotx_shell(
     if missing_theme {
         warnings.push("模板引用了主题字体但缺少 theme.xml，已回退默认字体".to_string());
     }
-    let even_and_odd = shell
-        .settings_xml
-        .as_deref()
-        .map(parse_settings_even_odd)
-        .unwrap_or(false);
-
     let mut role_map = build_role_map_from_styles(&styles);
     if let Some(existing_rm) = shell.existing_meta.as_ref().map(|m| &m.role_map) {
         // A split preserves the original style for fixed stories. Prefer the
@@ -452,6 +446,51 @@ pub fn inspect_sanitized_dotx_shell(
         }
     }
 
+    apply_page(shell, &mut profile, &styles, &theme, false);
+    let double_numbering = detect_double_heading_numbering(&styles, &numbering, &role_map);
+    let fonts = merge_fonts(&shell.fonts, &theme, &profile);
+
+    Ok(InspectedDotxResult {
+        profile,
+        role_map,
+        double_numbering,
+        fonts,
+        warnings,
+    })
+}
+
+/// Read the page owned by this source. A preset supplies missing paper
+/// dimensions, never sample text, page numbers or enabled story variants.
+pub(crate) fn direct_page(shell: &SanitizedDotxShell, profile: &mut StyleProfile) {
+    let (theme, styles, _, _) = parse_shell_styles(shell);
+    let hf = &mut profile.header_footer;
+    hf.header_text.clear();
+    hf.footer_text.clear();
+    hf.show_header = false;
+    hf.header_border_bottom = false;
+    hf.show_footer = false;
+    hf.show_page_number = false;
+    hf.different_first_page = None;
+    hf.first_page_header_text = None;
+    hf.first_page_footer_text = None;
+    hf.different_odd_even = None;
+    hf.even_header_text = None;
+    apply_page(shell, profile, &styles, &theme, true);
+}
+
+fn apply_page(
+    shell: &SanitizedDotxShell,
+    profile: &mut StyleProfile,
+    styles: &ParsedStylesSheet,
+    theme: &ThemeInfo,
+    direct: bool,
+) {
+    let even_and_odd = shell
+        .settings_xml
+        .as_deref()
+        .map(parse_settings_even_odd)
+        .unwrap_or(false);
+
     // Extract page geometry & docGrid + headers/footers from body-slot sectPr (or trailing sectPr fallback)
     let active_sect_xml = if !shell.slot_sect_pr_xml.trim().is_empty() {
         &shell.slot_sect_pr_xml
@@ -526,7 +565,7 @@ pub fn inspect_sanitized_dotx_shell(
         } else {
             shell.footers.get(path)?
         };
-        Some(parse_header_footer_xml(xml, &styles, &theme))
+        Some(parse_header_footer_xml(xml, styles, theme))
     };
 
     if let Some(hdr) = parse_hf("default", true) {
@@ -561,14 +600,8 @@ pub fn inspect_sanitized_dotx_shell(
             }
         }
     }
-    let double_numbering = detect_double_heading_numbering(&styles, &numbering, &role_map);
-    let fonts = merge_fonts(&shell.fonts, &theme, &profile);
-
-    Ok(InspectedDotxResult {
-        profile,
-        role_map,
-        double_numbering,
-        fonts,
-        warnings,
-    })
+    if direct {
+        profile.header_footer.first_page_header_text = parse_hf("first", true).map(|p| p.text);
+        profile.header_footer.first_page_footer_text = parse_hf("first", false).map(|p| p.text);
+    }
 }

@@ -24,8 +24,8 @@ use crate::models::{DocBlock, DocDocument, DotxRoleMap, FieldCacheHints, StylePr
 use crate::ooxml::spec::{
     A_NS, CT_CUSTOM_PROPS, CT_DOCUMENT, CT_FONT_TABLE, CT_FOOTER, CT_HEADER, CT_NUMBERING,
     CT_RELATIONSHIPS, CT_SETTINGS, CT_STYLES, CT_THEME, PIC_NS, PKG_CONTENT_TYPES_NS, PKG_RELS_NS,
-    REL_CUSTOM_PROPS, REL_FONT_TABLE, REL_FOOTER, REL_HEADER, REL_IMAGE, REL_NUMBERING,
-    REL_OFFICE_DOCUMENT, REL_SETTINGS, REL_STYLES, REL_THEME, R_NS, WP_NS, W_NS,
+    REL_CUSTOM_PROPS, REL_FONT_TABLE, REL_IMAGE, REL_NUMBERING, REL_OFFICE_DOCUMENT, REL_SETTINGS,
+    REL_STYLES, REL_THEME, R_NS, WP_NS, W_NS,
 };
 use crate::ooxml::xml_writer::{finish_writer, new_writer};
 use crate::template_pkg::{sanitize_dotx_bytes, SanitizedDotxShell, SanitizedRel};
@@ -141,35 +141,16 @@ fn alloc_od_header_footer(
         _ => hf.show_footer && hf.show_page_number,
     };
 
-    let mut push_hf = |is_header: bool, bytes: Vec<u8>| -> String {
-        let filename = if is_header {
-            alloc.alloc_header_filename()
-        } else {
-            alloc.alloc_footer_filename()
-        };
-        let rid = alloc.alloc_rid();
-        doc_rels.push(SanitizedRel {
-            id: rid.clone(),
-            rel_type: if is_header {
-                REL_HEADER.to_string()
-            } else {
-                REL_FOOTER.to_string()
-            },
-            target: filename.clone(),
-        });
-        overrides.insert(
-            format!("/word/{filename}"),
-            if is_header {
-                CT_HEADER.to_string()
-            } else {
-                CT_FOOTER.to_string()
-            },
-        );
-        entries.insert(
-            format!("word/{filename}"),
-            (bytes, CompressionMethod::Deflated),
-        );
-        rid
+    let mut push_hf = |header, bytes| {
+        super::slot_plan::alloc_hf_part(
+            header,
+            bytes,
+            alloc,
+            doc_rels,
+            entries,
+            overrides,
+            CompressionMethod::Deflated,
+        )
     };
 
     let default_hdr_rid = push_hf(true, build_header_xml_with_text(style, default_hdr_text)?);
@@ -344,6 +325,23 @@ pub(super) fn compile_with_toc_policy(
 
     let meta_opt = shell.existing_meta.as_ref();
     let snapshot = meta_opt.map(|m| &m.profile).unwrap_or(effective_style);
+    // Single-body direct masters and v4 share section inheritance. Resolve
+    // overrides on the disposable output, never on persisted block data.
+    let direct = !toc.multi_body()
+        && meta_opt.is_some_and(|m| m.source_kind == crate::template_pkg::authoring::WRITING);
+    let direct_sections = direct
+        && doc
+            .blocks
+            .iter()
+            .any(|b| matches!(b, DocBlock::SectionBreak { .. }));
+    let mut printable;
+    let doc = if direct_sections {
+        printable = doc.clone();
+        super::sections::resolve_writing_sections(&mut printable.blocks, effective_style)?;
+        &printable
+    } else {
+        doc
+    };
     let role_map: DotxRoleMap = meta_opt.map(|m| m.role_map.clone()).unwrap_or_default();
     let report = meta_opt.and_then(|m| m.double_numbering.as_ref());
     let has_native_dn = report.is_some_and(|d| d.has_native_heading_numbering);
@@ -405,6 +403,7 @@ pub(super) fn compile_with_toc_policy(
         working_styles = append_styles_xml_entries(&working_styles, &toc_plan.missing_styles_xml)?;
     }
     let mut ctx = StyleRefContext {
+        direct,
         linked_toc: None,
         role_map,
         native_heading_styles: super::body_emitter::native_heading_styles(
@@ -490,7 +489,7 @@ pub(super) fn compile_with_toc_policy(
             .as_deref()
             .is_some_and(|s| s.contains("evenAndOddHeaders"));
     let converged = options.field_cache_hints.is_some_and(|h| h.converged);
-    let settings_policy = if !has_toc || matches!(toc, super::NativeTocPolicy::ReadOnly) {
+    let settings_policy = if !has_toc || matches!(toc, super::NativeTocPolicy::ReadOnly(_)) {
         UpdateFieldsPolicy::Preserve
     } else if converged || toc.multi_body() {
         UpdateFieldsPolicy::Strip
@@ -567,7 +566,8 @@ pub(super) fn compile_with_toc_policy(
 
     let plan = build_slot_assembly_plan(
         shell,
-        toc.multi_body(),
+        toc.multi_body()
+            || (direct_sections && effective_style.header_footer == snapshot.header_footer),
         &transformed.prefix_xml,
         &transformed.suffix_xml,
         &body.sections,

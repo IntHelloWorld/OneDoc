@@ -49,6 +49,19 @@ fn text(w: &mut Xml, value: &str) -> Result<(), String> {
 }
 
 impl LinkedToc {
+    pub(in super::super) fn page_reference(
+        w: &mut Xml,
+        anchor: &str,
+        dirty: bool,
+    ) -> Result<(), String> {
+        open_field(w, &format!(" PAGEREF {anchor} \\h "), dirty, false)
+    }
+
+    pub(in super::super) fn end_reference(w: &mut Xml) -> Result<(), String> {
+        field_char(w, "end", false, false)?;
+        end_el(w, "w:hyperlink")
+    }
+
     fn label(&self, w: &mut Xml, value: &str, row: &Row) -> Result<(), String> {
         start_el(w, "w:r", &[])?;
         start_el(w, "w:rPr", &[])?;

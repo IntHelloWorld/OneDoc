@@ -108,6 +108,12 @@ describe("example-only range editing", () => {
     const content = sample();
     const mark = examplePlan(content,range(content,1,4)).requests[0];
     const baseHash = content.baseHash;
+    expect(retainedExamples(["break"], { baseHash, operations: [
+      {type:"layout",index:2,id:"break",insert:true,block:{type:"page_break",id:"new"}},
+    ] })).toBe(1);
+    expect(retainedExamples(["break"], { baseHash, operations: [
+      {type:"layout",index:2,id:"break",insert:false},
+    ] })).toBe(0);
     expect(retainedExamples(undefined,{ baseHash, operations:[mark] })).toBe(3);
     expect(retainedExamples(["proof"],{ baseHash, operations:[mark] })).toBe(3);
     expect(retainedExamples(mark.ids,{ baseHash, operations:[{...mark,action:"neutral"}] })).toBe(3);

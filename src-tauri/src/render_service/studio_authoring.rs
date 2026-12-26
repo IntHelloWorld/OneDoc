@@ -13,6 +13,7 @@ use crate::models::{
 use crate::od_format;
 use crate::style_store;
 use crate::template_pkg::{self, authoring, SlotExtractionRequest};
+use std::collections::BTreeMap;
 
 mod edits;
 pub mod multi_body;
@@ -23,6 +24,7 @@ pub(crate) struct PreparedMaster {
     base_hash: String,
     pub(crate) master: authoring::OpenMaster,
     pub(crate) outcome: TemplateBakeOutcome,
+    settings: crate::models::StudioPageSettings,
 }
 
 pub(crate) fn initialize_writing(
@@ -102,6 +104,7 @@ pub(crate) fn prepare(
         return Err("标题编号策略无效".into());
     }
     style_store::validate_style_profile(&profile)?;
+    let mut caches = BTreeMap::new();
     let (shell, mut blocks, mut protection, mut form, mut example_ids) = match &fields.library {
         Some(_) => {
             let master = authoring::open(&fields.bytes)?;
@@ -122,8 +125,12 @@ pub(crate) fn prepare(
             authoring::prepare_source_stories(&fields.bytes, &mut shell)?;
             shell.existing_meta = None;
             shell.existing_item_id = None;
-            let mut blocks =
-                crate::docx_inspector::convert_ordinary_content(&fields.bytes, &mut profile)?;
+            crate::docx_inspector::direct_page(&shell, &mut profile);
+            let mut blocks = crate::docx_inspector::convert_for_review(
+                &fields.bytes,
+                &mut profile,
+                &mut caches,
+            )?;
             // Source order is immutable within the session. The importer normally
             // mints new IDs, so bind each ordinal to this pinned source instead.
             for (index, block) in blocks.iter_mut().enumerate() {
@@ -144,6 +151,14 @@ pub(crate) fn prepare(
         &example_ids,
     );
     let base_hash = sha256_hex(&serde_json::to_vec(&baseline).map_err(|e| e.to_string())?);
+    let base_profile = shell
+        .existing_meta
+        .as_ref()
+        .map_or_else(|| profile.clone(), |m| m.profile.clone());
+    let prior_contents = caches
+        .into_iter()
+        .map(|(i, rows)| (blocks[i].id().to_owned(), rows))
+        .collect();
     if let Some(changes) = changes {
         edits::apply(
             &mut blocks,
@@ -157,11 +172,44 @@ pub(crate) fn prepare(
     }
     style_store::validate_style_profile(&profile)?;
     profile.validate_layout_references(&blocks)?;
+    let header_footer_lock = template_pkg::inspect_header_footer_lock(&shell);
+    if header_footer_lock.locked
+        && (base_profile.header_footer != profile.header_footer
+            || blocks.iter().any(|b| {
+                matches!(
+                    b,
+                    DocBlock::SectionBreak {
+                        header_text: Some(_),
+                        ..
+                    } | DocBlock::SectionBreak {
+                        footer_text: Some(_),
+                        ..
+                    } | DocBlock::SectionBreak {
+                        different_first_page: Some(_),
+                        ..
+                    } | DocBlock::SectionBreak {
+                        page_number_style: Some(_),
+                        ..
+                    }
+                )
+            }))
+    {
+        return Err("复杂页眉或页脚已锁定，不能覆盖或重置其内容".into());
+    }
+    let settings = crate::models::StudioPageSettings {
+        page: profile.page.clone(),
+        header_footer: profile.header_footer.clone(),
+        header_footer_lock,
+        prior_contents,
+        printed_labels: BTreeMap::new(),
+        native_levels: vec![],
+        native_prefixes: BTreeMap::new(),
+    };
     let (writing, _, outcome) = bake_sanitized_shell_to_dotx(
         shell,
         &profile.id,
         &profile,
-        Some(&profile),
+        Some(&base_profile),
         None,
         mode,
         None,
@@ -197,6 +245,7 @@ pub(crate) fn prepare(
     validate_master(&prospective)?;
     Ok(PreparedMaster {
         bytes,
+        settings,
         base_hash,
         master: prospective,
         outcome,
@@ -205,6 +254,8 @@ pub(crate) fn prepare(
 
 pub(crate) struct CompiledMaster {
     pub effective_profile: StyleProfile,
+    pub settings: crate::models::StudioPageSettings,
+    pub origin: crate::docx_compiler::NativeTocOrigin,
     pub bytes: Vec<u8>,
     pub doc: DocDocument,
     pub ledger: EmissionLedger,
@@ -218,13 +269,40 @@ pub(crate) struct CompiledMaster {
 /// master identities for geometry. Only document creation mints writing IDs.
 pub(crate) fn compile(
     fields: &StudioFields,
+    draft: StudioDirectDraft,
+) -> Result<CompiledMaster, String> {
+    compile_with_hints(fields, draft, None)
+}
+
+pub(super) fn compile_with_hints(
+    fields: &StudioFields,
     mut draft: StudioDirectDraft,
+    hints: Option<&crate::models::FieldCacheHints>,
 ) -> Result<CompiledMaster, String> {
     draft.effective_profile.id = fields.direct_draft_id()?;
     let mode = draft.heading_numbering_mode.as_deref();
     let PreparedMaster {
-        master, base_hash, ..
+        master,
+        base_hash,
+        mut settings,
+        ..
     } = prepare(fields, draft.effective_profile, mode, draft.changes)?;
+    if let Some(report) = master.entry.double_numbering.as_ref().filter(|r| {
+        r.has_native_heading_numbering
+            && mode.map_or(r.recommended_choice != "suppress", |m| m == "native")
+    }) {
+        settings.native_levels = report
+            .affected_roles
+            .iter()
+            .filter_map(|hit| match hit.role.as_str() {
+                "h1" => Some(1),
+                "h2" => Some(2),
+                "h3" => Some(3),
+                "h4" => Some(4),
+                _ => None,
+            })
+            .collect();
+    }
     let doc = DocDocument {
         id: super::studio_session::studio_draft_doc_key(&fields.session_id),
         title: master.entry.name,
@@ -233,9 +311,18 @@ pub(crate) fn compile(
         fields: None,
         updated_at: String::new(),
     };
-    let (bytes, ledger) =
-        compile_read_only_native_docx(&doc, &master.entry.profile, &master.shell, mode)?;
+    let probe = std::sync::OnceLock::new();
+    let (bytes, ledger) = compile_read_only_native_docx(
+        &doc,
+        &master.entry.profile,
+        &master.shell,
+        mode,
+        hints,
+        &probe,
+    )?;
     Ok(CompiledMaster {
+        origin: probe.into_inner().ok_or("未取得目录页码起点")?,
+        settings,
         effective_profile: master.entry.profile,
         bytes,
         doc,

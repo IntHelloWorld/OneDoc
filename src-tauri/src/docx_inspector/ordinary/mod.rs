@@ -273,9 +273,18 @@ impl Source {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn convert_ordinary_content(
     bytes: &[u8],
     profile: &mut StyleProfile,
+) -> Result<Vec<DocBlock>, String> {
+    convert_for_review(bytes, profile, &mut std::collections::BTreeMap::new())
+}
+
+pub(crate) fn convert_for_review(
+    bytes: &[u8],
+    profile: &mut StyleProfile,
+    prior: &mut std::collections::BTreeMap<usize, Vec<String>>,
 ) -> Result<Vec<DocBlock>, String> {
     let report = inspect_docx_body_structure_bytes(bytes)?;
     let mut pkg = DocxPackage::from_snapshot(bytes)?;
@@ -303,7 +312,14 @@ pub(crate) fn convert_ordinary_content(
             if end <= i || end > children.len() {
                 return Err(at("目录范围无效".into()));
             }
-            blocks.push(evidence::contents(&children[i..end], id()).map_err(at)?);
+            blocks.push(
+                evidence::contents(
+                    &children[i..end],
+                    id(),
+                    prior.entry(blocks.len()).or_default(),
+                )
+                .map_err(at)?,
+            );
             i = end;
         } else {
             let (kind, raw) = &children[i];

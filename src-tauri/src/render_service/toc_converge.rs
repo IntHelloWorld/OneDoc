@@ -222,7 +222,7 @@ pub(super) fn checked_linked_pages(
     physical: impl IntoIterator<Item = (String, usize)>,
     total: usize,
 ) -> Result<BTreeMap<String, usize>, String> {
-    const INVALID: &str = "多正文目录缺少有效的分页或书签定位信息";
+    const INVALID: &str = "目录缺少有效的分页或书签定位信息";
     let NativeTocOrigin::Linked(rows) = origin else {
         return Err(INVALID.into());
     };

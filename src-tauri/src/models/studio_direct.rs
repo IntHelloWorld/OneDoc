@@ -5,7 +5,23 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioPageSettings {
+    pub page: super::PageSetup,
+    pub header_footer: super::HeaderFooterConfig,
+    pub header_footer_lock: super::TemplateHeaderFooterLockInfo,
+    /// Private review rows, keyed by the current draft TOC identity.
+    pub prior_contents: std::collections::BTreeMap<String, Vec<String>>,
+    pub printed_labels: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub native_levels: Vec<u8>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub native_prefixes: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StudioDirectContent {
+    pub settings: StudioPageSettings,
     pub base_hash: String,
     pub blocks: Vec<DocBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -32,8 +48,34 @@ pub struct StudioDirectChanges {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StudioHeadingMigration {
+    pub before: String,
+    pub after: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum StudioDirectOperation {
+    SetPage {
+        page: Box<super::PageSetup>,
+        #[serde(rename = "headerFooter")]
+        header_footer: Box<super::HeaderFooterConfig>,
+    },
+    Layout {
+        index: usize,
+        id: String,
+        insert: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        block: Option<Box<DocBlock>>,
+    },
+    NumberHeading {
+        index: usize,
+        id: String,
+        enabled: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        migration: Option<StudioHeadingMigration>,
+    },
     AssignRole {
         index: usize,
         id: String,

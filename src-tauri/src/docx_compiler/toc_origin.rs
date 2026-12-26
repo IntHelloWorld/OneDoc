@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct LinkedPage {
     pub(crate) key: String,
+    pub(crate) native_prefix: Option<String>,
     pub(crate) estimate: usize,
     pub(crate) destination: String,
     pub(crate) printed_start: u32,
@@ -301,6 +302,7 @@ pub(super) fn linked_origins(
             let (key, estimate) = rows.next().ok_or("目录目标数量不匹配")?;
             pages.push(LinkedPage {
                 key,
+                native_prefix: None,
                 estimate,
                 destination: destination.clone(),
                 printed_start,

@@ -85,6 +85,12 @@ Select a representative paragraph or object. Show its effective Word formatting,
 
 In the direct editor, use the margin to select a whole numbered heading. Review the compiled paragraph and, where necessary, select a single run to resolve a mixed value. Updating a template style changes the selected built-in role. Applying a style once changes only the selected paragraph or heading to body or heading level 1–4. The latter action may renumber later headings. A caption can take its reusable typography from an ordinary paragraph. Capture the placement from a standalone picture with explicit dimensions, then opt in on another picture from Studio or the writing editor. See [role capture](./STYLE_AND_OOXML.md#capturing-a-built-in-role) for restrictions.
 
+### Page settings and linked contents
+
+Open page settings from the editable print's properties. The whole-template controls own paper size, margins and default stories. Choose the starting content for a section or a page break. Leaving a setting inherited preserves the preceding value. Empty header text clears that default story. A section may change orientation, start type, first-page treatment or page numbering. A direct master with a fixed range or inline fields requires one continuous writing body and still supports page breaks.
+
+Review numbering changes against the actual heading list. The author can extend automatic numbering to imported headings and decide how to handle existing textual prefixes. Review old contents rows next to current headings, choose the depth and title, then rebuild the links. Apply refreshes Word pages and records a single undo step. Cancelling preserves the current print. Compare a saved, unchanged master separately from a fresh import whose source margins replace a preset-derived contents width.
+
 Keep page size, margins, section starts, headers, footers, page numbers and heading numbering available in context. Preserve inherited settings until edited. Build a live table of contents from the headings in the selected view, report stale or changed entries for review, and verify links and printed page numbers after reflow. A generated label is distinct from editable text.
 
 ### Two table jobs

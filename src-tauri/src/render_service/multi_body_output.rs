@@ -20,7 +20,7 @@ pub struct MultiBodyOutput {
 }
 
 impl RenderServiceManager {
-    async fn writing_pages(
+    pub(super) async fn writing_pages(
         &self,
         doc_key: &str,
         bytes: Vec<u8>,

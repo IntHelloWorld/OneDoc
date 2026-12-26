@@ -26,7 +26,9 @@ export function validateExamples(content: StudioDirectContent) {
 export function retainedExamples(initial?: string[], changes?: StudioDirectChanges) {
   const ids = new Set(initial);
   for (const op of changes?.operations ?? []) {
-    if (op.type === "remove") ids.delete(op.id);
+    if (op.type === "remove" || (op.type === "layout" && !op.insert && !op.block)) {
+      ids.delete(op.id);
+    }
     if (op.type !== "setExamples" || op.action === "neutral") continue;
     for (const id of op.ids) {
       if (op.action === "mark") ids.add(id);

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::document::DocBlock;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageSetup {
     pub size: String,

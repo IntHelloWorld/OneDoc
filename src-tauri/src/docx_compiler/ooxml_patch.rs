@@ -394,16 +394,25 @@ pub(super) fn float_diff(a: f64, b: f64) -> bool {
 }
 
 pub(super) fn page_setup_differs(snap: &PageSetup, geom: &SectionGeometry) -> bool {
-    float_diff(snap.width_mm, geom.pg_w_mm)
-        || float_diff(snap.height_mm, geom.pg_h_mm)
-        || float_diff(snap.margin_top_mm, geom.margin_top_mm)
+    size_differs(snap, geom) || margins_differ(snap, geom) || grid_differs(snap, geom)
+}
+
+fn size_differs(snap: &PageSetup, geom: &SectionGeometry) -> bool {
+    float_diff(snap.width_mm, geom.pg_w_mm) || float_diff(snap.height_mm, geom.pg_h_mm)
+}
+
+fn margins_differ(snap: &PageSetup, geom: &SectionGeometry) -> bool {
+    float_diff(snap.margin_top_mm, geom.margin_top_mm)
         || float_diff(snap.margin_bottom_mm, geom.margin_bottom_mm)
         || float_diff(snap.margin_left_mm, geom.margin_left_mm)
         || float_diff(snap.margin_right_mm, geom.margin_right_mm)
         || snap.header_distance_mm != geom.header_distance_mm
         || snap.footer_distance_mm != geom.footer_distance_mm
         || snap.gutter_mm != geom.gutter_mm
-        || snap.doc_grid_type != geom.doc_grid_type
+}
+
+fn grid_differs(snap: &PageSetup, geom: &SectionGeometry) -> bool {
+    snap.doc_grid_type != geom.doc_grid_type
         || snap.doc_grid_line_pitch_pt != geom.doc_grid_line_pitch_pt
         || snap.doc_grid_char_space_pt != geom.doc_grid_char_space_pt
 }
@@ -551,7 +560,7 @@ pub(super) fn patch_sect_pr_xml(
         }
     }
 
-    if page_changed {
+    if snapshot_page.is_some_and(|s| size_differs(s, geom)) {
         let pg_w = mm_to_twips(geom.pg_w_mm);
         let pg_h = mm_to_twips(geom.pg_h_mm);
         let pg_sz = if geom.is_landscape {
@@ -560,7 +569,8 @@ pub(super) fn patch_sect_pr_xml(
             format!("<w:pgSz w:w=\"{pg_w}\" w:h=\"{pg_h}\"/>")
         };
         upsert_child_slot(&mut split.children, "pgSz", Some(pg_sz));
-
+    }
+    if snapshot_page.is_some_and(|s| margins_differ(s, geom)) {
         let m_top = mm_to_twips(geom.margin_top_mm);
         let m_bottom = mm_to_twips(geom.margin_bottom_mm);
         let m_left = mm_to_twips(geom.margin_left_mm);
@@ -575,7 +585,8 @@ pub(super) fn patch_sect_pr_xml(
                 "<w:pgMar w:top=\"{m_top}\" w:right=\"{m_right}\" w:bottom=\"{m_bottom}\" w:left=\"{m_left}\" w:header=\"{m_header}\" w:footer=\"{m_footer}\" w:gutter=\"{m_gutter}\"/>"
             )),
         );
-
+    }
+    if snapshot_page.is_some_and(|s| grid_differs(s, geom)) {
         let mut grid_attrs = Vec::new();
         if let Some(gt) = geom.doc_grid_type.as_deref() {
             let mapped = match gt {

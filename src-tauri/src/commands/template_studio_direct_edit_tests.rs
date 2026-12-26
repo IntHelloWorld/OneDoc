@@ -12,6 +12,8 @@ mod example_tests;
 mod fixed_range_tests;
 #[path = "template_studio_inline_tests.rs"]
 mod inline_tests;
+#[path = "template_studio_page_settings_tests.rs"]
+mod page_settings_tests;
 
 const P: &str = "b-11111111111111111111111111111111";
 const T: &str = "b-22222222222222222222222222222222";

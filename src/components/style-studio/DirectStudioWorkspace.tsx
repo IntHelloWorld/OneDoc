@@ -1,14 +1,15 @@
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, ArrowLeft, Check, ChevronRight, Download, Eye, FilePlus2,
   FileText, Files, FolderOpen, Library, PanelRight, Redo2, RefreshCw,
-  RotateCcw, Save, Undo2, X,
+  RotateCcw, Save, Settings2, Undo2, X,
 } from "lucide-react";
 import type { DotxTemplateEntry } from "../../types/style";
 import { UI_BTN_COBALT_CLS, UI_BTN_SECONDARY_CLS, UI_INPUT_CLS } from "../common/FormControls";
 import { ModalDialog } from "../common/ModalDialog";
 import { retainedExamples } from "./directExamplePlan";
-import { DirectStudioCanvas } from "./DirectStudioCanvas";
+import { DirectStudioCanvas, type DirectPageSource } from "./DirectStudioCanvas";
+import { DirectPageSettings } from "./DirectPageSettings";
 import { StudioOverlayModals } from "./StudioOverlayModals";
 import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
 import { directDraftProfile } from "./studioDraftDerived";
@@ -28,6 +29,9 @@ const row = "flex w-full items-center gap-2.5 rounded-lg p-2.5 text-left text-xs
 export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
   const path = master ? undefined : studio.sourceDocxPath?.trim();
   const [ready, setReady] = useState(false);
+  const [page, setPage] = useState<DirectPageSource>();
+  const [editingPage, setEditingPage] = useState<DirectPageSource>();
+  const settingsButton = useRef<HTMLButtonElement>(null);
   const empty = !master && !path;
   const changed = !!master && !isReviewedTemplate(studio.dotxTemplates, master);
   const profile = useMemo(() => master ? studio.draft : directDraftProfile(studio.draft, studio.baseTemplate),
@@ -50,6 +54,17 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
     resetting, setResetting, save, saveBlocked, pick, create,
   } = controls;
   const closeReset = useStudioConfirmationFocus(resetting);
+  const closeSettings = () => {
+    setEditingPage(undefined);
+    controls.setEditing(false);
+    settingsButton.current?.focus();
+  };
+  useLayoutEffect(() => {
+    if (editingPage && editingPage !== page) {
+      setEditingPage(undefined);
+      controls.setEditing(false);
+    }
+  }, [editingPage, page, controls.setEditing]);
   const message = controls.error || invalid || studio.validationError;
   const status = studio.savingTemplate ? "正在保存" : changed ? "版本已更改" : dirty ? "未保存"
     : master ? "已保存" : "新草稿";
@@ -161,7 +176,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
                   disabled={busy}><RefreshCw size={14} />重试</button>
               </div>
             ) : (
-              <DirectStudioCanvas session={session} profile={profile} view={view} onReadyChange={setReady}
+              <DirectStudioCanvas onPageSource={setPage} session={session} profile={profile} view={view} onReadyChange={setReady}
                 changes={history.changes} restoreId={history.restoreId} restoreRange={history.restoreRange}
                 onCommit={history.commit} onApplyStyle={history.applyStyle} disabled={busy || changed}
                 onOpenChange={controls.setEditing}
@@ -174,6 +189,16 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
               <h2 className="text-sm font-semibold">模板属性</h2>
               <button type="button" className={tool} aria-label="收起模板属性" onClick={closeProperties}><X size={15} /></button>
             </div>
+            <button type="button" ref={settingsButton} className={row + " mb-4 bg-blue-50 text-blue-800"}
+              data-testid="studio-page-settings" disabled={busy || changed || !page}
+              title={page ? "调整整份模板或单节版式、标题编号和目录" : "请在当前模板页面完成排版后设置"}
+              onClick={() => {
+                if (!page?.current()) return;
+                setEditingPage(page);
+                controls.setEditing(true);
+              }}>
+              <Settings2 size={15} />页面与目录<ChevronRight size={14} className="ml-auto" />
+            </button>
             {label && <div className="mb-5 text-xs text-slate-500">
               <p className="mb-1.5 font-medium text-slate-800">原稿</p>
               <p className="break-all">{label}</p>
@@ -201,6 +226,15 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
           </aside>}
         </div>
       </section>
+
+      {editingPage && page === editingPage && <DirectPageSettings content={page.content} profile={profile}
+        library={master && session && "ordinaryBlocks" in session && session.ordinaryBlocks
+          ? { blocks: session.ordinaryBlocks, profile: master.profile } : undefined}
+        onCancel={closeSettings} onApply={(next, operations) => {
+          if (!page.current()) throw Error("页面已更新，请重新打开设置。");
+          history.applyPage(page.content, next, operations);
+          closeSettings();
+        }} />}
 
       <ModalDialog open={resetting} onClose={() => setResetting(false)} layer="confirm" size="sm"
         ariaLabelledBy="studio-direct-reset-title" panelClassName="p-6">

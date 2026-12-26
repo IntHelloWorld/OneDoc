@@ -16,6 +16,8 @@ mod numbering_parse;
 mod office_math;
 mod ordinary;
 mod outline;
+pub(crate) use ordinary::convert_for_review;
+#[cfg(test)]
 pub(crate) use ordinary::convert_ordinary_content;
 mod role_assign;
 mod role_cluster;
@@ -60,7 +62,7 @@ pub use ast_import::{
 pub use conversion_diag::{inspect_docx_conversion_losses, DocxConversionInspection};
 pub use dotx_diff::{compute_field_schema_diff, compute_template_reload_diff};
 pub use dotx_inspect::inspect_sanitized_dotx_shell;
-pub(crate) use dotx_inspect::inspect_studio_shell_safety;
+pub(crate) use dotx_inspect::{direct_page, inspect_studio_shell_safety};
 pub use dotx_recover::import_or_refresh_dotx_package;
 pub use source_format::resolve_source_format;
 pub use style_analysis::analyze_docx_styles;

@@ -1,5 +1,7 @@
 use super::*;
 use crate::common::crypto::sha256_hex;
+use crate::docx_compiler::NativeTocOrigin;
+use crate::models::FieldCacheHints;
 use crate::models::{
     DocBlock, RenderStudioPagesRequest, SourceFormatReport, SourceFormatRequest,
     SourceFormatTarget, StudioDirectContent, StudioDirectDraft, StudioPageDraft, StudioPageMode,
@@ -7,7 +9,14 @@ use crate::models::{
 };
 use crate::render_service::{studio_authoring, word_layout::Projection};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
+
+pub(super) struct DirectPrint {
+    input: String,
+    draft: String,
+    hints: Option<FieldCacheHints>,
+}
 
 const STALE: &str = "[STUDIO_PAGE_STALE] 页面预览已关闭或被更新的请求替代";
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -52,17 +61,21 @@ impl TemplateStudioSessionManager {
             return Err(STALE.into());
         }
         let hash = draft_hash(draft)?;
-        let (fields, generation) = {
+        let (fields, generation, hints) = {
             let guard = self.inner.lock().map_err(|_| "Studio 会话锁已损坏")?;
             let entry = guard.sessions.get(&session_id).ok_or(STALE)?;
-            let (printed, expected) = entry.direct_print.as_ref().ok_or(STALE)?;
-            if printed != input_sha256 || expected != &hash {
+            let printed = entry.direct_print.as_ref().ok_or(STALE)?;
+            if &printed.input != input_sha256 || printed.draft != hash {
                 return Err(STALE.into());
             }
-            (entry.fields.clone(), entry.page_request.ok_or(STALE)?.1)
+            (
+                entry.fields.clone(),
+                entry.page_request.ok_or(STALE)?.1,
+                printed.hints.clone(),
+            )
         };
         fields.check_disk()?;
-        let master = studio_authoring::compile(&fields, *draft.clone())?;
+        let master = studio_authoring::compile_with_hints(&fields, *draft.clone(), hints.as_ref())?;
         let block = master.doc.blocks.get(*index).ok_or(STALE)?;
         if block.id() != id
             || &master.base_hash != base_hash
@@ -129,6 +142,102 @@ impl TemplateStudioSessionManager {
         fields.check_disk()?;
         self.check_page_ticket(&fields, generation)?;
         Ok(report)
+    }
+
+    // Probe the permanent heading destinations and private restart anchors
+    // on the very same print inputs. References and documents without linked
+    // contents need no extra Word job.
+    async fn measure_contents(
+        &self,
+        manager: &RenderServiceManager,
+        fields: &StudioFields,
+        generation: Uuid,
+        draft: &StudioDirectDraft,
+        environment: &mut Option<String>,
+    ) -> Result<(studio_authoring::CompiledMaster, Option<FieldCacheHints>), String> {
+        let mut hints: Option<FieldCacheHints> = None;
+        for _ in 0..3 {
+            self.check_page_ticket(fields, generation)?;
+            let snapshot = fields.clone();
+            let request = draft.clone();
+            let (mut master, previous) = tokio::task::spawn_blocking(move || {
+                snapshot.check_disk()?;
+                let input = if let Some(h) = &hints {
+                    studio_authoring::compile_with_hints(&snapshot, request, Some(h))?
+                } else {
+                    studio_authoring::compile(&snapshot, request)?
+                };
+                Ok::<_, String>((input, hints))
+            })
+            .await
+            .map_err(|e| format!("生成模板页面失败: {e}"))??;
+            let NativeTocOrigin::Linked(rows) = &master.origin else {
+                if previous.is_some() {
+                    return Err(STALE.into());
+                }
+                return Ok((master, None));
+            };
+            self.check_page_ticket(fields, generation)?;
+            let pdf = manager
+                .writing_pages(
+                    &format!("studio-toc:{generation}"),
+                    master.bytes.clone(),
+                    environment,
+                )
+                .await?;
+            self.check_page_ticket(fields, generation)?;
+            let mut labels = BTreeMap::new();
+            for row in rows {
+                let value = match &previous {
+                    Some(h) => *h.heading_pages.get(&row.key).ok_or(STALE)?,
+                    None => row.estimate,
+                };
+                master
+                    .settings
+                    .printed_labels
+                    .insert(row.key.clone(), row.printed_label(value)?);
+                if let Some(prefix) = &row.native_prefix {
+                    master
+                        .settings
+                        .native_prefixes
+                        .insert(row.key.clone(), prefix.clone());
+                }
+                labels.insert(row.key.clone(), value);
+            }
+            let (master, next) = tokio::task::spawn_blocking(move || {
+                let NativeTocOrigin::Linked(rows) = &master.origin else {
+                    return Err(STALE.to_string());
+                };
+                let names = rows
+                    .iter()
+                    .flat_map(|r| {
+                        std::iter::once(r.destination.as_str()).chain(r.physical_origin.as_deref())
+                    })
+                    .collect();
+                let observed = crate::pdf_reader::word::observe(&pdf, &names)?;
+                let heading_pages = crate::render_service::toc_converge::checked_linked_pages(
+                    &master.doc,
+                    &master.origin,
+                    observed.destinations,
+                    observed.pages,
+                )?;
+                Ok((
+                    master,
+                    FieldCacheHints {
+                        converged: true,
+                        heading_pages,
+                        total_pages: Some(observed.pages),
+                    },
+                ))
+            })
+            .await
+            .map_err(|e| format!("读取目录页码失败: {e}"))??;
+            if next.heading_pages == labels && previous.as_ref() == Some(&next) {
+                return Ok((master, previous));
+            }
+            hints = Some(next);
+        }
+        Err("目录页码未收敛，请检查分节并重新排版".into())
     }
 
     fn check_page_ticket(&self, fields: &StudioFields, generation: Uuid) -> Result<(), String> {
@@ -234,6 +343,16 @@ impl TemplateStudioSessionManager {
         };
 
         let snapshot = fields.clone();
+        let mut environment = None;
+        let (direct, hints) = if let PageSource::Direct(draft) = &source {
+            let (master, hints) = self
+                .measure_contents(render_mgr, &fields, generation, draft, &mut environment)
+                .await?;
+            (Some(master), hints)
+        } else {
+            (None, None)
+        };
+        self.check_page_ticket(&fields, generation)?;
         let map_requested = request.map_pages.is_some();
         let (bytes, projection, direct_content, direct_hash) =
             tokio::task::spawn_blocking(move || {
@@ -245,9 +364,8 @@ impl TemplateStudioSessionManager {
                 };
                 let (bytes, projection, direct_content) = match source {
                     PageSource::Reference => ((*snapshot.bytes).clone(), None, None),
-                    PageSource::Direct(draft) => {
-                        let master =
-                            crate::render_service::studio_authoring::compile(&snapshot, *draft)?;
+                    PageSource::Direct(_) => {
+                        let master = direct.ok_or(STALE)?;
                         let projection = map_requested
                             .then(|| {
                                 Projection::new_direct(
@@ -262,6 +380,7 @@ impl TemplateStudioSessionManager {
                             master.bytes,
                             projection,
                             Some(StudioDirectContent {
+                                settings: master.settings,
                                 base_hash: master.base_hash,
                                 blocks: master.doc.blocks,
                                 protection: master.protection,
@@ -327,6 +446,9 @@ impl TemplateStudioSessionManager {
         let snapshot = fields.clone();
         let pagination = tokio::task::spawn_blocking(move || {
             let rendered = output.get().ok_or("未收到 Word 页面")?;
+            if environment.is_some_and(|expected| rendered.environment_sha256 != expected) {
+                return Err("目录测量与最终页面的 Word 环境不一致，请重新排版".to_string());
+            }
             let layout = crate::render_service::word_layout::bind_layout(
                 request.map_pages.as_deref(),
                 rendered.layout.clone(),
@@ -361,7 +483,11 @@ impl TemplateStudioSessionManager {
         {
             return Err(STALE.into());
         }
-        entry.direct_print = direct_hash.map(|hash| (pagination.input_sha256.clone(), hash));
+        entry.direct_print = direct_hash.map(|draft| DirectPrint {
+            input: pagination.input_sha256.clone(),
+            draft,
+            hints,
+        });
         Ok(pagination)
     }
 }

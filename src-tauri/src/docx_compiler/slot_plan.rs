@@ -246,7 +246,7 @@ fn replace_direct_inline_sect_pr(el_xml: &str, new_sect_pr: &str) -> Result<Stri
     Ok(out)
 }
 
-fn alloc_hf_part(
+pub(super) fn alloc_hf_part(
     is_header: bool,
     xml: Vec<u8>,
     alloc: &mut OdIdAllocator,
@@ -530,7 +530,7 @@ fn default_story(xml: &str) -> Result<bool, String> {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_slot_assembly_plan<F>(
     shell: &SanitizedDotxShell,
-    multi_body: bool,
+    inherit_sections: bool,
     prefix_xml: &str,
     suffix_xml: &str,
     sections: &[BodySection],
@@ -605,7 +605,7 @@ where
     let mut section_sect_prs = Vec::with_capacity(sections.len());
     let mut previous_format = None;
     for (s_idx, sec) in sections.iter().enumerate() {
-        let sec_has_hf_override = !multi_body
+        let sec_has_hf_override = !inherit_sections
             && (sec.cfg.header_text.is_some()
                 || sec.cfg.footer_text.is_some()
                 || sec.cfg.different_first_page.is_some()
@@ -625,12 +625,12 @@ where
         // Hiding the footer PAGE field keeps the printed format for
         // PAGEREF and does not introduce a new counter.
         let mut continued;
-        let cfg = if multi_body && sec.cfg.page_number_style.as_deref() == Some("none") {
+        let cfg = if inherit_sections && sec.cfg.page_number_style.as_deref() == Some("none") {
             continued = sec.cfg.clone();
             continued.page_number_style.clone_from(&previous_format);
             &continued
         } else {
-            if multi_body {
+            if inherit_sections {
                 previous_format.clone_from(&sec.cfg.page_number_style);
             }
             &sec.cfg
@@ -671,7 +671,7 @@ where
             let body: String = split.children.into_iter().map(|(_, s)| s).collect();
             patched = format!("{}{body}{}", split.open_tag, split.close_tag);
         }
-        if multi_body {
+        if inherit_sections {
             patched = inherit_stories(
                 &patched,
                 section_sect_prs

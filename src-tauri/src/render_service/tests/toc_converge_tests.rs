@@ -222,7 +222,11 @@ impl WorkerSession for TocScriptedSession {
 
             Ok(WorkerResponse {
                 layout: None,
-                environment_sha256: (req.op == WorkerOp::WritingPages).then(|| "c".repeat(64)),
+                environment_sha256: matches!(
+                    req.op,
+                    WorkerOp::WritingPages | WorkerOp::StudioPages
+                )
+                .then(|| "c".repeat(64)),
                 id: req.id,
                 ok: true,
                 pages: Some(script.total_pages as u32),

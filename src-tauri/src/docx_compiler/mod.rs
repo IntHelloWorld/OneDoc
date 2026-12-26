@@ -73,7 +73,7 @@ enum NativeTocPolicy<'a> {
         probe: Option<&'a std::sync::OnceLock<NativeTocOrigin>>,
         outline: &'a [crate::numbering::OwnedHeading],
     },
-    ReadOnly,
+    ReadOnly(&'a std::sync::OnceLock<NativeTocOrigin>),
 }
 
 impl<'a> NativeTocPolicy<'a> {
@@ -84,7 +84,7 @@ impl<'a> NativeTocPolicy<'a> {
     fn probe(self) -> Option<&'a std::sync::OnceLock<NativeTocOrigin>> {
         match self {
             Self::Normal(probe) | Self::MultiBody { probe, .. } => probe,
-            Self::ReadOnly => None,
+            Self::ReadOnly(probe) => Some(probe),
         }
     }
 }
@@ -116,6 +116,8 @@ pub(crate) fn compile_read_only_native_docx(
     profile: &StyleProfile,
     shell: &crate::template_pkg::SanitizedDotxShell,
     heading_numbering_override: Option<&str>,
+    hints: Option<&FieldCacheHints>,
+    probe: &std::sync::OnceLock<NativeTocOrigin>,
 ) -> Result<(Vec<u8>, EmissionLedger), String> {
     native_shell::compile_with_toc_policy(
         doc,
@@ -125,10 +127,11 @@ pub(crate) fn compile_read_only_native_docx(
         None,
         &NativeShellCompileOptions {
             heading_numbering_override,
+            field_cache_hints: hints,
             bookmark_mode: BookmarkInjectionMode::Preview,
             ..Default::default()
         },
-        NativeTocPolicy::ReadOnly,
+        NativeTocPolicy::ReadOnly(probe),
     )
 }
 

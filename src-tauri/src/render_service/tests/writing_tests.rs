@@ -215,3 +215,105 @@ async fn superseded_word_job_does_not_schedule_later_rounds() {
     assert_cache_dir_clean(root.path());
     mgr.stop_sync();
 }
+
+#[tokio::test]
+async fn direct_contents_reinspect_the_verified_pagination_and_discard_stale_inputs() {
+    use crate::models::{
+        OpenStudioLibrarySessionRequest, RenderStudioPagesRequest, StudioDirectDraft,
+        StudioPageMode,
+    };
+    let tmp = TempTestDir::new("direct-toc");
+    let dir = tmp.path();
+    let id = "b-cccccccccccccccccccccccccccccccc";
+    let mut profile = preset_modern_report();
+    profile.id = "tpl-pages".into();
+    let seed = crate::docx_compiler::build_builtin_shell_seed(&profile).unwrap();
+    let shell =
+        template_pkg::build_builtin_dotx_from_parts(seed, authoring::WRITING, None).unwrap();
+    let blocks = toc_doc(&[(id, "Summary", 1)]).blocks;
+    let bytes = authoring::encode(&shell, blocks, None, None).unwrap();
+    let entry = authoring::open(&bytes).unwrap().entry;
+    fs::write(dir.join("tpl-pages.dotx"), &bytes).unwrap();
+    let studio = TemplateStudioSessionManager::default();
+    let session = studio
+        .open_library_session(
+            dir.into(),
+            OpenStudioLibrarySessionRequest {
+                template_id: entry.id,
+                expected_revision: entry.template_revision.unwrap(),
+                expected_shell_hash: entry.shell_hash,
+            },
+        )
+        .unwrap();
+    let mut request = RenderStudioPagesRequest {
+        document_id: studio_session::studio_draft_doc_key(&session.session_id),
+        session_id: session.session_id,
+        revision: 2,
+        expected_field_revision: 0,
+        engine: "word".into(),
+        timeout_ms: None,
+        map_pages: None,
+        mode: StudioPageMode::Authoring,
+        draft: None,
+        direct_draft: Some(Box::new(StudioDirectDraft {
+            effective_profile: entry.profile,
+            heading_numbering_mode: None,
+            changes: None,
+        })),
+    };
+    let destination = format!("odtoc1{}", &block_bookmark_name(id)[2..]);
+    let (render, worker) = manager(
+        &dir.join("cache"),
+        vec![
+            RoundPdfScript {
+                total_pages: 5,
+                outlines: vec![(destination.clone(), 3)],
+            },
+            RoundPdfScript {
+                total_pages: 5,
+                outlines: vec![(destination, 4)],
+            },
+        ],
+        true,
+    );
+    let result = studio.render_pages(&render, request.clone()).await.unwrap();
+    let direct = result.direct_content.unwrap();
+    assert_eq!(direct.settings.printed_labels[id], "4");
+    assert_eq!(worker.calls(), 4);
+    let inputs = worker.captured_inputs();
+    assert_eq!(inputs[2].document_xml, inputs[3].document_xml);
+    assert!(inputs[3].document_xml.contains(">4</w:t>"));
+    assert!(!inputs[3].document_xml.contains("w:dirty=\"true\""));
+    let target = serde_json::from_value(json!({"sessionId":request.session_id,"target":{
+        "kind":"direct","index":1,"id":id,"childIdx":4,
+        "baseHash":direct.base_hash,"inputSha256":result.input_sha256,"draft":request.direct_draft
+    }}))
+    .unwrap();
+    let inspect = || {
+        studio.inspect_direct_format(&target, |bytes, normalized| {
+            Ok(template_pkg::inspect_source_location(bytes, normalized)?.report)
+        })
+    };
+    assert_eq!(inspect().unwrap().child_idx, Some(4));
+    request.revision = 1;
+    assert!(studio
+        .render_pages(&render, request.clone())
+        .await
+        .unwrap_err()
+        .contains("STUDIO_PAGE_STALE"));
+    assert_eq!(worker.calls(), 4);
+    let (missing, broken) = manager(
+        &dir.join("cache2"),
+        vec![RoundPdfScript {
+            total_pages: 2,
+            outlines: vec![],
+        }],
+        true,
+    );
+    request.revision = 3;
+    assert!(studio.render_pages(&missing, request).await.is_err());
+    assert_eq!(broken.calls(), 1);
+    assert!(inspect().unwrap_err().contains("STUDIO_PAGE_STALE"));
+    render.stop_sync();
+    missing.stop_sync();
+}

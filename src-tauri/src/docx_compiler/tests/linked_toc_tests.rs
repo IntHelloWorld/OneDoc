@@ -525,3 +525,46 @@ fn heading_runs_style_only_the_live_title_and_keep_contents_plain() {
         assert_eq!(links(&xml).len(), 4);
     }
 }
+
+#[test]
+fn direct_contents_use_live_word_counters_instead_of_cached_or_application_labels() {
+    let (mut style, bytes) = fixture();
+    let mut shell = numbered_shell(&style, &bytes);
+    shell.slot_meta.native_toc = None;
+    shell.slot_meta.has_prefix = false;
+    shell.slot_meta.has_suffix = false;
+    shell.prefix_xml.clear();
+    shell.suffix_xml.clear();
+    shell.existing_meta.as_mut().unwrap().source_kind =
+        crate::template_pkg::authoring::WRITING.into();
+    shell.numbering_xml = Some(
+        shell
+            .numbering_xml
+            .take()
+            .unwrap()
+            .replace(r#"w:val="%1""#, r#"w:val="Article %1""#),
+    );
+    style.numbering.enabled = true;
+    let mut draft = doc(&style);
+    let compile = |doc: &DocDocument| {
+        let probe = OnceLock::new();
+        let (bytes, _) =
+            compile_read_only_native_docx(doc, &style, &shell, Some("native"), None, &probe)
+                .unwrap();
+        let NativeTocOrigin::Linked(pages) = probe.into_inner().unwrap() else {
+            panic!()
+        };
+        let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        (read_zip_string(&mut archive, "word/document.xml"), pages)
+    };
+    draft.blocks.insert(1, heading("early", 1, "First"));
+    let (xml, labels) = compile(&draft);
+    assert!(xml.contains(">Article 4 Repeat</w:t>"));
+    assert_eq!(labels[1].native_prefix.as_deref(), Some("Article 4 "));
+    assert!(xml.contains(">4.1 Repeat</w:t>"));
+    draft.blocks.remove(1);
+    let (xml, labels) = compile(&draft);
+    assert_eq!(labels[0].native_prefix.as_deref(), Some("Article 3 "));
+    assert!(xml.contains(">Article 3 Repeat</w:t>") && xml.contains(">3.1 Repeat</w:t>"));
+    assert!(!xml.contains("Article 4") && !xml.contains(">2.1 Repeat"));
+}

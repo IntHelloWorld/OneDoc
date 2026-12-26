@@ -11,7 +11,13 @@ import type { RangeRestore } from "./useDirectStudioControls";
 import type { DirectSession } from "./useDirectStudioSession";
 import { WordPageControls, WordTargetInspector } from "./WordTargetInspector";
 
+export interface DirectPageSource {
+  content: StudioDirectContent;
+  current(): boolean;
+}
+
 interface CanvasProps {
+  onPageSource?(source?: DirectPageSource): void;
   session?: DirectSession;
   profile: StyleProfile;
   headingNumberingMode?: string;
@@ -40,7 +46,7 @@ export function DirectStudioCanvas(props: CanvasProps) {
 }
 
 function SessionCanvas({
-  session, view, profile, headingNumberingMode, onReadyChange, onCommit, onApplyStyle, onOpenChange, changes, restoreId, restoreRange, disabled,
+  session, view, profile, headingNumberingMode, onReadyChange, onPageSource, onCommit, onApplyStyle, onOpenChange, changes, restoreId, restoreRange, disabled,
 }: CanvasProps & { session: DirectSession }) {
   const [state, setState] = useState<StudioWordPageState>({ status: "empty", stale: false });
   const [location, setLocation] = useState<FieldLocation>();
@@ -165,6 +171,12 @@ function SessionCanvas({
     active.current = editable ? state : undefined;
     return () => { active.current = undefined; };
   }, [editable, state, changes, layoutKey]);
+
+  useLayoutEffect(() => {
+    if (!editable || !content?.settings || !onPageSource) return;
+    onPageSource({ content, current: () => active.current === state && viewer.state === state });
+    return () => onPageSource(undefined);
+  }, [editable, content, state, onPageSource, viewer]);
 
   function styleTarget(index: number, id: string) {
     const sheet = state.railWindow;

@@ -11,6 +11,7 @@ use crate::template_pkg::raster;
 mod examples;
 mod fields;
 mod fixed;
+mod layout;
 mod role;
 mod text;
 
@@ -43,6 +44,39 @@ pub(super) fn apply(
     fields::reserve(form, &mut issued);
     for op in changes.operations {
         match op {
+            StudioDirectOperation::SetPage {
+                page,
+                header_footer,
+            } => {
+                layout::set_page(profile, *page, *header_footer)?;
+            }
+            StudioDirectOperation::NumberHeading {
+                index,
+                id,
+                enabled,
+                migration,
+            } => {
+                let current = target(blocks, index, &id)?;
+                if form
+                    .as_ref()
+                    .is_some_and(|f| f.occurrences.iter().any(|o| o.block_id == id))
+                {
+                    return Err("此标题含有填写项，请先解除绑定再调整编号".into());
+                }
+                layout::number_heading(current, enabled, migration)?;
+            }
+            StudioDirectOperation::Layout {
+                index,
+                id,
+                insert,
+                block,
+            } => {
+                let removed = !insert && block.is_none();
+                layout::edit(blocks, index, &id, insert, block.map(|b| *b), &mut issued)?;
+                if removed {
+                    example_ids.retain(|example| example != &id);
+                }
+            }
             StudioDirectOperation::AssignRole { index, id, role } => {
                 let current = target(blocks, index, &id)?;
                 if form
@@ -181,7 +215,7 @@ pub(super) fn apply(
             form.as_ref(),
         )?;
     }
-    Ok(())
+    layout::validate_sections(blocks, profile)
 }
 
 fn target<'a>(
@@ -216,8 +250,7 @@ fn target<'a>(
     Ok(block)
 }
 
-fn validate_insertion(block: &DocBlock, issued: &mut HashSet<String>) -> Result<(), String> {
-    let id = block.id();
+fn reserve_id(id: &str, issued: &mut HashSet<String>) -> Result<(), String> {
     let valid = id.strip_prefix("b-").is_some_and(|s| {
         s.len() == 32
             && s.bytes()
@@ -226,6 +259,11 @@ fn validate_insertion(block: &DocBlock, issued: &mut HashSet<String>) -> Result<
     if !valid || !issued.insert(id.into()) {
         return Err("新内容标识无效或重复".into());
     }
+    Ok(())
+}
+
+fn validate_insertion(block: &DocBlock, issued: &mut HashSet<String>) -> Result<(), String> {
+    reserve_id(block.id(), issued)?;
     match block {
         DocBlock::Paragraph {
             runs,

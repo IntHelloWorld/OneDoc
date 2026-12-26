@@ -38,7 +38,7 @@ struct StudioSessionEntry {
     base_role_map: DotxRoleMap,
     double_numbering: Option<DoubleNumberingReport>,
     page_request: Option<(u64, Uuid)>,
-    direct_print: Option<(String, String)>,
+    direct_print: Option<pages::DirectPrint>,
     highest_revision: u64,
     completed_revision: u64,
     last_engine: Option<RenderEngineKind>,

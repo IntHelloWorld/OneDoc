@@ -28,12 +28,28 @@ type History = { past: EditState[]; future: EditState[] };
 function appendOperation(
   changes: StudioDirectChanges | undefined, content: StudioDirectContent, operation: StudioDirectOperation,
 ): StudioDirectChanges {
-  if ((changes && changes.baseHash !== content.baseHash)
-      || (operation.type === "first" ? content.blocks.length > 0
+  if (operation.type !== "setPage" && (operation.type === "first" ? content.blocks.length > 0
         : content.blocks[operation.index]?.id !== operation.id)) {
     throw new Error("模板内容已更改，请重新选择。");
   }
-  const operations = changes ? [...changes.operations, operation] : [operation];
+  if (operation.type === "remove") {
+    const before = content.blocks[operation.index - 1];
+    const after = content.blocks[operation.index + 1];
+    if ((!before && after?.type === "section_break" && after.breakType)
+      || (before?.type === "section_break" && (!after || after.type === "section_break"))) {
+      throw Error("每节至少需要一段内容，请先移除分节符。");
+    }
+  }
+  return appendChanges(changes, content, [operation]);
+}
+
+function appendChanges(
+  changes: StudioDirectChanges | undefined, content: StudioDirectContent, added: StudioDirectOperation[],
+): StudioDirectChanges {
+  if (changes && changes.baseHash !== content.baseHash) {
+    throw new Error("模板内容已更改，请重新选择。");
+  }
+  const operations = changes ? [...changes.operations, ...added] : added;
   const next = { baseHash: content.baseHash, operations };
   if (operations.length > 256 || new TextEncoder().encode(JSON.stringify(next)).length > 16 * 1024 * 1024) {
     throw new Error("本轮编辑内容过多，请先保存模板，重新打开后继续编辑。");
@@ -73,6 +89,9 @@ function useDirectHistory(studio: Studio) {
   function commit(
     snapshot: StudioDirectContent, operation: StudioDirectOperation, restoreRange?: RangeRestore,
   ) {
+    if (operation.type === "setPage" || operation.type === "layout" || operation.type === "numberHeading") {
+      throw Error("请从页面与目录设置调整版式。");
+    }
     const changes = appendOperation(content.changes, snapshot, operation);
     if (operation.type === "setFixed" || operation.type === "setExamples") {
       record({ profile: draft, changes, restoreRange }, undefined, { ...current, restoreId: undefined, restoreRange });
@@ -82,6 +101,11 @@ function useDirectHistory(studio: Studio) {
       : "block" in operation ? operation.block.id : operation.id;
     const prior = { ...current, restoreRange: undefined, restoreId: operation.type === "first" ? undefined : operation.id };
     record({ profile: draft, changes, restoreId }, undefined, prior);
+  }
+
+  function applyPage(snapshot: StudioDirectContent, profile: StyleProfile, operations: StudioDirectOperation[]) {
+    const changes = operations.length ? appendChanges(content.changes, snapshot, operations) : content.changes;
+    record({ profile: { ...draft, numbering: profile.numbering }, changes });
   }
 
   function applyStyle(id: string, change: DirectStyleChange, inspected: StyleProfile) {
@@ -107,7 +131,7 @@ function useDirectHistory(studio: Studio) {
   }
 
   return {
-    change, finish, opened, commit, applyStyle, changes: content.changes, restoreId: content.restoreId, restoreRange: content.restoreRange,
+    change, finish, opened, commit, applyStyle, applyPage, changes: content.changes, restoreId: content.restoreId, restoreRange: content.restoreRange,
     canUndo: Boolean(history.past.length), canRedo: Boolean(history.future.length),
     undo: () => restore(true), redo: () => restore(false),
     reset: () => record({ profile: opened }),

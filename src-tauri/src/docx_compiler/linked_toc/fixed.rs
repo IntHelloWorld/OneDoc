@@ -277,6 +277,7 @@ impl Outline {
                 level: level + 1,
                 title: p.text,
                 prefix: String::new(),
+                native: false,
                 look: p.look,
                 bookmark: String::new(),
                 estimate: 1,
