@@ -3,16 +3,20 @@ import { StrictMode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DirectStudioCanvas } from "../DirectStudioCanvas";
-import type { RenderStudioPagesRequest, StudioDraftSessionInfo, StudioPagination } from "../../../types/studioCompare";
+import type { RenderStudioPagesRequest, StudioDraftSessionInfo, StudioPagination,
+  StudioRangeReply, StudioRangeRequest } from "../../../types/studioCompare";
 import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
 import { StudioWordPages, type StudioWordPageState } from "../studioWordPages";
 
 const print = vi.hoisted(() => vi.fn<(req:RenderStudioPagesRequest) => Promise<StudioPagination>>());
+const review = vi.hoisted(() => vi.fn<(req:StudioRangeRequest) => Promise<StudioRangeReply>>());
 const cancel = vi.hoisted(() => vi.fn(async () => {}));
 const raster = vi.hoisted(() => vi.fn());
 const surfaces = vi.hoisted(() => [] as HTMLCanvasElement[]);
 const destroy = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("../../../lib/tauri", () => ({ renderStudioPages:print,cancelRender:cancel }));
+vi.mock("../../../lib/tauri", () => ({
+  renderStudioPages:print,cancelRender:cancel,reviewStudioRange:review,
+}));
 vi.mock("../studioPdfObjects", () => ({
   readPrintedPage:async () => ({
     width:800,height:600,glyphs:[{ x:50,y:70,width:10,height:12,text:"x" }],objects:[],
@@ -80,6 +84,7 @@ afterEach(cleanup);
 
 beforeEach(() => {
   print.mockReset().mockImplementation(req => respond(req));
+  review.mockReset();
   raster.mockReset();
   surfaces.length = 0;
   cancel.mockClear();
@@ -324,6 +329,111 @@ describe("physical page windows", () => {
     expect(screen.getByTestId("studio-word-current").hasAttribute("disabled")).toBe(false);
     expect(screen.getAllByTestId("studio-rail-page")).toHaveLength(1);
     expect(screen.getByTestId("studio-word-locate")).toBeTruthy();
+  });
+
+  it.each(["fix","release"] as const)("refreshes only the revisited page before an interior %s decision", async type => {
+    const release = type === "release";
+    const [left,middle,right] = [1,2,3].map(n => "r_"+String(n).repeat(32));
+    const session = { sessionId:"studio",draftDocKey:"doc",fieldRevision:0 } as StudioDraftSessionInfo;
+    const onCommit = vi.fn();
+    print.mockImplementation(async req => {
+      const data = await respond(req);
+      data.generation = "ticket-"+req.revision;
+      data.directContent!.blocks = ["before","x","after"].map(id => ({ id,type:"paragraph",runs:[{ text:id }] }));
+      if (release) data.directContent!.owners = [
+        { id:left,fixed:false,blockIds:["before"] },
+        { id:middle,fixed:true,blockIds:["x"] },
+        { id:right,fixed:false,blockIds:["after"] },
+      ];
+      const owner = data.layout?.pages[0].lines[0].owner;
+      if (owner) owner.childIndex = owner.unit!.ordinal = 1;
+      return data;
+    });
+    review.mockImplementation(async req => req.action.type === "confirm"
+      ? { type:"confirmed",receipt:"receipt" }
+      : { type:"review",reviewId:"decision",impact:{
+        revision:{ masterRevision:"d".repeat(64),generation:req.revision },
+        singleWritableSpan:release,retiredOwnerIds:release ? [middle,right] : [],
+        tableIds:[],anchorIds:[],sectionIds:[],occurrenceIds:[],
+        moves:[
+          { blockId:"x",fromOwner:release ? middle : left,toOwner:release ? left : middle,
+            wasFixed:release,nowFixed:!release },
+          { blockId:"after",fromOwner:release ? right : left,toOwner:release ? left : right,
+            wasFixed:false,nowFixed:false },
+        ],
+      } });
+    const props = { session,profile:BUILTIN_STYLE_PRESETS[0],view:"authoring" as const,onCommit };
+    const ui = render(<DirectStudioCanvas {...props} />);
+    await screen.findByTestId("studio-word-location");
+    const port = screen.getByTestId("studio-word-raster");
+    Object.defineProperty(port,"clientHeight",{ value:660 });
+    const select = () => {
+      port.querySelector("canvas")!.getBoundingClientRect = () => new DOMRect(50,20,800,600);
+      fireEvent.keyDown(port,{ key:"ArrowDown" });
+      expect(port.dataset.members).toBe("1");
+    };
+    const page = (n:number) => {
+      const input = screen.getByTestId<HTMLInputElement>("studio-word-current");
+      input.value = String(n);
+      fireEvent.submit(input.form!);
+    };
+    const action = "studio-interior-"+type;
+    page(7);
+    await screen.findByLabelText("Word 模板第 7 页");
+    await screen.findByTestId("studio-word-location");
+    page(1);
+    expect((await screen.findByTestId("studio-word-proof-status")).textContent).toContain("已缓存");
+    // Returning to the last mapped print still identifies that exact
+    // request. It must not require another round-trip to Word.
+    page(7);
+    select();
+    expect(screen.getByTestId(action)).toBeTruthy();
+    expect(screen.queryByTestId("studio-interior-refresh")).toBeNull();
+    page(1);
+    expect(port.dataset.members).toBeUndefined();
+    const profile = { ...props.profile,name:"new metadata" };
+    ui.rerender(<DirectStudioCanvas {...props} profile={profile} />);
+    select();
+    expect(screen.queryByTestId(action)).toBeNull();
+    expect(print).toHaveBeenCalledTimes(4);
+    fireEvent.click(screen.getByTestId("studio-interior-refresh"));
+    await screen.findByTestId("studio-word-location");
+    expect(print.mock.calls.slice(4).map(([req]) => req.window)).toEqual([
+      { startPage:1,count:1,map:false,refresh:true },{ startPage:1,count:1,map:true },
+    ]);
+    expect(port.dataset.members).toBeUndefined();
+    expect(screen.queryByTestId(action)).toBeNull();
+    expect(review).not.toHaveBeenCalled();
+    expect(onCommit).not.toHaveBeenCalled();
+    select();
+    fireEvent.click(screen.getByTestId(action));
+    const approval = await screen.findByTestId<HTMLButtonElement>("studio-interior-confirm");
+    await waitFor(() => expect(approval.disabled).toBe(false));
+    const revision = print.mock.calls[5][0].revision;
+    expect(review).toHaveBeenCalledExactlyOnceWith({
+      sessionId:"studio",revision,generation:"ticket-"+revision,inputSha256:"a".repeat(64),
+      directDraft:{ effectiveProfile:profile },
+      action:{ type,ids:["x"],...(release && { ownerId:middle }) },
+    });
+    fireEvent.click(approval);
+    await waitFor(() => expect(onCommit).toHaveBeenCalledWith(expect.anything(),
+      { type:"applyRange",receipt:"receipt" },{ firstPage:1,ids:["x","x"] }));
+  });
+
+  it.each([false,true])("rejects malformed owner membership during a window print with map=%s", async map => {
+    const viewer = new StudioWordPages();
+    print.mockImplementation(async req => {
+      const data = await respond(req);
+      if (req.window?.map === map) data.directContent!.owners = [];
+      return data;
+    });
+    await visit(viewer,3);
+    expect(viewer.state.status).toBe("failed");
+    expect(viewer.state.error).toContain("固定范围");
+    expect(viewer.state.railWindow).toBeUndefined();
+    expect(viewer.state.directContent).toBeUndefined();
+    expect(viewer.showVisit(3)).toBe(false);
+    expect(print).toHaveBeenCalledTimes(map ? 2 : 1);
   });
 
   it("rejects missing or wrong physical evidence, unsolicited layouts and mixed requests", async () => {

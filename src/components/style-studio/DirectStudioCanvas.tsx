@@ -264,8 +264,21 @@ function SessionCanvas({
     active.current = undefined;
   }
 
+  // Interior decisions require the last native page ticket. A cached
+  // visit retains its own generation even when its draft matches another
+  // page's print. Refresh this sheet explicitly and start a new gesture.
+  const needsRangeRefresh = state.cachedVisit && state.page?.identity.revision !== revision.current;
+  function refreshRangePage() {
+    if (!needsRangeRefresh || active.current !== state || viewer.state !== state || !state.page ||
+        !state.railWindow || !viewer.isLive(state.railWindow)) return;
+    active.current = undefined;
+    wide.current = false;
+    void render(state.page.identity.pageNumber,{ refresh:true });
+  }
+
   function commit(operation: StudioDirectOperation, range?: readonly [string, string]) {
     if (!onCommit || !content || active.current !== state || viewer.state !== state
+        || (operation.type === "applyRange" && needsRangeRefresh)
         || (operation.type !== "first" && (!state.railWindow || !viewer.isLive(state.railWindow)))) {
       throw Error("当前页面已更新，请重新选择。");
     }
@@ -301,7 +314,8 @@ function SessionCanvas({
       location={location?.state === state ? location : undefined}
       editor={current && !preview && onCommit && content && (state.railWindow || !content.blocks.length)
         ? {
-          rangeSource: state.railWindow && state.page && printed.current ? {
+          refreshRangePage: needsRangeRefresh ? refreshRangePage : undefined,
+          rangeSource: !needsRangeRefresh && state.railWindow && state.page && printed.current ? {
             sessionId:session.sessionId, revision:state.page.identity.revision,
             generation:state.page.identity.generation, inputSha256:state.page.identity.inputSha256,
             directDraft:printed.current,
@@ -324,7 +338,7 @@ function SessionCanvas({
             : <AlertCircle size={14} aria-hidden className="text-amber-600" />}
           <span className="font-medium">Microsoft Word{state.status === "ready" && state.page?.identity.engineVersion
             ? " " + state.page.identity.engineVersion : ""}</span>
-          <span>· {label} · {waiting ? state.page && !state.stale ? "定位中" : "排版中" : state.status === "ready" ? "最新"
+          <span>· {label} · {waiting ? state.page && !state.stale ? "定位中" : "排版中" : state.status === "ready" ? state.cachedVisit ? "已缓存" : "最新"
             : state.status === "cancelled" ? "已取消" : "未验证"}</span>
           {state.stale && state.page && <span className="rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-900">
             当前显示上次「{wordPageLabels[state.page.identity.mode]}」排版

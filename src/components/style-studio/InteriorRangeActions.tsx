@@ -1,4 +1,4 @@
-import { ArrowRight, LockKeyhole, LockKeyholeOpen } from "lucide-react";
+import { ArrowRight, LockKeyhole, LockKeyholeOpen, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { reviewStudioRange } from "../../lib/tauri";
 import type { DocBlock } from "../../types/document";
@@ -28,11 +28,12 @@ type Props = { editor:DirectEditorContext; feedback:RailFeedback };
 export function InteriorRangeActions({ editor,feedback }:Props) {
   const { selection,assignable,canReview } = feedback;
   const canAssign = assignable ? feedback.canAssign : canReview;
-  const { rangeSource:source,content } = editor;
+  const { rangeSource:source,refreshRangePage,content } = editor;
+  const available = !!source || !!refreshRangePage;
   const [pending,setPending] = useState<Proposal>();
   const [stale,setStale] = useState<typeof selection>();
-  const plan = useMemo(() => source && selection && canAssign ? interiorPlan(content,selection) : undefined,
-    [!!source,selection,canAssign,content]);
+  const plan = useMemo(() => available && selection && canAssign ? interiorPlan(content,selection) : undefined,
+    [available,selection,canAssign,content]);
 
   function close(expired = false) {
     if (expired) setStale(pending?.range);
@@ -46,13 +47,17 @@ export function InteriorRangeActions({ editor,feedback }:Props) {
     {issue ? <span role="status" className="shrink-0 px-1.5 text-slate-600">{issue}</span>
       : plan && "edit" in plan && <button type="button" disabled={editor.disabled || !!pending}
         className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50"
-        data-testid={"studio-interior-"+plan.edit.type} onClick={event => {
-          if (!selection || !source || getModalStackDepth()) return;
+        data-testid={"studio-interior-"+(refreshRangePage ? "refresh" : plan.edit.type)}
+        title={refreshRangePage && "此页来自缓存，请刷新本页并重新选择要调整的范围。"}
+        onClick={event => {
+          if (!selection || getModalStackDepth()) return;
           if (!canAssign?.()) return setStale(selection);
-          setPending({ ...plan,editor,source,range:selection,current:canAssign,trigger:event.currentTarget });
+          if (refreshRangePage) return refreshRangePage();
+          if (source) setPending({ ...plan,editor,source,range:selection,current:canAssign,trigger:event.currentTarget });
         }}>
-        {plan.edit.type === "release" ? <LockKeyholeOpen size={14} /> : <LockKeyhole size={14} />}
-        {plan.label}
+        {refreshRangePage ? <RefreshCw size={14} />
+          : plan.edit.type === "release" ? <LockKeyholeOpen size={14} /> : <LockKeyhole size={14} />}
+        {refreshRangePage ? "刷新本页后重选 · "+plan.label : plan.label}
       </button>}
     {pending && <RangeReview proposal={pending} close={close}
       invalid={editor.disabled || pending.editor.content !== content || pending.range !== selection} />}

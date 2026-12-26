@@ -70,7 +70,7 @@ The editor holds input locally until confirmation. A confirmed operation becomes
 
 A range follows the document as it reflows. It has no fixed page number or screen coordinates. Authors can change or release a range by selecting it again. The first version needs no nested locks, arbitrary rectangles, start/end handles, block IDs or named body regions.
 
-To keep directions fixed between a narrative and a series of entries, select the directions in the margin. Review the [affected content and linked fields](./IPC_AND_SIDECAR_RPC.md#reviewing-an-interior-fixed-range) before confirming. Leave writable content on both sides. The author can resize or release the selection and undo the change. Save a new master so existing documents keep their original rules. A new document lets the writer grow each side independently while the directions stay in order.
+To keep directions fixed between a narrative and a series of entries, select the directions in the margin. A revisited page can show `已缓存`. If the interior action offers `刷新本页后重选`, refresh the sheet and select the range again once positioning finishes. This also applies when resizing or releasing an interior range. Review the [affected content and linked fields](./IPC_AND_SIDECAR_RPC.md#reviewing-an-interior-fixed-range) before confirming. Leave writable content on both sides. The author can resize or release the selection and undo the change. Save a new master so existing documents keep their original rules. A new document lets the writer grow each side independently while the directions stay in order.
 
 ## 3. What a template contains
 

@@ -24,6 +24,7 @@ import type { RailFeedback } from "./useWordRailGesture";
 
 export interface DirectEditorContext {
   rangeSource?: Omit<StudioRangeRequest,"action">;
+  refreshRangePage?(): void;
   content: StudioDirectContent;
   style?: DirectStyleContext;
   commit(operation: StudioDirectOperation, range?: readonly [string, string]): void;
