@@ -11,6 +11,9 @@ use crate::test_support::TempTestDir;
 use quick_xml::{events::Event, Reader};
 use std::collections::HashSet;
 
+#[path = "word_picture_tests.rs"]
+mod pictures;
+
 fn source(body: &MasterBody) -> CheckedDocument {
     with_heading_style(body, None)
 }

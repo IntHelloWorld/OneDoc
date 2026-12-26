@@ -1,5 +1,7 @@
 //! Bind one native assembly to its logical owners without fragmenting the
 //! document into slots or resetting the compiler's section/numbering state.
+mod pictures;
+
 use super::bookmarks::{block_bookmark_name, toc_bookmark_name};
 use super::ooxml_patch::split_direct_children;
 use super::{
@@ -80,13 +82,15 @@ pub(crate) fn compile_multi_body(
     )?;
     // Read the actual packaged XML including the final bookmark pass. The
     // pre-assembly ledger alone cannot prove the number or shape of children.
-    let mut zip = ZipArchive::new(Cursor::new(&bytes)).map_err(|e| e.to_string())?;
+    let mut zip = ZipArchive::new(Cursor::new(bytes.as_slice())).map_err(|e| e.to_string())?;
     let mut xml = String::new();
     zip.by_name("word/document.xml")
         .map_err(|e| e.to_string())?
         .read_to_string(&mut xml)
         .map_err(|e| e.to_string())?;
-    let placement = map_body(policy, doc, &ledger, &xml, mode)?;
+    let mut pictures = pictures::PictureLinks::new(assets);
+    let placement = map_body(policy, doc, &ledger, &xml, mode, &mut pictures)?;
+    pictures.verify(zip)?;
     Ok((bytes, placement))
 }
 
@@ -96,6 +100,7 @@ fn map_body(
     ledger: &EmissionLedger,
     xml: &str,
     mode: BookmarkInjectionMode,
+    pictures: &mut pictures::PictureLinks<'_>,
 ) -> Result<BodyPlacement, String> {
     let mut body = split_direct_children(xml)?
         .children
@@ -153,15 +158,8 @@ fn map_body(
                             .ok_or(INVALID)?,
                 );
             }
-            if let DocBlock::Image { layout, .. } = block {
-                let marker = if layout.as_ref().is_some_and(|l| l.anchor.is_some()) {
-                    "<wp:anchor"
-                } else {
-                    "<wp:inline"
-                };
-                if !emitted[0].1.contains(marker) || !emitted[0].1.contains("r:embed=") {
-                    return Err("图片或定位信息未保留".into());
-                }
+            if let DocBlock::Image { src, layout, .. } = block {
+                pictures.record(&emitted[0].1, layout.as_deref(), src)?;
             }
             if let DocBlock::Heading { level, .. } = block {
                 if max_level.is_some_and(|max| *level <= max)

@@ -107,6 +107,9 @@ The [physical map](../../src-tauri/src/docx_compiler/multi_body.rs) checks the e
 | Initial section configuration | Empty range and an anchor on the next content block |
 | Later section change | One paragraph closes the preceding section. The break configures the following section and can share its first content anchor. |
 | Heading or contents block | The heading owns its paragraph. The contents block owns the title, field paragraphs and generated rows. |
+| Inline or floating image | The host paragraph owns the picture and its anchor. A caption remains in the same block range. |
+
+Check the [picture host and media binding](../../src-tauri/src/docx_compiler/multi_body/pictures.rs) in both preview and final output. DrawingML uses `wp:inline` or `wp:anchor` and an `a:blip` with `r:embed`. With `legacyVml`, require a `w:pict` shape with `v:imagedata` and `r:id`. Only a floating VML picture has absolute offsets and `w10:wrap` set to `topAndBottom`. Follow each occurrence's internal image relationship to its media part and compare the packaged bytes with the checked asset.
 
 Inherit orientation, number format, first-page settings and story references across real section changes. Replace only explicitly changed default stories. Keep first and even references. An explicit positive page restart applies once. Hiding the default footer page field preserves the printed format.
 
