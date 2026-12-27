@@ -151,7 +151,8 @@ export function TableContent({ block, style, highlight, renderInput }: TableCont
             fontStyle: named && typography.italic ? "italic" : undefined,
             color: named?.autoTextColor && cell ? automaticCellTextColor(cell)
               : header && !named ? headerColor : typography.color,
-            textAlign: cell?.align ?? block.colAligns?.[col] ?? typography.align as CSSProperties["textAlign"],
+            textAlign: (cell?.align ?? block.colAligns?.[col] ??
+              (named?.inheritCellAlignment ? "start" : typography.align)) as CSSProperties["textAlign"],
             ...(origin && cell && layout
               ? cellBox(origin, cell, named?.borders, layout.rows.length, colCount, bottom)
               : {

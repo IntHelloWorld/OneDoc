@@ -108,6 +108,7 @@ const layoutChecks: Checks<Omit<TableLayout, "id" | "name">> = {
   preferredCellTwips: validColumns,
   autoTextColor: flag,
   inheritAlignment: flag,
+  inheritCellAlignment: flag,
   fixed: flag, repeatHeader: flag, compactAfter: flag,
   margins,
   borders: edges => validFields<TableBorders>(edges, { ...outer, insideH: border, insideV: border }),

@@ -21,6 +21,8 @@ fn preferred_cell_widths_require_an_unmerged_rectangular_fixed_grid() {
     for extra in [
         json!({"columnTwips":null}),
         json!({"inheritAlignment":null}),
+        json!({"inheritCellAlignment":null}),
+        json!({"inheritCellAlignment":"false"}),
         json!({"autoTextColor":"true"}),
         json!({"fixed":false}),
         json!({"widthTwips":1100}),

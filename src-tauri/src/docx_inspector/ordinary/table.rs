@@ -502,6 +502,7 @@ fn layout_for(raw: &str, table: &ParsedTable, columns: usize) -> Result<TableLay
             compact_after: Some(true),
             auto_text_color: Some(true),
             inherit_alignment: Some(true),
+            inherit_cell_alignment: Some(true),
             ..Default::default()
         },
         columns,

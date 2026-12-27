@@ -139,6 +139,7 @@ fn validate_layout(layout: &TableLayout) -> Result<(), String> {
         && layout.column_twips.is_none()
         && layout.auto_text_color.is_none()
         && layout.inherit_alignment.is_none()
+        && layout.inherit_cell_alignment.is_none()
         && layout.fixed.is_none()
         && layout.repeat_header.is_none()
         && layout.compact_after.is_none()

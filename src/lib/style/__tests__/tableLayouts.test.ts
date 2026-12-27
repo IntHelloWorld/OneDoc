@@ -71,7 +71,7 @@ describe("reusable table layouts", () => {
     }
     for (const change of [
       { columnTwips: undefined }, { fixed: false }, { widthTwips: 1100 }, { autoTextColor: null },
-      { inheritAlignment: "true" },
+      { inheritAlignment: "true" }, { inheritCellAlignment: "true" }, { inheritCellAlignment: null },
       ...[null, [500, 500], [400, 601], [1000], [0, 1000], [400, 600.1]].map(preferredCellTwips => ({ preferredCellTwips })),
     ]) expect(validateTableLayouts([{ ...fixed, ...change }])).not.toBeNull();
   });
@@ -79,6 +79,7 @@ describe("reusable table layouts", () => {
   it("inherits spacing independently and keeps it after a cell edit and ODXML replay", () => {
     const spaced: TableLayout = {
       ...layout,
+      inheritCellAlignment: true,
       rowDefaults: { cell: { beforeTwips: 10, afterTwips: 31680, line: { rule: "auto", value: 300 } } },
       rows: [{ row: 0, style: { cell: { beforeTwips: 0 } } }],
       cells: [{ row: 0, col: 1, style: { line: { rule: "exact", value: 560 } } }],

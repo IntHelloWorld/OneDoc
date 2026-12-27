@@ -2,20 +2,36 @@
 //! A private input can be exercised locally without adding it to the suite.
 use super::*;
 
-async fn round_trip(source_bytes: &[u8], analyze: bool) -> (String, Vec<u8>) {
+enum InputProfile {
+    Emphasized,
+    Modern,
+    Analyzed,
+}
+
+async fn round_trip(source_bytes: &[u8], base: InputProfile) -> (String, Vec<u8>) {
     let tmp = TempTestDir::new("direct-input");
     let dir = tmp.path();
     let source = dir.join("input.docx");
     fs::write(&source, source_bytes).unwrap();
-    let profile = if analyze {
-        docx_inspector::analyze_docx_styles(source.to_str().unwrap(), preset_modern_report())
-            .unwrap()
-            .profile
-    } else {
-        let mut profile = preset_modern_report();
-        profile.typography.body.bold = true;
-        profile.typography.body.italic = true;
-        profile
+    let profile = match base {
+        InputProfile::Modern => {
+            let mut profile = preset_modern_report();
+            // Studio's makeSpec sets both table roles to explicit false.
+            profile.typography.table_header.keep_with_next = Some(false);
+            profile.typography.table_cell.keep_with_next = Some(false);
+            profile
+        }
+        InputProfile::Analyzed => {
+            docx_inspector::analyze_docx_styles(source.to_str().unwrap(), preset_modern_report())
+                .unwrap()
+                .profile
+        }
+        InputProfile::Emphasized => {
+            let mut profile = preset_modern_report();
+            profile.typography.body.bold = true;
+            profile.typography.body.italic = true;
+            profile
+        }
     };
     let manager = TemplateStudioSessionManager::default();
     let render = RenderServiceManager::default();
@@ -92,7 +108,7 @@ async fn explicit_resets_survive_direct_save_reopen_and_detached_export() {
     let source = input(
         r#"<w:p><w:r><w:t>Inherit</w:t></w:r><w:r><w:rPr><w:b w:val="0"/><w:i w:val="false"/></w:rPr><w:t>Reset</w:t></w:r></w:p>"#,
     );
-    let (xml, bytes) = round_trip(&source, false).await;
+    let (xml, bytes) = round_trip(&source, InputProfile::Emphasized).await;
     assert!(
         xml.contains(r#"Inherit<span bold="false" italic="false">Reset</span>"#),
         "{xml}"
@@ -147,7 +163,7 @@ async fn cell_spacing_survives_direct_save_reopen_and_detached_export() {
         cell("left", "Start"),
         cell("right", "End"),
     );
-    let (_, bytes) = round_trip(&input(&table), false).await;
+    let (_, bytes) = round_trip(&input(&table), InputProfile::Modern).await;
     let doc = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
     assert!(doc.contains(r#"<w:gridCol w:w="5669"/><w:gridCol w:w="3175"/>"#));
     let table_props = doc
@@ -178,7 +194,7 @@ async fn cell_spacing_survives_direct_save_reopen_and_detached_export() {
 #[tokio::test]
 async fn adjacent_plain_cell_runs_survive_direct_replay_with_automatic_color() {
     let source=input("<w:tbl><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>");
-    let (_, bytes) = round_trip(&source, false).await;
+    let (_, bytes) = round_trip(&source, InputProfile::Modern).await;
     let doc = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
     let cell = doc.split_once("<w:tc>").unwrap().1;
     assert!(cell.contains(">AB</w:t>"));
@@ -226,7 +242,7 @@ async fn paragraph_bottom_rules_preserve_identity_and_detached_measurements() {
     for block in &blocks[1..3] {
         assert!(matches!(block,crate::models::DocBlock::Paragraph { runs,.. } if runs.is_empty()));
     }
-    let (_, bytes) = round_trip(&source, false).await;
+    let (_, bytes) = round_trip(&source, InputProfile::Modern).await;
     let doc = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
     assert_eq!(doc.matches("<w:pBdr>").count(), 3);
     assert_eq!(doc.matches(&thin).count(), 2);
@@ -260,12 +276,56 @@ fn paragraph_bottom_rules_reject_ambiguous_or_unsupported_edges() {
 }
 
 #[tokio::test]
+async fn centered_table_preserves_omitted_cell_alignment_after_detached_replay() {
+    let source = input(
+        r#"<w:tbl><w:tblPr><w:jc w:val="center"/></w:tblPr>
+        <w:tr><w:tc><w:p><w:r><w:t>First</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>Next</w:t></w:r></w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p><w:pPr><w:jc w:val="left"/></w:pPr></w:p></w:tc>
+        <w:tc><w:p/></w:tc></w:tr></w:tbl>"#,
+    );
+    let (_, bytes) = round_trip(&source, InputProfile::Modern).await;
+    let doc = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
+    let table = doc
+        .split_once("<w:tbl>")
+        .unwrap()
+        .1
+        .split_once("</w:tbl>")
+        .unwrap()
+        .0;
+    assert!(table
+        .split_once("</w:tblPr>")
+        .unwrap()
+        .0
+        .contains(r#"<w:jc w:val="center"/>"#));
+    let cells: Vec<_> = table
+        .split("<w:tc>")
+        .skip(1)
+        .map(|part| part.split_once("</w:tc>").unwrap().0)
+        .collect();
+    assert_eq!(cells.len(), 4);
+    for (cell, align) in cells.iter().zip([None, Some("right"), Some("left"), None]) {
+        let props = cell.split_once("</w:pPr>").unwrap().0;
+        assert_eq!(props.contains("<w:jc "), align.is_some());
+        if let Some(align) = align {
+            assert!(props.contains(&format!(r#"<w:jc w:val="{align}"/>"#)));
+        }
+        assert!(props.contains(r#"<w:color w:val="000000"/>"#));
+    }
+}
+
+#[tokio::test]
 async fn local_direct_replay() {
     let Some(path) = std::env::var_os("ONEDOC_DIRECT_INPUT") else {
         return;
     };
     let original = fs::read(&path).unwrap();
-    let (_, bytes) = round_trip(&original, true).await;
+    let profile = match std::env::var("ONEDOC_DIRECT_BASE") {
+        Err(std::env::VarError::NotPresent) => InputProfile::Analyzed,
+        Ok(value) if value == "modern" => InputProfile::Modern,
+        _ => panic!("ONEDOC_DIRECT_BASE must be 'modern' or omitted"),
+    };
+    let (_, bytes) = round_trip(&original, profile).await;
     if let Some(target) = std::env::var_os("ONEDOC_DIRECT_EXPORT") {
         crate::common::fs_io::write_exclusive_new_file(Path::new(&target), &bytes).unwrap();
     }

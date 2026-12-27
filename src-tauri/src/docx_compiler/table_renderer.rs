@@ -581,6 +581,8 @@ pub(super) fn emit_table_block(
                             cell,
                             mapped_tbl_style.is_none().then_some(spec),
                             col_align,
+                            layout.and_then(|l| l.inherit_cell_alignment) == Some(true),
+                            auto_color.as_deref(),
                             paragraph + 1 == paragraph_count,
                         )?;
                     } else if mapped_tbl_style.is_some() {

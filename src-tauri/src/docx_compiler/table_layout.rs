@@ -137,6 +137,8 @@ pub(super) fn write_cell_paragraph(
     cell: &CellStyle,
     spec: Option<&TextStyleSpec>,
     column_align: Option<&str>,
+    inherit_alignment: bool,
+    auto_color: Option<&str>,
     last_paragraph: bool,
 ) -> Result<(), String> {
     start_el(w, "w:pPr", &[])?;
@@ -160,16 +162,15 @@ pub(super) fn write_cell_paragraph(
         let layout = Layout::default();
         layout.write_indent(w, Some(0.0), role.size_pt)?;
     }
-    let align = cell
-        .align
-        .as_deref()
-        .or(column_align)
-        .or_else(|| spec.map(|s| s.align.as_str()));
+    let align = cell.align.as_deref().or(column_align).or_else(|| {
+        spec.filter(|_| !inherit_alignment)
+            .map(|s| s.align.as_str())
+    });
     if let Some(align) = align {
         write_empty(w, "w:jc", &[("w:val", map_align(align))])?;
     }
     let weight = cell.end_mark_bold.filter(|_| last_paragraph);
-    write_mark_rpr(w, spec, weight, None)?;
+    write_mark_rpr(w, spec, weight, None, auto_color)?;
     end_el(w, "w:pPr")
 }
 

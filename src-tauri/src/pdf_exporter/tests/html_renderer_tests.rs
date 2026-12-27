@@ -605,6 +605,33 @@ fn heading_layout_html_uses_named_twips_in_points() {
 }
 
 #[test]
+fn html_resolves_cell_alignment_before_columns_and_uses_start_for_inherited_rows() {
+    let mut style = sample_gbt9704_style();
+    style.typography.table_header.align = "right".into();
+    style.table_layouts = Some(
+        serde_json::from_value(serde_json::json!([{
+            "id":"cells","name":"Cells","inheritCellAlignment":true,"autoTextColor":true,
+            "cells":[{"row":0,"col":0,"style":{"align":"left","fill":"#222222"}}]
+        }]))
+        .unwrap(),
+    );
+    let block = serde_json::from_value(serde_json::json!({
+        "id":"t", "type":"table","headers":["A","B"],"rows":[["","Y"]],
+        "grid":{"layoutRef":"cells"},"colAligns":["center"]
+    }))
+    .unwrap();
+    let doc = sample_pdf_doc("pdf", "Cell", &style, "2026-12-19T00:00:00Z", vec![block]);
+    let html = render_document_html(&doc, &style, None);
+    assert_eq!(
+        html.matches("text-align:start;background:transparent;color:#000000;")
+            .count(),
+        2
+    );
+    assert!(html.contains("text-align:left;background:#222222;color:#FFFFFF;"));
+    assert!(html.contains("text-align:center;background:transparent;color:#000000;"));
+}
+
+#[test]
 fn html_table_grid_keeps_cross_row_headers_and_real_paragraphs() {
     let style = sample_gbt9704_style();
     let table: DocBlock = serde_json::from_value(serde_json::json!({

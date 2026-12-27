@@ -33,6 +33,21 @@ const fresh = { headers:["One","Two","Three","Four"], rows:[
 ], caption:"New caption" };
 
 describe("independent tables from a named style", () => {
+  it("retains paragraph inheritance outside captured cell and column overrides", () => {
+    const layouts = captureTableLayout(
+      { ...source, colAligns: ["left"] }, [{ ...imported, inheritCellAlignment: true }],
+      profile.table, "Mixed", "mixed",
+    );
+    const style = layouts[1];
+    expect(style.inheritCellAlignment).toBe(true);
+    expect(style.inheritAlignment).toBeUndefined();
+    const cells = resolveTableStyles(style, 3, 3);
+    expect(cells.cell(0, 0).align).toBe("center");
+    expect(cells.cell(1, 0).align).toBe("left");
+    expect(cells.cell(1, 1).align).toBe("right");
+    expect(cells.cell(1, 2).align).toBeUndefined();
+  });
+
   it("copies only formatting, adapts outer and interior rules, and persists new text and formatting in ODXML", () => {
     const before = structuredClone(source);
     const layouts = captureTableLayout(source,[imported],profile.table,"Flexible","flex");

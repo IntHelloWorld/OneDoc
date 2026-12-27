@@ -113,6 +113,7 @@ export interface TableLayout {
   preferredCellTwips?: number[];
   autoTextColor?: boolean;
   inheritAlignment?: boolean;
+  inheritCellAlignment?: boolean;
   fixed?: boolean;
   repeatHeader?: boolean;
   compactAfter?: boolean;

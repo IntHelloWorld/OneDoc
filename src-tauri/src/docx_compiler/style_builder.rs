@@ -25,8 +25,14 @@ pub(super) fn write_rpr_from_spec(
         override_italic,
         run,
         run.and_then(|r| r.typography.as_deref()),
-        false,
+        MarkOverrides::default(),
     )
+}
+
+#[derive(Default)]
+struct MarkOverrides<'a> {
+    explicit_script_weight: bool,
+    color: Option<&'a str>,
 }
 
 /// A mark override applies to both script weights. With a native binding,
@@ -36,6 +42,7 @@ pub(super) fn write_mark_rpr(
     spec: Option<&TextStyleSpec>,
     weight: Option<bool>,
     properties: Option<&RunTypography>,
+    color: Option<&str>,
 ) -> Result<(), String> {
     if let Some(role) = spec {
         return write_profile_rpr(
@@ -45,16 +52,22 @@ pub(super) fn write_mark_rpr(
             Some(role.italic),
             None,
             properties,
-            weight.is_some(),
+            MarkOverrides {
+                explicit_script_weight: weight.is_some(),
+                color,
+            },
         );
     }
-    if weight.is_some() || properties.is_some() {
+    if weight.is_some() || properties.is_some() || color.is_some() {
         start_el(w, "w:rPr", &[])?;
         write_fonts(w, properties, None, None)?;
         if let Some(bold) = weight {
             write_bold_pair(w, bold)?;
         }
         write_snap(w, properties)?;
+        if let Some(color) = color {
+            write_empty(w, "w:color", &[("w:val", color.trim_start_matches('#'))])?;
+        }
         write_metrics(w, properties, None)?;
         end_el(w, "w:rPr")?;
     }
@@ -74,16 +87,16 @@ fn write_profile_rpr(
     override_italic: Option<bool>,
     run: Option<&TextRun>,
     properties: Option<&RunTypography>,
-    explicit_script_weight: bool,
+    mark: MarkOverrides<'_>,
 ) -> Result<(), String> {
     let is_code = run.and_then(|r| r.code) == Some(true);
-    let override_color = run.and_then(|r| r.color.as_deref());
+    let override_color = run.and_then(|r| r.color.as_deref()).or(mark.color);
     start_el(w, "w:rPr", &[])?;
     let font_en = if is_code { "Consolas" } else { &spec.font_en };
     write_fonts(w, properties, Some(font_en), Some(&spec.font_zh))?;
 
     let bold = override_bold.unwrap_or(spec.bold);
-    if bold || explicit_script_weight || run.is_some_and(|r| r.bold.is_some()) {
+    if bold || mark.explicit_script_weight || run.is_some_and(|r| r.bold.is_some()) {
         write_bold_pair(w, bold)?;
     } else if override_bold == Some(false) {
         write_empty(w, "w:b", &[("w:val", "0")])?;

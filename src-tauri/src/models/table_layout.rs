@@ -63,6 +63,14 @@ pub struct TableLayout {
         deserialize_with = "present"
     )]
     pub inherit_alignment: Option<bool>,
+    /// Omit the cell paragraph justification when the cell and its column
+    /// have no explicit override. Table placement is independent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub inherit_cell_alignment: Option<bool>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

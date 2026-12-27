@@ -7,6 +7,7 @@ import type { DocBlock } from "../../../types/document";
 import type { TableLayout } from "../../../types/layouts";
 import { getModalStackDepth } from "../../common/ModalDialog";
 import { PagedPreview } from "../PagedPreview";
+import { TableContent } from "../TableContent";
 
 vi.mock("../../../lib/tauri/runtime", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../lib/tauri/runtime")>(),
@@ -58,6 +59,33 @@ afterEach(() => {
 });
 
 describe("table layout selection in the editable preview", () => {
+  it.each([true, false])("keeps centered table placement independent of inherited cell text (%s)", inheritCellAlignment => {
+    const named: TableLayout = {
+      id: "mixed", name: "Mixed", inheritCellAlignment, autoTextColor: true,
+      cells: [
+        { row: 0, col: 0, style: { align: "left" } },
+        { row: 1, col: 1, style: { align: "right" } },
+      ],
+    };
+    const style = structuredClone(initial.effectiveStyle);
+    style.tableLayouts = [named];
+    style.typography.tableHeader.align = "right";
+    style.typography.tableCell.align = "center";
+    const { container } = render(<TableContent style={style} block={{
+      type: "table", id: "mixed", headers: ["A", "B", ""], rows: [["x", "y", "z"]],
+      grid: { layoutRef: named.id }, colAligns: ["center"],
+    }} />);
+    const grid = container.querySelector("table")!;
+    expect(grid.style.marginInline).toBe("auto");
+    const cells = Array.from(grid.querySelectorAll<HTMLElement>("th,td"));
+    expect(cells.map(c => c.style.textAlign)).toEqual([
+      "left", inheritCellAlignment ? "start" : "right", inheritCellAlignment ? "start" : "right",
+      "center", "right", inheritCellAlignment ? "start" : "center",
+    ]);
+    expect(cells[2].style.color).toBe("#000000");
+    expect(cells[2].querySelector("p > br")).toBeTruthy();
+  });
+
   it("rejects a stale insertion after a new selection and keeps the original document unchanged", () => {
     const blocks = [table, { ...table, id:"second" }];
     useAppStore.setState({

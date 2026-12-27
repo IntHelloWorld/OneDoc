@@ -1,10 +1,12 @@
 mod picture;
+mod table;
+use table::{append_table_cell, TableAppearance};
 
 use crate::common::image::{asset_bytes_to_data_uri, classify_safe_img_src, ImageSrcKind};
 use crate::common::xml::{escape_html, is_safe_color_value};
 use crate::models::{
-    split_cell_paragraphs, DocBlock, DocDocument, ExpandedTableRow, ParagraphLayout,
-    ParagraphLineRule, RunFontHint, RunTypography, StyleProfile, TableSlot, TextRun, TextStyleSpec,
+    DocBlock, DocDocument, ParagraphLayout, ParagraphLineRule, RunFontHint, RunTypography,
+    StyleProfile, TableSlot, TextRun, TextStyleSpec,
 };
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -273,67 +275,6 @@ fn render_runs_html(runs: &[TextRun]) -> String {
     out
 }
 
-fn append_table_cell(
-    body: &mut String,
-    row: Option<&ExpandedTableRow>,
-    col: usize,
-    tag: &str,
-    style: &str,
-    text: &str,
-    runs: Option<&[TextRun]>,
-) {
-    let mut attrs = String::new();
-    let mut paragraphs = false;
-    if let Some(layout) = row {
-        match layout.slots[col] {
-            TableSlot::Origin {
-                col_span,
-                row_span,
-                paragraphs: split,
-            } => {
-                paragraphs = split;
-                if col_span > 1 {
-                    attrs.push_str(&format!(" colspan=\"{col_span}\""));
-                }
-                if row_span > 1 {
-                    attrs.push_str(&format!(" rowspan=\"{row_span}\""));
-                }
-            }
-            TableSlot::Omitted => {
-                body.push_str("<td aria-hidden=\"true\" style=\"border:none;padding:0\"></td>");
-                return;
-            }
-            TableSlot::Continuation { .. } | TableSlot::Covered => return,
-        }
-    }
-    let html = if paragraphs {
-        let plain;
-        let cell = match runs {
-            Some(r) => r,
-            None => {
-                plain = [TextRun::plain(text)];
-                &plain
-            }
-        };
-        split_cell_paragraphs(cell)
-            .iter()
-            .map(|part| {
-                let html = if part.is_empty() {
-                    "<br/>".to_owned()
-                } else {
-                    render_runs_html(part)
-                };
-                format!("<p style=\"margin:0\">{html}</p>")
-            })
-            .collect()
-    } else if let Some(cell) = runs.filter(|r| !r.is_empty()) {
-        render_runs_html(cell)
-    } else {
-        escape_html(text).replace('\n', "<br/>")
-    };
-    body.push_str(&format!("<{tag}{attrs} style=\"{style}\">{html}</{tag}>"));
-}
-
 pub fn render_document_html(
     doc: &DocDocument,
     style: &StyleProfile,
@@ -502,6 +443,7 @@ pub fn render_document_html_with_assets(
                 rows,
                 header_runs,
                 row_runs,
+                col_aligns,
                 grid,
                 ..
             } => {
@@ -509,6 +451,17 @@ pub fn render_document_html_with_assets(
                     grid.expand(headers, rows, header_runs.as_deref(), row_runs.as_deref())
                         .expect("invalid internal table grid")
                 });
+                let appearance = TableAppearance::new(
+                    grid.as_deref(),
+                    style,
+                    col_aligns.as_deref(),
+                    if headers.is_empty() {
+                        rows.first().map_or(0, Vec::len)
+                    } else {
+                        headers.len()
+                    },
+                    rows.len() + usize::from(!headers.is_empty()),
+                );
                 let shares_body = !headers.is_empty()
                     && layout.as_ref().is_some_and(|g| {
                         g[0].slots.iter().any(
@@ -565,7 +518,7 @@ pub fn render_document_html_with_assets(
                             layout.as_ref().map(|g| &g[0]),
                             ci,
                             "th",
-                            &header_css,
+                            &appearance.css(0, ci, &header_css),
                             h,
                             header_runs
                                 .as_ref()
@@ -589,7 +542,8 @@ pub fn render_document_html_with_assets(
                     format!("border:1px solid {border_color};")
                 };
                 for (ri, row) in rows.iter().enumerate() {
-                    let zebra = if style.table.style == "zebra"
+                    let zebra = if !appearance.automatic_color()
+                        && style.table.style == "zebra"
                         && ri % 2 == 1
                         && !style.table.zebra_bg.eq_ignore_ascii_case("transparent")
                     {
@@ -611,7 +565,7 @@ pub fn render_document_html_with_assets(
                             layout_row,
                             ci,
                             "td",
-                            &cell_css,
+                            &appearance.css(ri + usize::from(!headers.is_empty()), ci, &cell_css),
                             cell,
                             row_runs
                                 .as_ref()

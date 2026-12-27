@@ -382,6 +382,47 @@ fn ordinary_separators_keep_their_spacing_before_text() {
 }
 
 #[test]
+fn inherited_cell_justification_retains_column_overrides_and_blank_mark_ink() {
+    let mut style = style();
+    style.typography.table_header.align = "right".into();
+    style.typography.table_cell.align = "center".into();
+    let table = serde_json::from_value(json!({
+        "id":"t","type":"table","grid":{"layoutRef":"grid"},
+        "headers":["A","B",""],"rows":[["x","y","z"]],"colAligns":["right"]
+    }))
+    .unwrap();
+    let doc = make_doc(&style, vec![table]);
+    for inherited in [true, false] {
+        style.table_layouts = Some(
+            serde_json::from_value(json!([{
+                "id":"grid","name":"Grid","inheritAlignment":true,
+                "inheritCellAlignment":inherited,"autoTextColor":true,
+                "cells":[
+                    {"row":0,"col":0,"style":{"align":"left"}},
+                    {"row":0,"col":2,"style":{"fill":"#222222"}}
+                ]
+            }]))
+            .unwrap(),
+        );
+        let bytes = compile_docx_bytes(&doc, &style).unwrap();
+        let xml = read_docx_part(&bytes, "word/document.xml");
+        let cells: Vec<_> = xml
+            .split("<w:tc>")
+            .skip(1)
+            .map(|c| inner(c, "pPr"))
+            .collect();
+        assert_eq!(cells.len(), 6);
+        assert!(cells[0].contains(r#"<w:jc w:val="left"/>"#));
+        assert_eq!(cells[1].contains(r#"<w:jc w:val="right"/>"#), !inherited);
+        assert_eq!(cells[2].contains("<w:jc "), !inherited);
+        assert!(cells[2].contains(r#"<w:color w:val="FFFFFF"/>"#));
+        assert!(cells[0].contains(r#"<w:color w:val="000000"/>"#));
+        assert!(cells[3].contains(r#"<w:jc w:val="right"/>"#));
+        assert_eq!(cells[4].contains(r#"<w:jc w:val="center"/>"#), !inherited);
+    }
+}
+
+#[test]
 fn named_cell_spacing_merges_role_defaults_once_and_respects_native_inheritance() {
     use crate::docx_compiler::table_layout::write_cell_paragraph;
     use crate::ooxml::xml_writer::{finish_writer, new_writer};
@@ -390,8 +431,12 @@ fn named_cell_spacing_merges_role_defaults_once_and_respects_native_inheritance(
     for mapped in [true, false] {
         let role = (!mapped).then_some(&style.typography.table_cell);
         let mut w = new_writer();
-        write_cell_paragraph(&mut w, &cell, role, None, false).unwrap();
+        write_cell_paragraph(&mut w, &cell, role, None, true, Some("#000000"), false).unwrap();
         let xml = String::from_utf8(finish_writer(w).unwrap()).unwrap();
+        assert!(!xml.contains("<w:jc"));
+        assert_eq!(xml.matches("<w:color ").count(), 1);
+        assert!(xml.contains(r#"<w:color w:val="000000"/>"#));
+        assert_eq!(xml.contains("<w:rFonts"), !mapped);
         assert_eq!(xml.matches("<w:spacing ").count(), 1);
         assert!(xml.contains(r#"w:before="0""#));
         assert_eq!(xml.contains("w:after="), !mapped);
