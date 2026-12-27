@@ -9,7 +9,7 @@ For E13 and E14, expand only a capability tied to a reproducible authoring or Wo
 
 ## Confirmed gaps
 
-The E14-T22 preflight reproduced two gaps on the same retained input. [T01](./T01-fix-emphasis-resets.md) preserves explicit inline resets. [T02](./T02-feat-cell-spacing.md) carries typed paragraph spacing in table cells. The other candidates below remain conditional. These changes do not authorize dropping unsupported content or accepting a partial document as proof.
+The E14-T22 preflight reproduced expression gaps across the retained inputs. [T01](./T01-fix-emphasis-resets.md) preserves explicit inline resets. [T02](./T02-feat-cell-spacing.md) carries typed paragraph spacing and preferred widths in table cells. [T03](./T03-fix-section-stories.md) scopes source header and footer validation to each section. [T04](./T04-feat-paragraph-borders.md) covers missing paragraph rules in the first detached output. The other candidates below remain conditional. These changes do not authorize dropping unsupported content or accepting a partial document as proof.
 
 ---
 
