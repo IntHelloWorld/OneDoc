@@ -100,8 +100,12 @@ interface Props {
 function purpose(unit: RailUnit, content?: StudioDirectContent) {
   const policy = content?.protection;
   const { blockId,zone,unit: member } = unit.owner;
+  if (content?.nativeFixed && (zone === "prefix" || zone === "suffix")) return zone;
   if (!content || !member || zone !== "editable" || content.blocks[member.ordinal]?.id !== blockId) return;
   const owner = content.owners?.find(o => o.fixed && o.blockIds.includes(blockId));
+  if (content.nativeFixed && owner) {
+    return owner === content.owners![0] ? "prefix" : owner === content.owners!.at(-1) ? "suffix" : "interior";
+  }
   if (owner && owner !== content.owners![0] && owner !== content.owners!.at(-1)) return "interior";
   if (!policy) return;
   const suffix = member.ordinal - (content.blocks.length - policy.suffixIds.length);
@@ -143,7 +147,11 @@ export const WordRailPage = memo(function WordRailPage({
         const start = fixed && rows[i-1]?.fixed !== fixed;
         const end = fixed && rows[i+1]?.fixed !== fixed;
         const example = examples.has(unit.owner.blockId);
-        const label = example ? "仅作示例" : fixed && (fixed === "prefix" ? "开头固定" : fixed === "interior" ? "中间固定" : "结尾固定");
+        const member = unit.owner.unit;
+        const writable = content?.nativeFixed && !fixed && unit.owner.zone === "editable" && unit.complete &&
+          member && member.kind !== "boundary" && content.blocks[member.ordinal]?.id === unit.owner.blockId;
+        const label = example ? "仅作示例" : writable ? "可写区"
+          : fixed && (fixed === "prefix" ? "开头固定" : fixed === "interior" ? "中间固定" : "结尾固定");
         return <div key={i} className="absolute inset-x-0 flex justify-center py-px"
           role={label ? "img" : undefined} data-example={example || undefined} aria-label={label} title={label}
           data-fixed-side={fixed}
@@ -159,6 +167,7 @@ export const WordRailPage = memo(function WordRailPage({
           <div className={"rounded-full " + (active.has(unit) ? "w-2 bg-blue-600"
             : hover === unit ? "w-2 bg-sky-500"
             : example ? "w-1 bg-teal-600/75"
+            : writable ? "w-1 bg-blue-500/80"
             : fixed && unit.complete ? "w-1 bg-amber-500/75"
             : unit.complete ? "w-1 bg-slate-300" : "w-1 border border-dashed border-slate-400")} />
         </div>;

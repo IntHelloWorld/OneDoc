@@ -131,6 +131,7 @@ async function select(authoring = false) {
 
 async function propose() {
   const ui = render(<TemplateStudioOverlay />);
+  expect(await screen.findByText(/至少两处不相邻的正文/)).toBeTruthy();
   fireEvent.click(control("studio-source-range-pick"));
   await select();
   fireEvent.click(control("studio-source-range-check"));
@@ -142,6 +143,7 @@ async function generate() {
   await propose();
   fireEvent.click(control("studio-source-range-confirm"));
   await screen.findByLabelText("Word 模板第 1 页");
+  expect(control("studio-word-locate").textContent).toBe("选择正文");
   expect(screen.getByTestId("studio-native-fixed")).toBeTruthy();
   expect(lastPrint().directDraft?.changes).toEqual(receipt);
 }
@@ -183,6 +185,9 @@ describe("Studio source-first entry", () => {
     fireEvent.click(screen.getByRole("button",{ name:"确认保存" }));
     await screen.findByText(/Unable to remove sample assets/);
     expect(native.saveStudioTemplate.mock.calls[0][0].directChanges).toEqual(changes);
+    fireEvent.click(screen.getByRole("button",{ name:"返回草稿" }));
+    expect(screen.queryByTestId("studio-mode-b-confirm-modal")).toBeNull();
+    expect(lastPrint().directDraft?.changes).toEqual(changes);
     expect(screen.getByTestId("studio-dirty-badge")).toBeTruthy();
     expect(useAppStore.getState().dotxTemplates).toEqual([]);
   });
@@ -213,6 +218,11 @@ describe("Studio source-first entry", () => {
     useAppStore.getState().openTemplateStudio({ mode:"edit_library",intent:"edit_saved_template",templateId:master.id });
     render(<TemplateStudioOverlay />);
     if (scenario === "restore" || scenario === "regions") {
+      if (scenario === "regions") {
+        await screen.findByLabelText("Word 模板第 1 页");
+        expect(control("studio-word-locate").textContent).toBe("选择正文和填写位置");
+        expect(screen.getByText(/填表时将「定位」/)).toBeTruthy();
+      }
       await select(true);
       expect(screen.getByLabelText("仅作示例")).toBeTruthy();
       expect(screen.queryByTestId("studio-example-remove")).toBeNull();

@@ -109,16 +109,16 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
               <FileText size={18} aria-hidden />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2">
                 <h1 className="shrink-0 text-sm font-semibold tracking-tight">制作模板</h1>
-                {reviewing ? <span className="rounded bg-blue-50 px-1.5 py-0.5 text-xs text-blue-800">原稿划区 · 只读</span>
+                {reviewing ? <span className="truncate rounded bg-blue-50 px-1.5 py-0.5 text-xs text-blue-800">选择可写区</span>
                   : !empty && <div role="status" data-testid={dirty ? "studio-dirty-badge" : "studio-direct-status"}
                   className="flex items-center gap-1 whitespace-nowrap text-[11px] text-slate-500">
                   {dirty ? <span className="size-1.5 rounded-full bg-amber-500" />
                     : master ? <Check size={12} className="text-emerald-600" /> : null}
                   {status}
                 </div>}
-                {nativeFixed && !reviewing && <span className="whitespace-nowrap rounded bg-blue-50 px-1.5 py-0.5 text-xs text-blue-800"
+                {nativeFixed && !reviewing && <span className="truncate rounded bg-blue-50 px-1.5 py-0.5 text-xs text-blue-800"
                   data-testid="studio-native-fixed">原稿划区 · 保留固定版式</span>}
               </div>
               {reviewing ? <div className="truncate text-xs text-slate-600" title={label}>{label}</div>
@@ -189,7 +189,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
                 disabled={busy} onClick={() => void studio.refreshDotxLibrary()}>重新加载模板</button>
             </div>}
             {empty ? (
-              <div className="m-auto flex max-w-sm flex-col items-center p-8 text-center">
+              <div className="m-auto flex max-h-full max-w-md flex-col items-center overflow-y-auto p-8 text-center">
                 <div className="mb-6 flex size-20 items-center justify-center rounded-2xl border border-slate-200 bg-white shadow-sm">
                   <FileText size={36} strokeWidth={1.4} className="text-blue-600" />
                 </div>
@@ -201,7 +201,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
                   <button type="button" className={UI_BTN_SECONDARY_CLS} data-testid="studio-source-range-pick"
                     disabled={busy} onClick={() => void pick(true)}><ScanLine size={16} />从原稿划区</button>
                 </div>
-                <p className="mt-3 text-xs leading-5 text-slate-500">可在同页或不同页选多处正文，其余内容保留原稿版式。</p>
+                <p className="mt-3 text-xs leading-5 text-slate-600">选择「从原稿划区」可指定正文，其余内容固定。只选一处时仅能编辑正文。要填写固定文字或表格，请选至少两处不相邻的正文。</p>
                 <button type="button" className="mt-5 text-xs text-slate-500 hover:text-slate-900"
                   data-testid="studio-legacy-mode" disabled={busy} onClick={legacy}>传统划区制模</button>
               </div>

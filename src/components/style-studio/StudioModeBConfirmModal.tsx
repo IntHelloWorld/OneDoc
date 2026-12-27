@@ -1,5 +1,5 @@
 import type { StudioDirectChanges } from "../../types/studioPageMap";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -135,6 +135,10 @@ function StudioModeBConfirmModalBody({
   const [submitting, setSubmitting] = useState(false);
   const cancelRef = useStudioConfirmationFocus(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const saveError = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (nativeFixed && errorMsg && !submitting) saveError.current?.focus();
+  }, [nativeFixed,errorMsg,submitting]);
 
   const [reviewed, setReviewed] = useState(false);
   const [retryAction, setRetryAction] = useState(savePostAction);
@@ -405,7 +409,8 @@ function StudioModeBConfirmModalBody({
           </div>
 
           {errorMsg && (
-            <div className="p-3.5 rounded-xl bg-[#FDECEE] border border-[#F5C2C8] text-[#C2253A] space-y-2.5">
+            <div role="alert" ref={saveError} tabIndex={-1}
+              className="p-3.5 rounded-xl bg-[#FDECEE] border border-[#F5C2C8] text-[#C2253A] space-y-2.5">
               <div className="flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
                 <span className="text-[11.5px] leading-relaxed break-all">
@@ -444,7 +449,7 @@ function StudioModeBConfirmModalBody({
           )}
         </div>
 
-        <div className="px-5 py-3 border-t border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] flex items-center justify-end gap-2 shrink-0">
+        <div className="px-5 py-3 border-t border-[rgba(15,23,42,0.06)] bg-[#FAFBFC] flex flex-wrap items-center justify-end gap-2 shrink-0">
           <button
             ref={cancelRef}
             type="button"
@@ -452,7 +457,7 @@ function StudioModeBConfirmModalBody({
             onClick={onClose}
             className={UI_BTN_GHOST_CLS}
           >
-            取消
+            {nativeFixed && errorMsg ? "返回草稿" : "取消"}
           </button>
           {savePostAction === "save_and_create_od" ? (
             <>

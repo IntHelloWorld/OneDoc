@@ -27,7 +27,7 @@ const rpc = native.reviewStudioSourceRange;
 const release = native.discardStudioSourceRange;
 const receipt = { sourceRange: "draft", sourceRegionCount: 3, baseHash: "b".repeat(64), operations: [] };
 
-function windowView(page: number, child?: number, changes = {}, current = () => true) {
+function windowView(page: number, child?: number, changes = {}, current = () => true, character = false) {
   const identity = {
     pageNumber: page, sessionId: "session", fieldRevision: 4, revision: page, generation: "print-" + page,
     mode: "reference", inputSha256: "same", environmentSha256: "word", pdfSha256: "pdf-" + page, ...changes,
@@ -39,7 +39,9 @@ function windowView(page: number, child?: number, changes = {}, current = () => 
       marks: [], unit: { ordinal: child ?? 0, kind: "paragraph", pictureCount: 0 },
     },
   };
-  const point = { pageNumber: page, unit };
+  const point = { pageNumber: page, unit, ...(character && { fragment: {
+    kind: "text" as const, owner: unit.owner, story: 1, start: 0, end: 1, x: 0, y: 0, width: 1, height: 1, utf16: { start: 0, end: 1 },
+  } }) };
   const selection: RailRange = { anchor: point, focus: point, units: [unit], editable: false };
   const sheet = { pages: [{ identity }], rail: { range: () => selection } } as unknown as RailWindow;
   return <SourceRangeReview available={page > 0} sheet={page ? sheet : undefined} draft={draft} live={current}
@@ -61,6 +63,14 @@ beforeEach(() => {
 afterEach(() => { cleanup(); resetModalStackForTests(); });
 
 describe("native source selections across Word print windows", () => {
+  it("refuses character offsets even if a text fragment reaches the review", () => {
+    render(windowView(1, 1, {}, () => true, true));
+    expect(button("add").disabled).toBe(true);
+    expect(button("check").disabled).toBe(true);
+    expect(screen.getByText(/页边选择完整段落/)).toBeTruthy();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
   it("retains reverse selections across loading, rechecks every gap, then transfers only the final receipt", async () => {
     const ui = render(windowView(8, 9));
     await add(review("later", 9));
@@ -77,6 +87,7 @@ describe("native source selections across Word print windows", () => {
     fireEvent.click(button("check"));
     await screen.findByTestId("studio-source-range-confirm");
     expect(button("review").textContent).toContain("两处之间7 项拟固定");
+    expect(button("review").textContent).toContain("固定区内的短文字或单元格");
     expect(rpc.mock.calls.at(-1)![0]).toMatchObject({ retained: ["earlier", "later"], children: [], pdfSha256: "pdf-4" });
     fireEvent.click(button("cancel"));
     expect(release.mock.calls).toEqual([["session", 4, "check"]]);

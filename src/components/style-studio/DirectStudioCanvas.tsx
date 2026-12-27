@@ -359,8 +359,9 @@ function SessionCanvas({
     </p>}
     {view === "authoring" && current && !state.railWindow && content?.blocks.length !== 0 &&
       <div className="border-t border-slate-200 bg-white px-2 py-1.5 text-center text-xs text-slate-500">
-        {content?.nativeFixed ? "点击「选择段落和文字」，可编辑正文、从页边选择整段作为示例" +
-            (content.owners ? "，或在固定文字和单元格上设置填写项" : "")
+        {content?.nativeFixed ? content.owners
+          ? "点击「选择正文和填写位置」编辑正文或设置填写项。填表时将「定位」切换到「单元格」。"
+          : "点击「选择正文」编辑可写区。当前只有一处可写区，固定内容不能填写。"
           : "点击「选择段落和文字」，在页边拖动可选中整段或整表"}
       </div>}
   </section>;

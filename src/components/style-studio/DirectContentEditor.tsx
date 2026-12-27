@@ -19,7 +19,7 @@ import { DirectTableCapture } from "./DirectTableCapture";
 import type { DirectStyleContext } from "./directStyleCapture";
 import { onTarget } from "./directFieldPlan";
 import { DirectTableField, DirectTextField, type ReadBlock } from "./DirectEditorFields";
-import { isNativeFieldHost, isNativeText, resolveDirectTarget, STALE_TARGET, type EditTarget } from "./directEditTarget";
+import { isFixed, isNativeFieldHost, isNativeText, resolveDirectTarget, STALE_TARGET, type EditTarget } from "./directEditTarget";
 import type { RailFeedback } from "./useWordRailGesture";
 
 export interface DirectEditorContext {
@@ -37,6 +37,7 @@ export interface DirectEditorContext {
 
 interface Props {
   editor: DirectEditorContext;
+  purposes?: boolean;
   feedback: RailFeedback;
   sheet?: RailWindow;
   editTrigger: RefObject<HTMLButtonElement | null>;
@@ -86,8 +87,13 @@ function actions(content: StudioDirectContent, feedback: RailFeedback) {
   const range = feedback.selection;
   if (content.nativeFixed && (!range || range.units.length !== 1 || (!feedback.editable && !feedback.canBind))) {
     if (range && range.units.length > 1) return { hint: "设置示例时，请在同一个可写区内选择完整内容。" };
-    return { hint: content.owners ? "编辑正文，或选择固定文字、单元格设置填写项。"
-      : "请在可写区选择一个段落或标题。原稿固定内容和版式已锁定。" };
+    const owner = range?.units[0]?.owner;
+    if (owner && (owner.zone !== "editable" || isFixed(content,owner.blockId))) {
+      return { hint: content.owners ? "此处固定，暂不支持填写。请选普通段落里的短文字或单个单元格。"
+        : "此处固定。只选一处可写区时仅能编辑正文。" };
+    }
+    return { hint: content.owners ? "点正文编辑，选固定短文字设置填写项。填表请把「定位」切到「单元格」。"
+      : "点击可写区内的段落或标题编辑正文。只有一处可写区时不能设置填写项。" };
   }
   if (!content.blocks.length) return { first: true, hint: "模板为空，插入第一项内容。" };
   if (!range) {
@@ -107,7 +113,7 @@ function actions(content: StudioDirectContent, feedback: RailFeedback) {
       return { fieldTarget:target, hint: target.cell ? "可将此单元格设为填写项。" : "可将固定段落中的一处短文字设为填写项。" };
     }
     if (content.nativeFixed) return isNativeText(content, target.block) && target.text
-      ? { target, hint: "按 Enter 编辑文字，保留原有版式。" }
+      ? { target, hint: "按 Enter 编辑文字。完成后用「新建文档效果」核对内容。" }
       : { hint: "原稿划区模板只支持编辑段落和标题文字。" };
     const policy = content.protection;
     const start = policy?.prefixIds.length ?? 0;
@@ -130,7 +136,7 @@ function actions(content: StudioDirectContent, feedback: RailFeedback) {
   }
 }
 
-export function DirectContentEditor({ editor, feedback, sheet, editTrigger, emptyCurrent }: Props) {
+export function DirectContentEditor({ editor, feedback, sheet, editTrigger, emptyCurrent, purposes }: Props) {
   const { content, disabled } = editor;
   const [request,setRequest] = useState<Request>();
   const [miss,setMiss] = useState<RailFeedback["selection"]>();
@@ -164,6 +170,9 @@ export function DirectContentEditor({ editor, feedback, sheet, editTrigger, empt
   return <>
     <div data-testid="studio-edit-toolbar" role="group" aria-label="编辑所选内容"
       className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-slate-200 bg-white px-4 text-xs">
+      {content.nativeFixed && sheet && purposes && !feedback.selection && <span className="mr-2 hidden shrink-0 gap-2 font-medium md:flex">
+        <span className="text-blue-700">蓝色页边条 · 可写</span><span className="text-amber-800">金色锁 · 固定</span>
+      </span>}
       {!content.nativeFixed && target && sheet && feedback.canEdit && <DirectFormCells editor={editor} target={target}
         key={target.block.id + "-" + target.cell?.row + "-" + target.cell?.col}
         sheet={sheet} canEdit={feedback.canEdit} pageCurrent={emptyCurrent} />}
@@ -192,7 +201,8 @@ export function DirectContentEditor({ editor, feedback, sheet, editTrigger, empt
         <InteriorRangeActions editor={editor} feedback={feedback} />
       </>}
       {(!feedback.selection || target || !feedback.assignable) &&
-        <span role="status" title={hint} className="truncate text-slate-600">{hint}</span>}
+        <span role="status" title={hint} className={content.nativeFixed
+          ? "min-w-[17rem] whitespace-normal text-slate-600" : "truncate text-slate-600"}>{hint}</span>}
     </div>
     {request && <FocusedEditor request={request} disabled={disabled || request.content !== content}
       close={close} onOpenChange={editor.onOpenChange} />}

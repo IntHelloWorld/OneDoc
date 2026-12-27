@@ -118,10 +118,11 @@ export function SourceRangeReview({ available, sheet, live, feedback, draft }: {
   const reason = invalid ?? (current && conflict(current, saved));
   const count = saved.length + (current ? 1 : 0);
   const disabled = !sheet || !count || !!feedback.dragging || (!!selection && !sourceCurrent) || !!reason || !!outcome;
-  const hint = !sheet ? "先点击「选择段落和文字」，再在页边拖选可写区。"
-    : reason ?? (saved.length ? current ? "检查时会包括当前选区。" : "可继续选下一处，或直接检查已添加的可写区。"
-      : selection ? "只选一处可直接检查，选多处请先添加。"
-      : "在页边拖选连续的完整段落或整表，也可按 Shift 和方向键扩选。");
+  const hint = !sheet ? "只选一处时仅能编辑正文。要填写固定文字或表格，请选至少两处不相邻的正文。"
+    : reason ?? (saved.length ? current ? "检查时会包括当前选区。要继续选下一处，请先添加这一处。"
+      : "可再选一处不相邻的正文，或检查已添加的可写区。点击 × 可移除选区。"
+      : selection ? "只写正文可直接检查。要填写固定内容，请先添加这一处，再选一处不相邻的正文。"
+      : "点击段落，或沿左侧页边条拖选多段。未选内容会固定，要填的文字或表格请留在固定区。");
 
   function replace(next: Saved[]) {
     receipts.current = next;
@@ -252,31 +253,38 @@ export function SourceRangeReview({ available, sheet, live, feedback, draft }: {
 
   if (!available) return null;
   return <>
-    <div className="shrink-0 border-b border-blue-100 bg-blue-50 px-4 py-2 text-xs">
-      <div className="flex h-9 items-center justify-between gap-2">
-        {saved.length > 0 && <ul className="flex h-9 max-w-[50%] shrink items-center gap-1 overflow-x-auto whitespace-nowrap"
+    <div className="shrink-0 border-b border-blue-100 bg-blue-50 px-4 py-1.5 text-xs text-blue-950">
+      <div className="grid grid-cols-1 items-center gap-x-3 min-[560px]:grid-cols-[minmax(0,1fr)_auto]">
+        {saved.length > 0 ? <ul className="flex h-9 items-center gap-1 overflow-x-auto whitespace-nowrap"
           aria-label="已添加的可写区" data-testid="studio-source-range-list">
           {saved.map(item => <li key={item.review.reviewId}>
             <button type="button" className="flex items-center gap-1 rounded-md border border-blue-200 bg-white px-2 py-1 text-blue-900 hover:bg-blue-100"
               disabled={!!outcome} aria-label={"移除第 " + item.page + " 页" + ordinal(item.review)} onClick={() => {
                 if (pending.current) return;
-                if (span && same(span, item.review)) removed.current = selection;
+                if (span && same(span, item.review)) {
+                  removed.current = selection;
+                  feedback.clearSourceSelection?.();
+                }
                 discard(item.request);
                 replace(saved.filter(s => s !== item));
               }}>
               第 {item.page} 页 · {ordinal(item.review)}<X size={13} />
             </button>
           </li>)}
-        </ul>}
-        <p role="status" className="mr-auto truncate text-blue-950" title={hint}>{hint}</p>
-        <button type="button" data-testid="studio-source-range-add" disabled={disabled || !current}
-          className={UI_BTN_SECONDARY_CLS + " shrink-0"} onClick={() => void inspect(true)}>
-          <Plus size={15} />添加这一处
-        </button>
-        <button type="button" data-testid="studio-source-range-check" ref={trigger}
-          className={UI_BTN_COBALT_CLS + " shrink-0"} disabled={disabled}
-          onClick={() => void inspect()}><ScanLine size={15} />检查可写区{count > 1 && "（" + count + " 处）"}</button>
+        </ul> : <p className="h-9 truncate font-medium leading-9">
+          {!sheet ? "点击「选择可写区」开始划区" : span ? "当前选中 · " + ordinal(span) : "选择可写的正文，其他内容固定"}
+        </p>}
+        <div className="flex h-9 items-center gap-2">
+          <button type="button" data-testid="studio-source-range-add" disabled={disabled || !current}
+            className={UI_BTN_SECONDARY_CLS} onClick={() => void inspect(true)}>
+            <Plus size={15} />添加这一处
+          </button>
+          <button type="button" data-testid="studio-source-range-check" ref={trigger}
+            className={UI_BTN_COBALT_CLS} disabled={disabled}
+            onClick={() => void inspect()}><ScanLine size={15} />检查可写区{count > 0 && "（" + count + " 处）"}</button>
+        </div>
       </div>
+      <p role="status" className={"h-10 leading-5 md:h-5 " + (reason ? "text-amber-900" : "text-blue-900")}>{hint}</p>
     </div>
     <ModalDialog open={!!outcome} onClose={dismiss} layer="stacked" size="md"
       ariaLabel="检查可写区" panelClassName="max-h-[85vh] overflow-y-auto p-5 text-sm text-slate-800">
@@ -322,6 +330,9 @@ function Summary({ review }: { review: StudioSourceRangeReview }) {
       })}
       {fixed("选区之后", review.totalChildren - spans.at(-1)!.endChildIdxExclusive)}
     </ol>
-    <p className="mt-3 text-xs leading-5 text-slate-600">保留选区外的原文和版式，只转换可写区。生成草稿不会修改原稿，也不会自动保存模板。</p>
+    <p className="mt-3 text-sm leading-6 text-slate-800">{spans.length === 1
+      ? "只选一处时，仅正文可编辑。若要填写固定文字或表格，请返回原稿，添加当前选区，再选一处不相邻的正文。"
+      : "生成草稿后，可编辑可写区内的正文。要设置填写项，请选择固定区内的短文字或单元格。"}</p>
+    <p className="mt-2 text-xs leading-5 text-slate-600">选区外保留原稿版式。生成草稿不会修改原稿，也不会自动保存模板。</p>
   </div>;
 }

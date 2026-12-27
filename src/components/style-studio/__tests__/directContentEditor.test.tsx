@@ -167,6 +167,9 @@ describe("a writable slot within retained native material", () => {
     const blocks = [paragraph,grid,image];
     const { click,port,commit,geometry } = fixture(blocks,undefined,undefined,true,
       blocks.map((b,i) => ({ id:String(i),fixed:i === 1,blockIds:[b.id] })));
+    expect(by("toolbar").textContent).toContain("单元格");
+    expect(screen.getAllByLabelText("可写区")).toHaveLength(2);
+    expect(screen.getByLabelText("中间固定")).toBeTruthy();
     locate("cell");
     click(80,160);
     expect(port.dataset.editable).toBe("false");
@@ -192,6 +195,7 @@ describe("a writable slot within retained native material", () => {
       { id: "fixed", fixed: true, blockIds: [paragraph.id] },
       { id: "body", fixed: false, blockIds: [table.id, image.id] },
     ]);
+    expect(screen.getByLabelText("开头固定")).toBeTruthy();
     click(40);
     expect(port.dataset.editable).toBe("false");
     expect(by("toolbar").querySelectorAll("button")).toHaveLength(0);

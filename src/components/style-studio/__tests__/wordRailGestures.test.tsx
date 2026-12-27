@@ -7,6 +7,7 @@ import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
 import type { StudioSourceRangeReview } from "../../../types/studioCompare";
 import type { PageFragment, TargetMap } from "../../../lib/studioPageMap/targets";
 import type { StudioWordOwner } from "../../../types/studioPageMap";
+import type { DirectEditorContext } from "../DirectContentEditor";
 import type { RailWindow, StudioWordPages, StudioWordPageState } from "../studioWordPages";
 import { WordPageControls, WordTargetInspector } from "../WordTargetInspector";
 
@@ -16,7 +17,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fixture(reference = false, partial = false, reviewSource = false, variant?: "gap" | "picture") {
+function fixture(reference = false, partial = false, reviewSource = false, variant?: "gap" | "picture" | "edges") {
   const root = { scale: 1, live: true, shift: 0 };
   const makeOwner = (index: number, start: number, end: number, kind: "table" | "paragraph" | "boundary"): StudioWordOwner => ({
     blockId: "private-id-" + index, childIndex: variant === "gap" && index > 1 ? index + 1 : index, paragraphStart: start, paragraphEnd: end,
@@ -64,13 +65,25 @@ function fixture(reference = false, partial = false, reviewSource = false, varia
   });
   const sheet: RailWindow = { pages, rail: new ParagraphRail(maps) };
   const canUse = vi.fn(() => true);
-  const viewer = { isLive: (s: RailWindow) => root.live && s === sheet, canUse } as unknown as StudioWordPages;
+  const viewer = { isLive: (s: RailWindow) => root.live && s === sheet, canUse, canAssign: () => false } as unknown as StudioWordPages;
+  const editor: DirectEditorContext | undefined = variant === "edges" ? {
+    disabled: false, commit: vi.fn(), content: {
+      baseHash: "test", nativeFixed: true,
+      blocks: [
+        { type:"paragraph", id:blank.blockId, runs:[] },
+        { type:"paragraph", id:split.blockId, runs:[{ text:"Example" }] },
+        { type:"table", id:table.blockId, headers:[], rows:[["A"]] },
+        { type:"page_break", id:boundary.blockId },
+      ],
+      protection: { prefixIds:[blank.blockId], suffixIds:[table.blockId,boundary.blockId], editableFieldKeys:[] },
+    },
+  } : undefined;
   const locate = vi.fn();
   const visible = vi.fn();
   const draft = { profile: BUILTIN_STYLE_PRESETS[0], accept: vi.fn() };
   const state: StudioWordPageState = { status: "ready", stale: false, page: pages[0], railWindow: sheet };
   const display = (preview = false, page = 1) =>
-    <WordTargetInspector viewer={viewer} state={{ ...state, page: pages[page-1] }}
+    <WordTargetInspector viewer={viewer} editor={editor} state={{ ...state, page: pages[page-1] }}
       controls={<span>Word</span>} preview={preview} reviewSource={reviewSource ? draft : undefined} onVisible={visible} locate={locate} />;
   const ui = render(display());
   port = screen.getByTestId<HTMLDivElement>("studio-word-raster");
@@ -114,6 +127,7 @@ describe("review of a proposed source writing range", () => {
     expect(summary.textContent).toContain("第 2 至 3 项");
     expect(summary.textContent).toContain("含 1 张整表");
     expect(summary.textContent).toContain("选中内容将保留");
+    expect(summary.textContent).toContain("仅正文可编辑");
     expect(screen.getAllByText("1 项拟固定")).toHaveLength(2);
     expect(canUse).not.toHaveBeenCalled();
     fireEvent.keyDown(window,{ key:"Escape" });
@@ -123,7 +137,7 @@ describe("review of a proposed source writing range", () => {
     expect(port.dataset.members).toBe("1,2");
   });
 
-  it("refuses partial tables, character offsets, nonconsecutive source children and section boundaries", () => {
+  it("selects whole paragraphs even over text and refuses partial tables, gaps and section boundaries", () => {
     const review = vi.spyOn(api,"reviewStudioSourceRange");
     const partial = fixture(true,true,true);
     partial.port.scrollTop = 100;
@@ -132,7 +146,14 @@ describe("review of a proposed source writing range", () => {
     expect(check().disabled).toBe(true);
     partial.click(110,80);
     expect(partial.port.dataset.members).toBe("1");
-    expect(check().disabled).toBe(true);
+    expect(partial.port.dataset.hoverKind).toBe("paragraph");
+    expect(partial.port.dataset.editable).toBe("false");
+    expect(check().disabled).toBe(false);
+    const modes = screen.getByLabelText<HTMLSelectElement>("定位内容");
+    expect(modes.value).toBe("paragraph");
+    expect(Array.from(modes.options, option => option.value)).toEqual(["paragraph","table"]);
+    expect(screen.getByTestId("studio-word-location").textContent).toContain("已选中");
+    expect(screen.getByTestId("studio-word-location").textContent).not.toContain("仅供查看");
     partial.ui.unmount();
     const { port, click } = fixture(true,false,true,"gap");
     click(210);
@@ -143,6 +164,22 @@ describe("review of a proposed source writing range", () => {
     expect(port.dataset.members).toBe("4");
     expect(check().disabled).toBe(true);
     expect(review).not.toHaveBeenCalled();
+  });
+
+  it("clears a removed retained span and allows a fresh selection of the same paragraph", async () => {
+    vi.spyOn(api,"reviewStudioSourceRange").mockResolvedValue({ ...result,endChildIdxExclusive:2,tables:0 });
+    const { port,click } = fixture(true,false,true);
+    click(210,80);
+    fireEvent.click(screen.getByTestId("studio-source-range-add"));
+    const list = await screen.findByTestId("studio-source-range-list");
+    expect(check().textContent).toContain("1 处");
+    fireEvent.click(list.querySelector("button")!);
+    expect(port.dataset.members).toBeUndefined();
+    expect(check().disabled).toBe(true);
+    expect(screen.queryByTestId("studio-word-highlight")).toBeNull();
+    click(210,80);
+    expect(check().disabled).toBe(false);
+    expect(port.dataset.members).toBe("1");
   });
 
   it.each(["cancel","switch","unmount","scale","retire"])("discards late reviews after %s", async reason => {
@@ -252,6 +289,29 @@ describe("review of a proposed source writing range", () => {
 });
 
 describe("Word page strip gestures", () => {
+  it("labels the pending or selected range instead of an unrelated hovered edge", () => {
+    const { click, down, move, up, port } = fixture(false,false,false,"edges");
+    const status = screen.getByTestId("studio-word-location");
+    move(46);
+    expect(status.textContent).toContain("开头固定");
+    click(210);
+    move(46);
+    expect(port.dataset.hoverChild).toBe("0");
+    expect(port.dataset.members).toBe("1");
+    expect(port.dataset.editable).toBe("true");
+    expect(status.textContent).not.toContain("固定");
+    down(210);
+    move(46);
+    expect(status.textContent).toContain("拖选中");
+    expect(status.textContent).not.toContain("固定");
+    up(46);
+    expect(port.dataset.members).toBe("0,1");
+    expect(status.textContent).not.toContain("固定");
+    click(46);
+    move(210);
+    expect(status.textContent).toContain("开头固定");
+  });
+
   it("links hover, a complete split paragraph, its picture and an independent mark layer", () => {
     const { port, move, click, canUse, locate } = fixture();
     expect(screen.getAllByTestId("studio-rail-strip")).toHaveLength(3);
