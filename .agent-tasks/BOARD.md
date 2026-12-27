@@ -36,3 +36,6 @@
 | `E05-T04` | `保留段落底边框及其线宽、间距和颜色` | `[feat]` | `DONE` | `E04` | `6c01b8e [feat] Preserve measured paragraph bottom borders in direct Word templates` | [T04](./active/E05-rich-content-and-fallback/T04-feat-paragraph-borders.md) |
 | `E05-T05` | `独立保留各单元格的段落对齐方式` | `[fix]` | `DONE` | `E05-T02` | `7c6164d [fix] Preserve inherited cell alignment and contrast independently of table placement` | [T05](./active/E05-rich-content-and-fallback/T05-fix-cell-alignment.md) |
 | `E05-T06` | `从已固定的原稿继承制模默认字体、颜色及排版` | `[fix]` | `DONE` | `E14-T09` | `ef452d9 [fix] Seed direct Studio body typography from the pinned DOCX source` | [T06](./active/E05-rich-content-and-fallback/T06-fix-source-typography.md) |
+| `E05-T07` | `保留原稿表格样式继承和直接覆盖` | `[feat]` | `TODO` | `E05-T05` | - | [T07](./active/E05-rich-content-and-fallback/T07-feat-table-style.md) |
+| `E05-T08` | `保留高亮显式关闭与继承的区别` | `[feat]` | `TODO` | `E05-T01` | - | [T08](./active/E05-rich-content-and-fallback/T08-feat-highlight-reset.md) |
+| `E05-T09` | `保留按百分之一行设置的段前和段后间距` | `[feat]` | `TODO` | `E05-T04` | - | [T09](./active/E05-rich-content-and-fallback/T09-feat-line-spacing.md) |
