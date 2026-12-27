@@ -17,14 +17,14 @@ Tier 1. Run focused checks and a fresh `npm run verify`. Exercise the affected w
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — npm run verify on 79c0681 for the earlier single-span subset. New case acceptance remains open.
-- **Blocker** — -
-- **Next First Action** — Rehearse the two original one-span journeys on current main and capture the MVP-1 handoff. Then check the two additional inputs without modifying the originals.
-- **Decisions** — Earlier section work remains landed. The previous cases 2 and 6 gate is retired for the MVP. Keep the safety decision on case 4. T29 can proceed independently.
+- **Claimant / Session** — Codex / hybrid authoring
+- **Claimed At** — 2026-12-27T21:10:00+08:00
+- **Branch / Base SHA / Worktree** — main / 9948fac / merged branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — npm run verify on 9948fac, independent review and Tier 1 desktop acceptance passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — The two original single-span journeys and two approved offline inputs meet the intake scope. Use only the disclosed copies for the latter two. Check field binding and the full authoring workflow in T30 and T35.
 
 ## 进度日志（追加写）
 
@@ -37,3 +37,4 @@ Tier 1. Run focused checks and a fresh `npm run verify`. Exercise the affected w
 - `2026-12-27` — Original 3 matched the stable Word reference on all eight pages at 144 DPI. The 64-character paragraph grew to 2,704 characters and the export grew to eleven pages, retaining the last section's 1, 2, 3 page labels and all 83 fixed children. Generated two- and eight-section fixtures separately verified orientation, linked footers, a restart at 7 and story replacement.
 - `2026-12-27` — In an empty library with only two independent document copies, used Replace, Undo, Redo, Save, file switching and export. Embedded templates stayed byte-identical. The two changed exports matched the equal-content library versions on seven and eleven pages with zero pixel differences. See `.agent-acceptance/2026-12-27-E14-T28/evidence.md`. Cases 2 and 6 still require independent admission and verification.
 - `2026-12-27` — Reopened the remaining scope for four MVP inputs. Preserve the original 1 and 3 evidence and allow disclosed, approved passive copies for 4 and 5. No new case has been accepted by this planning change.
+- `2026-12-27` — Landed `9948fac [feat] Preserve checked Word content in report and proposal templates`. MVP-1 on 152f7ef verified detached reuse of the original letter and thesis. The author approved the prepared report and proposal on 2026-12-27. The report uses a same-size static image with its labels and caption and loses object editing. Neither copy uses the external template. The proposal retains tracking and the header revision. In Tier 1 the two new templates reopened and exported without the working sources. Word matched the prepared references on 14 and 33 pages. After two independent edits per document, the 15- and 33-page exports matched across reopen. All 296 and 331 fixed body children, the bound images and both proposal floating tables survived. The longest observed save and preview interval was about 108 seconds in development. See `.agent-acceptance/2026-12-27-E14-T28/mvp/MvpFirst/MVP-1.md` and `.agent-acceptance/2026-12-27-E14-T28/mvp/PairA/report.md`.
