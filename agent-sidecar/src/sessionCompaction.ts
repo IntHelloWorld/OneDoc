@@ -129,7 +129,7 @@ export async function compactAgentTranscript(params: {
     systemPrompt: direct
       ? "只保留用户目标和结论，勿转录源码、标识、路径或版本。继续写作前从 od_tree 重新获取 writing.revision 和允许的操作。"
       : multiBody
-      ? "你是文档写作会话摘要压缩器。请用中文保留多正文写作目标、用户要求和结论，不要转录源码、路径、区块 ID 或版本。继续编辑前需调用 od_tree 和 od_read 重新获取目标与 expectedRevision。"
+      ? "你是文档写作会话摘要压缩器。请用中文保留多正文写作目标、用户要求和结论，不要转录源码、路径、区块 ID 或版本。继续前先调用 od_tree。仅填值时可直接使用 fields 和 docRevision，写正文前按目标行局部 od_read。始终使用最新的 expectedRevision。"
       : "你是文档写作会话摘要压缩器。请将以下多轮对话与工具执行记录浓缩成精炼的中文上下文摘要，务必保留文档目标、已确定的样式规范、关键数据口径和重要结论。",
     messages: [
       {

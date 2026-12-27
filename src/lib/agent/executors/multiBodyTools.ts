@@ -30,6 +30,7 @@ function snapshot(store: AgentStoreState, sectionId?: string) {
   if (slice.error) throw new Error(slice.error);
   return {
     key, pending, doc, policy, numbering, lineMap, xml, sectionId, selected: new Set(store.selectedBlockIds),
+    nativeRegions: store.activeNativeTemplate?.slotMeta?.kind === "bodyTag",
     startLine: slice.startLine, endLine: slice.endLine, totalLines: slice.totalLines,
     revision: "multi_" + slice.revision, docRevision: "multi_" + slice.docRevision,
   };
@@ -80,13 +81,35 @@ function search(view: Snapshot, args: Args) {
     totalHits: hits.length, truncated, hits });
 }
 
+// Give the model the exact IDs and revision for one local read. Never echo a
+// long paragraph or suggest replacing a span that carries inline formatting.
+function paragraphExample(view: Snapshot, target: ReturnType<typeof targetsFor>[number], region: string) {
+  const { ownerId, blockId } = target;
+  const block = view.doc.blocks.find(b => b.id === blockId);
+  if (block?.type !== "paragraph" || block.artwork) return {};
+  const [run] = block.runs;
+  const simple = !run || (block.runs.length === 1 && Object.keys(run).length === 1 &&
+    /^[^<>&\r\n]{1,120}$/u.test(run.text));
+  return {
+    editHint: `${region}。此 od_edit 示例使用 docRevision，不传 sectionId、action 或 fieldKey。替换所有【占位内容】，保留 XML 标记并转义特殊字符。`,
+    od_edit: {
+      summary: "修改正文", expectedRevision: view.docRevision,
+      edits: [{ ownerId, blockId,
+        oldText: simple ? `${run?.text ?? ""}</p>` : "【从本段复制唯一的原文片段】",
+        newText: simple ? "【待写正文】</p>" : "【替换后的片段】",
+      }],
+    },
+  };
+}
+
 function read(view: Snapshot, args: Args, tree: boolean) {
   only(args, tree ? [] : ["sectionId", "startLine", "endLine"]);
   const { startLine = view.startLine, endLine = view.endLine } = args;
   requireInput(typeof startLine === "number" && Number.isSafeInteger(startLine) &&
     typeof endLine === "number" && Number.isSafeInteger(endLine) &&
     startLine >= view.startLine && endLine <= view.endLine && startLine <= endLine, "读取行号超出范围。");
-  const targets = targetsFor(view).filter(t => t.endLine >= startLine && t.startLine <= endLine);
+  const all = targetsFor(view);
+  const targets = tree ? all : all.filter(t => t.endLine >= startLine && t.startLine <= endLine);
   // Use the same disambiguated names as the writing form. A block alone
   // cannot distinguish two independent blank cells in the same table.
   const rows = view.policy.form ? writingFieldRows(view.policy.form) : [];
@@ -99,17 +122,45 @@ function read(view: Snapshot, args: Args, tree: boolean) {
     multiBody: true, targets, fields, hasPendingDiff: !!view.pending,
     docRevision: view.docRevision, revision: view.revision, totalLines: view.totalLines,
   };
+  const regions = new Map(view.policy.owners.filter(o => o.kind === "writable")
+    .map((o, i) => [o.id, `第 ${i + 1} 处可写正文`]));
   if (tree) {
     const sections = buildVirtualOutlineFromAst(view.doc.blocks, view.lineMap, view.numbering);
-    return toolOk({ ...common, title: view.doc.title, blockCount: view.doc.blocks.length, sections });
+    const header = { ...common, title: view.doc.title, blockCount: view.doc.blocks.length };
+    if (!view.nativeRegions) return toolOk({ ...header, sections });
+
+    // Native forms can contain hundreds of fixed blocks between two writing regions.
+    // Reduce discovery only. Reads, search, revision checks and replay use the full snapshot.
+    const hosts = new Set(fields.flatMap(f => f.blockIds));
+    const visible = targets.flatMap((target, i) => {
+      if (!target.writable) return target.selected || hosts.has(target.blockId) ? [target] : [];
+      const block = view.doc.blocks[i];
+      const empty = block.type === "paragraph" && !block.artwork && block.runs.length === 0;
+      return [{ ...target, writingRegion: regions.get(target.ownerId), ...(empty && { emptyParagraph: true }) }];
+    });
+    return toolOk({
+      ...header, targets: visible, omittedTargetCount: targets.length - visible.length,
+      targetScope: "仅列出可写块、选中块和填写项所在块。填写用 fields，正文按 startLine 和 endLine 逐块 od_read，其他内容用 od_search 定位。固定内容不能修改或删除。要求改固定说明时直接说明限制并停止，不得改写别处补偿。",
+      sections: sections.map(({ blockIds: _ids, ...section }) => section),
+      ...(fields.length > 0 && {
+        editHint: "以下 od_edit 仅示范填写项。只保留用户指定的项，替换所有【占位内容】，不传 action。写正文请先局部 od_read。",
+        od_edit: {
+          summary: "填写指定项", expectedRevision: view.docRevision,
+          edits: fields.map(({ fieldKey }, i) => ({ fieldKey, newText: `【第${i + 1}项待填值】` })),
+        },
+      }),
+    });
   }
   const content = view.xml.split("\n").slice(startLine - 1, endLine).join("\n");
-  return toolOk({ ...common, sectionId: view.sectionId, startLine, endLine, content: formatNumberedXml(content, startLine) });
+  const local = view.nativeRegions && targets.length === 1 && targets[0].writable &&
+    targets[0].startLine === startLine && targets[0].endLine === endLine && regions.get(targets[0].ownerId);
+  return toolOk({ ...common, sectionId: view.sectionId, startLine, endLine, content: formatNumberedXml(content, startLine),
+    ...(local && paragraphExample(view, targets[0], local)) });
 }
 
-function stale() {
-  return toolErr({ code: "OD_REVISION_CONFLICT", ok: false, conflict: true,
-    error: "文档、区域或待审版本已变更，请重新读取目标和版本。" });
+function stale(reason = "文档、区域或待审版本已变更。") {
+  const error = reason + "请核对最新内容，不得覆盖后来的人工改动。若原值有变化，先征询用户，不要自动重试。";
+  return toolErr({ code: "OD_REVISION_CONFLICT", ok: false, conflict: true, error });
 }
 
 async function execute(name: OdName, args: Args, store: AgentStoreState) {
@@ -119,8 +170,16 @@ async function execute(name: OdName, args: Args, store: AgentStoreState) {
     const view = snapshot(store, sectionId);
     if (name === "od_tree" || name === "od_read") return read(view, args, name === "od_tree");
     if (name === "od_search") return search(view, args);
-    if (args.expectedRevision !== view.revision) return stale();
+    if (args.expectedRevision !== view.revision) {
+      if (!view.nativeRegions) return stale();
+      const reason = args.expectedRevision === undefined ? "缺少" : "无效或过期的";
+      return stale(`${reason}顶层 expectedRevision。填写项用 od_tree，正文用局部 od_read 的最新示例，不传 action。`);
+    }
     requireInput(typeof args.summary === "string" && args.summary.trim(), "请提供修改摘要。");
+    if (view.nativeRegions && name === "od_edit" && Array.isArray(args.edits)) {
+      requireInput(!args.edits.some(edit => edit && Object.hasOwn(edit, "action")),
+        "多正文的 edits 中请删除 action。填写项按 od_tree 末尾的 od_edit 示例，正文按局部 od_read 示例。");
+    }
     const operations = name === "od_write" ? sourceWrite(view, args) : batchEdits(view, args);
     const issue = await store.applyAgentProposal(args.summary, {
       key: view.key, operations, ...(view.pending && { parentToken: view.pending.token }),

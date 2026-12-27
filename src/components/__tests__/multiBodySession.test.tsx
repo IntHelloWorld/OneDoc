@@ -14,9 +14,7 @@ import type { MultiBodyPolicy, MultiBodySession } from "../../types/style";
 import { DocumentCanvas } from "../canvas/DocumentCanvas";
 import { TitleBar } from "../titlebar/TitleBar";
 
-const bridge = vi.hoisted(() => ({
-  invoke: vi.fn(), pick: vi.fn(), read: vi.fn(), session: vi.fn(),
-}));
+const bridge = vi.hoisted(() => ({ invoke: vi.fn(), pick: vi.fn(), read: vi.fn(), session: vi.fn() }));
 vi.mock("pdfjs-dist", () => ({ GlobalWorkerOptions: {} }));
 vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({}));
 vi.mock("@tauri-apps/api/core", async original => ({
@@ -145,7 +143,9 @@ describe("checked multi-body writing sessions", () => {
     expect(state().updateDocument({ ...p.document, blocks: [] })).toBe(false);
     const tree = await executeTool("od_tree", "{}");
     expect(tree.isError).toBe(false);
-    expect(JSON.parse(tree.result).targets.map((t: { writable: boolean }) => t.writable))
+    if (mode === "regions") expect(JSON.parse(tree.result)).toMatchObject({ omittedTargetCount: 1, targets: [{ writable: true }, { writable: true }] });
+    const full = mode === "regions" ? await executeTool("od_read", "{}") : tree;
+    expect(JSON.parse(full.result).targets.map((t: { writable: boolean }) => t.writable))
       .toEqual(fields ? [true, false, true, true] : [true, false, true]);
     expect(await state().exportActiveRedlineDocx()).toBeNull();
     expect(bridge.invoke).toHaveBeenCalledTimes(1);

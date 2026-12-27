@@ -1,3 +1,6 @@
+const EDIT_REVISION_RULE =
+  "仅当 od_tree 含 writing 且 edits 使用 action 时才用 writing.revision。正文 XML 传 sectionId 时用 od_read 的 revision，否则用 docRevision。多正文禁止传 action。";
+
 /**
  * Single Source of Truth for all 13 OneDoc Agent tool contracts.
  * Consumed by both `agent-sidecar/src/tools.ts` and the frontend via `@onedoc/agent-protocol`.
@@ -66,7 +69,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
     name: "od_edit",
     label: "精准批量编辑文档 XML",
     description:
-      "【首选】整批提交审阅。若 od_tree 提供 writing，用 writing.revision 作 expectedRevision，edits 每项用 action 指定填写、增行或建表，不混用 XML 或 sectionId。否则按唯一 oldText 或绝对行号编辑。行号或多正文必须提供 expectedRevision。多正文指定 ownerId 与 blockId 或单独用 fieldKey。普通文档不写 id。",
+      `【首选】整批提交审阅。多正文 multiBody=true 必须传顶层 expectedRevision，正文指定 ownerId 与 blockId，填写项单独用 fieldKey。${EDIT_REVISION_RULE}结构化填写、增行或建表的 action 不混用 XML 或 sectionId。普通文档不写 id，按唯一 oldText 或绝对行号编辑。行号必须提供 expectedRevision。`,
     parameters: {
       type: "object",
       properties: {
@@ -80,7 +83,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
             type: "object",
             properties: {
               action: { type:"string", enum:["field","rowValue","appendRow","newTable"],
-                description:"field 指定 fieldKey 和 newText，rowValue 另传 blockId 与 rowId。appendRow 指定 blockId，可附 values。newTable 传 afterBlockId、layoutId、headers、rows，可附 caption。" },
+                description:"仅 od_tree 含 writing 对象时使用，多正文禁止传 action。field 指定 fieldKey 和 newText，rowValue 另传 blockId 与 rowId。appendRow 指定 blockId，可附 values。newTable 传 afterBlockId、layoutId、headers、rows，可附 caption。" },
               rowId: { type:"string",description:"来自 writing.rowPatterns 的已有行标识" },
               values: { type:"array", items:{type:"object",additionalProperties:false,properties:{
                 fieldKey:{type:"string"},newText:{type:"string"},
@@ -96,7 +99,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
               oldText: {
                 type: "string",
                 description:
-                  "待替换的原始 XML 片段（不含行号前缀，必须在目标节或全文中唯一匹配；可与 startLine/endLine 配合校验）",
+                  "待替换的原始 XML 片段（不含行号前缀，多正文须在指定块内唯一匹配，普通文档须在目标节或全文中唯一匹配；可与 startLine/endLine 配合校验）",
               },
               startLine: {
                 type: "number",
@@ -128,7 +131,7 @@ export const ONEDOC_TOOL_DEFINITIONS = [
         expectedRevision: {
           type: "string",
           description:
-            "od_read 返回的乐观锁 revision（传 sectionId 时传节级 revision，否则传 docRevision；任一 edit 使用 startLine/endLine 时必填）",
+            `多正文或按行编辑时必填。${EDIT_REVISION_RULE}`,
         },
       },
       required: ["summary", "edits"],

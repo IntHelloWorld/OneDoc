@@ -97,7 +97,11 @@ describe("multi-body tool context in both runtime channels", () => {
     open({ pending });
     const prompt = buildSystemPrompt();
     expect(prompt.startsWith("[multi-body-v1]")).toBe(true);
-    for (const name of ["od_tree", "od_read", "targets", "ownerId", "blockId", "fieldKey", "expectedRevision", "docRevision"]) {
+    for (const name of [
+      "od_tree", "od_read", "targets", "ownerId", "blockId", "fieldKey", "expectedRevision", "docRevision",
+      "startLine", "endLine", "writingRegion", "emptyParagraph", 'oldText="</p>"', 'newText="正文</p>"', "不传 action",
+      "固定内容不能修改或删除", "说明限制并停止", "不可改写其他位置补偿", "先征询用户",
+    ]) {
       expect(prompt).toContain(name);
     }
     for (const stale of ["<od-doc", "PRIVATE_", key.path, id(1), "禁止编写"]) expect(prompt).not.toContain(stale);

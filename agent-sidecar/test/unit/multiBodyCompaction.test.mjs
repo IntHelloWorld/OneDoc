@@ -39,7 +39,7 @@ test("multi-body summaries omit historical tool results both during a turn and a
   for (const [prompt, multiBody] of [["[multi-body-v1]\nWrite", false], ["Default", true]]) {
     const ctx = await summarize(prompt, multiBody);
     assert.ok(!JSON.stringify(ctx).includes(privateData));
-    assert.match(ctx.systemPrompt, /od_tree.*od_read.*expectedRevision/);
+    assert.match(ctx.systemPrompt, /od_tree.*fields.*docRevision.*局部 od_read.*expectedRevision/);
   }
 });
 

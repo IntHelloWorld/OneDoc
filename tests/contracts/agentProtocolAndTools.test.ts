@@ -181,6 +181,15 @@ describe("agentProtocolAndTools: tool registry parity & Pi Sidecar tool executio
     expect([...CUSTOM_API_PROTOCOLS]).toEqual([...FE_CUSTOM_API_PROTOCOLS]);
   });
 
+  it("reserves writing.revision for action batches even when the document also allows XML edits", () => {
+    const edit = ONEDOC_TOOL_DEFINITIONS.find(def => def.name === "od_edit")!;
+    for (const hint of [edit.description, edit.parameters.properties.expectedRevision.description]) {
+      expect(hint).toMatch(/od_tree 含 writing 且 edits 使用 action.*才用 writing\.revision/);
+      expect(hint).toMatch(/正文 XML.*sectionId.*od_read 的 revision.*docRevision/);
+      expect(hint).toContain("多正文禁止传 action");
+    }
+  });
+
   it("wires Sidecar listeners and executes pi-tool-request -> od_tree / od_read / od_search / od_edit -> tool_call_result", async () => {
     const { useAppStore } = await import("../../src/store/useAppStore");
     const { ensurePiSidecarWired } = await import("../../src/lib/agent");

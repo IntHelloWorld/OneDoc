@@ -136,7 +136,7 @@ All thirteen tools share the [typed registry](../../src/lib/agent/toolRegistry.t
 
 | Tool | Scope | Authority and result |
 | --- | --- | --- |
-| `od_tree` | Document | Return the virtual outline, revision, ordered targets and declared fields. |
+| `od_tree` | Document | Return the virtual outline, revision, ordered targets and declared fields. Native regions use the focused discovery scope below. |
 | `od_read` | Document, section or line slice | Include canonical block IDs and report intersecting targets, even when one heading spans several owners. |
 | `od_search` | Document | Search visible text including filled occurrences and fixed prose. Return a matching block once with its owner, heading and source lines. |
 | `od_edit` | Explicit blocks or values | Resolve all changes against one snapshot and submit a single atomic proposal. |
@@ -150,7 +150,17 @@ All thirteen tools share the [typed registry](../../src/lib/agent/toolRegistry.t
 | `export_docx` | Committed document | Use [checked delivery](./IPC_AND_SIDECAR_RPC.md#checked-writing-output) only after review. |
 | `export_pdf` | Committed document | Require a confirmed saved path. A pending print produces no file receipt. |
 
+For checked `native-regions-v1` writing sessions, `od_tree.targetScope` describes the returned subset. The tree lists every writable block, every selected block and every field host in document order, once per block. `omittedTargetCount` counts all other blocks. The total `blockCount` and section spans still describe the full document. Each section omits its redundant `blockIds` array. Earlier multi-body sessions retain the full target and section lists. In either format, `od_search` still finds fixed content and `od_read` still returns all targets intersecting the requested range.
+
+Each writable target in the native tree carries a `writingRegion` label such as `第 1 处可写正文`. The number follows the editor's order of writable regions. Use the target's `startLine` and `endLine` for a focused `od_read` before editing. A paragraph with no runs or artwork has `emptyParagraph: true`. After confirming the empty element, replace only `</p>` with `New text</p>` inside that block, escaping XML characters in the text. This preserves the opening tag, ID, indentation and layout attributes even when several paragraphs are blank.
+
 In both `od_tree` and `od_read`, each declared multi-body field reports its `fieldKey`, the same disambiguated `label` shown by the writing form, an optional live `value`, the allowed operation, `blockIds` and `locations`. Each location names its `blockId` and, for a table, its zero-based origin `cell` with `row` and `col`. These coordinates describe the field. Only a verified key permits a fill. Authoring examples and original XML stay outside this response.
+
+A field-only proposal can use the current tree and `docRevision` directly. Submit only `fieldKey` and plain `newText` for each field. Even a read-only host can contain an authorized field. Omit `sectionId` for batches containing fields. Multi-body edits use no `action` discriminator.
+
+Native-region replies can end with an `editHint` and an `od_edit` argument example. A tree with fields shows the live keys in form order. Keep only requested fields. An exact read of one writable paragraph without artwork shows its owner and block. All examples use `docRevision` and omit `sectionId`, even when a section or block ID located the read. The paragraph example supplies an exact XML suffix for an empty paragraph or a single plain run of at most 120 characters without line breaks or XML metacharacters. For other text, choose a unique fragment from the read and preserve formatting. Replace all placeholder text before submitting. Examples grant no authority. Missing or stale revisions still return `OD_REVISION_CONFLICT` and attempts to use single-body actions still return `OD_PROTECTED` with a valid revision.
+
+When asked to change or remove a fixed instruction, explain the restriction and stop. Leave other locations unchanged. After a revision conflict check the current content. If the original value changed, ask the user before proposing another edit to preserve intervening manual work.
 
 Each target reports `ownerId`, `blockId`, `writable`, `operations`, `startLine` and `endLine`. A section or line range only narrows a read. Both writes require `summary` and `expectedRevision`. Supply `od_read.revision` with the same `sectionId`, otherwise use `docRevision`. The opaque revision binds the canonical XML to the active document, native session, disk and writing revisions, generation and pending token. A section also binds its own ID. Re-read after every decision, undo, save or switch. Conflicts return `OD_REVISION_CONFLICT` and `conflict: true`. Invalid scope returns `OD_PROTECTED`. Both errors set `isError: true` and preserve the valid pending review.
 
@@ -162,7 +172,7 @@ For each [batch edit](../../src/lib/agent/executors/multiBodyEdits.ts), name the
 
 With no pending review, `od_tree.writing` describes an eligible single-body writing snapshot or a document with a reusable table layout. [Discovery](../../src/store/services/writingActions.ts) lists built-in typography roles, current block IDs and types, editable fields and their linked occurrences, approved patterns with ordered row IDs, and reusable layout IDs, names and fixed column counts where applicable. Cell and row coordinates are zero-based. Selection is a hint. Use stable IDs and ask the writer when multiple targets fit. The model receives no master, example blocks, private assets or authoring offsets.
 
-Pass the opaque `writing.revision` as `expectedRevision` to `od_edit`, with a single-line `summary` of up to 256 UTF-16 units and 1–128 `edits`. Every item in this mode supplies an `action`. Do not mix XML locators, section IDs or multi-body owners into the batch.
+Use `writing.revision` as `expectedRevision` only when `od_tree` returns `writing` and every item in the `od_edit` batch supplies an `action`. Submit a single-line `summary` of up to 256 UTF-16 units and 1–128 `edits`. Do not mix XML locators, section IDs or multi-body owners into the batch. For body XML edits in the same document use `od_read.revision` with the corresponding `sectionId`, or `docRevision` without one. Multi-body edits never carry `action`.
 
 | Action | Other properties | Meaning |
 | --- | --- | --- |
