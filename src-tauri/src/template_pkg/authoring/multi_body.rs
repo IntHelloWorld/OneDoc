@@ -308,16 +308,17 @@ pub(crate) struct OpenMaster {
 }
 
 impl OpenMaster {
+    pub(crate) fn native(&self) -> bool {
+        self.entry
+            .slot_meta
+            .as_ref()
+            .is_some_and(|s| s.kind == TemplateSlotKind::BodyTag)
+    }
+
     /// Only a native form has proof text in the Word carrier itself.
     /// Derive a separate allowlisted layout before sealing the fresh instance.
     pub(crate) fn writing_layout(&self) -> Result<std::borrow::Cow<'_, [u8]>, String> {
-        if self.body.form.is_none()
-            || !self
-                .entry
-                .slot_meta
-                .as_ref()
-                .is_some_and(|s| s.kind == TemplateSlotKind::BodyTag)
-        {
+        if self.body.form.is_none() || !self.native() {
             return Ok(std::borrow::Cow::Borrowed(&self.shell_bytes));
         }
         let (mut shell, _) = validate_managed_odtpl_bytes(&self.shell_bytes)?;

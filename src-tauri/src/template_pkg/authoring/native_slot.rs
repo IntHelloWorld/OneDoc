@@ -387,6 +387,9 @@ fn check_extraction(
     let mut fixed_tail = String::new();
     let mut remaining = later.iter().peekable();
     let mut shapes = vml::Inventory::default();
+    let mut writing_links = HashSet::new();
+    let mut namespaces = shell.doc_root_attrs.clone();
+    namespaces.extend(shell.body_attrs.clone());
     for (range, mut saved) in [
         (0..start, shell.prefix_xml.as_str()),
         (end..children.len(), shell.suffix_xml.as_str()),
@@ -402,6 +405,13 @@ fn check_extraction(
                 if !later.is_empty() && index >= end {
                     fixed_tail.push_str(raw);
                 }
+            } else {
+                writing_links.extend(
+                    crate::template_pkg::body_sanitize::collect_referenced_rids_ns(
+                        raw,
+                        &namespaces,
+                    ),
+                );
             }
             saved = saved
                 .strip_prefix(raw)
@@ -411,10 +421,11 @@ fn check_extraction(
             return Err(INVALID.into());
         }
     }
-    shapes.finish()?;
+    let fixed_images = shapes.finish()?;
     if !later.is_empty() {
         // A v5 layout keeps the fixed children once. Later writing spans
         // come only from the ordered converter, never the carrier shell.
+        pictures::remove_writing_links(shell, &writing_links, &fixed_images)?;
         shell.suffix_xml = fixed_tail;
     }
     Ok(())

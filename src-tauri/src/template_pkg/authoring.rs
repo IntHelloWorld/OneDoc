@@ -159,7 +159,6 @@ fn validate_content(master: &Master) -> Result<(), String> {
             if meta.role_map == crate::models::DotxRoleMap::default()
                 && master.protection.is_none()
                 && master.form.is_none()
-                && master.example_ids.is_empty()
                 && !blocks.is_empty()
                 && !blocks
                     .iter()
@@ -270,7 +269,7 @@ fn write_parts(
         }
     }
     examples::validate(
-        &master.ordinary_blocks,
+        master.ordinary_blocks.iter(),
         &master.example_ids,
         master.protection.as_ref(),
         master.form.as_ref(),

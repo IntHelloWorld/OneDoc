@@ -1,21 +1,34 @@
 import { hasAssignableHosts, isAssignableBlock, type RailRange } from "../../lib/studioPageMap/selection";
+import type { DocBlock } from "../../types/document";
 import type { StudioDirectChanges, StudioDirectContent, StudioDirectOperation } from "../../types/studioPageMap";
 
 type ExampleOperation = Extract<StudioDirectOperation, { type: "setExamples" }>;
+const invalid = "示例范围与当前模板不符，请重新打开模板。";
 
-export function validateExamples(content: StudioDirectContent) {
-  const { exampleIds, blocks, protection, form } = content;
+export function validateExampleMembers(blocks: DocBlock[], exampleIds?: string[]) {
   if (exampleIds === undefined) return;
-  const invalid = "示例范围与当前模板不符，请重新打开模板。";
   if (!Array.isArray(exampleIds) || !exampleIds.length) throw Error(invalid);
   const examples = new Set(exampleIds);
+  if (examples.size !== exampleIds.length || exampleIds.some(id => typeof id !== "string" || !id)) throw Error(invalid);
   let i = 0;
   for (const block of blocks) {
     if (examples.has(block.id) && (exampleIds[i++] !== block.id || !isAssignableBlock(block))) {
       throw Error(invalid);
     }
   }
-  if (i !== exampleIds.length || (!content.owners && (protection?.prefixIds.some(id => examples.has(id)) ||
+  if (i !== exampleIds.length) throw Error(invalid);
+}
+
+export function validateExamples(content: StudioDirectContent) {
+  const { exampleIds, blocks, protection, form, owners } = content;
+  validateExampleMembers(blocks,exampleIds);
+  if (!exampleIds) return;
+  const examples = new Set(exampleIds);
+  if (content.nativeFixed && owners) {
+    const writable = new Set(owners.flatMap(o => o.fixed ? [] : o.blockIds));
+    if (exampleIds.some(id => !writable.has(id))) throw Error(invalid);
+  }
+  if ((!owners && (protection?.prefixIds.some(id => examples.has(id)) ||
       protection?.suffixIds.some(id => examples.has(id)))) || form?.occurrences.some(o => examples.has(o.blockId))) {
     throw Error(invalid);
   }
@@ -23,7 +36,7 @@ export function validateExamples(content: StudioDirectContent) {
 
 // The save dialog may be opened in the original view or before Word has
 // finished printing. Count from the pinned membership and local history.
-export function retainedExamples(initial?: string[], changes?: StudioDirectChanges) {
+function retainedIds(initial?: string[], changes?: StudioDirectChanges) {
   const ids = new Set(initial);
   for (const op of changes?.operations ?? []) {
     if (op.type === "remove" || (op.type === "layout" && !op.insert && !op.block)) {
@@ -35,7 +48,44 @@ export function retainedExamples(initial?: string[], changes?: StudioDirectChang
       else ids.delete(id);
     }
   }
-  return ids.size;
+  return ids;
+}
+
+export function retainedExamples(initial?: string[], changes?: StudioDirectChanges) {
+  return retainedIds(initial,changes).size;
+}
+
+/** Native mark/restore never replace a block or change its ID. Match each
+ * fresh authoring print against the pinned membership plus local history. */
+export function checkNativeExamples(content: StudioDirectContent, initial?: string[], changes?: StudioDirectChanges) {
+  const expected = retainedIds(initial,changes);
+  if (expected.size !== (content.exampleIds?.length ?? 0) || content.exampleIds?.some(id => !expected.has(id))) {
+    throw Error(invalid);
+  }
+}
+
+function nativeAction(content: StudioDirectContent, index: number, ids: string[]) {
+  const { blocks, owners, protection, form } = content;
+  if (!ids.length || !Number.isSafeInteger(index) || index < 0 || ids.some((id,i) => {
+    const block = blocks[index+i];
+    return !block || block.id !== id || !isAssignableBlock(block);
+  })) return;
+  const selected = new Set(ids);
+  if (owners) {
+    const matches = owners.filter(o => o.blockIds.some(id => selected.has(id)));
+    if (matches.length !== 1 || matches[0].fixed) return;
+    const writable = new Set(matches[0].blockIds);
+    if (!ids.every(id => writable.has(id))) return;
+  }
+  if (protection?.prefixIds.some(id => selected.has(id)) || protection?.suffixIds.some(id => selected.has(id)) ||
+      form?.occurrences.some(at => selected.has(at.blockId))) return;
+  const marked = new Set(content.exampleIds);
+  return ids.every(id => marked.has(id)) ? "restore" : "mark";
+}
+
+export function validateNativeExampleOperation(content: StudioDirectContent, op: ExampleOperation) {
+  if ((op.action !== "mark" && op.action !== "restore") || op.id !== op.ids[0] || op.unlockIds.length || op.unbindIds.length ||
+      nativeAction(content,op.index,op.ids) !== op.action) throw Error(invalid);
 }
 
 export interface ExamplePlan {
@@ -48,6 +98,13 @@ export function examplePlan(content: StudioDirectContent, range: RailRange): Exa
   const index = range.units[0]?.owner.unit?.ordinal;
   if (index === undefined || !hasAssignableHosts(range,content)) return { requests: [] };
   const ids = range.units.map(u => u.owner.blockId);
+  const request: ExampleOperation = {
+    type:"setExamples", index, id:ids[0], ids, action:"mark", unlockIds:[], unbindIds:[],
+  };
+  if (content.nativeFixed) {
+    const action = nativeAction(content,index,ids);
+    return { requests: action ? [{ ...request, action }] : [] };
+  }
   if (form?.repeatRows?.some(rule => ids.includes(rule.blockId))) {
     return { requests:[], issue:"请先取消重复行设置，再将表格设为示例。" };
   }
@@ -57,9 +114,6 @@ export function examplePlan(content: StudioDirectContent, range: RailRange): Exa
     if (owners.length !== 1 || owners[0].fixed) return { requests:[] };
   }
   const marked = new Set(exampleIds);
-  const request: ExampleOperation = {
-    type:"setExamples", index, id:ids[0], ids, action:"mark", unlockIds:[], unbindIds:[],
-  };
   if (ids.every(id => marked.has(id))) {
     const owner = content.owners?.find(o => o.blockIds.includes(ids[0]));
     const removable = !owner || content.blocks.some(b => b.type !== "section_break" && b.type !== "page_break"

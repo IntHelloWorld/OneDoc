@@ -293,7 +293,7 @@ fn build_master(
         .collect();
     if let Some(changes) = changes {
         if shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag {
-            use crate::models::StudioDirectOperation as Op;
+            use crate::models::{StudioDirectOperation as Op, StudioExampleAction};
             let fixed: std::collections::HashSet<_> = owners
                 .iter()
                 .flat_map(|p| p.visible(&blocks))
@@ -313,6 +313,15 @@ fn build_master(
                                 | DocBlock::Heading { .. }
                                 | DocBlock::Paragraph { artwork: None, .. }
                         ) => {}
+                    // Neither the partition nor any field can be changed by
+                    // an example operation. Replay checks the exact range
+                    // and, for v5, a single writable owner.
+                    Op::SetExamples(change)
+                        if matches!(
+                            change.action,
+                            StudioExampleAction::Mark | StudioExampleAction::Restore
+                        ) && change.unlock_ids.is_empty()
+                            && change.unbind_ids.is_empty() => {}
                     Op::Bind {
                         id,
                         definition: Some(_),
@@ -323,7 +332,7 @@ fn build_master(
                         if fixed.contains(id) => {}
                     _ => {
                         return Err(concat!(
-                            "保留原稿固定区的模板目前仅支持修改可编辑区内的普通段落和标题文字，",
+                            "保留原稿固定区的模板仅支持在可编辑区修改文字、标记或恢复示例，",
                             "或在多区模板的固定内容中设置独立填写项"
                         )
                         .into())

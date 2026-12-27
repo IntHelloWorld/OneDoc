@@ -298,7 +298,10 @@ function StudioModeBConfirmModalBody({
           </p>}
           {directAuthoring && nativeFixed && (
             <p data-testid="studio-native-fixed-save" className="rounded-lg bg-blue-50 px-3 py-2 text-blue-900 leading-5">
-              模板和新建文档将保留可写区的原文及修改，也保留选区外的原文和版式。新建文档只能在可写区内写作，请先核对全部内容和个人信息。
+              模板保留示例和初始内容，分享前请核对个人信息。新建文档保留固定内容和可写区的初始内容，填写项只带入设定的初始值。
+              {!!exampleCount && <strong className="mt-2 block text-amber-900" data-testid="studio-save-examples">
+                {exampleCount} 项仅作示例的内容会随模板保存和导出，新建文档不含这些示例。可在「新建文档效果」中核对。
+              </strong>}
             </p>
           )}
           {directAuthoring && !nativeFixed && (

@@ -85,6 +85,7 @@ async function checkImage(uri: string) {
 function actions(content: StudioDirectContent, feedback: RailFeedback) {
   const range = feedback.selection;
   if (content.nativeFixed && (!range || range.units.length !== 1 || (!feedback.editable && !feedback.canBind))) {
+    if (range && range.units.length > 1) return { hint: "设置示例时，请在同一个可写区内选择完整内容。" };
     return { hint: content.owners ? "编辑正文，或选择固定文字、单元格设置填写项。"
       : "请在可写区选择一个段落或标题。原稿固定内容和版式已锁定。" };
   }
@@ -185,8 +186,8 @@ export function DirectContentEditor({ editor, feedback, sheet, editTrigger, empt
         disabled={disabled || stale} data-testid="studio-edit-remove" onClick={e => open("remove",e.currentTarget)}>
         <Trash2 size={14} />删除{target.label}
       </button>}
+      <DirectExampleActions editor={editor} feedback={feedback} />
       {!content.nativeFixed && <>
-        <DirectExampleActions editor={editor} feedback={feedback} />
         <DirectTableCapture editor={editor} feedback={feedback} />
         <InteriorRangeActions editor={editor} feedback={feedback} />
       </>}

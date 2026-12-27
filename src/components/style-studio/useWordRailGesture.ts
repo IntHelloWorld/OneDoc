@@ -247,7 +247,7 @@ function bind(
     const editable = authoring && selection.editable && (!content?.nativeFixed || isNativeText(content,block));
     const bindable = authoring && selection.editable && content && isNativeFieldHost(content,block);
     if ((editable || bindable) && !viewer.canUse(sheet,selection)) return cancel("stale");
-    const assignable = authoring && !!content && !content.nativeFixed && viewer.canAssign(sheet,selection,content);
+    const assignable = authoring && !!content && viewer.canAssign(sheet,selection,content);
     release();
     // A native picker can outlive the modal, current sheet or even session.
     // Recheck the *original* selection and scroll-adjusted origins on return.
@@ -385,7 +385,7 @@ function bind(
       const focus = start === end ? anchor : stripWitness(end,views,end < start);
       if (anchor && focus) {
         const range = sheet.rail.range(anchor.point,focus.point);
-        if (range && (single || viewer.canAssign(sheet,range,content,true))) {
+        if (range && (single || viewer.canAssign(sheet,range,content,!content.nativeFixed))) {
           baseline = views.map(anchored);
           commit(range);
           reveal(focus.local);

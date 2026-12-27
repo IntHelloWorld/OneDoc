@@ -276,7 +276,7 @@ pub(super) fn apply(
             return Err("请先解除表格的增行设置".into());
         }
         crate::template_pkg::authoring::examples::validate(
-            blocks,
+            blocks.iter(),
             example_ids,
             protection.as_ref(),
             form.as_ref(),

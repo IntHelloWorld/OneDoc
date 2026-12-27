@@ -8,6 +8,7 @@ import { getModalStackDepth } from "../common/ModalDialog";
 import { fixedGrid, type CellOperation } from "./directCellPlan";
 import { isNativeText } from "./directEditTarget";
 import { validateNativeFieldOperation } from "./directFieldPlan";
+import { validateNativeExampleOperation } from "./directExamplePlan";
 import { applyStyleChange, type DirectStyleChange } from "./directStyleCapture";
 import type { useStyleStudioDraft } from "./useStyleStudioDraft";
 import { useStudioWindowClose } from "./useStudioHistory";
@@ -58,9 +59,11 @@ function appendChanges(
     for (const op of added) {
       if (op.type === "bind" || op.type === "editField" || op.type === "unbind") {
         validateNativeFieldOperation(content,op);
+      } else if (op.type === "setExamples") {
+        validateNativeExampleOperation(content,op);
       } else if (op.type !== "update" || !isNativeText(content,content.blocks[op.index]) ||
           op.block.type !== content.blocks[op.index].type || op.block.id !== op.id) {
-        throw Error("当前草稿仅支持编辑可写区文字或设置允许的填写项。");
+        throw Error("当前草稿仅支持编辑可写区文字、切换示例用途或设置允许的填写项。");
       }
     }
   }

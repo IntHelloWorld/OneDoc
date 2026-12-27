@@ -196,7 +196,7 @@ export function WordTargetInspector({ viewer, state, locate, controls, placehold
           className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-700">
           <Pilcrow size={14} />标记
         </button>}
-        {sheet && active && !active.content.nativeFixed && <button type="button" data-testid="studio-rail-toggle-purpose" aria-label="显示模板用途"
+        {sheet && active && <button type="button" data-testid="studio-rail-toggle-purpose" aria-label="显示模板用途"
           title="显示固定范围和仅作示例的内容" aria-pressed={purposes} onClick={() => setPurposes(!purposes)}
           className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-700">
           <Tags size={14} />用途

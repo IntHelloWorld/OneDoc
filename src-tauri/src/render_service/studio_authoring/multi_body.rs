@@ -38,7 +38,13 @@ impl CheckedMaster {
         updated_at: &str,
     ) -> Result<WritingInstance, String> {
         let master = &self.0;
-        let initial = package::project(&master.body, &master.entry.profile.id, title, updated_at)?;
+        let initial = package::project(
+            &master.body,
+            &master.entry.profile.id,
+            title,
+            updated_at,
+            master.native(),
+        )?;
         let layout = master.writing_layout()?;
         let snapshot = package::seal(&layout, &initial)?;
         let revision = compute_template_revision(&snapshot);

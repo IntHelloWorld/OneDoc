@@ -247,7 +247,11 @@ fn refuses_incompatible_permissions_and_owner_packages() {
         repeat_rows: vec![],
     };
     assert!(encode_master(&v2, blocks.clone(), None, Some(form), vec![]).is_err());
-    assert!(encode_master(&v2, blocks, None, None, vec!["a".into()]).is_err());
+    let marked = encode_master(&v2, blocks.clone(), None, None, vec!["a".into()]).unwrap();
+    let reopened = open(&marked).unwrap();
+    assert_eq!(reopened.projected_blocks(), [paragraph("b")]);
+    assert_eq!(reopened.writing_bytes, v2);
+    assert!(encode_master(&v2, blocks, None, None, vec!["foreign".into()]).is_err());
     let policy = WritingPolicy {
         version: 1,
         doc_id: "writing".into(),

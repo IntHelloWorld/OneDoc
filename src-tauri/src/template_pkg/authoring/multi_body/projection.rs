@@ -117,7 +117,7 @@ impl<'a> Builder<'a> {
         Ok(id)
     }
 
-    fn owner(&mut self, owner: &MasterOwner) -> Result<MultiBodyOwner, String> {
+    fn owner(&mut self, owner: &MasterOwner, native: bool) -> Result<MultiBodyOwner, String> {
         let id = self.fresh("r_")?;
         let lineage_key = owner.lineage_key.clone();
         let prefix = format!("b_{}_", &id[2..]);
@@ -135,7 +135,18 @@ impl<'a> Builder<'a> {
                     let fresh = self.fresh(&prefix)?;
                     // No field can refer to this newly created paragraph.
                     self.old_ids.push(fresh.clone());
-                    self.blocks.push(blank(fresh, source));
+                    // In a native region the first example can be a picture.
+                    // Prefer a real paragraph in that same empty region.
+                    let style = if native {
+                        owner
+                            .blocks
+                            .iter()
+                            .find(|block| matches!(block, DocBlock::Paragraph { .. }))
+                            .unwrap_or(source)
+                    } else {
+                        source
+                    };
+                    self.blocks.push(blank(fresh, style));
                     needs_start = false;
                 }
                 continue;
@@ -188,13 +199,14 @@ pub(crate) fn project(
     profile_id: &str,
     title: &str,
     updated_at: &str,
+    native: bool,
 ) -> Result<Projection, String> {
     body.validate()?;
     let mut builder = Builder::new(body);
     let owners = body
         .owners
         .iter()
-        .map(|o| builder.owner(o))
+        .map(|o| builder.owner(o, native))
         .collect::<Result<_, _>>()?;
     if occupied_sections(body.owners.iter().flat_map(|o| &o.blocks))
         != occupied_sections(builder.blocks.iter())

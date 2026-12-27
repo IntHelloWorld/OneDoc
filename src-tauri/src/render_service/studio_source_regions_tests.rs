@@ -1,4 +1,6 @@
 use super::*;
+#[path = "studio_source_examples_tests.rs"]
+mod native_examples;
 #[path = "studio_source_fields_tests.rs"]
 mod native_fields;
 use crate::docx_compiler::BookmarkInjectionMode;
@@ -55,11 +57,19 @@ fn source(body: &str) -> Vec<u8> {
 }
 
 fn window(manager: &TemplateStudioSessionManager, req: &mut Request, index: usize) {
+    select(manager, req, index..index + 1);
+}
+
+fn select(
+    manager: &TemplateStudioSessionManager,
+    req: &mut Request,
+    range: std::ops::Range<usize>,
+) {
     req.revision += 1;
     let generation = Uuid::new_v4();
     req.generation = generation.to_string();
     req.pdf_sha256 = format!("{:064x}", req.revision);
-    req.children = vec![index];
+    req.children = range.clone().collect();
     let mut guard = manager.inner.lock().unwrap();
     let entry = guard.sessions.get_mut(&req.session_id).unwrap();
     entry.page_request = Some((req.revision, generation));
@@ -68,7 +78,7 @@ fn window(manager: &TemplateStudioSessionManager, req: &mut Request, index: usiz
         pdf: req.pdf_sha256.clone(),
         members: members(&StudioWordLayout {
             page_count: 1,
-            pages: vec![page(vec![line(index)])],
+            pages: vec![page(range.map(line).collect())],
         }),
         pending: Default::default(),
         environment: "3".repeat(64),

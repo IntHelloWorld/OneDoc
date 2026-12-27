@@ -6,7 +6,7 @@ import { findFragments, hitPage, pagePoint, sameScale, type PageFragment, type P
   type TargetKind, type TargetMap } from "../../lib/studioPageMap/targets";
 import type { Point, StudioDirectContent, StudioWordLayout } from "../../types/studioPageMap";
 import { readPrintedPage } from "./studioPdfObjects";
-import { validateExamples } from "./directExamplePlan";
+import { checkNativeExamples, examplePlan, validateExamples } from "./directExamplePlan";
 import { validateStudioOwners } from "./interiorRangePlan";
 import { validateStudioFields } from "./directFieldPlan";
 import { tableLayoutIssue, validateTableLayouts } from "../../lib/style/tableLayouts";
@@ -271,6 +271,11 @@ class PagePool {
   }
 }
 
+export interface NativeLibraryProof {
+  multiBody: boolean;
+  exampleIds?: string[];
+}
+
 /** Session owner closes the native Studio session separately. A refresh
  * immediately retires all old map bindings, even if its render later fails. */
 export class StudioWordPages {
@@ -280,7 +285,8 @@ export class StudioWordPages {
   private pool?: PagePool;
   private visible: StudioWordPageState = { status: "empty", stale: false };
 
-  constructor(private readonly onChange?: (state: StudioWordPageState) => void) {}
+  constructor(private readonly onChange?: (state: StudioWordPageState) => void,
+    private readonly nativeLibrary?: NativeLibraryProof) {}
 
   get state() { return this.visible; }
 
@@ -351,7 +357,7 @@ export class StudioWordPages {
       if (proof && (layout !== undefined || directContent !== undefined)) throw Error("校样含有意外的编辑信息");
       if (directContent !== undefined || (snapshot.directDraft && snapshot.mode === "authoring")) {
         if (!directContent || !snapshot.directDraft || pagination.mode !== "authoring"
-            || (snapshot.directDraft.changes?.sourceRange !== undefined && directContent.nativeFixed !== true)
+            || ((this.nativeLibrary || snapshot.directDraft.changes?.sourceRange !== undefined) && directContent.nativeFixed !== true)
             || (directContent.nativeFixed !== undefined && typeof directContent.nativeFixed !== "boolean")
             || typeof directContent.baseHash !== "string" || !/^[0-9a-f]{64}$/.test(directContent.baseHash)
             || !Array.isArray(directContent.blocks) || directContent.blocks.some(b => typeof b?.id !== "string"
@@ -361,12 +367,13 @@ export class StudioWordPages {
         }
         validateStudioOwners(directContent);
         const changes = snapshot.directDraft.changes;
-        if (changes?.sourceRange && changes.sourceRegionCount !==
-            directContent.owners?.filter(owner => !owner.fixed).length) {
+        if ((changes?.sourceRange && changes.sourceRegionCount !== directContent.owners?.filter(owner => !owner.fixed).length) ||
+            (this.nativeLibrary && this.nativeLibrary.multiBody !== !!directContent.owners)) {
           throw new Error("页面的可写区数量与原稿选择不一致，请重新确认。");
         }
         validateStudioFields(directContent);
         validateExamples(directContent);
+        if (directContent.nativeFixed) checkNativeExamples(directContent,this.nativeLibrary?.exampleIds,changes);
         const issue = validateTableLayouts(directContent.tableLayouts)
           ?? tableLayoutIssue(directContent.blocks, directContent.tableLayouts);
         if (issue) throw Error(issue);
@@ -444,8 +451,9 @@ export class StudioWordPages {
   }
 
   canAssign(window: RailWindow, range: RailRange, content: StudioDirectContent, interior = false) {
-    if (!content || content.nativeFixed || this.visible.directContent !== content) return false;
+    if (!content || this.visible.directContent !== content) return false;
     const current = this.currentRange(window,range);
+    if (content.nativeFixed) return !interior && !!current && examplePlan(content,current).requests.length === 1;
     return !!current && (interior ? hasRangeHosts(current,content) : hasAssignableHosts(current,content));
   }
 

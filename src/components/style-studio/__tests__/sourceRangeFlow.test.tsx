@@ -56,9 +56,11 @@ const receipt = { sourceRange:"issued", baseHash:"b".repeat(64), operations:[] }
 const review = { reviewId:"checked", startChildIdx:1, endChildIdxExclusive:2, tables:0, totalChildren:3 };
 const lastPrint = () => native.renderStudioPages.mock.calls.at(-1)![0];
 const original = { type:"paragraph" as const, id:"content", runs:[{ text:"x" }] };
+let libraryExamples: string[] | undefined;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  libraryExamples = undefined;
   useAppStore.setState({ ...initial, styleStudioOpen: false, dotxTemplates: [], workspacePath: "C:\\ws" });
   useAppStore.getState().openTemplateStudio({ mode: "create_from_word", intent: "from_exemplar" });
   native.pickStudioCompareSourceFile.mockResolvedValue(source);
@@ -66,6 +68,7 @@ beforeEach(() => {
     if ("templateId" in request) return {
       templateId: request.templateId, templateRevision: request.expectedRevision, shellHash: request.expectedShellHash,
       sessionId: "library", draftDocKey: "saved", ordinaryBlocks:[original], fieldRevision:0,
+      ...(libraryExamples && { exampleIds:libraryExamples }),
     };
     const { sourceFilePath } = request;
     const info = makeSessionInfo();
@@ -87,8 +90,11 @@ beforeEach(() => {
     const reference = req.mode === "reference";
     const changes = req.directDraft?.changes;
     const op = changes?.operations.at(-1);
+    const examples = changes?.operations.slice().reverse().find(o => o.type === "setExamples");
+    const marked = examples ? examples.action === "mark" : req.sessionId === "library" && libraryExamples?.length;
     if (req.mode === "authoring") data.directContent = {
       baseHash: receipt.baseHash, blocks:[op?.type === "update" ? op.block : original],
+      ...(marked && { exampleIds:[original.id] }),
       ...((changes?.sourceRange || req.sessionId === "library") && { nativeFixed:true }),
     };
     if (req.mapPages) data.layout = { pageCount: 1, pages: [{
@@ -141,6 +147,95 @@ async function generate() {
 }
 
 describe("Studio source-first entry", () => {
+  it("marks and undoes a complete native host and sends the same example plan to both proofs and save", async () => {
+    await generate();
+    await select(true);
+    fireEvent.click(control("studio-example-mark"));
+    fireEvent.click(control("studio-example-cancel"));
+    expect(lastPrint().directDraft?.changes).toEqual(receipt);
+    fireEvent.click(control("studio-example-mark"));
+    fireEvent.click(control("studio-example-confirm"));
+    const changes = { ...receipt,operations:[{
+      type:"setExamples",action:"mark",index:0,id:original.id,ids:[original.id],unlockIds:[],unbindIds:[],
+    }] };
+    await screen.findByLabelText("仅作示例");
+    expect(lastPrint().directDraft?.changes).toEqual(changes);
+    fireEvent.click(control("studio-rail-toggle-purpose"));
+    expect(screen.queryByLabelText("仅作示例")).toBeNull();
+    fireEvent.click(control("studio-rail-toggle-purpose"));
+    fireEvent.click(screen.getByLabelText("撤销"));
+    await waitFor(() => expect(lastPrint().directDraft?.changes).toEqual(receipt));
+    await screen.findByTestId("studio-rail-page");
+    expect(screen.queryByLabelText("仅作示例")).toBeNull();
+    fireEvent.click(screen.getByLabelText("重做"));
+    await screen.findByLabelText("仅作示例");
+    for (const [mode,label] of [["complete","完整示例"],["starting","新建文档效果"]]) {
+      fireEvent.click(control("studio-direct-"+mode));
+      await screen.findByLabelText("Word "+label+"第 1 页");
+      expect(lastPrint().directDraft?.changes).toEqual(changes);
+      expect(lastPrint().mapPages).toBeUndefined();
+      expect(screen.queryByTestId("studio-edit-toolbar")).toBeNull();
+      expect(screen.queryByTestId("studio-rail-toggle-purpose")).toBeNull();
+    }
+    native.saveStudioTemplate.mockRejectedValueOnce(Error("Unable to remove sample assets"));
+    fireEvent.click(control("studio-primary-save-btn"));
+    expect((await screen.findByTestId("studio-save-examples")).textContent).toContain("1 项仅作示例");
+    fireEvent.click(screen.getByRole("button",{ name:"确认保存" }));
+    await screen.findByText(/Unable to remove sample assets/);
+    expect(native.saveStudioTemplate.mock.calls[0][0].directChanges).toEqual(changes);
+    expect(screen.getByTestId("studio-dirty-badge")).toBeTruthy();
+    expect(useAppStore.getState().dotxTemplates).toEqual([]);
+  });
+
+  it.each(["restore","regions","count","invalid","owners","missing"])("rechecks saved native sample membership on reopen (%s)", async scenario => {
+    const master = makeSavedEntry("native","Study");
+    master.sourceKind = scenario === "owners" || scenario === "regions" ? "multibody_master" : "direct_master";
+    master.slotMeta = { kind:"bodyTag",hasPrefix:true,hasSuffix:false,slotSectionIndex:0 };
+    master.exampleCount = scenario === "count" ? 2 : 1;
+    libraryExamples = [scenario === "invalid" ? "missing" : original.id];
+    if (scenario === "regions" || scenario === "missing") {
+      const blocks = [original,{ ...original,id:"prompt" },{ ...original,id:"next" }];
+      const open = native.openStudioDraftSession.getMockImplementation()!;
+      native.openStudioDraftSession.mockImplementationOnce(async req => ({ ...await open(req), ordinaryBlocks:blocks }));
+      const print = native.renderStudioPages.getMockImplementation()!;
+      native.renderStudioPages.mockImplementation(async req => {
+        const result = await print(req);
+        if (result.directContent && scenario === "missing") delete result.directContent.exampleIds;
+        if (result.directContent && scenario === "regions") {
+          result.directContent.blocks = blocks;
+          result.directContent.owners = blocks.map(({ id },i) =>
+            ({ id:"r_"+String(i+1).repeat(32),fixed:i === 1,blockIds:[id] }));
+        }
+        return result;
+      });
+    }
+    useAppStore.setState({ styleStudioOpen:false, dotxTemplates:[master] });
+    useAppStore.getState().openTemplateStudio({ mode:"edit_library",intent:"edit_saved_template",templateId:master.id });
+    render(<TemplateStudioOverlay />);
+    if (scenario === "restore" || scenario === "regions") {
+      await select(true);
+      expect(screen.getByLabelText("仅作示例")).toBeTruthy();
+      expect(screen.queryByTestId("studio-example-remove")).toBeNull();
+      expect(screen.queryByTestId("studio-example-neutral")).toBeNull();
+      fireEvent.click(control("studio-example-restore"));
+      fireEvent.click(control("studio-example-confirm"));
+      await waitFor(() => expect(lastPrint().directDraft?.changes?.operations).toEqual([{
+        type:"setExamples",action:"restore",index:0,id:original.id,ids:[original.id],unlockIds:[],unbindIds:[],
+      }]));
+      fireEvent.click(control("studio-primary-save-btn"));
+      await screen.findByTestId("studio-native-fixed-save");
+      expect(screen.queryByTestId("studio-save-examples")).toBeNull();
+    } else if (scenario === "owners" || scenario === "missing") {
+      expect((await screen.findByTestId("studio-direct-render-error")).textContent).toContain(scenario === "owners" ? "可写区数量" : "示例范围");
+      expect(screen.queryByTestId("studio-edit-toolbar")).toBeNull();
+    } else {
+      await screen.findByText(scenario === "invalid" ? /示例范围/ : /示例数量/);
+      expect(native.renderStudioPages).not.toHaveBeenCalled();
+      expect(control("studio-primary-save-btn").disabled).toBe(true);
+    }
+    expect(native.saveStudioTemplate).not.toHaveBeenCalled();
+  });
+
   it("confirms the exact checked print once, undoes to read-only, then replays and resets the slot", async () => {
     await generate();
     expect(native.confirmStudioSourceRange).toHaveBeenCalledWith({
@@ -184,8 +279,9 @@ describe("Studio source-first entry", () => {
     }
     fireEvent.click(control("studio-direct-authoring"));
     await select(true);
-    expect(control("studio-edit-toolbar").querySelectorAll("button")).toHaveLength(1);
-    expect(screen.queryByTestId("studio-rail-toggle-purpose")).toBeNull();
+    expect(control("studio-edit-toolbar").querySelectorAll("button")).toHaveLength(2);
+    expect(control("studio-example-mark")).toBeTruthy();
+    expect(control("studio-rail-toggle-purpose")).toBeTruthy();
     fireEvent.click(control("studio-edit-open"));
     fireEvent.change(control("studio-edit-text"), { target:{ value:"y" } });
     fireEvent.click(control("studio-edit-confirm"));
@@ -219,7 +315,8 @@ describe("Studio source-first entry", () => {
     await select(true);
     expect(lastPrint().sessionId).toBe("library");
     expect(lastPrint().directDraft?.changes).toBeUndefined();
-    expect(control("studio-edit-toolbar").querySelectorAll("button")).toHaveLength(1);
+    expect(control("studio-edit-toolbar").querySelectorAll("button")).toHaveLength(2);
+    expect(control("studio-example-mark")).toBeTruthy();
     fireEvent.click(control("studio-direct-properties"));
     expect(control("studio-page-settings").disabled).toBe(true);
   });

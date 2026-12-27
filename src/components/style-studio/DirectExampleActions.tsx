@@ -26,6 +26,16 @@ const choices = {
   remove: { label:"删除示例", icon:Trash2, description:"从模板中删除这些示例。正文为空时保留可编辑的空段落，其他位置使用的相同图片仍会保留。" },
 } satisfies Record<ExampleAction,{ label:string; icon:typeof BookOpen; description:string }>;
 
+function choice(content: StudioDirectContent, action: ExampleAction) {
+  if (content.nativeFixed && action === "restore") {
+    return { ...choices.restore, label:"恢复为初始内容", description:"新建文档会带入这些内容。已创建的文档不受影响。" };
+  }
+  if (content.nativeFixed && action === "mark") {
+    return { ...choices.mark, description:"完整示例和导出的模板会保留所选内容。新建文档将跳过这些内容，空的写作区会保留可编辑的空段落。其他位置用到的相同图片仍会保留。" };
+  }
+  return choices[action];
+}
+
 export function DirectExampleActions({ editor, feedback }: { editor: DirectEditorContext; feedback: RailFeedback }) {
   const { selection, assignable, canAssign } = feedback;
   const [pending, setPending] = useState<Proposal>();
@@ -54,7 +64,7 @@ export function DirectExampleActions({ editor, feedback }: { editor: DirectEdito
   return <>
     {issue && <span role="status" className="shrink-0 text-slate-600">{issue}</span>}
     {plan?.requests.map(op => {
-      const { label, icon: Icon } = choices[op.action];
+      const { label, icon: Icon } = choice(editor.content,op.action);
       return <button key={op.action} type="button" disabled={editor.disabled}
         className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 font-medium text-teal-800 hover:bg-teal-50 disabled:opacity-40"
         data-testid={"studio-example-"+op.action} onClick={e => propose(op,e.currentTarget)}>
@@ -69,7 +79,7 @@ function Review({ pending, editor, close }: { pending: Proposal; editor: DirectE
   const { request, snapshot } = pending;
   const { index, ids, unlockIds, unbindIds, action } = request;
   const { form } = snapshot;
-  const { label, description } = choices[action];
+  const { label, description } = choice(snapshot,action);
   const [error, setError] = useState("");
   const cancel = useRef<HTMLButtonElement>(null);
   const invalid = useRef(false);

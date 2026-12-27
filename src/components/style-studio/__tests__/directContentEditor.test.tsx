@@ -221,7 +221,8 @@ describe("a writable slot within retained native material", () => {
     expect(commit).toHaveBeenCalledWith({
       type:"update",index:0,id:"letter",block:expect.objectContaining({ ...heading,text:"New title" }),
     });
-    expect(viewer.canAssign).not.toHaveBeenCalled();
+    expect(viewer.canAssign).toHaveBeenCalled();
+    expect(screen.queryByTestId("studio-example-mark")).toBeNull();
   });
 });
 

@@ -4,8 +4,8 @@ use super::{multi_body::blank, writing::Protection, DocBlock, OpenMaster, Studio
 use crate::models::whole_unit;
 use std::collections::HashSet;
 
-pub(crate) fn validate(
-    blocks: &[DocBlock],
+pub(crate) fn validate<'a>(
+    blocks: impl Iterator<Item = &'a DocBlock>,
     ids: &[String],
     protection: Option<&Protection>,
     form: Option<&StudioFieldForm>,
@@ -16,7 +16,6 @@ pub(crate) fn validate(
     let examples: HashSet<_> = ids.iter().map(String::as_str).collect();
     if examples.len() != ids.len()
         || !blocks
-            .iter()
             .filter(|b| examples.contains(b.id()) && whole_unit(b))
             .map(DocBlock::id)
             .eq(ids)

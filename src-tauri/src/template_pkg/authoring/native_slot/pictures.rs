@@ -3,6 +3,7 @@
 use super::{SafeZipEntry, SanitizedDotxShell, SanitizedRel, REL_NS};
 use crate::common::image::sniff_image_format;
 use crate::common::zip_guard::resolve_ooxml_target;
+use std::collections::HashSet;
 
 const BAD: &str = "固定区图片缺失、引用冲突或无法安全原样保留";
 
@@ -47,6 +48,37 @@ pub(super) fn original(
             || entries.iter().any(|e| {
                 e.name == format!("word/media/_rels/{}.rels", &link.target["media/".len()..])
             })
+        {
+            return Err(BAD.into());
+        }
+    }
+    Ok(())
+}
+
+// The range sanitizer sees only the first physical gap. After comparing
+// every later child with the source, retire only its proven image links.
+// A link also used by fixed XML stays live. The full original inventory
+// was checked above and the retained one must still pass validate().
+pub(super) fn remove_writing_links(
+    shell: &mut SanitizedDotxShell,
+    writing: &HashSet<String>,
+    fixed: &[String],
+) -> Result<(), String> {
+    let mut removed = HashSet::new();
+    for link in shell.doc_rels.iter().filter(|r| image(r)) {
+        if fixed.contains(&link.id) {
+            continue;
+        }
+        if !writing.contains(&link.id) || !removed.insert(link.id.clone()) {
+            return Err(BAD.into());
+        }
+        shell.media.remove(&target(link)?).ok_or(BAD)?;
+    }
+    if !removed.is_empty() {
+        shell
+            .doc_rels
+            .retain(|r| !image(r) || !removed.contains(&r.id));
+        if shell.media.is_empty() && shell.media_exts.remove("png").as_deref() != Some("image/png")
         {
             return Err(BAD.into());
         }

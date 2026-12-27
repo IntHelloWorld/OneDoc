@@ -86,3 +86,30 @@ fn contents_groups_must_be_complete_at_both_ends_of_each_span() {
         assert!(CheckedNativeSpans::new(&bytes, bad).is_err());
     }
 }
+
+#[test]
+fn native_examples_never_retire_a_picture_still_used_by_a_fixed_span() {
+    let later = format!(
+        r#"<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="360000" cy="360000"/><a:blip xmlns:a="{A_NS}" r:embed="rId57"/></wp:inline></w:drawing></w:r></w:p>"#
+    );
+    let bytes = replace(&picture_source(), DOC, TAIL, &format!("{TAIL}{later}"));
+    let checked = CheckedNativeSpans::new(&bytes, vec![1..2, 3..4]).unwrap();
+    let shell = regions::layout(&checked).unwrap();
+    assert!(shell.prefix_xml.contains(PICTURE));
+    assert_eq!(shell.suffix_xml, TAIL);
+    let retained = validate(&shell).unwrap();
+    assert_eq!(
+        retained,
+        vec![("rId57".to_owned(), "word/media/image1.png".to_owned())]
+    );
+    let mut unexplained = shell.clone();
+    assert!(pictures::remove_writing_links(&mut unexplained, &HashSet::new(), &[]).is_err());
+    let mut missing = shell;
+    missing.media.clear();
+    assert!(pictures::remove_writing_links(
+        &mut missing,
+        &HashSet::from(["rId57".to_owned()]),
+        &[]
+    )
+    .is_err());
+}

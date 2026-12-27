@@ -57,7 +57,7 @@ fn fixture() -> MasterBody {
 }
 
 fn make(body: &MasterBody) -> Projection {
-    project(body, "profile", "Proposal", "2026-12-01T00:00:00Z").unwrap()
+    project(body, "profile", "Proposal", "2026-12-01T00:00:00Z", false).unwrap()
 }
 
 #[test]
@@ -131,15 +131,15 @@ fn two_instances_rekey_every_occurrence_and_keep_only_live_media_and_styled_star
 fn bad_hosts_and_hidden_section_carriers_fail_before_projection() {
     let mut body = fixture();
     body.example_ids.push("proof-host".into());
-    assert!(project(&body, "profile", "", "").is_err());
+    assert!(project(&body, "profile", "", "", false).is_err());
     let mut body = fixture();
     body.example_ids.push("carrier".into());
-    assert!(project(&body, "profile", "", "").is_err());
+    assert!(project(&body, "profile", "", "", false).is_err());
     let mut body = fixture();
     let occurrence = &mut body.form.as_mut().unwrap().occurrences[0];
     occurrence.cell.as_mut().unwrap().col = 1;
     occurrence.end = 0;
-    assert!(project(&body, "profile", "", "").is_err());
+    assert!(project(&body, "profile", "", "", false).is_err());
 }
 
 #[test]

@@ -6,7 +6,7 @@ import { inspectStudioSourceFormat } from "../../lib/tauri";
 import type { CellOperation } from "./directCellPlan";
 import type { DirectStyleChange } from "./directStyleCapture";
 import type { RenderStudioPagesRequest, StudioDirectDraft, StudioPageMode } from "../../types/studioCompare";
-import { nextStudioPageRevision, PAGE_LIMIT, selectionPages, StudioWordPages, type StudioWordPageState } from "./studioWordPages";
+import { nextStudioPageRevision, PAGE_LIMIT, selectionPages, StudioWordPages, type NativeLibraryProof, type StudioWordPageState } from "./studioWordPages";
 import { locateField, type FieldLocation } from "./directFieldLocation";
 import type { RangeRestore } from "./useDirectStudioControls";
 import type { DirectSession } from "./useDirectStudioSession";
@@ -19,6 +19,7 @@ export interface DirectPageSource {
 }
 
 interface CanvasProps {
+  nativeLibrary?: NativeLibraryProof;
   onPageSource?(source?: DirectPageSource): void;
   session?: DirectSession;
   profile: StyleProfile;
@@ -51,12 +52,12 @@ export function DirectStudioCanvas(props: CanvasProps) {
 }
 
 function SessionCanvas({
-  reviewSource, onReviewSource,
+  reviewSource, onReviewSource, nativeLibrary,
   session, view, profile, headingNumberingMode, onReadyChange, onPageSource, onCommit, onCommitCells, onApplyStyle, onOpenChange, changes, restoreId, restoreRange, disabled,
 }: CanvasProps & { session: DirectSession }) {
   const [result, setState] = useState<StudioWordPageState>({ status: "empty", stale: false });
   const [location, setLocation] = useState<FieldLocation>();
-  const [viewer] = useState(() => new StudioWordPages(setState));
+  const [viewer] = useState(() => new StudioWordPages(setState,nativeLibrary));
   const revision = useRef(0);
   const lastView = useRef(view);
   const restoreRevision = useRef<number | undefined>(undefined);
@@ -358,8 +359,8 @@ function SessionCanvas({
     </p>}
     {view === "authoring" && current && !state.railWindow && content?.blocks.length !== 0 &&
       <div className="border-t border-slate-200 bg-white px-2 py-1.5 text-center text-xs text-slate-500">
-        {content?.nativeFixed && content.owners ? "点击「选择段落和文字」，可编辑正文或在固定文字、单元格上设置填写项"
-          : content?.nativeFixed ? "点击「选择段落和文字」，在可写区选择段落或标题以编辑文字"
+        {content?.nativeFixed ? "点击「选择段落和文字」，可编辑正文、从页边选择整段作为示例" +
+            (content.owners ? "，或在固定文字和单元格上设置填写项" : "")
           : "点击「选择段落和文字」，在页边拖动可选中整段或整表"}
       </div>}
   </section>;

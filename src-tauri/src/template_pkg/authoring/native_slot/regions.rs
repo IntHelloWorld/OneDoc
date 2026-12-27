@@ -210,9 +210,17 @@ pub(crate) struct Regions {
 
 impl Regions {
     pub(crate) fn master(shell: &SanitizedDotxShell, body: &MasterBody) -> Result<Self, String> {
-        if !body.example_ids.is_empty() {
-            return Err(BAD.into());
-        }
+        // Never accept a native instruction as an author-only example,
+        // including a read-only table displayed as an ordinary paragraph.
+        crate::template_pkg::authoring::examples::validate(
+            body.owners
+                .iter()
+                .filter(|owner| !owner.fixed)
+                .flat_map(|owner| &owner.blocks),
+            &body.example_ids,
+            None,
+            body.form.as_ref(),
+        )?;
         let owners: Vec<_> = body
             .owners
             .iter()

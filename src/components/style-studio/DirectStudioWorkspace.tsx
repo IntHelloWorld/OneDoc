@@ -62,9 +62,11 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
     studio.draft, studio.baseTemplate, history.bodyEdited ? undefined : sourceBody,
   ), [studio.draft, studio.baseTemplate, master, history.bodyEdited, sourceBody]);
   const saveCopy = master?.sourceKind === "multibody_master" || history.changes?.sourceRegionCount !== undefined || !!history.changes?.operations.some(o => o.type === "applyRange");
-  const nativeFixed = !!history.changes?.sourceRange || !!page?.content.nativeFixed ||
-    (master?.slotMeta?.kind === "bodyTag" && (master.sourceKind === "multibody_master" ||
-      (master.sourceKind === "direct_master" && (master.slotMeta.hasPrefix || master.slotMeta.hasSuffix))));
+  const exampleIds = session && "exampleIds" in session ? session.exampleIds : undefined;
+  const nativeLibrary = master?.slotMeta?.kind === "bodyTag" && (master.sourceKind === "multibody_master" ||
+    (master.sourceKind === "direct_master" && (master.slotMeta.hasPrefix || master.slotMeta.hasSuffix)))
+    ? { multiBody:master.sourceKind === "multibody_master", exampleIds } : undefined;
+  const nativeFixed = !!history.changes?.sourceRange || !!page?.content.nativeFixed || !!nativeLibrary;
   const closeReset = useStudioConfirmationFocus(resetting);
   const closeSettings = () => {
     setEditingPage(undefined);
@@ -213,6 +215,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
               </div>
             ) : (
               <DirectStudioCanvas onPageSource={setPage} session={session} profile={profile} view={view} onReadyChange={setReady}
+                nativeLibrary={nativeLibrary}
                 reviewSource={reviewing && !invalid ? history.acceptSource : undefined}
                 onReviewSource={!reviewing && source && !invalid && !history.changes ? enterReview : undefined}
                 changes={history.changes} restoreId={history.restoreId} restoreRange={history.restoreRange}
@@ -292,7 +295,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
       </ModalDialog>
       <StudioOverlayModals
         nativeFixed={nativeFixed}
-        exampleCount={retainedExamples(session && "exampleIds" in session ? session.exampleIds : undefined, history.changes)}
+        exampleCount={retainedExamples(exampleIds,history.changes)}
         studio={studio} profile={profile} directAuthoring directChanges={history.changes} studioSessionId={changed || reviewing ? undefined : session?.sessionId}
         reviewedRevision={master?.templateRevision}
         fieldRevision={session?.fieldRevision ?? 0} fieldEdits={false} pendingDraft={dirty}

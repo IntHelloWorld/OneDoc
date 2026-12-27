@@ -5,6 +5,7 @@ import {
 } from "../../lib/tauri";
 import type { StudioLibrarySessionInfo } from "../../types/studioCompare";
 import type { DotxTemplateEntry, StudioFieldPlan, StudioZoneSelection } from "../../types/style";
+import { validateExampleMembers } from "./directExamplePlan";
 import type { SessionMarks } from "./studioRangeFields";
 
 export const EMPTY_FIELD_PLAN: StudioFieldPlan = { ops: [], labels: [] };
@@ -43,6 +44,10 @@ export function useLibrarySession(identity: string, entry?: DotxTemplateEntry) {
       }
       if (isProjectionMaster(entry) !== Array.isArray(result.ordinaryBlocks)) {
         throw Error("模板用途与草稿内容不匹配，请检查模板文件。");
+      }
+      if (entry.slotMeta?.kind === "bodyTag" && result.ordinaryBlocks) {
+        validateExampleMembers(result.ordinaryBlocks,result.exampleIds);
+        if (entry.exampleCount !== result.exampleIds?.length) throw Error("模板示例数量与模板库不一致，请重新打开模板。");
       }
       setOpened({ identity, session });
     }).catch((err: unknown) => {
