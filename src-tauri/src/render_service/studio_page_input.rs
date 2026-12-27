@@ -13,6 +13,14 @@ use std::io::Cursor;
 use zip::ZipArchive;
 
 pub(crate) fn check_print_source(bytes: &[u8]) -> Result<(), String> {
+    check_source(bytes, false)
+}
+
+pub(super) fn check_range_source(bytes: &[u8]) -> Result<(), String> {
+    check_source(bytes, true)
+}
+
+fn check_source(bytes: &[u8], selecting: bool) -> Result<(), String> {
     if bytes.len() as u64 > MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES {
         return Err("Word 预览文档超过 32 MiB".into());
     }
@@ -33,6 +41,9 @@ pub(crate) fn check_print_source(bytes: &[u8]) -> Result<(), String> {
         if !seen.insert(name.clone()) || name.contains("vbaproject") || name.contains("activex/") {
             return Err("Word 文档含重复部件、宏或活动控件".into());
         }
+        if selecting && name.starts_with("word/embeddings/") {
+            return Err("原稿含嵌入对象，不能安全划区".into());
+        }
         if name.ends_with(".xml") || name.ends_with(".rels") {
             let xml = std::str::from_utf8(&entry.bytes).map_err(|_| "无效的 Word XML 编码")?;
             if name == "[content_types].xml" {
@@ -45,7 +56,7 @@ pub(crate) fn check_print_source(bytes: &[u8]) -> Result<(), String> {
                     return Err("请使用无宏 DOCX 文件".into());
                 }
             }
-            inspect_xml(xml).map_err(|e| format!("{}: {e}", entry.name))?;
+            inspect_xml(xml, selecting).map_err(|e| format!("{}: {e}", entry.name))?;
         }
     }
     if !seen.contains("[content_types].xml") || !seen.contains("word/document.xml") {
@@ -140,7 +151,7 @@ fn check_relationship(e: &BytesStart<'_>) -> Result<(), String> {
     }
 }
 
-fn inspect_xml(xml: &str) -> Result<(), String> {
+fn inspect_xml(xml: &str, selecting: bool) -> Result<(), String> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().expand_empty_elements = true;
     let mut in_instruction = false;
@@ -149,7 +160,18 @@ fn inspect_xml(xml: &str) -> Result<(), String> {
         match reader.read_event().map_err(|e| e.to_string())? {
             Event::DocType(_) => return Err("不允许 XML DTD".into()),
             Event::Start(e) => match local_name_bytes(e.name().as_ref()) {
-                b"Relationship" => check_relationship(&e)?,
+                b"Relationship" => {
+                    check_relationship(&e)?;
+                    if selecting
+                        && attr(&e, b"Type")?
+                            .is_some_and(|t| t.ends_with("/oleObject") || t.ends_with("/package"))
+                    {
+                        return Err("原稿含嵌入对象，不能安全划区".into());
+                    }
+                }
+                b"object" | b"OLEObject" if selecting => {
+                    return Err("原稿含嵌入对象，不能安全划区".into())
+                }
                 b"OLEObject" if attr(&e, b"Type")?.as_deref() != Some("Embed") => {
                     return Err("不允许链接对象".into())
                 }

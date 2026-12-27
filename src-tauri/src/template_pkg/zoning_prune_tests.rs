@@ -7,6 +7,51 @@ use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
+#[test]
+fn native_review_never_splits_a_bookmark_even_if_legacy_zoning_can_prune_it() {
+    for label in ["_Hlk1", "_GoBack", "Summary"] {
+        let xml = wrap_document(&format!(
+            r#"
+            <w:p><w:bookmarkStart w:id="3" w:name="{label}"/><w:r><w:t>Fixed</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Write here</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Signed</w:t></w:r><w:bookmarkEnd w:id="3"/></w:p>"#
+        ));
+        let bytes = build_zip_docx(&xml, &[]);
+        let strict = super::inspect_native_boundaries(&bytes).unwrap();
+        assert!(strict.cut_boundaries[0].allowed && strict.cut_boundaries[3].allowed);
+        assert!(!strict.cut_boundaries[1].allowed && !strict.cut_boundaries[2].allowed);
+        if label == "_Hlk1" {
+            let legacy = inspect_docx_body_structure_bytes(&bytes).unwrap();
+            assert!(legacy.cut_boundaries[1].allowed && legacy.cut_boundaries[2].allowed);
+        }
+    }
+}
+
+#[test]
+fn native_cuts_decode_field_attributes_and_require_paired_markers() {
+    let bytes = build_zip_docx(
+        &wrap_document(
+            r#"
+        <w:p><w:r><w:fldChar w:fldCharType="b&#101;gin"/><w:instrText>TIME</w:instrText><w:fldChar w:fldCharType="separate"/></w:r></w:p>
+        <w:p><w:r><w:t>Cached</w:t></w:r></w:p>
+        <w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        ),
+        &[],
+    );
+    let report = super::inspect_native_boundaries(&bytes).unwrap();
+    assert!(!report.cut_boundaries[1].allowed && !report.cut_boundaries[2].allowed);
+    for bad in [
+        r#"<w:p><w:bookmarkEnd w:id="1"/></w:p>"#,
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="a"/></w:p>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    ] {
+        assert!(
+            super::inspect_native_boundaries(&build_zip_docx(&wrap_document(bad), &[])).is_err()
+        );
+    }
+}
+
 fn wrap_document(body_inner: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

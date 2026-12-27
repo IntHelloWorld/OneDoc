@@ -633,6 +633,13 @@ pub async fn open_studio_draft_session(
     render_mgr.bind_app_templates_dir_if_unset(&app)?;
     render_mgr.bind_app_progress_emitter(&app);
     match request {
+        OpenStudioSessionRequest::Source(source) => {
+            let manager = studio_mgr.inner().clone();
+            tokio::task::spawn_blocking(move || manager.open_source_range_session(*source))
+                .await
+                .map_err(|e| format!("打开原稿选区失败: {e}"))?
+                .map(OpenStudioSessionResult::Source)
+        }
         OpenStudioSessionRequest::Word(word) => {
             let app_data_dir = app
                 .path()

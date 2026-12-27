@@ -14,9 +14,27 @@ fn reject_active_relationships_fields_and_automatic_refresh() {
         r#"<o:OLEObject Type="Link"/>"#,
         r#"<!DOCTYPE doc><doc/>"#,
     ] {
-        assert!(inspect_xml(xml).is_err(), "{xml}");
+        assert!(inspect_xml(xml, false).is_err(), "{xml}");
     }
-    inspect_xml(r#"<w:p><w:instrText>TIME</w:instrText><w:t>DDE</w:t></w:p>"#).unwrap();
-    inspect_xml(r#"<Relationship Type="attachedTemplate" Target="Normal" TargetMode="External"/>"#)
-        .unwrap();
+    inspect_xml(
+        r#"<w:p><w:instrText>TIME</w:instrText><w:t>DDE</w:t></w:p>"#,
+        false,
+    )
+    .unwrap();
+    inspect_xml(
+        r#"<Relationship Type="attachedTemplate" Target="Normal" TargetMode="External"/>"#,
+        false,
+    )
+    .unwrap();
+}
+
+#[test]
+fn source_selection_refuses_embedded_payloads_before_word() {
+    for xml in [
+        r#"<o:OLEObject Type="Embed"/>"#,
+        r#"<w:object/>"#,
+        r#"<Relationship Type="http://example.org/oleObject" Target="item.bin"/>"#,
+    ] {
+        assert!(inspect_xml(xml, true).is_err());
+    }
 }

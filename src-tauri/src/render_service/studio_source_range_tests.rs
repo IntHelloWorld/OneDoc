@@ -6,6 +6,31 @@ use crate::models::{
 use crate::style_store::presets::preset_modern_report;
 use uuid::Uuid;
 
+#[test]
+fn source_first_keeps_only_an_in_memory_snapshot_and_structural_metadata() {
+    let tmp = crate::test_support::TempTestDir::new("source-open");
+    let (_, _, bytes) = fixture();
+    let path = tmp.path().join("test.docx");
+    std::fs::write(&path, &bytes).unwrap();
+    let manager = TemplateStudioSessionManager::default();
+    let session = manager
+        .open_source_range_session(crate::models::OpenStudioSourceRequest {
+            source_file_path: path.to_string_lossy().into_owned(),
+            source_first: true,
+            base_profile: preset_modern_report(),
+        })
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let wire = serde_json::to_value(&session).unwrap();
+    for private in ["importedDoc", "sourceRenderPath", "sourceFilePath"] {
+        assert!(wire.get(private).is_none());
+    }
+    assert_eq!(
+        manager.get_source_bytes(&session.session_id).unwrap(),
+        bytes
+    );
+}
+
 fn line(i: usize) -> StudioWordLine {
     let start = i as i32 * 5;
     StudioWordLine {
@@ -93,7 +118,7 @@ fn fixture() -> (Request, SourcePrint, Vec<u8>) {
 #[test]
 fn reviews_all_physical_members_and_rejects_split_or_displaced_content() {
     let (mut req, mut print, bytes) = fixture();
-    let mut report = inspect_docx_body_structure_bytes(&bytes).unwrap();
+    let mut report = inspect_native_boundaries(&bytes).unwrap();
     assert_eq!(
         print.check(&req, &report).unwrap(),
         Review {
@@ -134,7 +159,7 @@ fn reviews_all_physical_members_and_rejects_split_or_displaced_content() {
 #[test]
 fn requires_every_line_and_anchor_from_the_same_source() {
     let (req, mut print, bytes) = fixture();
-    let report = inspect_docx_body_structure_bytes(&bytes).unwrap();
+    let report = inspect_native_boundaries(&bytes).unwrap();
     let mut a = line(1);
     a.range.end = 7;
     let mut b = line(1);

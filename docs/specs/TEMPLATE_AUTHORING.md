@@ -57,7 +57,7 @@ The first usable path requires one continuous writing span and a checked Word in
 
 In a hybrid master, an author-only example can appear in the complete proof only after OneDoc can isolate it from the writing document. The starting proof must show exactly what creation retains, including any blank writing starts. If removing an example would break a live link or remove a required section boundary, explain the conflict without publishing a partial result. The option adds no general-purpose editor for retained Word content.
 
-In the desktop Studio, `从原稿划区` opens the source directly for structural review. Select complete items in the margin and use `检查可写区` to see the proposed boundaries and the amount of material on either side. The reference stays read-only. A positive check establishes the physical extent only. It cannot guarantee that the fixed dependencies are safe to retain or that the selected content will convert.
+In the desktop Studio, `从原稿划区` opens a DOCX or DOTX directly for structural review. Embedded objects are refused at this entry. Select complete items in the margin and use `检查可写区` to see the proposed boundaries and the amount of material on either side. The reference stays read-only. A positive check establishes the physical extent only. It cannot guarantee that the fixed dependencies are safe to retain or that the selected content will convert.
 
 ## 2. One work surface
 

@@ -40,6 +40,7 @@ pub mod xml_sanitize;
 
 pub use background::SolidBackground;
 pub use body_regions::SlotExtractionRequest;
+pub(crate) use body_structure::inspect_native_boundaries;
 pub use body_structure::{inspect_docx_body_structure_bytes, inspect_docx_body_structure_file};
 pub use cas_lock::{
     compute_template_revision, verify_disk_template_cas, with_template_write_lock,

@@ -112,6 +112,7 @@ describe("Studio source-first entry", () => {
     const ui = render(<TemplateStudioOverlay />);
     fireEvent.click(control("studio-source-range-pick"));
     await select();
+    expect(native.openStudioDraftSession.mock.calls[0][0]).toHaveProperty("sourceFirst", true);
     expect(native.openStudioDraftSession.mock.calls[0][0]).not.toHaveProperty("zoneSelection");
     expect(native.reviewStudioSourceRange).not.toHaveBeenCalled();
     expect(screen.queryByTestId("studio-primary-save-btn")).toBeNull();

@@ -41,6 +41,15 @@ export interface OpenStudioDraftSessionRequest {
   zoneSelection?: StudioZoneSelection;
 }
 
+export interface OpenStudioSourceRequest {
+  sourceFirst: true;
+  sourceFilePath: string;
+  baseProfile: StyleProfile;
+}
+
+export type StudioSourceSessionInfo = Pick<StudioDraftSessionInfo,
+  "sessionId" | "sourceDocKey" | "draftDocKey" | "fieldRevision" | "sourceBody">;
+
 export interface OpenStudioLibrarySessionRequest {
   templateId: string;
   expectedRevision: string;

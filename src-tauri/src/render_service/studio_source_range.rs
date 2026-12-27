@@ -6,7 +6,7 @@ use crate::models::{
     StudioSourceRangeRequest as Request, StudioSourceRangeReview as Review, StudioWordLayout,
     StudioWordOwner, StudioWordUnit, StudioWordUnitKind as Kind, StudioWordZone,
 };
-use crate::template_pkg::inspect_docx_body_structure_bytes;
+use crate::template_pkg::inspect_native_boundaries;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -190,6 +190,62 @@ fn current(
 }
 
 impl TemplateStudioSessionManager {
+    /// Pin only the source. No legacy importer, disk cache, diagnostics
+    /// document or authoring print is needed to choose a writing span.
+    pub(crate) fn open_source_range_session(
+        &self,
+        request: crate::models::OpenStudioSourceRequest,
+    ) -> Result<crate::models::StudioSourceSessionInfo, String> {
+        use super::super::{
+            normalize_dotx_content_types_in_memory, source_file, studio_draft_doc_key,
+            studio_source_doc_key,
+        };
+        use uuid::Uuid;
+
+        let (path, kind) = source_file(&request.source_file_path)?;
+        if !request.source_first || !matches!(kind.as_str(), "docx" | "dotx") {
+            return Err("请使用无宏的 DOCX 或 DOTX 原稿划区。".into());
+        }
+        let profile = request.base_profile;
+        crate::style_store::validate_style_profile(&profile)?;
+        let raw = std::fs::read(path).map_err(|e| format!("读取原稿失败: {e}"))?;
+        if raw.len() as u64 > crate::template_pkg::MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES {
+            return Err("源 Word 文件超过 32 MiB 上限".into());
+        }
+        let (bytes, _) = normalize_dotx_content_types_in_memory(&raw)?;
+        crate::render_service::studio_page_input::check_range_source(&bytes)?;
+        let session_id = format!("ss-{}", Uuid::new_v4().simple());
+        let mut fields = StudioFields::new(&session_id, bytes, None, None);
+        let info = crate::models::StudioSourceSessionInfo {
+            source_body: fields.source_body(&profile),
+            field_revision: 0,
+            source_doc_key: studio_source_doc_key(&session_id),
+            draft_doc_key: studio_draft_doc_key(&session_id),
+            session_id: session_id.clone(),
+        };
+        let mut guard = self.inner.lock().map_err(|_| STALE)?;
+        if guard.sessions.contains_key(&session_id) {
+            return Err("Studio 会话 ID 已被使用".into());
+        }
+        guard.sessions.insert(
+            session_id,
+            StudioSessionEntry {
+                fields,
+                session_dir: None,
+                base_profile: profile,
+                base_role_map: Default::default(),
+                double_numbering: None,
+                page_request: None,
+                direct_print: None,
+                source_print: None,
+                highest_revision: 0,
+                completed_revision: 0,
+                last_engine: None,
+            },
+        );
+        Ok(info)
+    }
+
     pub(crate) fn review_studio_source_range(&self, req: Request) -> Result<Review, String> {
         self.with_fields(&req.session_id, req.field_revision, |fields| {
             let printed = || {
@@ -201,7 +257,7 @@ impl TemplateStudioSessionManager {
                 )
             };
             let print = printed()?;
-            let report = inspect_docx_body_structure_bytes(&fields.bytes)?;
+            let report = inspect_native_boundaries(&fields.bytes)?;
             let review = print.check(&req, &report)?;
             if !Arc::ptr_eq(&print, &printed()?) {
                 return Err(STALE.into());

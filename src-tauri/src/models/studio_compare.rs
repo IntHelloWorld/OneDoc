@@ -57,6 +57,7 @@ pub struct OpenStudioLibrarySessionRequest {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub enum OpenStudioSessionRequest {
+    Source(Box<OpenStudioSourceRequest>),
     Word(Box<OpenStudioDraftSessionRequest>),
     Library(OpenStudioLibrarySessionRequest),
 }
@@ -64,8 +65,28 @@ pub enum OpenStudioSessionRequest {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum OpenStudioSessionResult {
+    Source(StudioSourceSessionInfo),
     Word(Box<StudioDraftSessionInfo>),
     Library(StudioLibrarySessionInfo),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenStudioSourceRequest {
+    pub source_file_path: String,
+    pub base_profile: StyleProfile,
+    pub source_first: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioSourceSessionInfo {
+    pub session_id: String,
+    pub source_doc_key: String,
+    pub draft_doc_key: String,
+    pub field_revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_body: Option<super::TextStyleSpec>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

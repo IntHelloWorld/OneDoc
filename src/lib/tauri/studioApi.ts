@@ -6,6 +6,8 @@ import type {
   DocxBodyStructureReport,
   OpenStudioDraftSessionRequest,
   OpenStudioLibrarySessionRequest,
+  OpenStudioSourceRequest,
+  StudioSourceSessionInfo,
   StudioLibrarySessionInfo,
   RenderStudioDraftPdfRequest,
   RenderStudioDraftPdfResult,
@@ -66,16 +68,19 @@ function cleanRenderStudioDraftRequest(
   return clean;
 }
 
+export function openStudioDraftSession(request: OpenStudioSourceRequest): Promise<StudioSourceSessionInfo>;
 export function openStudioDraftSession(request: OpenStudioLibrarySessionRequest): Promise<StudioLibrarySessionInfo>;
 export function openStudioDraftSession(request: OpenStudioDraftSessionRequest): Promise<StudioDraftSessionInfo>;
 export function openStudioDraftSession(
-  request: OpenStudioDraftSessionRequest | OpenStudioLibrarySessionRequest
-): Promise<StudioDraftSessionInfo | StudioLibrarySessionInfo> {
+  request: OpenStudioDraftSessionRequest | OpenStudioLibrarySessionRequest | OpenStudioSourceRequest
+): Promise<StudioSourceSessionInfo | StudioLibrarySessionInfo> {
   return invoke<StudioDraftSessionInfo | StudioLibrarySessionInfo>("open_studio_draft_session", {
     request: "templateId" in request ? {
       templateId: request.templateId,
       expectedRevision: request.expectedRevision,
       expectedShellHash: request.expectedShellHash,
+    } : "sourceFirst" in request ? {
+      sourceFirst: request.sourceFirst, sourceFilePath: request.sourceFilePath, baseProfile: request.baseProfile,
     } : cleanOpenSessionRequest(request),
   });
 }

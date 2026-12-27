@@ -1,14 +1,19 @@
 import { isProjectionMaster } from "../../lib/writingPolicy";
 import { useLayoutEffect, useState } from "react";
 import { closeStudioDraftSession, isTauriRuntime, openStudioDraftSession } from "../../lib/tauri";
-import type { StudioDraftSessionInfo, StudioLibrarySessionInfo } from "../../types/studioCompare";
+import type { StudioDraftSessionInfo, StudioLibrarySessionInfo, StudioSourceSessionInfo } from "../../types/studioCompare";
 import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
 import { useLibrarySession } from "./useStudioFieldSessions";
 
-export type DirectSession = StudioDraftSessionInfo | StudioLibrarySessionInfo;
+export function isImportedDraft(session: DirectSession | undefined): session is StudioDraftSessionInfo {
+  return !!session && "importedDoc" in session;
+}
+
+export type DirectSession = StudioSourceSessionInfo | StudioDraftSessionInfo | StudioLibrarySessionInfo;
 
 interface Inputs {
   sourceFilePath?: string;
+  sourceFirst?: boolean;
   libraryEntry?: DotxTemplateEntry;
   baseProfile: StyleProfile;
   resetKey: string;
@@ -16,20 +21,20 @@ interface Inputs {
 
 interface OpenedSource {
   identity: string;
-  session?: StudioDraftSessionInfo;
+  session?: StudioDraftSessionInfo | StudioSourceSessionInfo;
   error?: string;
 }
 
 /** A template switch invalidates the previous snapshot before the first paint.
  * A name, zoom or view change must never reopen the user's source file. */
 export function useDirectStudioSession({
-  sourceFilePath, libraryEntry, baseProfile, resetKey,
+  sourceFilePath, sourceFirst, libraryEntry, baseProfile, resetKey,
 }: Inputs) {
   const [attempt, setAttempt] = useState(0);
   const retry = () => setAttempt(n => n + 1);
   const [opened, setOpened] = useState<OpenedSource>();
   const path = sourceFilePath?.trim();
-  const identity = JSON.stringify([resetKey, path, libraryEntry?.id, attempt]);
+  const identity = JSON.stringify([resetKey, path, libraryEntry?.id, attempt, sourceFirst]);
   const invalid = !isTauriRuntime() ? "请在桌面版 OneDoc 中打开模板。"
     : Boolean(path) === Boolean(libraryEntry) ? "请选择一份 Word 文档或一个已保存的模板。"
     : libraryEntry && !isProjectionMaster(libraryEntry) ? "当前模板不支持直接编辑。"
@@ -40,10 +45,13 @@ export function useDirectStudioSession({
     setOpened(undefined);
     if (!path || invalid) return;
     let retired = false;
-    let active: StudioDraftSessionInfo | undefined;
+    let active: StudioSourceSessionInfo | undefined;
     // StrictMode can discard a mount without ever opening its native session.
     const timer = window.setTimeout(() => {
-      void openStudioDraftSession({ sourceFilePath: path, baseProfile }).then(session => {
+      const opening = sourceFirst
+        ? openStudioDraftSession({ sourceFirst: true, sourceFilePath: path, baseProfile })
+        : openStudioDraftSession({ sourceFilePath: path, baseProfile });
+      void opening.then(session => {
         if (retired) return closeStudioDraftSession(session.sessionId);
         active = session;
         if (!session.sourceDocKey || !session.draftDocKey || session.sourceDocKey === session.draftDocKey) {

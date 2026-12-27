@@ -1,5 +1,7 @@
 # OneDoc `.od` Container & ODXML Specification
 
+The [source range review](./IPC_AND_SIDECAR_RPC.md#studio-word-pages) uses transient physical child indices. A review neither creates an ODXML object nor grants a writer permission. Its page evidence is never serialized into an `.od` file.
+
 > This document is the **Single Source of Truth (SSOT)** for the `.od` semantic document package format and constrained XHTML document body (`doc.xml` / ODXML), verified against [models/document.rs](../../src-tauri/src/models/document.rs), [od_format/mod.rs](../../src-tauri/src/od_format/mod.rs), [document.ts](../../src/types/document.ts), [odxml/index.ts](../../src/lib/odxml/index.ts), and [imagePolicy.ts](../../src/lib/imagePolicy.ts). Styling contracts and OOXML compilation rules live in [STYLE_AND_OOXML.md](./STYLE_AND_OOXML.md).
 
 ---

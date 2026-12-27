@@ -100,6 +100,26 @@ fn parse_engine_kind(raw: Option<&str>) -> Result<Option<RenderEngineKind>, Stri
     }
 }
 
+fn source_file(raw: &str) -> Result<(PathBuf, String), String> {
+    let src_trimmed = raw.trim();
+    if src_trimmed.is_empty() {
+        return Err("请选择有效的 Word 源文档 (.docx / .dotx / .doc / .dot)".to_string());
+    }
+    let source_path = PathBuf::from(src_trimmed);
+    let source_kind = parse_source_extension(&source_path)?.to_string();
+
+    let meta =
+        fs::metadata(&source_path).map_err(|e| format!("无法访问源文件 {src_trimmed}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("指定路径不是有效文件: {src_trimmed}"));
+    }
+    if meta.len() > MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES {
+        return Err("安全拦截：源 Word 文件超过 32 MiB 上限".to_string());
+    }
+
+    Ok((source_path, source_kind))
+}
+
 fn parse_source_extension(path: &Path) -> Result<&'static str, String> {
     let ext = path
         .extension()
@@ -200,21 +220,7 @@ impl TemplateStudioSessionManager {
         self.ensure_startup_orphan_cleanup(app_data_dir);
 
         let src_trimmed = request.source_file_path.trim().to_string();
-        if src_trimmed.is_empty() {
-            return Err("请选择有效的 Word 源文档 (.docx / .dotx / .doc / .dot)".to_string());
-        }
-        let source_path = PathBuf::from(&src_trimmed);
-        let source_kind = parse_source_extension(&source_path)?.to_string();
-
-        let meta =
-            fs::metadata(&source_path).map_err(|e| format!("无法访问源文件 {src_trimmed}: {e}"))?;
-        if !meta.is_file() {
-            return Err(format!("指定路径不是有效文件: {src_trimmed}"));
-        }
-        if meta.len() > MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES {
-            return Err("安全拦截：源 Word 文件超过 32 MiB 上限".to_string());
-        }
-
+        let (source_path, source_kind) = source_file(&src_trimmed)?;
         let session_id = match request.session_id.as_deref() {
             Some(raw) => validate_session_id(raw)?,
             None => format!("ss-{}", &Uuid::new_v4().simple().to_string()[..12]),

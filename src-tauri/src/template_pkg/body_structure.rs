@@ -362,6 +362,70 @@ pub fn inspect_docx_body_structure_bytes(bytes: &[u8]) -> Result<DocxBodyStructu
 pub fn inspect_docx_body_structure_with_odp_bytes(
     bytes: &[u8],
 ) -> Result<(DocxBodyStructureReport, Vec<Option<usize>>), String> {
+    inspect_body(bytes, true)
+}
+
+/// The legacy zoning importer may discard unreferenced ephemeral bookmarks.
+/// Selecting a span for native retention never authorizes that cleanup.
+pub(crate) fn inspect_native_boundaries(bytes: &[u8]) -> Result<DocxBodyStructureReport, String> {
+    inspect_body(bytes, false).map(|(report, _)| report)
+}
+
+/// Native spans have to keep every bookmark and field intact, including
+/// temporary Word bookmarks and markers with escaped XML attributes.
+fn native_depths(infos: &[BodyChildInfo]) -> Result<Vec<usize>, String> {
+    use super::bookmark_prune::bookmark_attr;
+    let mut depths = vec![0];
+    let mut separated = Vec::new();
+    let mut bookmarks = HashSet::new();
+    let mut seen = HashSet::new();
+    for info in infos {
+        let mut reader = Reader::from_str(&info.raw_xml);
+        loop {
+            match reader.read_event().map_err(|e| e.to_string())? {
+                Event::Start(e) | Event::Empty(e) => match local_name_bytes(e.name().as_ref()) {
+                    b"fldChar" => match bookmark_attr(&e, b"fldCharType")?.as_deref() {
+                        Some("begin") => separated.push(false),
+                        Some("separate") if separated.last() == Some(&false) => {
+                            *separated.last_mut().expect("checked field") = true;
+                        }
+                        Some("end") if !separated.is_empty() => {
+                            separated.pop();
+                        }
+                        _ => return Err("无法确认原稿域的边界".into()),
+                    },
+                    b"bookmarkStart" | b"bookmarkEnd" => {
+                        let id = bookmark_attr(&e, b"id")?
+                            .ok_or("原稿书签缺少标识")?
+                            .parse::<i64>()
+                            .map_err(|_| "原稿书签标识无效")?;
+                        if local_name_bytes(e.name().as_ref()) == b"bookmarkStart" {
+                            if !seen.insert(id) {
+                                return Err("原稿书签标识重复".into());
+                            }
+                            bookmarks.insert(id);
+                        } else if !bookmarks.remove(&id) {
+                            return Err("原稿书签缺少起点".into());
+                        }
+                    }
+                    _ => {}
+                },
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        depths.push(separated.len());
+    }
+    if !separated.is_empty() || !bookmarks.is_empty() {
+        return Err("原稿中的域或书签没有结束".into());
+    }
+    Ok(depths)
+}
+
+fn inspect_body(
+    bytes: &[u8],
+    prune_ephemeral: bool,
+) -> Result<(DocxBodyStructureReport, Vec<Option<usize>>), String> {
     let SourceDocument {
         infos,
         prefix_toc,
@@ -390,7 +454,10 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
         metas.push(meta);
     }
 
-    let field_scan = scan_complex_fields_and_tocs(&infos);
+    let mut field_scan = scan_complex_fields_and_tocs(&infos);
+    if !prune_ephemeral {
+        field_scan.fld_depth_at_cut = native_depths(&infos)?;
+    }
     for span in &field_scan.toc_spans {
         for m in &mut metas[span.start_child_idx..span.end_child_idx_exclusive] {
             m.contains_toc = true;
@@ -398,17 +465,21 @@ pub fn inspect_docx_body_structure_with_odp_bytes(
     }
 
     let (scan, bookmark_links) = scan_source_bookmarks(&infos, headers.iter().chain(&footers));
-    let prunable_ids = compute_prunable_bookmark_ids_from_pairs(
-        infos.iter().flat_map(|c| {
-            c.bookmark_starts
+    let prunable_ids = if prune_ephemeral {
+        compute_prunable_bookmark_ids_from_pairs(
+            infos.iter().flat_map(|c| {
+                c.bookmark_starts
+                    .iter()
+                    .map(|(id, name)| (id.as_str(), name.as_str()))
+            }),
+            infos
                 .iter()
-                .map(|(id, name)| (id.as_str(), name.as_str()))
-        }),
-        infos
-            .iter()
-            .flat_map(|c| c.bookmark_ends.iter().map(String::as_str)),
-        &scan,
-    );
+                .flat_map(|c| c.bookmark_ends.iter().map(String::as_str)),
+            &scan,
+        )
+    } else {
+        HashSet::new()
+    };
 
     let anchor_for_child: Vec<Option<String>> =
         metas.iter().map(|m| m.anchor_block_id.clone()).collect();

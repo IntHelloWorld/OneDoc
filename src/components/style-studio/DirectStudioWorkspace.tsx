@@ -15,7 +15,7 @@ import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
 import { directDraftProfile } from "./studioDraftDerived";
 import { isReviewedTemplate } from "./styleStudioHelpers";
 import { useDirectStudioControls, type Studio } from "./useDirectStudioControls";
-import { useDirectStudioSession } from "./useDirectStudioSession";
+import { isImportedDraft, useDirectStudioSession } from "./useDirectStudioSession";
 
 interface Props {
   studio: Studio;
@@ -41,15 +41,15 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
   const empty = !master && !path;
   const changed = !!master && !isReviewedTemplate(studio.dotxTemplates, master);
   const { session, error, retry } = useDirectStudioSession({
-    sourceFilePath: path, libraryEntry: master, baseProfile: studio.baseTemplate,
+    sourceFilePath: path, sourceFirst: studio.sourceFirst, libraryEntry: master, baseProfile: studio.baseTemplate,
     resetKey: String(studio.draftResetSeq),
   });
   const source = session && "sourceDocKey" in session ? session : null;
   const register = studio.setExemplarSession;
   useLayoutEffect(() => {
-    register(source);
+    register(isImportedDraft(session) ? session : null);
     return () => register(null);
-  }, [source, register]);
+  }, [session, register]);
 
   const invalid = session && session.fieldRevision !== 0 ? "模板填写项已更改，请重新打开模板。" : undefined;
   const sourceBody = source?.sourceBody;
