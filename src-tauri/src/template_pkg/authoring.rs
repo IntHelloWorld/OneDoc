@@ -30,11 +30,28 @@ mod stories;
 #[path = "writing.rs"]
 pub(crate) mod writing;
 
-pub(crate) fn prepare_source_stories(
-    bytes: &[u8],
-    shell: &mut SanitizedDotxShell,
-) -> Result<(), String> {
-    stories::prepare(bytes, shell)
+pub(crate) struct DirectSource {
+    shell: SanitizedDotxShell,
+    sections: super::direct_sections::DirectSections,
+}
+
+impl DirectSource {
+    pub(crate) fn open(bytes: &[u8]) -> Result<Self, String> {
+        stories::prepare(bytes)
+    }
+
+    pub(crate) fn shell(&self) -> &SanitizedDotxShell {
+        &self.shell
+    }
+
+    /// The current detached shell stores one section. Never drop an inline
+    /// carrier, even if a body converter groups it into another object.
+    pub(crate) fn into_single_section(self) -> Result<SanitizedDotxShell, String> {
+        if let Some((child, _)) = self.sections.inline.first() {
+            return Err(format!("暂不能无损保存正文第 {child} 项的原稿分节版式"));
+        }
+        Ok(self.shell)
+    }
 }
 
 pub(crate) const MASTER: &str = "direct_master";

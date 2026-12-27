@@ -8,6 +8,7 @@ pub mod body_structure;
 mod body_structure_diag;
 pub mod bookmark_prune;
 pub mod cas_lock;
+mod direct_sections;
 pub mod doc_props;
 pub mod edit_copy;
 mod embedded_objects;

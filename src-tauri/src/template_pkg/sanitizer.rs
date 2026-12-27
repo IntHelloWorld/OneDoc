@@ -345,10 +345,18 @@ pub fn sanitize_source_word_bytes_with_mode(
     bytes: &[u8],
     mode: SlotExtractionRequest,
 ) -> Result<SanitizedDotxShell, String> {
+    source_shell(bytes, mode, None)
+}
+
+pub(super) fn source_shell(
+    bytes: &[u8],
+    mode: SlotExtractionRequest,
+    direct: Option<&mut super::direct_sections::DirectSections>,
+) -> Result<SanitizedDotxShell, String> {
     if (bytes.len() as u64) > MAX_TEMPLATE_SOURCE_ARCHIVE_BYTES {
         return Err("安全拦截：源 Word 文档体积超过 32 MiB 上限".to_string());
     }
-    extract_and_sanitize_dotx_bytes_with_limits(bytes, mode, source_docx_zip_limits())
+    extract(bytes, mode, source_docx_zip_limits(), direct)
 }
 
 pub fn sanitize_dotx_bytes(bytes: &[u8]) -> Result<SanitizedDotxShell, String> {
@@ -359,31 +367,29 @@ pub fn extract_and_sanitize_dotx_bytes(
     bytes: &[u8],
     mode: SlotExtractionRequest,
 ) -> Result<SanitizedDotxShell, String> {
-    let mut shell = extract_and_sanitize_dotx_bytes_with_limits(bytes, mode, dotx_zip_limits())?;
+    let mut shell = extract(bytes, mode, dotx_zip_limits(), None)?;
     // A managed template can supply display labels. A Word source only
     // contributes its stories, even if it contains OneDoc metadata.
-    if let Some(saved) = shell
-        .existing_meta
-        .as_ref()
-        .and_then(|m| m.fields.as_deref())
-    {
+    let metadata = shell.existing_meta.as_ref();
+    if let Some(saved) = metadata.and_then(|m| m.fields.as_deref()) {
         super::field_markers::preserve_placeholder_labels(&mut shell.fields, saved);
     }
     Ok(shell)
 }
 
-pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
+fn extract(
     bytes: &[u8],
     mode: SlotExtractionRequest,
     limits: ZipLimits,
+    direct: Option<&mut super::direct_sections::DirectSections>,
 ) -> Result<SanitizedDotxShell, String> {
-    let mut zip = ZipArchive::new(Cursor::new(bytes))
-        .map_err(|e| format!("无效的 .dotx / .docx 压缩包: {e}"))?;
     let archive_label = if limits.max_entries > MAX_DOTX_ENTRIES {
         ".docx"
     } else {
         ".dotx"
     };
+    let mut zip = ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| format!("无效的 .dotx / .docx 压缩包: {e}"))?;
     let entries = read_archive_ordered_entries_safely(&mut zip, archive_label, limits)?;
 
     let (existing_meta, scanned_item_id) = scan_custom_xml_strict(&entries)?;
@@ -625,16 +631,13 @@ pub(crate) fn extract_and_sanitize_dotx_bytes_with_limits(
     }
 
     let mut used_media_paths: HashSet<String> = HashSet::new();
-    let mut doc_referenced_rids = collect_referenced_rids_ns(&prefix_xml, &doc_and_body_xmlns);
-    doc_referenced_rids.extend(collect_referenced_rids_ns(&suffix_xml, &doc_and_body_xmlns));
-    doc_referenced_rids.extend(collect_referenced_rids_ns(
-        &sect_pr_xml,
-        &doc_and_body_xmlns,
-    ));
-    doc_referenced_rids.extend(collect_referenced_rids_ns(
-        &slot_sect_pr_xml,
-        &doc_and_body_xmlns,
-    ));
+    let mut doc_referenced_rids = HashSet::new();
+    for xml in [&prefix_xml, &suffix_xml, &sect_pr_xml, &slot_sect_pr_xml] {
+        doc_referenced_rids.extend(collect_referenced_rids_ns(xml, &doc_and_body_xmlns));
+    }
+    if let Some(sections) = direct {
+        sections.collect(doc_xml, &sect_ctx, &sect_pr_xml, &mut doc_referenced_rids)?;
+    }
     let doc_rel_outcome = filter_doc_rels_and_collect_pruned_hf(
         doc_rels_parsed.safe_rels,
         &DocRelPrunePlan {

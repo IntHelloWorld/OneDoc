@@ -62,13 +62,14 @@ pub(super) fn inspect(xml: &str, table: bool) -> Result<Evidence<'_>, String> {
                 match local.as_str() {
                     "p" if !table && depth > 1 => return Err("不支持嵌套段落".into()),
                     "tbl" if !table || depth > 1 => return Err("不支持嵌套表格".into()),
+                    "sectPr" => return Err("暂不能无损保留原稿分节版式".into()),
                     "object" | "objectLink" | "objectEmbed" | "OLEObject" | "control" | "pict"
                     | "altChunk" | "sdt" | "txbxContent" | "AlternateContent" | "hyperlink"
-                    | "sym" | "ins" | "del" | "moveFrom" | "moveTo" | "sectPr" | "fldSimple"
-                    | "instrText" | "fldChar" | "footnoteReference" | "endnoteReference"
-                    | "drawingCanvas" | "anchor" | "chart" | "vanish" | "strike" | "dstrike"
-                    | "highlight" | "textEffect" | "ruby" | "oMathPara" | "dataBinding"
-                    | "subDoc" | "contentPart" | "commentReference" | "customXml" => {
+                    | "sym" | "ins" | "del" | "moveFrom" | "moveTo" | "fldSimple" | "instrText"
+                    | "fldChar" | "footnoteReference" | "endnoteReference" | "drawingCanvas"
+                    | "anchor" | "chart" | "vanish" | "strike" | "dstrike" | "highlight"
+                    | "textEffect" | "ruby" | "oMathPara" | "dataBinding" | "subDoc"
+                    | "contentPart" | "commentReference" | "customXml" => {
                         return Err(format!("无法无损转换 {local}"))
                     }
                     "pPr" if opens => in_properties = true,

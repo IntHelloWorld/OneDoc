@@ -12,7 +12,7 @@ use crate::models::{
 };
 use crate::od_format;
 use crate::style_store;
-use crate::template_pkg::{self, authoring, SlotExtractionRequest};
+use crate::template_pkg::{self, authoring};
 use std::collections::BTreeMap;
 
 mod edits;
@@ -141,19 +141,14 @@ fn build_master(
         }
         None => {
             super::check_print_source(&fields.bytes)?;
-            let mut shell = template_pkg::sanitize_source_word_bytes_with_mode(
-                &fields.bytes,
-                SlotExtractionRequest::StyleOnly,
-            )?;
-            authoring::prepare_source_stories(&fields.bytes, &mut shell)?;
-            shell.existing_meta = None;
-            shell.existing_item_id = None;
-            crate::docx_inspector::direct_page(&shell, &mut profile);
+            let source = authoring::DirectSource::open(&fields.bytes)?;
+            crate::docx_inspector::direct_page(source.shell(), &mut profile);
             let mut blocks = crate::docx_inspector::convert_for_review(
                 &fields.bytes,
                 &mut profile,
                 &mut caches,
             )?;
+            let shell = source.into_single_section()?;
             // Source order is immutable within the session. The importer normally
             // mints new IDs, so bind each ordinal to this pinned source instead.
             for (index, block) in blocks.iter_mut().enumerate() {

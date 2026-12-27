@@ -674,12 +674,7 @@ fn only_live_stories_and_their_resources_survive_in_the_master_or_writing_snapsh
     ]));
     let prepare = |entries| -> Result<template_pkg::SanitizedDotxShell, String> {
         let bytes = pack(entries);
-        let mut shell = template_pkg::sanitize_source_word_bytes_with_mode(
-            &bytes,
-            template_pkg::SlotExtractionRequest::StyleOnly,
-        )?;
-        package::prepare_source_stories(&bytes, &mut shell)?;
-        Ok(shell)
+        package::DirectSource::open(&bytes)?.into_single_section()
     };
     for bad in [
         "word/embeddings/object.bin",
@@ -783,3 +778,5 @@ mod direct_edit_tests;
 mod input_tests;
 #[path = "template_studio_protection_tests.rs"]
 mod protection_tests;
+#[path = "template_studio_section_story_tests.rs"]
+mod section_story_tests;
