@@ -14,15 +14,16 @@ Keep the retained originals and desktop evidence local. Run targeted checks and 
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — Unclaimed
-- **Claimed At** — Pending
-- **Branch / Base SHA / Worktree** — Pending
-- **Modified / Uncommitted** — None
-- **Last Green Command** — Pending
-- **Blocker** — None
-- **Next First Action** — Reproduce the gap with a synthetic DOCX and check the retained case.
-- **Decisions** — Preserve all legacy golden fixtures and reject unsupported combinations explicitly.
+- **Claimant / Session** — Codex / E14 unblock
+- **Claimed At** — 2026-12-27T09:20:42+08:00
+- **Branch / Base SHA / Worktree** — `main` / `0f51ff4` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `0f51ff4`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Scope source validation to the owning section. Keep publication closed for inline sections until their layouts can survive source removal and reflow.
 
 ## 进度日志（追加写）
 
 - `2026-12-27` — Scoped from the E14-T22 direct authoring preflight.
+- `2026-12-27` — Landed `0f51ff4 [fix] Validate direct Word headers and footers within their source sections`. Passed 1,508 Vitest and 815 Rust unit tests, integration and golden checks. Four verified original files passed header and footer validation in the desktop application. Preview and save stopped at a table style, a script-specific emphasis flag, a floating table and a highlight respectively. No unsupported master was published. A single-section control retained both stories after removal, reopen, creation and export. Evidence in `.agent-acceptance/2026-12-27-E05-T03/storyA/`.

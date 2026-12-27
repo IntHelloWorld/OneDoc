@@ -32,5 +32,5 @@
 | `E05` | **`按需补齐文档表达能力`** · `根据 E13、E14 实测缺口拆分编号、表格、图文等任务，近似预览独立评估` | Epic | `TODO` | `E02-T01`, `E02-T06`, `E03`, `E04`, `E08` | - | [EPIC.md](./active/E05-rich-content-and-fallback/EPIC.md) |
 | `E05-T01` | `保留行内格式显式关闭与继承的区别` | `[fix]` | `DONE` | `E04` | `9494076 [fix] Preserve explicit emphasis resets through direct Word authoring and ODXML` | [T01](./active/E05-rich-content-and-fallback/T01-fix-emphasis-resets.md) |
 | `E05-T02` | `保留单元格的段落间距和首选宽度` | `[feat]` | `TODO` | `E04` | - | [T02](./active/E05-rich-content-and-fallback/T02-feat-cell-spacing.md) |
-| `E05-T03` | `按节校验原稿中的页眉页脚归属和引用` | `[fix]` | `TODO` | `E08` | - | [T03](./active/E05-rich-content-and-fallback/T03-fix-section-stories.md) |
+| `E05-T03` | `按节校验原稿中的页眉页脚归属和引用` | `[fix]` | `DONE` | `E08` | `0f51ff4 [fix] Validate direct Word headers and footers within their source sections` | [T03](./active/E05-rich-content-and-fallback/T03-fix-section-stories.md) |
 | `E05-T04` | `保留段落底边框及其线宽、间距和颜色` | `[feat]` | `TODO` | `E04` | - | [T04](./active/E05-rich-content-and-fallback/T04-feat-paragraph-borders.md) |
