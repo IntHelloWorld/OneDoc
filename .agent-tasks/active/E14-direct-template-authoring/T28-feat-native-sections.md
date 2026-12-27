@@ -1,14 +1,10 @@
 # E14-T28 · [feat] Keep section and story ownership through reflow
 
-[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T27` · `task/E14-T28-native-sections`
+[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T33` · `task/E14-T28-native-sections`
 
 ## Outcome and scope
 
 Preserve checked native section carriers, margins, orientation, page borders, headers and footers, inheritance and restarts around writing spans. Preserve fixed run breaks, bookmark relationships, live safe fields and numbering without expanding the ordinary editor. Validate passive drawings and reachable dependencies against the package limits. Flag unrepresentable cross-boundary dependencies before applying changes.
-
-## First working example
-
-Use case 1 and the T32 interval `[26,27)`. Preserve the fixed paragraph indentation, paragraph borders and table look through the source, master, detached snapshot and compiled document. Keep the section's footer relationship and live PAGE field. Validate each supported property on both import and reopen. Check the unchanged Word output before widening the same path to other section and story combinations. No conversion of those fixed properties into ordinary editor blocks is required.
 
 ## Acceptance
 
@@ -26,7 +22,7 @@ Tier 1. Run targeted regression checks and a fresh `npm run verify`. Exercise th
 - **Modified / Uncommitted** — -
 - **Last Green Command** — -
 - **Blocker** — -
-- **Next First Action** — Reproduce case 1 with the reviewed paragraph and map the fixed formatting and PAGE footer dependencies before touching the multi-section cases.
+- **Next First Action** — Extend the T33 route to inline section carriers and verify story inheritance and the active section at the slot.
 - **Decisions** — Preserve the supported unmarked workflow. Keep general editor expansion deferred.
 
 ## 进度日志（追加写）
@@ -34,3 +30,4 @@ Tier 1. Run targeted regression checks and a fresh `npm run verify`. Exercise th
 - `2026-12-27` — Planned native retention and selective conversion under E14.
 - `2026-12-27` — Applied the T32 offline inventory to the acceptance cases.
 - `2026-12-27` — T27 follow-up measured the retained children containing an element name outside its supported vocabulary for the six T32 intervals. Lower bounds in source order were 35/51, 23/49, 60/83, 280/297, 189/332 and 1190/1190. The scan reads only document XML, checks the pinned inputs and makes no rendering or admission claim. Two runs matched. See `.agent-acceptance/2026-12-27-E14-T28/` for the local breakdown. Hold the embedded object in case 4 for a safe explicit decision.
+- `2026-12-27` — Moved the single-section example to T33. Keep the two- and eight-section cases and cross-boundary checks here.

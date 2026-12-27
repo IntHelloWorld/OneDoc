@@ -46,7 +46,8 @@ The [product design](../../../docs/specs/TEMPLATE_AUTHORING.md) defines the work
 | [E14-T25](./T25-docs-hybrid-contract.md) | `E14-T21` | `[docs]` Define the hybrid authoring contract |
 | [E14-T26](./T26-feat-source-range.md) | `E14-T25` | `[feat]` Choose a writing range before conversion |
 | [E14-T27](./T27-feat-native-slot.md) | `E14-T26` | `[feat]` Round-trip a native shell with one editable span |
-| [E14-T28](./T28-feat-native-sections.md) | `E14-T27` | `[feat]` Keep section and story ownership through reflow |
+| [E14-T33](./T33-feat-native-page.md) | `E14-T27`, `E14-T32` | `[feat]` Retain native formatting and live page numbers in a single section |
+| [E14-T28](./T28-feat-native-sections.md) | `E14-T33` | `[feat]` Keep section and story ownership through reflow |
 | [E14-T29](./T29-feat-hybrid-regions.md) | `E14-T27` | `[feat]` Interleave native material and independent writing spans |
 | [E14-T30](./T30-feat-native-fields.md) | `E14-T29` | `[feat]` Apply declared exceptions inside native content |
 | [E14-T31](./T31-feat-hybrid-proofs.md) | `E14-T28`, `E14-T29` | `[feat]` Separate examples and verify both hybrid proofs |
