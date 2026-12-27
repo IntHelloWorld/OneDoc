@@ -47,6 +47,7 @@ function ContinuousDocument({ instance, renderFields }: {
   const finding = useAppStore(s => s.findReplaceOpen);
   const openFind = useAppStore(s => s.setFindReplaceOpen);
   const { policy, recovery, recoveryIssue, key } = instance;
+  const fieldHosts = useMemo(() => new Set(policy.form?.occurrences.map(o => o.blockId)), [policy.form]);
   const projected = useMemo(() => multiBodyText(doc, policy, style.numbering), [doc, policy, style]);
   const headings = useMemo(() => doc.blocks.filter(b => b.type === "heading"), [doc.blocks]);
   const labels = useMemo(() => new Map(multiBodyOutline(policy, doc, style.numbering)
@@ -110,6 +111,8 @@ function ContinuousDocument({ instance, renderFields }: {
               onDrop={e => { e.preventDefault(); message("请粘贴纯文本，不能拖放修改文档。"); }}>
               {projected.spans.map(({ ownerId, fixed, blockStart, blockEnd }, spanIndex) => {
                 const label = fixed ? "固定内容 " + ++fixedNumber : "正文 " + ++writableNumber;
+                const hasFields = fixed && actions.writable && fieldHosts.size > 0 &&
+                  projected.blocks.slice(blockStart, blockEnd).some(block => fieldHosts.has(block.id));
                 const afterLock = projected.spans[spanIndex - 1]?.fixed;
                 const beforeLock = projected.spans[spanIndex + 1]?.fixed;
                 const insert = (side: "before" | "after") => {
@@ -121,7 +124,7 @@ function ContinuousDocument({ instance, renderFields }: {
                     className={fixed ? "my-2 border-l-2 border-slate-300 bg-slate-50 px-3 py-4" : "py-2"}>
                     <div className="mb-2 flex select-none flex-wrap items-center gap-1 text-xs text-slate-600">
                       {fixed && <LockKeyhole size={12} />}
-                      <span className="mr-auto">{label}{fixed && " · 仅可复制文字"}</span>
+                      <span className="mr-auto">{label}{fixed && (hasFields ? " · 在文档上方修改填写项" : " · 仅可复制文字")}</span>
                       {!fixed && editable && <>
                         <button type="button" data-testid={afterLock ? "insert-after-lock" : undefined}
                           className="flex items-center gap-1 rounded p-1 text-blue-700 hover:bg-blue-50"

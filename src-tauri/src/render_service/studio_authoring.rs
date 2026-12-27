@@ -293,28 +293,43 @@ fn build_master(
         .collect();
     if let Some(changes) = changes {
         if shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag {
-            if let Some(partition) = &owners {
-                let fixed: std::collections::HashSet<_> = partition
-                    .visible(&blocks)
-                    .into_iter()
-                    .filter(|o| o.fixed)
-                    .flat_map(|o| o.block_ids)
-                    .collect();
-                if changes.operations.iter().any(|op| matches!(op,
-                    crate::models::StudioDirectOperation::Update { id, .. } if fixed.contains(id)
-                )) {
-                    return Err("[OD_PROTECTED] 不能修改原生固定内容".into());
+            use crate::models::StudioDirectOperation as Op;
+            let fixed: std::collections::HashSet<_> = owners
+                .iter()
+                .flat_map(|p| p.visible(&blocks))
+                .filter(|o| o.fixed)
+                .flat_map(|o| o.block_ids)
+                .collect();
+            for op in &changes.operations {
+                match op {
+                    Op::Update { id, .. } if fixed.contains(id) => {
+                        return Err("[OD_PROTECTED] 不能修改原生固定内容".into());
+                    }
+                    Op::Update { block, .. }
+                        if matches!(
+                            block.as_ref(),
+                            DocBlock::Title { .. }
+                                | DocBlock::Subtitle { .. }
+                                | DocBlock::Heading { .. }
+                                | DocBlock::Paragraph { artwork: None, .. }
+                        ) => {}
+                    Op::Bind {
+                        id,
+                        definition: Some(_),
+                        ..
+                    }
+                    | Op::EditField { id, .. }
+                    | Op::Unbind { id, .. }
+                        if fixed.contains(id) => {}
+                    _ => {
+                        return Err(concat!(
+                            "保留原稿固定区的模板目前仅支持修改可编辑区内的普通段落和标题文字，",
+                            "或在多区模板的固定内容中设置独立填写项"
+                        )
+                        .into())
+                    }
                 }
             }
-        }
-        if shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag
-            && !changes.operations.iter().all(|op| {
-                matches!(op, crate::models::StudioDirectOperation::Update {block, ..}
-                if matches!(block.as_ref(), DocBlock::Title {..} | DocBlock::Subtitle {..}
-                    | DocBlock::Heading {..} | DocBlock::Paragraph {artwork:None,..}))
-            })
-        {
-            return Err("保留原稿固定区的模板目前仅支持修改可编辑区内的普通段落和标题文字".into());
         }
         edits::apply(
             &mut blocks,
@@ -614,7 +629,7 @@ pub(crate) fn compile(
     };
     let authoring = view == StudioPageMode::Authoring;
     let mut starting = None;
-    let regions = match &owners {
+    let mut regions = match &owners {
         Some(plan)
             if view != StudioPageMode::Starting
                 && master.shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag =>
@@ -655,6 +670,9 @@ pub(crate) fn compile(
         if view == StudioPageMode::Complete {
             if let Some(form) = &master.form {
                 representative_values(&mut doc, form.clone())?;
+                if let Some(original) = &regions {
+                    regions = Some(original.printed(&doc, true)?);
+                }
             }
         }
     }

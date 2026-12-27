@@ -11,13 +11,22 @@ use crate::template_pkg::authoring::multi_body::{MasterBody, MasterOwner};
 use quick_xml::{events::Event, Reader};
 use std::collections::BTreeMap;
 
+mod fields;
+mod hosts;
+#[cfg(test)]
+mod tests;
+
 const BAD: &str = "[OD_PROTECTED] 原生固定内容与写作区顺序或位置不一致";
 
+#[derive(Clone)]
 pub(crate) struct Child {
     pub(crate) xml: String,
     pub(crate) tag: String,
     pub(crate) closes_section: bool,
     text: String,
+    grid: Option<hosts::Table>,
+    expected: Option<Box<DocBlock>>,
+    cuts: Vec<(String, hosts::Cut)>,
 }
 
 impl Child {
@@ -28,6 +37,18 @@ impl Child {
     // A read-only search and editing projection. Never use its runs for
     // printing. A whole table owns one child regardless of its row count.
     fn view(&self, id: &str) -> DocBlock {
+        if let Some(expected) = &self.expected {
+            return expected.as_ref().clone();
+        }
+        if let Some(table) = &self.grid {
+            let mut block = table.view.clone();
+            *block.id_mut() = id.to_owned();
+            return block;
+        }
+        self.plain(id)
+    }
+
+    fn plain(&self, id: &str) -> DocBlock {
         DocBlock::Paragraph {
             id: id.into(),
             runs: if self.text.is_empty() {
@@ -88,6 +109,13 @@ fn children(fragment: &str) -> Result<Vec<Child>, String> {
         }
         remaining = remaining.strip_prefix(&xml).ok_or(BAD)?;
         result.push(Child {
+            grid: if kind == "tbl" {
+                hosts::Table::read(&xml)?
+            } else {
+                None
+            },
+            cuts: vec![],
+            expected: None,
             tag: kind,
             closes_section: !section_xml(&xml)?.is_empty(),
             text: visible_text(&xml)?,
@@ -174,6 +202,7 @@ pub(crate) fn partition(
 
 /// A binding is specific to the master or writing instance. The compiler
 /// can read native children but cannot manufacture an unchecked binding.
+#[derive(Clone)]
 pub(crate) struct Regions {
     fixed: BTreeMap<String, Child>,
     digest: String,
@@ -181,7 +210,7 @@ pub(crate) struct Regions {
 
 impl Regions {
     pub(crate) fn master(shell: &SanitizedDotxShell, body: &MasterBody) -> Result<Self, String> {
-        if body.form.is_some() || !body.example_ids.is_empty() {
+        if !body.example_ids.is_empty() {
             return Err(BAD.into());
         }
         let owners: Vec<_> = body
@@ -202,7 +231,10 @@ impl Regions {
                 }
             })
             .collect();
-        let map = Self::bind(shell, &owners)?;
+        let mut map = Self::bind(shell, &owners)?;
+        if let Some(form) = &body.form {
+            map.author_fields(form)?;
+        }
         map.verify(body.owners.iter().flat_map(|o| &o.blocks))?;
         Ok(map)
     }
@@ -211,10 +243,11 @@ impl Regions {
         shell: &SanitizedDotxShell,
         policy: &MultiBodyPolicy,
     ) -> Result<Self, String> {
-        if policy.form.is_some() {
-            return Err(BAD.into());
+        let mut map = Self::bind(shell, &policy.owners)?;
+        if let Some(form) = &policy.form {
+            map.writing_fields(form)?;
         }
-        Self::bind(shell, &policy.owners)
+        Ok(map)
     }
 
     fn bind(shell: &SanitizedDotxShell, owners: &[MultiBodyOwner]) -> Result<Self, String> {
@@ -275,7 +308,17 @@ impl Regions {
                 return Err("原生分节不能随写作区增删".into());
             }
             if let Some(child) = self.child(block.id()) {
-                if child.view(block.id()) != *block {
+                // Older v5 masters represent even simple tables as one
+                // read-only paragraph. This representation grants no fields.
+                let legacy = child.tag == "tbl"
+                    && child.cuts.is_empty()
+                    && matches!(block, DocBlock::Paragraph { .. });
+                let expected = if legacy {
+                    child.plain(block.id())
+                } else {
+                    child.view(block.id())
+                };
+                if expected != *block {
                     return Err(BAD.into());
                 }
                 seen += 1;

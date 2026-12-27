@@ -7,7 +7,7 @@ import { isTauriRuntime, multiBodySession, pickSaveOdPath, type MultiBodyRequest
 import { canExecuteQueuedAutoSave } from "../../lib/workspace";
 import { isMultiBodyWriting, MULTI_BODY_FORMAT, STALE_WRITING_ERROR } from "../../lib/writingPolicy";
 import type { DocDocument, OdPackagePayload } from "../../types/document";
-import type { DotxTemplateEntry, MultiBodyKey, MultiBodySession } from "../../types/style";
+import type { DotxTemplateEntry, MultiBodyKey, MultiBodyPolicy, MultiBodySession } from "../../types/style";
 import type { AppState, StoreGet, StoreSet, WorkspaceRuntimeContext } from "../types";
 import { collectReferencedAssetPaths, transitionOdAssets } from "./assetManager";
 import { scheduleAutoSaveIfNeeded } from "./autoSaveController";
@@ -21,6 +21,28 @@ type Checked = OdPackagePayload & {
 };
 const INVALID = "[OD_PROTECTED] 多正文文档、版本或写作快照无效，已停止操作。";
 
+// Run after the shared ODXML check proves all markers, origin coordinates
+// and keys. Native regions only allow one independent field per fixed host.
+function nativeFieldScope(policy: MultiBodyPolicy, doc: DocDocument): boolean {
+  const { form } = policy;
+  if (!form) return true;
+  if (form.occurrences.length !== form.definitions.length) return false;
+  const fixed = new Set(policy.owners.flatMap(o => o.kind === "fixed" ? o.blockIds : []));
+  const blocks = new Map(doc.blocks.map(b => [b.id,b]));
+  const paragraphs = new Set<string>();
+  for (const { blockId, cell } of form.occurrences) {
+    if (!fixed.has(blockId)) return false;
+    const block = blocks.get(blockId);
+    if (cell) {
+      if (block?.type !== "table" || block.headers.length || block.rows[cell.row]?.[cell.col] !== "\ufffc") return false;
+    } else {
+      if (block?.type !== "paragraph" || paragraphs.has(blockId)) return false;
+      paragraphs.add(blockId);
+    }
+  }
+  return true;
+}
+
 // The IPC result is a mirror of a native instance. Never derive a policy,
 // restore missing IDs or borrow a library template from the same family.
 export function check(payload: OdPackagePayload | null, path: string): asserts payload is Checked {
@@ -30,10 +52,12 @@ export function check(payload: OdPackagePayload | null, path: string): asserts p
   const regions = native.slotMeta?.kind === "bodyTag";
   const capabilities = ["multi-body-v1"];
   if (regions) capabilities.push("native-regions-v1");
-  else if (policy?.form) capabilities.push("inline-fields-v1");
+  if (policy?.form) capabilities.push("inline-fields-v1");
   if (manifest.format !== MULTI_BODY_FORMAT || manifest.schemaVersion !== (regions ? 2 : 1) ||
-      (regions && (policy?.version !== 2 || policy.form !== undefined ||
-        policy.owners?.filter(o => o.kind === "writable").length < 2)) ||
+      (regions && (policy?.version !== 2 || !Array.isArray(policy.owners) ||
+        native.slotMeta?.hasSuffix !== true ||
+        native.slotMeta.hasPrefix !== (policy.owners[0]?.kind === "fixed") ||
+        policy.owners.filter(o => o.kind === "writable").length < 2)) ||
       !deepEqual(manifest.requiredCapabilities, capabilities) ||
       !key?.sessionId || !Number.isSafeInteger(key.generation) || key.generation < 0 ||
       !pathsEqual(path, payload.path) || key.path !== payload.path ||
@@ -50,7 +74,8 @@ export function check(payload: OdPackagePayload | null, path: string): asserts p
       !isPlainObject(payload.docOverrides) || Object.keys(payload.docOverrides).length ||
       (recovery !== undefined && (!recovery?.revision || !recovery.savedAt || dirty)) ||
       (recoveryIssue !== undefined && (!recoveryIssue || recovery)) ||
-      !deepEqual(multiBodyFromXml(policy, doc, payload.docXml), doc)) {
+      !deepEqual(multiBodyFromXml(policy, doc, payload.docXml), doc) ||
+      (regions && !nativeFieldScope(policy,doc))) {
     throw new Error(INVALID);
   }
   checkAssets(doc, assets);

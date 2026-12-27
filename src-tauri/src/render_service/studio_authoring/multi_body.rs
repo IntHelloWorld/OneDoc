@@ -39,10 +39,11 @@ impl CheckedMaster {
     ) -> Result<WritingInstance, String> {
         let master = &self.0;
         let initial = package::project(&master.body, &master.entry.profile.id, title, updated_at)?;
-        let snapshot = package::seal(&master.shell_bytes, &initial)?;
+        let layout = master.writing_layout()?;
+        let snapshot = package::seal(&layout, &initial)?;
         let revision = compute_template_revision(&snapshot);
         let reopened = verify_writing(&snapshot, &revision, &initial.doc, &initial.assets)?;
-        if reopened.policy() != &initial.policy || reopened.shell_bytes() != master.shell_bytes {
+        if reopened.policy() != &initial.policy || reopened.shell_bytes() != layout.as_ref() {
             return Err("[OD_PROTECTED] 写作快照与模板版式或权限不一致".into());
         }
         Ok(WritingInstance {

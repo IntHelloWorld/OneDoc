@@ -438,7 +438,7 @@ pub(super) fn compile_with_toc_policy(
     ctx.linked_toc = linked_toc.clone();
 
     let (mut body, mut ledger) = emit_body_fragment_with_mode(
-        doc,
+        &super::multi_body::carriers(&toc, doc),
         effective_style,
         base_dir,
         extra_assets,

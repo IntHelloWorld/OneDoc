@@ -161,6 +161,32 @@ const pair = {
 };
 
 describe("a writable slot within retained native material", () => {
+  it("grants only a whole origin in a native fixed table and rechecks the active page", () => {
+    const grid: DocBlock = { id:"details", type:"table", headers:[], rows:[["Label",""],["Example",""]],
+      grid:{ cells:[{ row:1,col:0,colSpan:2 }] } };
+    const blocks = [paragraph,grid,image];
+    const { click,port,commit,geometry } = fixture(blocks,undefined,undefined,true,
+      blocks.map((b,i) => ({ id:String(i),fixed:i === 1,blockIds:[b.id] })));
+    locate("cell");
+    click(80,160);
+    expect(port.dataset.editable).toBe("false");
+    expect(screen.queryByTestId("studio-edit-open")).toBeNull();
+    expect(screen.queryByTestId("studio-cells-open")).toBeNull();
+    choose("open");
+    expect(screen.queryByTestId("studio-field-text")).toBeNull();
+    fill("label","Name");
+    choose("confirm");
+    expect(commit.mock.calls[0][0]).toMatchObject({ type:"bind",id:"details",expected:"",
+      occurrence:{cell:{row:0,col:1},start:0,end:0}, definition:{label:"Name"} });
+    click(105,80);
+    choose("open");
+    fill("label","Other");
+    geometry.allowed = false;
+    choose("confirm");
+    expect(item("issue").textContent).toContain("权限");
+    expect(commit).toHaveBeenCalledOnce();
+  });
+
   it("keeps native fixed text out of the editor even when Word maps it as an editable line", () => {
     const { click, port, commit } = fixture([paragraph,table,image],undefined,undefined,true,[
       { id: "fixed", fixed: true, blockIds: [paragraph.id] },

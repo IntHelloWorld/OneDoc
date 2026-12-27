@@ -7,6 +7,7 @@ import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
 import { getModalStackDepth } from "../common/ModalDialog";
 import { fixedGrid, type CellOperation } from "./directCellPlan";
 import { isNativeText } from "./directEditTarget";
+import { validateNativeFieldOperation } from "./directFieldPlan";
 import { applyStyleChange, type DirectStyleChange } from "./directStyleCapture";
 import type { useStyleStudioDraft } from "./useStyleStudioDraft";
 import { useStudioWindowClose } from "./useStudioHistory";
@@ -52,9 +53,16 @@ function appendChanges(
   if (changes && changes.baseHash !== content.baseHash) {
     throw new Error("模板内容已更改，请重新选择。");
   }
-  if ((changes?.sourceRange && !content.nativeFixed) || (content.nativeFixed && added.some(op =>
-    op.type !== "update" || !isNativeText(content, content.blocks[op.index]) || op.block.type !== content.blocks[op.index].type))) {
-    throw new Error("当前草稿只支持修改可写区内的段落和标题文字。");
+  if (changes?.sourceRange && !content.nativeFixed) throw Error("模板内容已更改，请重新选择。");
+  if (content.nativeFixed) {
+    for (const op of added) {
+      if (op.type === "bind" || op.type === "editField" || op.type === "unbind") {
+        validateNativeFieldOperation(content,op);
+      } else if (op.type !== "update" || !isNativeText(content,content.blocks[op.index]) ||
+          op.block.type !== content.blocks[op.index].type || op.block.id !== op.id) {
+        throw Error("当前草稿仅支持编辑可写区文字或设置允许的填写项。");
+      }
+    }
   }
   const operations = changes ? [...changes.operations, ...added] : added;
   const next = { ...changes, baseHash: content.baseHash, operations };
@@ -115,7 +123,7 @@ function useDirectHistory(studio: Studio, switchSource: () => void) {
   function commitCells(snapshot: StudioDirectContent, operations: CellOperation[]) {
     const first = operations[0];
     const block = first && snapshot.blocks[first.index];
-    if (!block || first.id !== block.id || !fixedGrid(snapshot, { index:first.index, block }) ||
+    if (snapshot.nativeFixed || !block || first.id !== block.id || !fixedGrid(snapshot, { index:first.index, block }) ||
         operations.some(op => op.index !== first.index || op.id !== first.id)) {
       throw Error("表格或填写权限已改变，请重新选择。");
     }

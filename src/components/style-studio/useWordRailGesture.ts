@@ -4,7 +4,7 @@ import { pagePoint, sameScale, type PageTransform, type TargetKind } from "../..
 import type { RailPoint, RailRange } from "../../lib/studioPageMap/selection";
 import type { Point, StudioDirectContent } from "../../types/studioPageMap";
 import type { FieldLocation } from "./directFieldLocation";
-import { isNativeText } from "./directEditTarget";
+import { isNativeFieldHost, isNativeText } from "./directEditTarget";
 import type { RailWindow, StudioWordPages } from "./studioWordPages";
 
 export function canvasTransform(el: HTMLElement, generation: number): PageTransform {
@@ -29,6 +29,7 @@ export interface RailFeedback {
   assignable?: boolean;
   /** Bound to the committed gesture, its original transforms and its live viewer. */
   canEdit?(): boolean;
+  canBind?(): boolean;
   canAssign?(): boolean;
   canReview?(): boolean;
   sourceCurrent?(): boolean;
@@ -241,9 +242,11 @@ function bind(
     if (!selection) return cancel("incomplete");
     if (!measure()) return;
     const authoring = sheet.pages.every(page => page.identity.mode === "authoring");
-    const editable = authoring && selection.editable && (!content?.nativeFixed ||
-      (selection.units.length === 1 && isNativeText(content, content.blocks[selection.units[0].owner.unit!.ordinal])));
-    if (editable && !viewer.canUse(sheet,selection)) return cancel("stale");
+    const member = selection.units.length === 1 ? selection.units[0].owner.unit : undefined;
+    const block = member && content?.blocks[member.ordinal];
+    const editable = authoring && selection.editable && (!content?.nativeFixed || isNativeText(content,block));
+    const bindable = authoring && selection.editable && content && isNativeFieldHost(content,block);
+    if ((editable || bindable) && !viewer.canUse(sheet,selection)) return cancel("stale");
     const assignable = authoring && !!content && !content.nativeFixed && viewer.canAssign(sheet,selection,content);
     release();
     // A native picker can outlive the modal, current sheet or even session.
@@ -251,11 +254,12 @@ function bind(
     const unchanged = () => live && current.selection === selection && !!baseline && viewer.isLive(sheet) &&
       sheet.pages.every((p,i) => port.contains(p.canvas) && !changed(canvasTransform(p.canvas,zoom),i));
     const canEdit = () => editable && unchanged() && viewer.canUse(sheet,selection);
+    const canBind = bindable ? () => unchanged() && viewer.canUse(sheet,selection) : undefined;
     const canAssign = () => assignable && unchanged() && viewer.canAssign(sheet,selection,content);
     const canReview = authoring && content && !content.nativeFixed && !assignable && viewer.canAssign(sheet,selection,content,true)
       ? () => unchanged() && viewer.canAssign(sheet,selection,content,true) : undefined;
     const sourceCurrent = sheet.pages.every(page => page.identity.mode === "reference") ? unchanged : undefined;
-    show({ selection, editable, assignable, hover: selection.focus, canEdit, canAssign, canReview, sourceCurrent });
+    show({ selection, editable, assignable, hover: selection.focus, canEdit, canBind, canAssign, canReview, sourceCurrent });
   }
 
   function up(event: PointerEvent) {

@@ -307,6 +307,30 @@ pub(crate) struct OpenMaster {
     _library: Option<[std::fs::File; 2]>,
 }
 
+impl OpenMaster {
+    /// Only a native form has proof text in the Word carrier itself.
+    /// Derive a separate allowlisted layout before sealing the fresh instance.
+    pub(crate) fn writing_layout(&self) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+        if self.body.form.is_none()
+            || !self
+                .entry
+                .slot_meta
+                .as_ref()
+                .is_some_and(|s| s.kind == TemplateSlotKind::BodyTag)
+        {
+            return Ok(std::borrow::Cow::Borrowed(&self.shell_bytes));
+        }
+        let (mut shell, _) = validate_managed_odtpl_bytes(&self.shell_bytes)?;
+        Regions::clear_proofs(&mut shell, &self.body)?;
+        shell.existing_item_id = None;
+        let mut meta = shell.existing_meta.clone().ok_or(INVALID)?;
+        meta.shell_hash = crate::template_pkg::compute_shell_hash(&shell);
+        Ok(std::borrow::Cow::Owned(write_sanitized_dotx_bytes(
+            &shell, &meta,
+        )?))
+    }
+}
+
 pub(super) fn has_master_header(item: &[u8]) -> bool {
     [TYPED, NATIVE]
         .into_iter()
@@ -338,7 +362,7 @@ pub(crate) fn open_master(bytes: &[u8], revision: &str) -> Result<OpenMaster, St
     let shell_bytes = Purpose::Authoring.recover(&parts, &master.metadata)?;
     unpack_media(&parts, master.body.blocks_mut(), MAX_DOTX_ARCHIVE_BYTES)?;
     if encode_master(&shell_bytes, &master.body)? != bytes {
-        return Err(INVALID.into());
+        return Err(format!("{INVALID} 母版内容不一致"));
     }
     let mut entry = crate::template_pkg::read_dotx_entry_from_bytes(&shell_bytes)?;
     entry.template_revision = Some(revision.into());
@@ -472,7 +496,7 @@ pub(crate) fn open_writing(bytes: &[u8], revision: &str) -> Result<OpenWriting, 
         ..snapshot
     };
     if Purpose::Writing.write(parts, &snapshot.metadata, &snapshot)? != bytes {
-        return Err(INVALID.into());
+        return Err(format!("{INVALID} 写作快照不一致"));
     }
     Ok(OpenWriting {
         regions,

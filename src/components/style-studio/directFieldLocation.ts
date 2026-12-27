@@ -18,7 +18,7 @@ function sameHost(f: PageFragment, at: StudioFieldOccurrence, index: number) {
 // Issue both endpoints through the same unambiguous hit test as a click.
 // Blank positions, spaces without ink and ligatures can identify a host
 // without implying a character selection.
-export function fieldRange(sheet: RailWindow, at: StudioFieldOccurrence, index: number) {
+export function fieldRange(sheet: RailWindow, at: StudioFieldOccurrence, index: number, wholeCell = false) {
   let first: RailPoint | undefined;
   let last: RailPoint | undefined;
   let host: RailPoint | undefined;
@@ -37,7 +37,7 @@ export function fieldRange(sheet: RailWindow, at: StudioFieldOccurrence, index: 
       if (end) last = point;
     }
   }
-  if (first && last && first.unit === last.unit) return sheet.rail.range(first,last);
+  if (!wholeCell && first && last && first.unit === last.unit) return sheet.rail.range(first,last);
   if (host) return sheet.rail.range(host,host);
 }
 
@@ -63,7 +63,7 @@ export async function locateField(
   const visited = new Set<number>();
   while (state.railWindow) {
     const sheet = state.railWindow;
-    const range = fieldRange(sheet,at,index);
+    const range = fieldRange(sheet,at,index,!!content.nativeFixed && !!at.cell);
     if (range?.editable) return { state, range };
     const start = sheet.pages[0].identity.pageNumber;
     const end = sheet.pages.at(-1)!.identity.pageNumber;

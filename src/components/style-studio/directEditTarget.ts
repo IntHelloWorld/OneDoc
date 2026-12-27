@@ -41,6 +41,15 @@ export function isNativeText(content: StudioDirectContent, block?: DocBlock) {
     || (block.type === "paragraph" && !block.artwork);
 }
 
+/** A fixed host can grant field access only. Word XML eligibility is checked again on replay. */
+export function isNativeFieldHost(content: StudioDirectContent, block?: DocBlock) {
+  if (!block || content.nativeFixed !== true || !content.owners ||
+      content.owners.filter(o => !o.fixed).length < 2 || !isFixed(content,block.id)) return false;
+  return (block.type === "paragraph" && !block.artwork && !block.runs.some(r => r.math !== undefined)
+    && block.runs.some(r => r.text.length > 0)) ||
+    (block.type === "table" && !!block.grid && !block.headers.length && block.caption === undefined);
+}
+
 export function boundary(text: string, index: number) {
   return index === text.length || segments.segment(text).containing(index)?.index === index;
 }

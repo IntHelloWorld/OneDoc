@@ -35,6 +35,7 @@ export function DirectFieldActions({ editor, target, pageCurrent, canEdit, listT
     target.cell?.row === 0 && isFixed(editor.content,target.block.id);
   const pattern = editor.content.form?.repeatRows?.find(r => r.blockId === target?.block.id);
   const addable = !fixedHeader && !(pattern && pattern.patternRow === target?.cell?.row) && target?.text && !editor.content.exampleIds?.includes(target.block.id)
+    && !(editor.content.nativeFixed && editor.content.form?.occurrences.some(at => onTarget(target,at)))
     && (target.block.type === "paragraph" || target.cell);
   const count = editor.content.form?.definitions.length;
   function open(trigger: HTMLButtonElement, add: boolean) {
@@ -97,6 +98,7 @@ function FieldDialog({ session, editor, close }: {
   const { content } = original;
   const groups = useMemo(() => fieldLocations(content), [content]);
   const source = useMemo(() => selectedText(target), [target]);
+  const nativeCell = content.nativeFixed && target?.cell;
   const [screen,setScreen] = useState<Screen>({ mode: session.add ? "add" : "list" });
   const [position,setPosition] = useState<TextPosition | undefined>(source?.position);
   const [link,setLink] = useState("");
@@ -124,7 +126,7 @@ function FieldDialog({ session, editor, close }: {
     if (screen.mode === "add" && text.current) {
       text.current.focus();
       if (source?.position) text.current.setSelectionRange(source.position.start,source.position.end);
-    } else if (screen.mode === "edit") label.current?.focus();
+    } else if (screen.mode === "edit" || screen.mode === "add") label.current?.focus();
     else cancel.current?.focus();
   }, [screen.mode,source]);
 
@@ -163,8 +165,8 @@ function FieldDialog({ session, editor, close }: {
       let operation: StudioDirectOperation;
       if (screen.mode === "add") {
         const el = text.current;
-        if (!el || el.value !== source?.text || (position && (position.start !== el.selectionStart ||
-            position.end !== el.selectionEnd))) throw Error("原文选区已改变，请重新选择。");
+        if (!nativeCell && (!el || el.value !== source?.text || (position && (position.start !== el.selectionStart ||
+            position.end !== el.selectionEnd)))) throw Error("原文选区已改变，请重新选择。");
         operation = bindField(content,target,position,link,name,initial);
       } else if ("group" in screen) {
         const { group, row: { at } } = screen;
@@ -243,8 +245,11 @@ function FieldDialog({ session, editor, close }: {
           </section>)}
         </>}
         {screen.mode === "add" && source && <>
+          {nativeCell ? <p>{target.label} · 填写时只替换本单元格的全部文字。</p> : <>
           <div className="flex items-baseline gap-2">
-            <label htmlFor="studio-field-text" className="flex-1">在{target?.label}中选择原文，或点击要插入的位置。</label>
+            <label htmlFor="studio-field-text" className="flex-1">{content.nativeFixed
+              ? "选中要填写的一处短文字，保留两侧标签。"
+              : "在"+target?.label+"中选择原文，或点击要插入的位置。"}</label>
             <button type="button" className={UI_BTN_GHOST_CLS} onClick={() => {
               const el = text.current!;
               el.focus();
@@ -256,11 +261,12 @@ function FieldDialog({ session, editor, close }: {
             id="studio-field-text" data-testid="studio-field-text" placeholder="空白位置"
             onSelect={e => select(e.currentTarget)} onClick={e => select(e.currentTarget)}
             onKeyUp={e => { if (["Home","End","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key)) select(e.currentTarget); }} />
+          </>}
           <p className="rounded-md bg-blue-50 px-3 py-2 text-xs leading-5 text-blue-900">
             {position ? <>模板示例　<span className="whitespace-pre-wrap">{proof(source.text.slice(position.start,position.end))}</span></>
-              : "尚未选择原文或插入位置。"}　示例只保存在模板中。
+              : content.nativeFixed ? "尚未选择原文。" : "尚未选择原文或插入位置。"}　示例只保存在模板中。
           </p>
-          {!!groups.length && <label className="block">填写方式
+          {!content.nativeFixed && !!groups.length && <label className="block">填写方式
             <select data-testid="studio-field-link" className={UI_SELECT_CLS+" mt-1"} value={link}
               onChange={e => { setLink(e.target.value); setError(""); }}>
               <option value="">新建独立填写项（同名也可分别填写）</option>
@@ -276,7 +282,8 @@ function FieldDialog({ session, editor, close }: {
         </>}
         {"row" in screen && <p className="rounded-md bg-slate-50 px-3 py-2 leading-6">
           {screen.row.location} · {screen.group.definition.label} · 示例 {proof(screen.row.proof)}<br />
-          {screen.mode === "edit" ? "修改将同步到此填写项的全部 "+affected+" 处位置。"
+          {screen.mode === "edit" ? (content.nativeFixed ? "修改只影响此处的名称和新文档初始值。"
+            : "修改将同步到此填写项的全部 "+affected+" 处位置。")
             : "解除后原文会保留，并随模板带入新文档。"+(affected === 1
               ? "这是最后一处，将同时移除该填写项。" : "其他 "+(affected-1)+" 处仍可填写。")}
         </p>}

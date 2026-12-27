@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { indexMultiBodyReview } from "../../lib/docDiff";
 import { computeHeadingDisplay } from "../../lib/numbering";
+import { writingFieldRows } from "../../lib/writingFields";
 import { useAppStore } from "../../store/useAppStore";
 import type { DocDocument, MultiBodyPending } from "../../types/document";
 import type { MultiBodyKey, MultiBodyPolicy, StyleProfile } from "../../types/style";
@@ -9,6 +10,7 @@ import { WritingValues } from "./WritingFields";
 
 type Review = ReturnType<typeof indexMultiBodyReview>;
 type Row = Review["rows"][number];
+type Field = ReturnType<typeof writingFieldRows>[number];
 
 const ACTIONS = new Map([
   ["replace", "修改"], ["insert", "插入"], ["remove", "删除"],
@@ -22,32 +24,36 @@ function sheet(doc: DocDocument, assets: Record<string, string>, style: StylePro
   };
 }
 
-function Changes({ row, side, index, doc, policy, content }: {
+function Changes({ row, side, index, doc, field, content }: {
   row: Row;
   side: "before" | "after";
   index: Review;
   doc: DocDocument;
-  policy: MultiBodyPolicy;
+  field?: Field;
   content: ReturnType<typeof sheet>;
 }) {
   const jump = useAppStore(s => s.requestScrollToBlock);
-  const { kind, fieldKey } = row.units[0];
+  const { kind } = row.units[0];
   if (kind === "title") return <p className="whitespace-pre-wrap">{doc.title || "（无标题）"}</p>;
+  if (field) {
+    return <>
+      <div className="mb-1 whitespace-pre-wrap">{doc.fields?.[field.key] ?? "（未填写）"}</div>
+      <div className="text-xs text-slate-600">
+        {field.occurrences.length > 1 && <>联动 {field.occurrences.length} 处 · </>}
+        {field.occurrences.map(({ blockId, occurrenceId, cell }) => {
+          const { owner, position, ownerId } = index[side].get(blockId)!;
+          return <span key={occurrenceId} data-review-block-id={blockId} data-review-owner-id={ownerId}
+            className="mr-2 inline-block">
+            {owner} 第 {position} 块{cell && <> · 第 {cell.row + 1} 行第 {cell.col + 1} 列</>}
+          </span>;
+        })}
+      </div>
+    </>;
+  }
   const members = row.blockIds.flatMap(id => {
     const entry = index[side].get(id);
     return entry ? [entry] : [];
   });
-  if (fieldKey) {
-    const occurrences = policy.form!.occurrences.filter(o => o.key === fieldKey);
-    return <>
-      <div className="mb-1 whitespace-pre-wrap">{doc.fields?.[fieldKey] ?? "（未填写）"}</div>
-      <div className="text-xs text-slate-600">
-        联动 {occurrences.length} 处 · {members.map(({ owner, position, block, ownerId }) =>
-          <span key={block.id} data-review-block-id={block.id} data-review-owner-id={ownerId}
-            className="mr-2 inline-block">{owner} 第 {position} 块</span>)}
-      </div>
-    </>;
-  }
   if (!members.length) return <span className="text-xs text-slate-500">无对应内容</span>;
   return members.sort((a, b) => a.position - b.position).map(({ block, ownerId, owner, position }) => (
     <div key={block.id} data-review-block-id={block.id} data-review-owner-id={ownerId}>
@@ -89,6 +95,8 @@ function ReviewPanel({ pins, pending, policy }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const index = useMemo(() => indexMultiBodyReview(doc, pending, policy), [doc, pending, policy]);
+  const fields = useMemo(() => new Map(policy.form && writingFieldRows(policy.form)
+    .map(field => [field.key, field])), [policy.form]);
   const before = useMemo(() => sheet(doc, assets, style), [doc, assets, style]);
   const after = useMemo(() => sheet(pending.document, pending.assets, style), [pending, style]);
   const chosen = new Set(index.rows.filter(row => selected.includes(row.units[0].id))
@@ -123,7 +131,7 @@ function ReviewPanel({ pins, pending, policy }: {
         <div className="divide-y divide-slate-200 overflow-y-auto px-5">
           {index.rows.map((row, i) => {
             const { id, fieldKey, ownerId } = row.units[0];
-            const label = fieldKey && policy.form!.definitions.find(d => d.key === fieldKey)!.label;
+            const field = fieldKey === undefined ? undefined : fields.get(fieldKey)!;
             return (
               <article key={id} data-review-unit={id} data-review-owner-id={ownerId}
                 data-review-field-key={fieldKey} className="space-y-2 py-3">
@@ -132,7 +140,7 @@ function ReviewPanel({ pins, pending, policy }: {
                     <input type="checkbox" aria-label={"选择第 " + (i + 1) + " 项"} checked={selected.includes(id)}
                       disabled={busy} onChange={event => setSelected(event.currentTarget.checked
                         ? [...selected, id] : selected.filter(item => item !== id))} />
-                    {[...new Set(row.units.map(u => ACTIONS.get(u.kind)))].join("、")}{label && " · " + label}
+                    {[...new Set(row.units.map(u => ACTIONS.get(u.kind)))].join("、")}{field && " · " + field.label}
                     {row.units.length > 1 && "（合并处理 " + row.units.length + " 次关联修改）"}
                   </label>
                   <Decisions disabled={busy} scope=""
@@ -141,11 +149,11 @@ function ReviewPanel({ pins, pending, policy }: {
                 <div className="grid grid-cols-2 gap-2 break-words">
                   <div data-review-side="before" className="space-y-1 overflow-auto rounded bg-slate-50 p-2">
                     <div className="text-xs font-medium text-slate-600">当前</div>
-                    <Changes row={row} index={index} policy={policy} side="before" doc={doc} content={before} />
+                    <Changes row={row} index={index} field={field} side="before" doc={doc} content={before} />
                   </div>
                   <div data-review-side="after" className="space-y-1 overflow-auto rounded bg-emerald-50 p-2">
                     <div className="text-xs font-medium text-emerald-800">建议</div>
-                    <Changes row={row} index={index} policy={policy} side="after" doc={pending.document} content={after} />
+                    <Changes row={row} index={index} field={field} side="after" doc={pending.document} content={after} />
                   </div>
                 </div>
               </article>

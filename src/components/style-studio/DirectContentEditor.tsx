@@ -19,7 +19,7 @@ import { DirectTableCapture } from "./DirectTableCapture";
 import type { DirectStyleContext } from "./directStyleCapture";
 import { onTarget } from "./directFieldPlan";
 import { DirectTableField, DirectTextField, type ReadBlock } from "./DirectEditorFields";
-import { isNativeText, resolveDirectTarget, STALE_TARGET, type EditTarget } from "./directEditTarget";
+import { isNativeFieldHost, isNativeText, resolveDirectTarget, STALE_TARGET, type EditTarget } from "./directEditTarget";
 import type { RailFeedback } from "./useWordRailGesture";
 
 export interface DirectEditorContext {
@@ -84,8 +84,9 @@ async function checkImage(uri: string) {
 
 function actions(content: StudioDirectContent, feedback: RailFeedback) {
   const range = feedback.selection;
-  if (content.nativeFixed && (!range || range.units.length !== 1 || !feedback.editable)) {
-    return { hint: "请在可写区选择一个段落或标题。原稿固定内容和版式已锁定。" };
+  if (content.nativeFixed && (!range || range.units.length !== 1 || (!feedback.editable && !feedback.canBind))) {
+    return { hint: content.owners ? "编辑正文，或选择固定文字、单元格设置填写项。"
+      : "请在可写区选择一个段落或标题。原稿固定内容和版式已锁定。" };
   }
   if (!content.blocks.length) return { first: true, hint: "模板为空，插入第一项内容。" };
   if (!range) {
@@ -94,9 +95,16 @@ function actions(content: StudioDirectContent, feedback: RailFeedback) {
     return { hint: "点文字或从页边选整段 · 切换定位内容可选图片或单元格" };
   }
   if (range.units.length !== 1) return { hint: "每次可编辑一个段落、单元格或对象。" };
-  if (!feedback.editable) return { hint: "无法确认文字位置或结构，请从页边选择可编辑的段落。" };
+  if (!feedback.editable && !feedback.canBind) return { hint: "无法确认文字位置或结构，请从页边选择可编辑的段落。" };
   try {
     const target = resolveDirectTarget(content,range);
+    if (feedback.canBind && isNativeFieldHost(content,target.block)) {
+      if (target.wholeTable || (target.cell && range.anchor.fragment?.kind !== "cell")) {
+        return { hint: "请切换到「单元格」，选中一个已有单元格。" };
+      }
+      if (!target.text || target.paragraphCell) return { hint: "此处暂不支持设置填写项。" };
+      return { fieldTarget:target, hint: target.cell ? "可将此单元格设为填写项。" : "可将固定段落中的一处短文字设为填写项。" };
+    }
     if (content.nativeFixed) return isNativeText(content, target.block) && target.text
       ? { target, hint: "按 Enter 编辑文字，保留原有版式。" }
       : { hint: "原稿划区模板只支持编辑段落和标题文字。" };
@@ -126,11 +134,13 @@ export function DirectContentEditor({ editor, feedback, sheet, editTrigger, empt
   const [request,setRequest] = useState<Request>();
   const [miss,setMiss] = useState<RailFeedback["selection"]>();
   const view = useMemo(() => actions(content,feedback),
-    [content,feedback.selection,feedback.reason,feedback.editable]);
-  const { target, first, remove, before, after } = view;
+    [content,feedback.selection,feedback.reason,feedback.editable,feedback.canBind]);
+  const { target, fieldTarget, first, remove, before, after } = view;
   const bound = target?.text && content.form?.occurrences.some(at => onTarget(target,at));
+  const nativeBound = fieldTarget && content.form?.occurrences.some(at => onTarget(fieldTarget,at));
   const stale = !!miss && miss === feedback.selection;
-  const hint = stale ? STALE_TARGET : bound ? "此处含填写项。要编辑原文，请先在「填写项」中解除关联。" : view.hint;
+  const hint = stale ? STALE_TARGET : nativeBound ? "在「填写项」中修改或解除此处的填写权限。"
+    : bound ? "此处含填写项。要编辑原文，请先在「填写项」中解除关联。" : view.hint;
 
   function open(action: Action, trigger: HTMLButtonElement) {
     if (disabled || getModalStackDepth() || request || (bound && action === "update")) return;
@@ -164,8 +174,9 @@ export function DirectContentEditor({ editor, feedback, sheet, editTrigger, empt
         <Pencil size={14} />{target.text ? "编辑"+target.label : "替换图片"}
       </button>}
       {!content.nativeFixed && editor.style && <DirectStyleActions editor={editor} target={target} feedback={feedback} />}
-      {!content.nativeFixed && <DirectFieldActions editor={editor} target={target} canEdit={feedback.canEdit}
-        pageCurrent={emptyCurrent} listTrigger={bound ? editTrigger : undefined} />}
+      {(!content.nativeFixed || fieldTarget || content.form) && <DirectFieldActions editor={editor}
+        target={content.nativeFixed ? fieldTarget : target} canEdit={content.nativeFixed ? feedback.canBind : feedback.canEdit}
+        pageCurrent={emptyCurrent} listTrigger={bound || nativeBound ? editTrigger : undefined} />}
       {(first || after || before) && <button type="button" data-testid="studio-edit-insert"
         disabled={disabled || stale} className={actionButton} onClick={e => open("insert",e.currentTarget)}>
         <Plus size={15} />插入内容

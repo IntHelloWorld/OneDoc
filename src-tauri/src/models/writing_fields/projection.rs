@@ -136,6 +136,40 @@ fn bind_cells(block: &mut DocBlock, items: &[StudioFieldOccurrence]) -> Result<(
 }
 
 impl WritingFieldForm {
+    /// Reuse the exact marker projection to verify a detached native host.
+    /// The caller derives the span from the sealed blank XML and fixed grid.
+    pub(crate) fn bind_block(
+        block: &mut DocBlock,
+        group: &[StudioFieldOccurrence],
+    ) -> Result<(), String> {
+        if let DocBlock::Paragraph {
+            runs,
+            artwork: None,
+            ..
+        } = block
+        {
+            if group.iter().any(|o| o.cell.is_some()) {
+                return Err(INVALID.into());
+            }
+            replace(runs, group)
+        } else {
+            bind_cells(block, group)
+        }
+    }
+
+    pub(crate) fn targets(
+        &self,
+    ) -> impl Iterator<Item = (&str, &str, &str, Option<&StudioFieldCell>)> {
+        self.occurrences.iter().map(|o| {
+            (
+                o.block_id.as_str(),
+                o.key.as_str(),
+                o.occurrence_id.as_str(),
+                o.cell.as_ref(),
+            )
+        })
+    }
+
     pub(crate) fn initialize(
         mut source: StudioFieldForm,
         old_ids: &[String],
@@ -166,19 +200,7 @@ impl WritingFieldForm {
         let mut occurrences = Vec::new();
         for group in source.occurrences.chunk_by(|a, b| a.block_id == b.block_id) {
             let block = &mut doc.blocks[index[&group[0].block_id]];
-            if let DocBlock::Paragraph {
-                runs,
-                artwork: None,
-                ..
-            } = block
-            {
-                if group.iter().any(|o| o.cell.is_some()) {
-                    return Err(INVALID.into());
-                }
-                replace(runs, group)?;
-            } else {
-                bind_cells(block, group)?;
-            }
+            Self::bind_block(block, group)?;
             occurrences.extend(group.iter().map(|o| Occurrence {
                 occurrence_id: o.occurrence_id.clone(),
                 key: o.key.clone(),

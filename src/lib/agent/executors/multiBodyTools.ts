@@ -1,6 +1,7 @@
 import { sessionFor } from "../../../store/services/multiBodySession";
 import { useAppStore } from "../../../store/useAppStore";
 import { escapeRegExp } from "../../docSearch";
+import { writingFieldRows } from "../../writingFields";
 import { multiBodyText } from "../../multiBodyText";
 import { multiBodyOwnerId } from "../../multiBodyPolicy";
 import {
@@ -86,9 +87,13 @@ function read(view: Snapshot, args: Args, tree: boolean) {
     typeof endLine === "number" && Number.isSafeInteger(endLine) &&
     startLine >= view.startLine && endLine <= view.endLine && startLine <= endLine, "读取行号超出范围。");
   const targets = targetsFor(view).filter(t => t.endLine >= startLine && t.startLine <= endLine);
-  const fields = view.policy.editableFieldKeys.map(fieldKey => ({
-    fieldKey, value: view.doc.fields?.[fieldKey], operations: ["field"],
-    blockIds: view.policy.form?.occurrences.filter(o => o.key === fieldKey).map(o => o.blockId) ?? [],
+  // Use the same disambiguated names as the writing form. A block alone
+  // cannot distinguish two independent blank cells in the same table.
+  const rows = view.policy.form ? writingFieldRows(view.policy.form) : [];
+  const fields = rows.map(({ key: fieldKey, label, occurrences }) => ({
+    fieldKey, label, value: view.doc.fields?.[fieldKey], operations: ["field"],
+    blockIds: occurrences.map(o => o.blockId),
+    locations: occurrences.map(({ blockId, cell }) => cell ? { blockId, cell } : { blockId }),
   }));
   const common = {
     multiBody: true, targets, fields, hasPendingDiff: !!view.pending,

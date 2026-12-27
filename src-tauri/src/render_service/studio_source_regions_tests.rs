@@ -1,4 +1,6 @@
 use super::*;
+#[path = "studio_source_fields_tests.rs"]
+mod native_fields;
 use crate::docx_compiler::BookmarkInjectionMode;
 use crate::models::{
     ConfirmStudioSourceRangeRequest, MultiBodyScope, StudioDirectDraft, StudioDirectOperation,

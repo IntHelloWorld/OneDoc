@@ -88,7 +88,7 @@ function reply({ fields = false, regions = false, generation = 0, fork = false, 
     manifest: {
       format: MULTI_BODY_FORMAT, schemaVersion: regions ? 2 : 1, docId: id, updatedAt: doc.updatedAt, title: doc.title,
       templateId: profile.id, templateName: profile.name, templateHash: "template-hash",
-      requiredCapabilities: regions ? ["multi-body-v1", "native-regions-v1"] : fields ? ["multi-body-v1", "inline-fields-v1"] : ["multi-body-v1"],
+      requiredCapabilities: ["multi-body-v1", ...(regions ? ["native-regions-v1"] : []), ...(fields ? ["inline-fields-v1"] : [])],
     },
     nativeTemplate: {
       id: profile.id, profile, name: profile.name, sourceKind: "multibody_writing",
@@ -168,21 +168,22 @@ describe("checked multi-body writing sessions", () => {
     expect(screen.getAllByRole("menuitem")).toHaveLength(2);
   });
 
-  it("binds native regions to the exact capability list, version and slot", async () => {
+  it.each([false,true])("checks the native capabilities, version and slot (fields %s)", async fields => {
     const previous = state().document;
     for (const mutate of [
       (p: Reply) => { p.manifest.schemaVersion = 1; },
       (p: Reply) => { p.manifest.requiredCapabilities = ["multi-body-v1"]; },
       (p: Reply) => { p.manifest.requiredCapabilities!.reverse(); },
+      (p: Reply) => { p.manifest.requiredCapabilities!.pop(); },
       (p: Reply) => { delete p.nativeTemplate!.slotMeta; },
+      (p: Reply) => { p.nativeTemplate!.slotMeta!.hasPrefix = true; },
+      (p: Reply) => { p.nativeTemplate!.slotMeta!.hasSuffix = false; },
     ]) {
-      const p = reply({ regions: true });
+      const p = reply({ regions: true, fields });
       mutate(p);
       await open(p);
       expect(state().document).toBe(previous);
     }
-    await open(reply({ regions: true, fields: true }));
-    expect(state().document).toBe(previous);
   });
 
   it("refuses missing, forged and contradictory evidence before publishing state", async () => {
@@ -638,8 +639,8 @@ describe("native multi-body editing", () => {
     ]);
   });
 
-  it("projects field values through a fixed paragraph, copies plain text and pastes independent blocks", async () => {
-    const p = reply({ fields: true });
+  it.each([false,true])("projects a fixed field, copies text and pastes independent blocks (native %s)", async regions => {
+    const p = reply({ fields: true, regions });
     const key = p.multiBody.policy.editableFieldKeys[0];
     const revised = step(p, r => { r.document.fields = { [key]: "Sam" }; });
     const inserted = step(revised, r => {
@@ -650,6 +651,8 @@ describe("native multi-body editing", () => {
     await open(p);
     respond(revised, inserted);
     const { container } = render(<Writer />);
+    expect(screen.getByText("点击填写项修改内容，固定文字受保护")).toBeTruthy();
+    expect(screen.getByText("固定内容 1 · 在文档上方修改填写项")).toBeTruthy();
     await click(container.querySelector("[data-field-key]")!);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Sam" } });
     await click(screen.getByText("应用修改"));

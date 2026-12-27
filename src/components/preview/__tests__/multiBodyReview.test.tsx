@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { executeTool } from "../../../lib/agent/toolRegistry";
 import { indexMultiBodyReview } from "../../../lib/docDiff";
 import { multiBodyToXml } from "../../../lib/odxml/multiBody";
 import { MULTI_BODY_FORMAT } from "../../../lib/writingPolicy";
 import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
+import { check } from "../../../store/services/multiBodySession";
 import { enqueueRecoveryOp } from "../../../store/services/odRecoveryStorage";
 import { useAppStore } from "../../../store/useAppStore";
 import type { DocBlock, DocDocument, MultiBodyOperation, MultiBodyPending, OdPackagePayload } from "../../../types/document";
@@ -59,13 +61,13 @@ const edits: MultiBodyOperation[] = [left, right].map(({ ownerId }, i) => ({
   kind: "replace", ownerId, before: doc().blocks[2 * i], after: suggestion.document.blocks[2 * i],
 }));
 
-function reply(generation: number, document: DocDocument, pending?: MultiBodyPending, dirty = false) {
+function reply(generation: number, document: DocDocument, pending?: MultiBodyPending, dirty = false, rules = policy) {
   const pins = key(generation);
   const multiBody: MultiBodySession = {
-    key: pins, policy, pending, dirty, canUndo: dirty, canRedo: false, selection: [child(1)],
+    key: pins, policy: rules, pending, dirty, canUndo: dirty, canRedo: false, selection: [child(1)],
   };
   return {
-    path: pins.path, diskRevision: pins.diskRevision, document, docXml: multiBodyToXml(policy, document),
+    path: pins.path, diskRevision: pins.diskRevision, document, docXml: multiBodyToXml(rules, document),
     docOverrides: {}, templateSnapshot: style, assets: {}, warnings: [], multiBody,
     manifest: {
       format: MULTI_BODY_FORMAT, schemaVersion: 1, docId: document.id, title: document.title,
@@ -79,6 +81,18 @@ function reply(generation: number, document: DocDocument, pending?: MultiBodyPen
   } satisfies OdPackagePayload;
 }
 
+function nativeReplies(rules: MultiBodyPolicy) {
+  return (generation: number, document: DocDocument, pending?: MultiBodyPending, scope = rules) => {
+    const base = reply(generation, document, pending, generation > 1, scope);
+    return {
+      ...base, manifest: { ...base.manifest, schemaVersion: 2,
+        requiredCapabilities: ["multi-body-v1", "native-regions-v1", "inline-fields-v1"] },
+      nativeTemplate: { ...base.nativeTemplate,
+        slotMeta: { kind: "bodyTag" as const, hasPrefix: false, hasSuffix: true, slotSectionIndex: 0 } },
+    };
+  };
+}
+
 const row = (id: string) => within(document.querySelector<HTMLElement>('[data-review-unit="' + id + '"]')!);
 const click = async (button: HTMLElement) => {
   await act(async () => {
@@ -87,9 +101,7 @@ const click = async (button: HTMLElement) => {
   });
 };
 
-beforeEach(() => {
-  transact.mockReset().mockResolvedValue(null);
-  const base = reply(0, doc());
+function activate(base: ReturnType<typeof reply>) {
   useAppStore.setState({
     ...initial, activeFileKind: "od", activeFilePath: base.path, document: base.document,
     selectedBlockIds: base.multiBody.selection, odDocXml: base.docXml, odManifest: base.manifest,
@@ -97,6 +109,11 @@ beforeEach(() => {
     activeNativeTemplate: { ...base.nativeTemplate, multiBody: base.multiBody },
     autoSaveEnabled: false, flushOdRecoveryDraft: vi.fn(),
   }, true);
+}
+
+beforeEach(() => {
+  transact.mockReset().mockResolvedValue(null);
+  activate(reply(0,doc()));
 });
 
 afterEach(async () => {
@@ -106,6 +123,131 @@ afterEach(async () => {
 });
 
 describe("checked multi-body review", () => {
+  it("applies independent native text and cell values, refusing forged marker scopes and fixed edits", async () => {
+    const cellKey = "f_" + hex(2);
+    const cellId = child(2,2);
+    const cell = { row:0, col:1 };
+    const rules: MultiBodyPolicy = {
+      ...policy, editableFieldKeys:[fieldKey,cellKey],
+      owners:policy.owners.map(o => o.kind === "fixed" ? { ...o,blockIds:[child(2),cellId] } : o),
+      form:{
+        definitions:[{ key:fieldKey,label:"Name" },{ key:cellKey,label:"Location" }],
+        occurrences:[markers[0],{ ...markers[1],blockId:cellId,key:cellKey,cell }],
+      },
+    };
+    const current = doc();
+    current.blocks.pop();
+    current.blocks.splice(2,0,{
+      type:"table", id:cellId, grid:{}, headers:[], rows:[["Where","\ufffc","Next"]],
+      rowRuns:[[[{ text:"Where" }],[{ text:"\ufffc",fieldRef:markers[1].occurrenceId }],[{ text:"Next" }]]],
+    });
+    const native = nativeReplies(rules);
+    const base = native(0,current);
+    check(base,base.path);
+    // The older multi-body form in this suite links a writable host to a fixed host.
+    expect(() => check(native(0,doc(),undefined,policy),base.path)).toThrow("OD_PROTECTED");
+    const writable = structuredClone(current);
+    writable.blocks[0] = { ...writable.blocks[1],id:child(1) };
+    writable.blocks[1] = paragraph(2,"Prompt");
+    const moved = structuredClone(rules);
+    moved.form!.occurrences[0].blockId = child(1);
+    expect(() => check(native(0,writable,undefined,moved),base.path)).toThrow("OD_PROTECTED");
+    const partial = structuredClone(current);
+    const grid = partial.blocks[2];
+    if (grid.type !== "table") throw Error("Missing test grid");
+    grid.rows[0][1] += "extra";
+    grid.rowRuns![0][1].push({ text:"extra" });
+    expect(() => check(native(0,partial),base.path)).toThrow("OD_PROTECTED");
+    activate(base);
+    for (const tool of ["od_tree", "od_read"] as const) {
+      const result = await executeTool(tool, "{}");
+      expect(result.isError).toBe(false);
+      expect(JSON.parse(result.result).fields).toEqual([
+        { fieldKey, label: "Name", value: "Alex", operations: ["field"], blockIds: [child(2)],
+          locations: [{ blockId: child(2) }] },
+        { fieldKey: cellKey, label: "Location", operations: ["field"], blockIds: [cellId],
+          locations: [{ blockId: cellId, cell }] },
+      ]);
+    }
+    const unauthorized: MultiBodyOperation[] = [
+      { kind:"replace",ownerId:owner(2),before:current.blocks[2],after:grid },
+      { kind:"field",fieldKey:"f_" + hex(3),after:"other" },
+      { kind:"field",fieldKey,before:"stale",after:"other" },
+    ];
+    for (const bad of unauthorized) {
+      expect(await state().editMultiBody(key(0),[bad])).toBe(false);
+      expect(await state().applyAgentProposal("Bad", { key:key(0),operations:[bad] }))
+        .toContain(bad.kind === "field" ? "填写项" : "固定内容");
+    }
+    expect(transact).not.toHaveBeenCalled();
+    const proposed = { ...current,fields:{ [cellKey]:"Paris" } };
+    const pending = {
+      token:"fields",summary:"Update",assets:{},document:proposed,
+      units:[{ ...field,blockIds:[child(2)] },{ ...field,id:"d",fieldKey:cellKey,blockIds:[cellId] }],
+    };
+    transact.mockResolvedValueOnce(native(1,current,pending));
+    expect(await state().applyAgentProposal("Update",{ key:key(0),operations:[
+      { kind:"field",fieldKey,before:"Alex" },{ kind:"field",fieldKey:cellKey,after:"Paris" },
+    ] })).toBeNull();
+    expect(state().document).toEqual(current);
+    render(<MultiBodyReview />);
+    expect(row("d").getByText("Paris")).toBeTruthy();
+    transact.mockResolvedValueOnce(native(2,proposed));
+    await click(screen.getByText("接受全部"));
+    expect(state().document).toEqual(proposed);
+    const cleared: DocDocument = { ...proposed };
+    delete cleared.fields;
+    transact.mockResolvedValueOnce(native(3,cleared));
+    await act(async () => {
+      expect(await state().editMultiBody(key(2),[{ kind:"field",fieldKey:cellKey,before:"Paris" }])).toBe(true);
+    });
+    expect(state().document).toEqual(cleared);
+  });
+
+  it("distinguishes identically named cells in one native table from discovery through approval", async () => {
+    const cellKey = "f_" + hex(2);
+    const keys = [fieldKey, cellKey];
+    const rules: MultiBodyPolicy = {
+      ...policy, editableFieldKeys: keys,
+      form: {
+        definitions: keys.map(key => ({ key, label: "金额" })),
+        occurrences: markers.map((marker, col) => ({
+          ...marker, key: keys[col], blockId: child(2), cell: { row: 0, col },
+        })),
+      },
+    };
+    const current = doc();
+    current.blocks.pop();
+    delete current.fields;
+    current.blocks[1] = {
+      type: "table", id: child(2), grid: {}, headers: [], rows: [["\ufffc", "\ufffc"]],
+      rowRuns: [markers.map(marker => [{ text: "\ufffc", fieldRef: marker.occurrenceId }])],
+    };
+    const native = nativeReplies(rules);
+    const base = native(0, current);
+    check(base, base.path);
+    activate(base);
+    const tree = await executeTool("od_tree", "{}");
+    expect(JSON.parse(tree.result).fields).toMatchObject([
+      { label: "金额（1）", fieldKey }, { label: "金额（2）", fieldKey: cellKey },
+    ]);
+    const proposed = { ...current, fields: { [cellKey]: "120" } };
+    transact.mockResolvedValueOnce(native(1, current, {
+      token: "cells", summary: "Update", assets: {}, document: proposed,
+      units: [{ ...field, id: "d", fieldKey: cellKey, blockIds: [child(2)] }],
+    }));
+    expect(await state().applyAgentProposal("Update", { key: key(0), operations: [
+      { kind: "field", fieldKey: cellKey, after: "120" },
+    ] })).toBeNull();
+    render(<MultiBodyReview />);
+    expect(row("d").getByText(/金额（2）/)).toBeTruthy();
+    expect(row("d").getAllByText(/第 1 行第 2 列/)).toHaveLength(2);
+    expect(row("d").queryByText(/联动/)).toBeNull();
+    transact.mockResolvedValueOnce(native(2, proposed));
+    await click(row("d").getByText("接受"));
+    expect(state().document).toEqual(proposed);
+  });
+
   it("routes duplicate text by the displayed destination and retires stale versions on partial decisions", async () => {
     expect(state().applyAgentProposal("unscoped", doc().blocks)).toContain("OD_PROTECTED");
     expect(transact).not.toHaveBeenCalled();

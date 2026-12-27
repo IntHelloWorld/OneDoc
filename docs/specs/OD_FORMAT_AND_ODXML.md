@@ -126,9 +126,9 @@ Create through the [verified library projection](./STYLE_AND_OOXML.md#creating-a
 | Snapshot | Manifest | Required capabilities |
 | --- | --- | --- |
 | v4 ordinary owners | `schemaVersion: 1` | `["multi-body-v1"]`, appending `"inline-fields-v1"` exactly when a form exists |
-| v5 native regions | `schemaVersion: 2` | `["multi-body-v1","native-regions-v1"]`, without forms |
+| v5 native regions | `schemaVersion: 2` | `["multi-body-v1","native-regions-v1"]`, appending `"inline-fields-v1"` exactly when a form exists |
 
-Both use the existing version 2 owner policy and ODXML elements. Each v5 fixed paragraph is an immutable text view of one original paragraph or table in the snapshot. Check it against the native binding on open, edit, recovery, save and export. No ODXML element accepts native XML. Forbid new writable section breaks and changes to the original physical section carriers. Save As remints the IDs and bindings. Upgrades to or from a native partition are unsupported.
+Both use the existing version 2 owner policy and ODXML elements. Each v5 fixed block is an immutable view of a native child in the snapshot. A checked table may expose a grid of origin cells. Each approved field uses one independent key and an existing field marker in its paragraph or origin cell. The snapshot carries an empty text node in place of the authoring value. Keep live values in the field map. The form grants no structural edits or access to adjacent text. Check it against the native binding on open, edit, recovery, save and export. No ODXML element accepts native XML. Forbid new writable section breaks and changes to the original physical section carriers. Save As remints the IDs and bindings. Upgrades to or from a native partition are unsupported.
 
 Keep the document and template metadata from section 1.1. Require three additional manifest fields.
 

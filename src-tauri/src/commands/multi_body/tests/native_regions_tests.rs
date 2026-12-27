@@ -7,7 +7,7 @@ use crate::style_store::presets::preset_modern_report;
 use crate::template_pkg::authoring::{regions, CheckedNativeSpans, WRITING};
 use std::io::{Cursor, Write};
 
-fn native_document(dir: &Path, target: &Path) {
+fn native_document(dir: &Path, target: &Path, fields: bool) {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, xml) in [
         (
@@ -27,7 +27,20 @@ fn native_document(dir: &Path, target: &Path) {
     ] {
         zip.start_file(name, zip::write::SimpleFileOptions::default())
             .unwrap();
-        zip.write_all(xml.as_bytes()).unwrap();
+        let with_cell;
+        let content = if fields && name == "word/document.xml" {
+            with_cell = xml.replace(
+                "<w:sectPr>",
+                concat!(
+                    r#"<w:tbl><w:tblGrid><w:gridCol w:w="3200"/></w:tblGrid>"#,
+                    "<w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:sectPr>",
+                ),
+            );
+            &with_cell
+        } else {
+            xml
+        };
+        zip.write_all(content.as_bytes()).unwrap();
     }
     let source = zip.finish().unwrap().into_inner();
     let checked = CheckedNativeSpans::new(&source, vec![0..1, 2..3]).unwrap();
@@ -43,7 +56,18 @@ fn native_document(dir: &Path, target: &Path) {
         None,
     )
     .unwrap();
-    let body = regions::partition(&checked, &shell, groups, "draft").unwrap();
+    let mut body = regions::partition(&checked, &shell, groups, "draft").unwrap();
+    if fields {
+        body.form = Some(serde_json::from_value(json!({
+            "definitions":[{"key":format!("f_{:032x}",1),"label":"Name"},{"key":format!("f_{:032x}",2),"label":"Cell"}],
+            "occurrences":[
+                {"occurrenceId":format!("o_{:032x}",1),"key":format!("f_{:032x}",1),
+                 "blockId":body.owners[1].blocks[0].id(),"start":2,"end":6},
+                {"occurrenceId":format!("o_{:032x}",2),"key":format!("f_{:032x}",2),
+                 "blockId":body.owners[3].blocks[0].id(),"cell":{"row":0,"col":0},"start":0,"end":0}
+            ]
+        })).unwrap());
+    }
     let (writing, _, _) = bake_sanitized_shell_to_dotx(
         shell,
         &profile.id,
@@ -72,7 +96,7 @@ fn native_regions_check_agent_and_history_targets_across_detached_recovery() {
     let temp = TempTestDir::new("regions-recovery");
     let dir = temp.path();
     let path = dir.join("detached.od");
-    native_document(dir, &path);
+    native_document(dir, &path, false);
     let original = fs::read(&path).unwrap();
     let reg = Sessions::default();
     let v = open(&reg, dir, &path);
@@ -127,4 +151,64 @@ fn native_regions_check_agent_and_history_targets_across_detached_recovery() {
     let reopened = open(&reg, dir, &path);
     assert_eq!(reopened["document"], saved["document"]);
     assert_eq!(block(&reopened, 1), block(&v, 1));
+}
+
+#[test]
+fn native_fields_authorize_the_same_keys_for_human_and_agent_across_recovery() {
+    let temp = TempTestDir::new("regions-fields");
+    let dir = temp.path();
+    let path = dir.join("detached.od");
+    native_document(dir, &path, true);
+    let original = fs::read(&path).unwrap();
+    let reg = Sessions::default();
+    let v = open(&reg, dir, &path);
+    let name = format!("f_{:032x}", 1);
+    let cell = format!("f_{:032x}", 2);
+    let write = |key: &str, text: &str| json!({"kind":"field","fieldKey":key,"after":text});
+    let manual = call(&reg, dir, edit(&v, vec![write(&name, "First")])).unwrap();
+    assert_eq!(manual["document"]["fields"][&name], "First");
+    assert_eq!(v["document"]["blocks"], manual["document"]["blocks"]);
+    let fill = write(&cell, "Second");
+    for bad in [
+        write(&format!("f_{:032x}", 3), "Other"),
+        write(&name, "Stale"),
+        replace(&manual, 1, "Rewrite fixed"),
+    ] {
+        let ops = vec![fill.clone(), bad];
+        refuse(&reg, dir, &manual, edit(&manual, ops.clone()));
+        refuse(&reg, dir, &manual, propose(&manual, ops));
+    }
+    let pending = call(&reg, dir, propose(&manual, vec![fill])).unwrap();
+    assert_eq!(pending["document"], manual["document"]);
+    assert_eq!(
+        pending["multiBody"]["pending"]["units"][0]["blockIds"],
+        json!([block(&manual, 3)["id"]])
+    );
+    let accept = decide(&pending, &[0], true);
+    let applied = call(&reg, dir, accept.clone()).unwrap();
+    refuse(&reg, dir, &applied, accept);
+    assert_eq!(applied["document"]["fields"][&cell], "Second");
+    let undone = call(&reg, dir, action(&applied, "undo")).unwrap();
+    assert_eq!(undone["document"], manual["document"]);
+    let redone = call(&reg, dir, action(&undone, "redo")).unwrap();
+    assert_eq!(redone["document"], applied["document"]);
+    call(
+        &reg,
+        dir,
+        json!({"action":"checkpoint","key":key(&redone),"changes":[]}),
+    )
+    .unwrap();
+    drop(reg);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let fresh = Sessions::default();
+    let offered = open(&fresh, dir, &path);
+    let restored = call(&fresh, dir, restore_request(&offered)).unwrap();
+    assert_eq!(restored["document"], redone["document"]);
+    call(&fresh, dir, action(&restored, "save")).unwrap();
+    let reopened = open(&fresh, dir, &path);
+    assert_eq!(
+        reopened["document"]["fields"],
+        applied["document"]["fields"]
+    );
+    assert_eq!(reopened["document"]["blocks"], v["document"]["blocks"]);
 }

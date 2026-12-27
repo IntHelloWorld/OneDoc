@@ -51,6 +51,40 @@ pub struct BlockPlacement {
     pub anchor_child: Option<usize>,
 }
 
+impl<'a> NativeTocPolicy<'a> {
+    fn regions(&self) -> Option<&'a Regions> {
+        match self {
+            Self::ReadOnly(_, regions) | Self::MultiBody { regions, .. } => *regions,
+            Self::Normal(_) => None,
+        }
+    }
+}
+
+/// Emit one disposable carrier per native table. The ordinary table
+/// emitter also inserts a spacing paragraph which cannot belong to the
+/// original fixed span. Keep the typed grid for Word hit verification.
+pub(super) fn carriers<'a>(
+    policy: &NativeTocPolicy<'_>,
+    doc: &'a DocDocument,
+) -> std::borrow::Cow<'a, DocDocument> {
+    let mut carriers = std::borrow::Cow::Borrowed(doc);
+    if let Some(regions) = policy.regions() {
+        for (index, block) in doc.blocks.iter().enumerate() {
+            if matches!(block, DocBlock::Table { .. }) && regions.child(block.id()).is_some() {
+                carriers.to_mut().blocks[index] = DocBlock::Paragraph {
+                    id: block.id().into(),
+                    runs: vec![],
+                    artwork: None,
+                    align: None,
+                    indent: Some(false),
+                    layout_ref: None,
+                };
+            }
+        }
+    }
+    carriers
+}
+
 /// Native children are length-preserving substitutions, never post-build
 /// patches. Numbering, bookmarks and relationship allocation see one body.
 pub(super) fn interleave(
@@ -62,12 +96,7 @@ pub(super) fn interleave(
     ledger: &mut EmissionLedger,
 ) -> Result<(), String> {
     use super::body_emitter::BodyElement;
-    let regions = match policy {
-        NativeTocPolicy::ReadOnly(_, regions) | NativeTocPolicy::MultiBody { regions, .. } => {
-            *regions
-        }
-        NativeTocPolicy::Normal(_) => None,
-    };
+    let regions = policy.regions();
     let Some(regions) = regions else {
         return Ok(());
     };
@@ -123,9 +152,15 @@ pub(crate) fn compile_multi_body(
     let policy = writing.policy();
     let (shell, _) = validate_managed_odtpl_bytes(writing.shell_bytes())?;
     let mut printable = doc.clone();
+    let mut projected = None;
     if let Some(form) = &policy.form {
         form.project(&mut printable)?;
+        if let Some(regions) = writing.regions() {
+            regions.verify(doc.blocks.iter())?;
+            projected = Some(regions.printed(&printable, false)?);
+        }
     }
+    let regions = projected.as_ref().or(writing.regions());
     sections::resolve_writing_sections(&mut printable.blocks, writing.profile())?;
     let (bytes, ledger) = native_shell::compile_with_toc_policy(
         &printable,
@@ -141,7 +176,7 @@ pub(crate) fn compile_multi_body(
         NativeTocPolicy::MultiBody {
             probe,
             outline,
-            regions: writing.regions(),
+            regions,
         },
     )?;
     // Read the actual packaged XML including the final bookmark pass. The
@@ -153,15 +188,7 @@ pub(crate) fn compile_multi_body(
         .read_to_string(&mut xml)
         .map_err(|e| e.to_string())?;
     let mut pictures = pictures::PictureLinks::new(assets);
-    let placement = map_body(
-        policy,
-        doc,
-        &ledger,
-        &xml,
-        mode,
-        &mut pictures,
-        writing.regions(),
-    )?;
+    let placement = map_body(policy, doc, &ledger, &xml, mode, &mut pictures, regions)?;
     pictures.verify(zip)?;
     Ok((bytes, placement, ledger))
 }

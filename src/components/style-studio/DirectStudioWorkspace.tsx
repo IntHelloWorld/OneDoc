@@ -117,7 +117,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
                   {status}
                 </div>}
                 {nativeFixed && !reviewing && <span className="whitespace-nowrap rounded bg-blue-50 px-1.5 py-0.5 text-xs text-blue-800"
-                  data-testid="studio-native-fixed">原稿划区 · 仅正文可写</span>}
+                  data-testid="studio-native-fixed">原稿划区 · 保留固定版式</span>}
               </div>
               {reviewing ? <div className="truncate text-xs text-slate-600" title={label}>{label}</div>
                 : !empty && <input aria-label="模板名称" data-testid="studio-direct-name" value={studio.draft.name}

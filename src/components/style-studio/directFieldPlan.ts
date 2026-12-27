@@ -4,7 +4,7 @@ import type {
 import { repeatIssue } from "../../lib/repeatRows";
 import { resolveTableGrid, type TableGridLayout } from "../../lib/tableGrid";
 import { validOccurrenceId, validSingleLine, writingMarkerIssue } from "../../lib/writingFields";
-import { boundary, isFixed, type EditTarget, STALE_TARGET, type TextPosition } from "./directEditTarget";
+import { boundary, isFixed, isNativeFieldHost, type EditTarget, STALE_TARGET, type TextPosition } from "./directEditTarget";
 
 export function onTarget(target: EditTarget, at: StudioFieldOccurrence): boolean {
   return at.blockId === target.block.id && (target.wholeTable ||
@@ -96,6 +96,7 @@ export function validateStudioFields(content: StudioDirectContent): void {
   if (writingMarkerIssue(blocks)) throw Error(invalidForm);
   if (form === undefined) return;
   checkFieldScope(content);
+  if (content.nativeFixed && (!owners || form?.repeatRows !== undefined)) throw Error(invalidForm);
   if (!form || Object.keys(form).length !== (form.repeatRows === undefined ? 2 : 3) ||
       !Array.isArray(form.definitions) || !form.definitions.length || form.definitions.length > 256 ||
       !Array.isArray(form.occurrences) || !form.occurrences.length || form.occurrences.length > 1024) {
@@ -147,6 +148,10 @@ export function validateStudioFields(content: StudioDirectContent): void {
     proofAt(text,at);
     const cells = positions.get(blockId) ?? new Map<number,TextPosition[]>();
     const spans = cells.get(origin) ?? [];
+    if (content.nativeFixed && (!isNativeFieldHost(content,block) || spans.length || used.has(at.key) ||
+        at.end-at.start > 4096 || (cell ? at.start !== 0 || at.end !== text.length : at.start === at.end))) {
+      throw Error(invalidForm);
+    }
     if (spans.some(other => conflicts(at,other))) throw Error(invalidForm);
     spans.push(at);
     cells.set(origin,spans);
@@ -159,6 +164,36 @@ export function validateStudioFields(content: StudioDirectContent): void {
   if (issue) throw Error(issue);
 }
 
+/** Recheck the exact host and proof before recording a field action in native history.
+ * A new binding must introduce its own independent definition. */
+export function validateNativeFieldOperation(
+  content: StudioDirectContent, op: Extract<StudioDirectOperation, { type:"bind" | "editField" | "unbind" }>,
+) {
+  const block = content.blocks[op.index];
+  const { form } = content;
+  if (!isNativeFieldHost(content,block) || block.id !== op.id) throw Error(STALE_TARGET);
+  if (op.type === "bind") {
+    const { definition, occurrence:at } = op;
+    if (!definition || definition.key !== at.key || at.blockId !== block.id) throw Error(STALE_TARGET);
+    validateStudioFields({ ...content, form: { ...form,
+      definitions: [...(form?.definitions ?? []),definition],
+      occurrences: [...(form?.occurrences ?? []),at],
+    } });
+    const text = block.type === "paragraph" ? block.runs.map(r => r.text).join("")
+      : block.type === "table" && at.cell ? block.rows[at.cell.row][at.cell.col] : undefined;
+    if (text?.slice(at.start,at.end) !== op.expected) throw Error(STALE_TARGET);
+    return;
+  }
+  const at = form?.occurrences.find(o => o.occurrenceId === op.occurrenceId && o.blockId === op.id);
+  if (!at || !form) throw Error(STALE_TARGET);
+  if (op.type === "editField") {
+    if (op.definition.key !== at.key) throw Error(STALE_TARGET);
+    validateStudioFields({ ...content, form: { ...form,
+      definitions:form.definitions.map(d => d.key === at.key ? op.definition : d),
+    } });
+  } else validateStudioFields(content);
+}
+
 export function bindField(
   content: StudioDirectContent, target: EditTarget, position: TextPosition | undefined,
   link: string, name: string, initial: string,
@@ -167,7 +202,7 @@ export function bindField(
   if (!target.text || content.blocks[index] !== block ||
       (block.type !== "paragraph" && !(block.type === "table" && cell))) throw Error(STALE_TARGET);
   const text = target.text.runs.map(r => r.text).join("");
-  if (!position) throw Error("请在原文中选中文字或点击要插入的位置。");
+  if (!position) throw Error(content.nativeFixed ? "请在原文中选中要填写的短文字。" : "请在原文中选中文字或点击要插入的位置。");
   return bindPosition(content, index, cell, text, position, link, name, initial);
 }
 
@@ -177,8 +212,10 @@ export function bindPosition(
 ): Extract<StudioDirectOperation, { type: "bind" }> {
   checkFieldScope(content);
   const block = content.blocks[index];
-  if (content.owners && cell && block.type === "table" && resolveTableGrid(block)?.cells[cell.row]?.[cell.col]?.paragraphs) {
-    throw Error("中间固定模板暂不支持多段单元格的填写权限。");
+  if (content.owners && cell && block.type === "table") {
+    const origin = resolveTableGrid(block)?.cells[cell.row]?.[cell.col];
+    if (origin?.paragraphs) throw Error("中间固定模板暂不支持多段单元格的填写权限。");
+    if (content.nativeFixed && (!origin || block.rows[cell.row][cell.col] !== text)) throw Error(STALE_TARGET);
   }
   if (cell && content.form?.repeatRows?.some(r => r.blockId === block.id && r.patternRow === cell.row)) {
     throw Error("请先取消重复行设置，再更改样板行的填写权限。");
@@ -186,13 +223,24 @@ export function bindPosition(
   const { start, end } = position;
   const expected = proofAt(text,position);
   const { form } = content;
+  if (content.nativeFixed) {
+    if (!isNativeFieldHost(content,block) || link || (block.type === "table") !== !!cell ||
+        (block.type === "paragraph" && block.runs.map(r => r.text).join("") !== text)) throw Error(STALE_TARGET);
+    if (!cell && start === end) throw Error("请选中要填写的短文字，不支持在固定段落中插入新位置。");
+    if (cell && (start !== 0 || end !== text.length)) throw Error("只允许选择一个完整的单元格。");
+    if (expected.length > 4096) throw Error("请选择不超过 4096 个 UTF-16 单元的文字。");
+    if (form?.occurrences.some(at => at.blockId === block.id && at.cell?.row === cell?.row && at.cell?.col === cell?.col)) {
+      throw Error("同一固定段落或单元格只能设置一处填写项。");
+    }
+  }
   if (form?.occurrences.some(at => at.blockId === block.id && at.cell?.row === cell?.row &&
       at.cell?.col === cell?.col && conflicts(position,at))) {
     throw Error("此处已有填写项，请避开已有文字范围和插入点。");
   }
   if (link && !form?.definitions.some(d => d.key === link)) throw Error(STALE_TARGET);
   if (form && form.occurrences.length >= 1024) throw Error("一个模板最多支持 1024 个填写位置。");
-  if (!link && form && form.definitions.length >= 256) throw Error("已达到 256 项上限，请关联已有填写项。");
+  if (!link && form && form.definitions.length >= 256) throw Error(content.nativeFixed
+    ? "已达到 256 项上限。" : "已达到 256 项上限，请关联已有填写项。");
   const key = link || "f_" + crypto.randomUUID().replaceAll("-","");
   return {
     type: "bind", index, id: block.id, expected,

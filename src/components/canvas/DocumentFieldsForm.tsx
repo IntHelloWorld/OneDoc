@@ -21,10 +21,14 @@ export function MultiBodyFieldsForm({ form, fields, onEdit }: {
   fields: DocDocument["fields"];
   onEdit: (fieldKey: string, label: string) => void;
 }) {
+  const rows = writingFieldRows(form);
   return (
     <div className="mb-4 flex flex-wrap items-center gap-2 border-b border-slate-100 pb-4 text-xs">
-      <span className="mr-1 text-slate-600">填写项 · 同名值同步更新，固定文字受保护</span>
-      {writingFieldRows(form).map(field => (
+      <span className="mr-1 text-slate-600">
+        {rows.some(row => row.occurrences.length > 1)
+          ? "同一填写项的多处内容同步更新，固定文字受保护" : "点击填写项修改内容，固定文字受保护"}
+      </span>
+      {rows.map(field => (
         <button type="button" key={field.key} data-field-key={field.key}
           className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-sky-50 px-2 py-1.5 text-sky-900 hover:bg-sky-100"
           onClick={() => onEdit(field.key, field.label)}>

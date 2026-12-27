@@ -75,7 +75,7 @@ interface ViewAnchor {
   left: number;
 }
 
-function railStatus({ selection, pending, dragging, reason, hover, editable, assignable }: RailFeedback) {
+function railStatus({ selection, pending, dragging, reason, hover, editable, assignable, canBind }: RailFeedback) {
   const range = pending ?? selection;
   if (range) {
     const first = range.units[0].pieces[0].pageNumber;
@@ -87,7 +87,7 @@ function railStatus({ selection, pending, dragging, reason, hover, editable, ass
     const lines = range.units.length - tables - boundaries - pictures;
     const members = [lines && lines+" 个段落", tables && tables+" 个表格",
       pictures && pictures+" 张图片", boundaries && boundaries+" 个分隔符"].filter(Boolean).join("、");
-    return pages + " · " + members + (dragging ? " · 拖选中" : !editable && !assignable ? " · 仅供查看" : "");
+    return pages + " · " + members + (dragging ? " · 拖选中" : canBind ? " · 固定内容" : !editable && !assignable ? " · 仅供查看" : "");
   }
   if (dragging) return "拖至完整段落或文字，按 Esc 取消";
   if (reason === "incomplete" || (hover && !hover.unit.complete)) return "范围不完整，请换页后重新定位";
