@@ -201,12 +201,46 @@ pub struct Borders {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Border {
     pub size: u16,
+    /// Only zero-width borders can override the original Word "nil" default.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub suppression: Option<BorderSuppression>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
     pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BorderSuppression {
+    None,
+}
+
+impl<'de> Deserialize<'de> for BorderSuppression {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        // The wire value is a string, never a tagged object.
+        match String::deserialize(d)?.as_str() {
+            "none" => Ok(Self::None),
+            other => Err(serde::de::Error::unknown_variant(other, &["none"])),
+        }
+    }
+}
+
+impl Border {
+    pub(crate) fn word_value(&self) -> Result<&'static str, String> {
+        match (self.size, self.suppression) {
+            (0, None) => Ok("nil"),
+            (0, Some(BorderSuppression::None)) => Ok("none"),
+            (2..=96, None) => Ok("single"),
+            _ => Err("表格边框线宽或无边框处理无效".into()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

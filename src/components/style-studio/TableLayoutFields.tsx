@@ -1,4 +1,4 @@
-import { UI_INPUT_CLS } from "../common/FormControls";
+import { UI_INPUT_CLS, UI_SELECT_CLS } from "../common/FormControls";
 import type { TableBorder, TableBorders, TableCellStyle, TableMargins, TableRowStyle } from "../../types/layouts";
 import { Choice, Field, Flag, Metric, nonempty, setField, type Edit } from "./LayoutFields";
 
@@ -14,6 +14,12 @@ export function BoxFields<T extends { margins?: TableMargins; borders?: TableBor
     const edges = setField<TableBorders, Edge>(borders ?? {}, key, next);
     onChange(setField(value, "borders", nonempty(edges)));
   };
+  const resizeBorder = (key: Edge, size?: number) => {
+    if (size === undefined) return updateBorder(key);
+    const next = { ...borders?.[key], size };
+    if (size !== 0) delete next.suppression;
+    updateBorder(key, next);
+  };
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-4 gap-2">
@@ -25,18 +31,28 @@ export function BoxFields<T extends { margins?: TableMargins; borders?: TableBor
       </div>
       <details className="rounded-lg border border-slate-200 px-3 py-2">
         <summary className="cursor-pointer font-medium">边框 · {Object.keys(borders ?? {}).length} 项</summary>
-        <p className="my-2 text-slate-500">线宽单位为 1/8 磅，填 2–96。0 表示无线框。颜色留空沿用默认值。</p>
+        <p className="my-2 text-slate-500">线宽单位为 1/8 磅，填 2–96，留空继承。填 0 可选择 Word 的无边框处理方式。颜色留空沿用默认值。</p>
         <div className="grid grid-cols-2 gap-2">
           {(Object.keys(table ? all : sides) as Edge[]).map(key => {
             const border = borders?.[key];
             return <div key={key} className="grid grid-cols-[2fr_3fr] gap-1.5">
-              <Metric label={all[key] + "线宽"} value={border?.size}
-                onChange={size => updateBorder(key, size === undefined ? undefined : { ...border, size })} />
+              <Metric label={all[key] + "线宽"} value={border?.size} max={96}
+                onChange={size => resizeBorder(key, size)} />
               <Field label={all[key] + "线颜色"}>
                 <input disabled={!border} className={UI_INPUT_CLS} placeholder="auto 或 #RRGGBB"
                   value={border?.color ?? ""}
                   onChange={e => border && updateBorder(key, setField(border, "color", e.target.value || undefined))} />
               </Field>
+              {border?.size === 0 && <div className="col-span-2">
+                <Field label={"无边框处理 · " + all[key] + "线"}>
+                  <select className={UI_SELECT_CLS} value={border.suppression ?? "nil"}
+                    onChange={e => updateBorder(key, setField(border, "suppression",
+                      e.target.value === "none" ? "none" : undefined))}>
+                    <option value="nil">隐藏（nil）</option>
+                    <option value="none">无边框（none）</option>
+                  </select>
+                </Field>
+              </div>}
             </div>;
           })}
         </div>

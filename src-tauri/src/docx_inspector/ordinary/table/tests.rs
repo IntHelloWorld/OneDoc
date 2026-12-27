@@ -259,6 +259,10 @@ fn preserves_independent_spacing_but_rejects_unsupported_units_and_different_par
 
 #[test]
 fn rejects_unsupported_grid_and_property_changes_without_partial_layouts() {
+    // Duplicate attributes are rejected during package preflight, before
+    // the importer can assign a body-child index.
+    let duplicate = TABLE.replace(r#"w:val="nil""#, r#"w:val="none" w:val="nil""#);
+    assert!(convert_body(&duplicate, &mut preset_modern_report()).is_err());
     for bad in [
         TABLE.replace(r#"w:w="950""#, r#"w:w="949""#),
         TABLE.replace(r#"w:w="750""#, r#"w:w="0""#),
@@ -266,6 +270,12 @@ fn rejects_unsupported_grid_and_property_changes_without_partial_layouts() {
         TABLE.replace(r#"w:val="center""#, r#"w:val="left""#),
         TABLE.replace(r#"w:hRule="exact""#, r#"w:hRule="other""#),
         TABLE.replace(r#"w:val="single""#, r#"w:val="double""#),
+        TABLE.replace(r#"w:val="nil""#, r#"w:val="none" w:sz="97""#),
+        TABLE.replace(r#"w:val="nil""#, r#"w:val="none" w:space="1""#),
+        TABLE.replace(r#"w:val="nil""#, r#"w:val="none" w:color="blue""#),
+        TABLE.replace("<w:insideH ", r#"<w:insideH w:val="none"/><w:insideH "#),
+        TABLE.replace(r#"w:val="nil""#, r#"w:val="None""#),
+        TABLE.replace(r#"w:val="nil""#, r#"w:val="single" w:sz="0""#),
         TABLE.replace(
             r#"w:fill="FFEEDD""#,
             r#"w:themeFill="accent1" w:fill="FFEEDD""#,

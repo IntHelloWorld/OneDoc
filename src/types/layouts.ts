@@ -57,11 +57,13 @@ export interface HeadingLayout {
   hangingTwips?: number;
 }
 
-/** Authored lengths are twips. Border sizes are eighths of a point, with 0 for none. */
+/** Authored lengths are twips. Border sizes are eighths of a point. */
 type TableEdge = "top" | "right" | "bottom" | "left";
 export type TableMargins = Partial<Record<TableEdge, number>>;
 export interface TableBorder {
   size: number;
+  /** For size zero only. Omission keeps Word's original nil spelling. */
+  suppression?: "none";
   color?: string;
 }
 export type TableBorders = Partial<Record<TableEdge | "insideH" | "insideV", TableBorder>>;

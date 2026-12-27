@@ -5,9 +5,9 @@ use super::super::outline::{ParsedTable, ParsedTableCell, ParsedTableRow};
 use super::super::table_import::import_structured_table;
 use crate::common::xml::local_name_str;
 use crate::models::{
-    validate_table_layouts, validate_table_references, Border, Borders, CellStyle, DocBlock,
-    Margins, ParagraphLine, ParagraphLineRule, RowStyle, RunTypography, ScriptEmphasis,
-    StyleProfile, TableCellRule, TableLayout, TableRowRule,
+    validate_table_layouts, validate_table_references, Border, BorderSuppression, Borders,
+    CellStyle, DocBlock, Margins, ParagraphLine, ParagraphLineRule, RowStyle, RunTypography,
+    ScriptEmphasis, StyleProfile, TableCellRule, TableLayout, TableRowRule,
 };
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
@@ -149,9 +149,14 @@ impl Tag<'_> {
         }
         let size = self.attr("sz").map(|_| self.number("sz")).transpose()?;
         match (self.attr("val").as_deref(), size) {
-            (Some("nil" | "none"), None | Some(0..=96)) => Ok(Border::default()),
+            (Some("nil"), None | Some(0..=96)) => Ok(Border::default()),
+            (Some("none"), None | Some(0..=96)) => Ok(Border {
+                suppression: Some(BorderSuppression::None),
+                ..Border::default()
+            }),
             (Some("single"), Some(size @ 2..=96)) => Ok(Border {
                 size,
+                suppression: None,
                 color: color.map(|c| if c == "auto" { c } else { format!("#{c}") }),
             }),
             _ => Err(self.unsupported()),

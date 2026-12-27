@@ -77,6 +77,35 @@ describe("reusable table layouts", () => {
     }
   });
 
+  it("retains zero-width Word borders per edge and refuses conflicting suppression values", () => {
+    const none = { size: 0, suppression: "none" } as const;
+    const legacy = { size: 0, color: "#000000" };
+    const form: TableLayout = {
+      id: "edges", name: "Edges",
+      borders: { insideH: none, insideV: legacy },
+      rowDefaults: { cell: { borders: { top: none, bottom: legacy } } },
+      rows: [{ row: 1, style: { cell: { borders: { top: legacy, bottom: none } } } }],
+      cells: [{ row: 1, col: 0, style: { borders: { bottom: { size: 4 } } } }],
+    };
+    const updated = { ...base, tableLayouts: [form] };
+    expect(validateStyleProfile(updated)).toBeNull();
+    expect(applyStyleOverrides(base, diffStyleToOverrides(base, updated)).effective).toEqual(updated);
+    const styles = resolveTableStyles(form);
+    expect(styles.cell(0, 0).borders).toEqual({ top: none, bottom: legacy });
+    expect(styles.cell(1, 1).borders).toEqual({ top: legacy, bottom: none });
+    expect(styles.cell(1, 0).borders).toEqual({ top: legacy, bottom: { size: 4 } });
+    for (const invalid of [
+      ...[null, false, undefined, { none: null }, "nil", "None"].map(suppression => ({ size: 0, suppression })),
+      { size: 2, suppression: "none" }, { suppression: "none" },
+    ]) {
+      for (const settings of [
+        { borders: { insideH: invalid } },
+        { rowDefaults: { cell: { borders: { bottom: invalid } } } },
+        { cells: [{ row: 0, col: 0, style: { borders: { left: invalid } } }] },
+      ]) expect(validateTableLayouts([{ ...form, ...settings }])).not.toBeNull();
+    }
+  });
+
   it("preserves placement, indentation and cell marks independently of visible runs", () => {
     const form: TableLayout = {
       id: "form", name: "Form", indentTwips: 31680,

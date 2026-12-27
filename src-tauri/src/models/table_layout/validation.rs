@@ -42,13 +42,13 @@ fn validate_edges(
         .into_iter()
         .flatten()
         {
-            if !matches!(edge.size, 0 | 2..=96)
-                || edge
-                    .color
-                    .as_deref()
-                    .is_some_and(|c| c != "auto" && !is_rgb(c))
+            edge.word_value()?;
+            if edge
+                .color
+                .as_deref()
+                .is_some_and(|c| c != "auto" && !is_rgb(c))
             {
-                return Err("表格边框线宽或颜色无效".into());
+                return Err("表格边框颜色无效".into());
             }
         }
     }

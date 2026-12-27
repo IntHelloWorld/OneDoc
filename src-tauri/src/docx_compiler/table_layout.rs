@@ -43,15 +43,12 @@ fn write_borders(w: &mut XmlWriter, tag: &str, borders: &Borders) -> Result<(), 
         ("w:insideV", &borders.inside_v),
     ] {
         let Some(border) = border else { continue };
+        let value = border.word_value()?;
         if border.size == 0 {
-            write_empty(w, edge, &[("w:val", "nil")])?;
+            write_empty(w, edge, &[("w:val", value)])?;
         } else {
             let size = border.size.to_string();
-            let mut attrs = vec![
-                ("w:val", "single"),
-                ("w:sz", size.as_str()),
-                ("w:space", "0"),
-            ];
+            let mut attrs = vec![("w:val", value), ("w:sz", size.as_str()), ("w:space", "0")];
             if let Some(color) = border.color.as_deref() {
                 attrs.push(("w:color", color.trim_start_matches('#')));
             }

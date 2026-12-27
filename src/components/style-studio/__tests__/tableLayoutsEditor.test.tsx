@@ -18,6 +18,43 @@ const example: TableLayout = {
   id: "small", name: "小表", widthTwips: 0, columnTwips: [288, 1440],
 };
 
+it("keeps the zero-width Word setting across tabs and clears it on visible or inherited edges", () => {
+  const onChange = vi.fn();
+  const layout: TableLayout = {
+    ...example,
+    borders: {
+      insideH: { size: 0, suppression: "none", color: "auto" },
+      insideV: { size: 0 }, left: { size: 0, suppression: "none" },
+      right: { size: 0, suppression: "none" },
+    },
+    rowDefaults: { cell: { borders: { top: { size: 0, color: "#123456" } } } },
+  };
+  render(<TableLayoutsEditor blocks={[]} layouts={[layout]} onChange={onChange} />);
+  fireEvent.click(button("编辑表格版式 小表"));
+  const mode = (edge: string) => screen.getByLabelText("无边框处理 · " + edge) as HTMLSelectElement;
+  expect(mode("内部横线").value).toBe("none");
+  expect(mode("内部竖线").value).toBe("nil");
+  change("内部横线宽", "6");
+  expect(screen.queryByLabelText("无边框处理 · 内部横线")).toBeNull();
+  change("无边框处理 · 内部竖线", "none");
+  change("左线宽", "");
+  change("无边框处理 · 右线", "nil");
+  fireEvent.click(button("默认行和单元格"));
+  expect(mode("上线").value).toBe("nil");
+  change("无边框处理 · 上线", "none");
+  fireEvent.click(button("尺寸和边框"));
+  expect(mode("内部竖线").value).toBe("none");
+  fireEvent.click(button("编辑 JSON"));
+  fireEvent.click(button("载入到表单"));
+  fireEvent.click(button("保存表格版式"));
+  expect(onChange.mock.calls[0][0]).toStrictEqual([{
+    ...example,
+    borders: { insideH: { size: 6, color: "auto" }, insideV: { size: 0, suppression: "none" }, right: { size: 0 } },
+    rowDefaults: { cell: { borders: { top: { size: 0, suppression: "none", color: "#123456" } } } },
+  }]);
+  expect(layout.borders?.insideH).toEqual({ size: 0, suppression: "none", color: "auto" });
+});
+
 it("authors an absolute grid in one change, preserving explicit zeros, false and sparse rules", () => {
   const onChange = vi.fn();
   render(<TableLayoutsEditor blocks={[]} layouts={[]} onChange={onChange} />);

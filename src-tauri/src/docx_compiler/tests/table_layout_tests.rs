@@ -126,6 +126,36 @@ fn reusable_tables_extend_body_rules_keep_outer_edges_and_print_new_caption() {
 }
 
 #[test]
+fn zero_width_cell_rules_emit_only_the_selected_word_value() {
+    let mut profile = style();
+    profile.table_layouts = Some(
+        serde_json::from_value(json!([{
+            "id":"edges", "name":"Edges",
+            "borders":{"insideH":{"size":0,"suppression":"none","color":"auto"}},
+            "rowDefaults":{"cell":{"borders":{"left":{"size":0,"suppression":"none"}}}},
+            "rows":[{"row":1,"style":{"cell":{"borders":{"left":{"size":0,"color":"#996633"}}}}}],
+            "cells":[{"row":1,"col":2,"style":{"borders":{"left":{"size":0,"suppression":"none"}}}}]
+        }]))
+        .unwrap(),
+    );
+    let xml = render(&profile, table("t", "edges"));
+    let tbl = inner(&xml, "tbl");
+    assert_eq!(inner(tbl, "tblBorders"), r#"<w:insideH w:val="none"/>"#);
+    let cells: Vec<_> = tbl
+        .split("<w:tc>")
+        .skip(1)
+        .map(|c| inner(c, "tcBorders"))
+        .collect();
+    assert_eq!(cells.len(), 7);
+    for (i, edge) in cells.iter().enumerate() {
+        // Only the first physical cell of the second row (a vertical
+        // continuation) inherits the legacy zero-width row rule.
+        let expected = if i == 3 { "nil" } else { "none" };
+        assert_eq!(*edge, format!(r#"<w:left w:val="{expected}"/>"#));
+    }
+}
+
+#[test]
 fn named_layout_retains_narrow_offsets_spans_and_independent_row_options() {
     let xml = render(&style(), table("t", "narrow"));
     let tbl = inner(&xml, "tbl");

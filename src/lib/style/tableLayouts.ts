@@ -33,8 +33,9 @@ const margins: Check = value => validFields<TableMargins>(value, {
 });
 const border: Check = value => validFields<TableBorder>(value, {
   size: size => integer(size, 96) && size !== 1,
+  suppression: mode => mode === "none",
   color: ink => ink === "auto" || color(ink),
-}) && Object.hasOwn(value, "size");
+}) && Object.hasOwn(value, "size") && (value.size === 0 || !Object.hasOwn(value, "suppression"));
 const outer = { top: border, right: border, bottom: border, left: border };
 
 const cellStyle: Check = value => validFields<TableCellStyle>(value, {

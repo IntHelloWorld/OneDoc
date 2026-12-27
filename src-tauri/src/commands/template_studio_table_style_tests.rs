@@ -118,7 +118,8 @@ async fn six_row_form_resolves_styles_before_reopen_and_detached_export() {
     assert!(!table.contains("<w:tblStyle") && !table.contains("<w:tblHeader"));
     assert!(table.contains(r#"<w:tblInd w:w="0" w:type="dxa"/>"#));
     assert_eq!(table.matches(r#"w:w="108" w:type="dxa""#).count(), 2);
-    assert_eq!(table.matches(r#"w:val="nil""#).count(), 6);
+    assert_eq!(table.matches(r#"w:val="none"/>"#).count(), 6);
+    assert!(!table.contains(r#"w:val="nil""#));
     assert_eq!(
         table
             .matches(r#"w:val="single" w:sz="4" w:space="0" w:color="auto""#)
@@ -165,6 +166,40 @@ const FORM: &str = r#"<w:style w:type="table" w:styleId="Form" w:default="false"
     <w:trPr><w:cantSplit/><w:jc w:val="left"/></w:trPr>
     <w:tblStylePr w:type="wholeTable"><w:tblPr><w:tblCellMar><w:top w:w="27" w:type="dxa"/></w:tblCellMar></w:tblPr></w:tblStylePr>
     </w:style>"#;
+
+#[tokio::test]
+async fn table_and_cell_border_suppression_survives_style_inheritance_and_detach() {
+    let base = BASE.replace(
+        "</w:tblPr>",
+        r#"<w:tblBorders><w:top w:val="none"/><w:left w:val="none" w:sz="4" w:color="auto"/>
+        <w:right w:val="nil"/><w:insideH w:val="nil"/></w:tblBorders></w:tblPr>"#,
+    );
+    let derived = FORM.replace("<w:tblBorders>", r#"<w:tblBorders><w:right w:val="none"/>"#);
+    let table = TABLE.replace(
+        "<w:tc><w:p/>",
+        r#"<w:tc><w:tcPr><w:tcBorders><w:top w:val="nil"/><w:right w:val="none" w:sz="0"/>
+        <w:bottom w:val="single" w:sz="6"/></w:tcBorders></w:tcPr><w:p/>"#,
+    );
+    let nil = table.replace(r#"w:top w:val="none""#, r#"w:top w:val="nil""#);
+    let source = styled_input(&format!("{table}{nil}{table}"), &format!("{base}{derived}"));
+    let mut profile = preset_modern_report();
+    docx_inspector::convert_ordinary_content(&source, &mut profile).unwrap();
+    // Intern identical tables, but never collapse none and nil into one layout.
+    assert_eq!(profile.table_layouts.unwrap().len(), 2);
+    let (_, bytes) = round_trip(&source, InputProfile::Source).await;
+    let doc = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
+    let tables: Vec<_> = doc.split("<w:tbl>").skip(1).collect();
+    assert_eq!(tables.len(), 3);
+    for (table, top) in tables.into_iter().zip(["none", "nil", "none"]) {
+        let table = table.split_once("</w:tbl>").unwrap().0;
+        assert!(table.contains(&format!(
+            r#"<w:tblBorders><w:top w:val="{top}"/><w:left w:val="none"/><w:right w:val="none"/><w:insideH w:val="single" w:sz="6" w:space="0"/></w:tblBorders>"#
+        )));
+        assert!(table.contains(
+            r#"<w:tcBorders><w:top w:val="nil"/><w:bottom w:val="single" w:sz="6" w:space="0"/><w:right w:val="none"/></w:tcBorders>"#
+        ));
+    }
+}
 
 #[test]
 fn independent_selection_and_sparse_overrides_do_not_mutate_cached_ancestors() {

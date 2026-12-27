@@ -12,6 +12,44 @@ fn layout(body: Value) -> Value {
 }
 
 #[test]
+fn border_suppression_is_a_zero_width_edge_override_only() {
+    let none = json!({"size":0, "suppression":"none"});
+    let legacy = json!({"size":0, "color":"#000000"});
+    let source = json!([layout(json!({
+        "borders":{"insideH":none, "insideV":legacy},
+        "rowDefaults":{"cell":{"borders":{"top":none, "bottom":legacy}}},
+        "rows":[{"row":1,"style":{"cell":{"borders":{"top":legacy, "bottom":none}}}}],
+        "cells":[{"row":1,"col":0,"style":{"borders":{"bottom":{"size":4}}}}]
+    }))]);
+    let layouts = deserialize_layouts(&source).unwrap().unwrap();
+    assert_eq!(serde_json::to_value(&layouts).unwrap(), source);
+    let edges = |row, col| layouts[0].cell_style(row, col).borders.unwrap();
+    assert_eq!(edges(0, 0).top.unwrap().word_value().unwrap(), "none");
+    assert_eq!(edges(1, 0).top.unwrap().word_value().unwrap(), "nil");
+    assert_eq!(edges(1, 1).bottom.unwrap().word_value().unwrap(), "none");
+    assert_eq!(edges(1, 0).bottom.unwrap().word_value().unwrap(), "single");
+    for invalid in [
+        json!({"size":0, "suppression":null}),
+        json!({"size":0, "suppression":false}),
+        json!({"size":0, "suppression":{"none":null}}),
+        json!({"size":0, "suppression":"nil"}),
+        json!({"size":0, "suppression":"None"}),
+        json!({"size":2, "suppression":"none"}),
+        json!({"suppression":"none"}),
+    ] {
+        for settings in [
+            json!({"borders":{"insideH":invalid}}),
+            json!({"rowDefaults":{"cell":{"borders":{"bottom":invalid}}}}),
+            json!({"cells":[{"row":0,"col":0,"style":{"borders":{"left":invalid}}}]}),
+        ] {
+            let input = json!([layout(settings)]);
+            assert!(deserialize_layouts(&input).is_err(), "{input}");
+            assert!(parse_table_layout_override(&input).is_err(), "{input}");
+        }
+    }
+}
+
+#[test]
 fn placement_indent_and_cell_marks_are_strict_optional_records() {
     let source = json!([layout(json!({
         "indentTwips":31680,
