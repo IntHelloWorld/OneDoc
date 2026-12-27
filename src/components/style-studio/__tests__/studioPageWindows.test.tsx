@@ -250,6 +250,95 @@ describe("physical page windows", () => {
     expect(surfaces.every(c => !c.width && !c.height)).toBe(true);
   });
 
+  it("resets detached sheets for one navigation without transferring selection authority", async () => {
+    const viewer = new StudioWordPages();
+    await visit(viewer,1,5);
+    const original = viewer.state.railWindow!;
+    const interval = viewer.capture(1,5)!;
+    const canvases = original.pages.map(sheet => sheet.canvas);
+    const reset = vi.fn();
+    const mock = vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({
+      reset, isContextLost:() => false,
+    } as unknown as CanvasRenderingContext2D);
+    try {
+      for (const canvas of canvases) {
+        canvas.dataset.pageNumber = "old";
+        canvas.setAttribute("aria-label","old");
+      }
+      await visit(viewer,16,5);
+      const current = viewer.state.railWindow!;
+      expect(reset).toHaveBeenCalledTimes(5);
+      expect(new Set(current.pages.map(p => p.canvas))).toEqual(new Set(canvases));
+      expect(current.pages.map(p => p.identity.pageNumber)).toEqual([16,17,18,19,20]);
+      expect(canvases.every(c => !c.hasAttribute("aria-label") && !c.dataset.pageNumber)).toBe(true);
+      expect(viewer.isCurrent(interval)).toBe(false);
+      expect(viewer.isLive(original)).toBe(false);
+      expect(viewer.isLive(current)).toBe(true);
+      await visit(viewer,16,5,false);
+      expect(reset).toHaveBeenCalledTimes(5);
+      expect(canvases.every(c => !c.width && !c.height)).toBe(true);
+    } finally {
+      viewer.close();
+      mock.mockRestore();
+    }
+  });
+
+  it("releases paused navigation surfaces on cancellation and ignores the late paint", async () => {
+    const viewer = new StudioWordPages();
+    await visit(viewer,1,5);
+    const previous = viewer.state.railWindow!.pages.map(sheet => sheet.canvas);
+    let reply!: (page:StudioPagination) => void;
+    print.mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
+    const reset = vi.fn();
+    const mock = vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({
+      reset, isContextLost:() => false,
+    } as unknown as CanvasRenderingContext2D);
+    try {
+      const next = visit(viewer,12,5);
+      expect(reset).toHaveBeenCalledTimes(4);
+      viewer.cancel();
+      expect(previous.slice(1).every(c => !c.width && !c.height)).toBe(true);
+      expect(previous[0].width).toBe(1600);
+      reply(await respond(print.mock.calls.at(-1)![0]));
+      await next;
+      expect(viewer.state.status).toBe("cancelled");
+      viewer.close();
+      expect(previous[0].width).toBe(0);
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
+  it("revokes the whole interval when the browser loses one visible sheet", async () => {
+    const viewer = new StudioWordPages();
+    await visit(viewer,1,5);
+    const original = viewer.state.railWindow!;
+    const interval = viewer.capture(1,5)!;
+    original.pages[3].canvas.dispatchEvent(new Event("contextlost"));
+    expect(viewer.state).toMatchObject({ status:"failed", error:expect.stringContaining("绘图") });
+    expect(viewer.isLive(original)).toBe(false);
+    expect(viewer.isCurrent(interval)).toBe(false);
+    expect(viewer.state.page).toBeUndefined();
+    await visit(viewer,1);
+    expect(viewer.state.status).toBe("ready");
+    original.pages[3].canvas.dispatchEvent(new Event("contextlost"));
+    expect(viewer.state.status).toBe("ready");
+    viewer.close();
+  });
+
+  it("evicts a lost cached visit without discarding an unrelated visible sheet", async () => {
+    const viewer = new StudioWordPages();
+    await visit(viewer,1);
+    const cached = viewer.state.page!.canvas;
+    await visit(viewer,10);
+    const current = viewer.state;
+    cached.dispatchEvent(new Event("contextlost"));
+    expect(viewer.showVisit(1)).toBe(false);
+    expect(viewer.state).toBe(current);
+    expect(cached.width).toBe(0);
+    viewer.close();
+  });
+
   it("only clears detached, unowned canvases on the matching React commit", async () => {
     const viewer = new StudioWordPages(vi.fn());
     await visit(viewer,1,5);

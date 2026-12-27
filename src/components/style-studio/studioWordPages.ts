@@ -112,6 +112,8 @@ async function decodePdf(pdf: string, expected: string) {
   return data;
 }
 
+const lostRaster = "Word 页面绘图已中断，请重新排版。";
+
 function freeRaster(canvas: HTMLCanvasElement) {
   canvas.width = 0;
   canvas.height = 0;
@@ -136,6 +138,7 @@ class PagePool {
     private layout: StudioWordLayout | undefined,
     snapshot: RenderStudioPagesRequest,
     private readonly rasters: Set<HTMLCanvasElement>,
+    private readonly recycled: HTMLCanvasElement[],
     readonly directContent?: StudioDirectContent,
     private painted?: StudioWordPage,
   ) {
@@ -171,6 +174,15 @@ class PagePool {
     for (const page of this.pages.values()) retained.add(page.canvas);
   }
 
+  forget(canvas: EventTarget | null) {
+    for (const [n, page] of this.pages) {
+      if (page.canvas === canvas) {
+        this.pages.delete(n);
+        this.maps.delete(n);
+      }
+    }
+  }
+
   dropSource() {
     this.pdf = undefined;
     this.layout = undefined;
@@ -203,11 +215,15 @@ class PagePool {
       }
       const reuse = this.painted?.identity.pageNumber === pageNumber ? this.painted.canvas : undefined;
       if (reuse) this.painted = undefined;
-      const canvas = reuse ?? document.createElement("canvas");
+      const existing = reuse ?? this.recycled.pop();
+      const canvas = existing ?? document.createElement("canvas");
       if (!reuse) {
         unpublished = canvas;
-        canvas.width = width;
-        canvas.height = height;
+        if (existing && existing.getContext("2d")?.isContextLost()) {
+          throw new Error(lostRaster);
+        }
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
         const job = page.render({ canvas, viewport });
         this.painting.add(job);
         try {
@@ -228,6 +244,7 @@ class PagePool {
       const geometry = this.layout?.pages.find(p => p.pageNumber === pageNumber);
       const targets = geometry ? resolvePage(geometry, await readPrintedPage(page)) : undefined;
       if (this.retired) throw new Error("页面已失效");
+      if (canvas.getContext("2d")?.isContextLost()) throw new Error(lostRaster);
       const result = Object.freeze({ identity, canvas, targets });
       if (this.pages.size >= PAGE_LIMIT) {
         const oldest = this.pages.keys().next().value!;
@@ -300,6 +317,7 @@ class PagePool {
       if (!page.targets) throw new Error("缺少段落定位信息");
       pages.push(page as RailPage);
     }
+    if (pages.some(sheet => sheet.canvas.getContext("2d")?.isContextLost())) throw new Error(lostRaster);
     return Object.freeze({
       pages: Object.freeze(pages), rail: new ParagraphRail(pages.map(p => p.targets)),
     });
@@ -362,13 +380,39 @@ export class StudioWordPages {
   private readonly visits = new Map<number,RailPage>();
   private readonly rasters = new Set<HTMLCanvasElement>();
   private committed = false;
+  private readonly recycled: HTMLCanvasElement[] = [];
+  private donors?: Set<HTMLCanvasElement>;
 
   constructor(private readonly onChange?: (state: StudioWordPageState) => void) {}
 
   get state() { return this.visible; }
 
+  private readonly onContextLost = (event: Event) => {
+    const { page, railWindow } = this.visible;
+    if (!page) return;
+    const canvas = event.currentTarget;
+    if (page.canvas !== canvas && !railWindow?.pages.some(sheet => sheet.canvas === canvas)) {
+      this.pool?.forget(canvas);
+      for (const [number, visit] of this.visits) {
+        if (visit.canvas === canvas) this.visits.delete(number);
+      }
+      if (this.committed) this.freeDetached();
+      return;
+    }
+    // A restored 2D context has an empty backing surface. Its old target
+    // map must never become active again, even on a cached return.
+    ++this.serial;
+    this.release();
+    this.publish({ status: "failed", stale: false, error: lostRaster });
+  };
+
   private publish(state: StudioWordPageState) {
+    if (state.status !== "loading") this.clearRecycled();
     this.committed = false;
+    state.page?.canvas.addEventListener("contextlost", this.onContextLost);
+    for (const sheet of state.railWindow?.pages ?? []) {
+      sheet.canvas.addEventListener("contextlost", this.onContextLost);
+    }
     this.visible = Object.freeze(state);
     if (this.onChange) this.onChange(this.visible);
     else this.afterCommit(this.visible);
@@ -392,8 +436,20 @@ export class StudioWordPages {
     this.pool?.retain(retained);
     for (const canvas of this.rasters) {
       if (retained.has(canvas) || canvas.parentNode || canvas.isConnected) continue;
-      freeRaster(canvas);
       this.rasters.delete(canvas);
+      canvas.removeEventListener("contextlost", this.onContextLost);
+      // Only a sheet detached by this navigation may donate a backing
+      // surface. Never lend pixels, identities or a mounted DOM node.
+      const context = this.donors?.delete(canvas) && canvas.getContext("2d");
+      if (context && !context.isContextLost()) {
+        context.reset();
+        canvas.removeAttribute("aria-label");
+        delete canvas.dataset.mode;
+        delete canvas.dataset.pageNumber;
+        this.recycled.push(canvas);
+      } else {
+        freeRaster(canvas);
+      }
     }
   }
 
@@ -409,7 +465,13 @@ export class StudioWordPages {
     }
   }
 
+  private clearRecycled() {
+    this.donors = undefined;
+    this.recycled.splice(0).forEach(freeRaster);
+  }
+
   private release(keepVisits = false, next?: RenderStudioPagesRequest) {
+    this.clearRecycled();
     if (!keepVisits) this.visits.clear();
     const job = this.nativeJob;
     const continuing = next?.window && job?.sessionId === next.sessionId
@@ -531,12 +593,12 @@ export class StudioWordPages {
     } else {
       if (paint) this.retirePdf();
       GlobalWorkerOptions.workerSrc = workerUrl;
-      const task = getDocument({ data });
+      const task = getDocument({ data, enableHWA: !!range });
       this.task = task;
       pdf = await task.promise;
       if (id !== this.serial) return;
     }
-    this.pool = new PagePool(pdf,pagination,layout,snapshot,this.rasters,directContent,painted);
+    this.pool = new PagePool(pdf,pagination,layout,snapshot,this.rasters,this.recycled,directContent,painted);
     return { pool:this.pool,pdf };
   }
 
@@ -552,6 +614,10 @@ export class StudioWordPages {
     const page = old?.identity.sessionId === request.sessionId && old.identity.documentId === request.documentId
       && (old.identity.mode === request.mode || (request.directDraft && old.identity.mode !== "reference"))
       ? old : undefined;
+    if (page && select && options?.navigate && request.window?.map && request.window.count > 1
+        && !request.window.refresh && page.identity.mode === request.mode && this.visible.railWindow) {
+      this.donors = new Set(this.visible.railWindow.pages.map(sheet => sheet.canvas));
+    }
     this.publish({ page, stale: !!page, status: "loading" });
     try {
       const snapshot = structuredClone(request);
