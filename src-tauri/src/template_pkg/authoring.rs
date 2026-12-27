@@ -156,7 +156,8 @@ fn validate_content(master: &Master) -> Result<(), String> {
     ) {
         (Some(TemplateSlotKind::StyleOnly), None) => {}
         (Some(TemplateSlotKind::BodyTag), Some(native_slot::VERSION))
-            if master.protection.is_none()
+            if meta.role_map == crate::models::DotxRoleMap::default()
+                && master.protection.is_none()
                 && master.form.is_none()
                 && master.example_ids.is_empty()
                 && !blocks.is_empty()
@@ -448,6 +449,8 @@ pub(super) fn check_writing(bytes: &[u8], shell: &SanitizedDotxShell) -> Result<
         return Ok(());
     };
     if meta.meta_version != ONEDOC_META_VERSION
+        || (shell.slot_meta.kind == TemplateSlotKind::BodyTag
+            && meta.role_map != crate::models::DotxRoleMap::default())
         || meta.profile.id != meta.template_id
         || meta.shell_hash != super::compute_shell_hash(shell)
         || !shell.fields.is_empty()

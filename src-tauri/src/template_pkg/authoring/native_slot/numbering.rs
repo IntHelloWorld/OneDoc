@@ -248,8 +248,55 @@ fn root(reader: &mut Reader<&[u8]>) -> Result<(), String> {
     }
 }
 
+// Even an unreferenced definition participates in the compiler's maximum
+// ID scan. Keep the same allocation bounds as the live list grammar.
+fn check_allocations(xml: &str) -> Result<(), String> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().expand_empty_elements = true;
+    root(&mut reader)?;
+    let mut ids = HashSet::new();
+    loop {
+        match reader.read_event().map_err(|_| INVALID)? {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let (kind, key) = match crate::common::xml::local_name_bytes(tag.name().as_ref()) {
+                    b"abstractNum" => ("abstract", "w:abstractNumId"),
+                    b"num" => ("instance", "w:numId"),
+                    _ => continue,
+                };
+                // The compiler allocates by local name. A second spelling
+                // must never shadow the checked Word attribute.
+                let mut number = None;
+                for attr in tag.attributes() {
+                    let attr = attr.map_err(|_| INVALID)?;
+                    if crate::common::xml::local_name_bytes(attr.key.as_ref())
+                        != &key.as_bytes()[2..]
+                    {
+                        continue;
+                    }
+                    if attr.key.as_ref() != key.as_bytes() || number.is_some() {
+                        return Err(INVALID.into());
+                    }
+                    number = Some(integer(
+                        std::str::from_utf8(&attr.value).map_err(|_| INVALID)?,
+                        32767,
+                    )?);
+                }
+                let number = number.ok_or(INVALID)?;
+                if !ids.insert((kind, number)) {
+                    return Err(INVALID.into());
+                }
+            }
+            Event::Eof => return Ok(()),
+            _ => (),
+        }
+    }
+}
+
 fn check_references(required: &HashSet<(u16, u8)>, numbering: Option<&str>) -> Result<(), String> {
     if required.is_empty() {
+        if let Some(xml) = numbering {
+            check_allocations(xml)?;
+        }
         return Ok(());
     }
     let mut reader = Reader::from_str(numbering.ok_or(MISSING)?);

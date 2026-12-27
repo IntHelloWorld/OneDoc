@@ -49,6 +49,13 @@ fn check_part(path: &str, xml: &[u8]) -> Result<(), String> {
                     }
                     seen = true;
                 }
+                if matches!(
+                    path,
+                    "word/settings.xml" | "word/styles.xml" | "word/numbering.xml"
+                ) && matches!(name.as_ref(), b"AlternateContent" | b"Choice" | b"Fallback")
+                {
+                    return Err(format!("原生固定区不能保留 {path} 中的备用设置分支"));
+                }
                 if matches!(name.as_ref(), b"vanish" | b"webHidden" | b"specVanish") {
                     return Err(format!("原生固定区暂不支持 {path} 中的隐藏文字属性"));
                 }
@@ -60,6 +67,15 @@ fn check_part(path: &str, xml: &[u8]) -> Result<(), String> {
                 }
                 for attr in e.attributes() {
                     let attr = attr.map_err(|_| invalid())?;
+                    // The style resolver reads Word values by local name.
+                    // Do not let a foreign attribute shadow a checked value.
+                    if path == "word/styles.xml"
+                        && binding == ResolveResult::Bound(Namespace(W_NS.as_bytes()))
+                        && crate::common::xml::local_name_bytes(attr.key.as_ref()) == b"val"
+                        && attr.key.as_ref() != b"w:val"
+                    {
+                        return Err(invalid());
+                    }
                     if attr.key.as_namespace_binding().is_some() {
                         // NsReader resolves the literal URI bytes. Never let
                         // escaped aliases conceal a relationship namespace.

@@ -55,6 +55,10 @@ fn source(body: &str) -> Vec<u8> {
 }
 
 fn writing(shell: &SanitizedDotxShell) -> Vec<u8> {
+    writing_with_roles(shell, DotxRoleMap::default())
+}
+
+fn writing_with_roles(shell: &SanitizedDotxShell, role_map: DotxRoleMap) -> Vec<u8> {
     let profile: StyleProfile = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/ipc/style_profile.json"
@@ -66,7 +70,7 @@ fn writing(shell: &SanitizedDotxShell) -> Vec<u8> {
         meta_version: 2,
         source_kind: WRITING.into(),
         profile,
-        role_map: DotxRoleMap::default(),
+        role_map,
         fonts: shell.fonts.clone(),
         double_numbering: None,
         slot_meta: Some(shell.slot_meta.clone()),
@@ -147,6 +151,22 @@ fn both_discriminators_are_mandatory_and_the_style_only_codec_stays_closed() {
     let shell = native_slot(&bytes, 1, 2).unwrap();
     let v2 = writing(&shell);
     let v3 = master(&v2);
+    let remapped = writing_with_roles(
+        &shell,
+        DotxRoleMap {
+            body: Some("Other".into()),
+            ..Default::default()
+        },
+    );
+    assert!(validate_managed_odtpl_bytes(&remapped).is_err());
+    assert!(encode_master(&remapped, vec![paragraph("main")], None, None, vec![]).is_err());
+    assert!(open(&replace(
+        &v3,
+        ITEM,
+        r#""roleMap":{}"#,
+        r#""roleMap":{"body":"Other"}"#
+    ))
+    .is_err());
     let version = r#""nativeSlotVersion":1,"#;
     for bad in [
         "",
@@ -572,6 +592,21 @@ fn retained_layout_dependencies_are_rejected_before_pruning_and_on_reopen() {
             numbering,
             "</w:numbering>",
             r#"<a:blip xmlns:x="urn:schemas-microsoft-com:office:office" x:relid="gone"/>"#,
+        ),
+        (
+            "word/settings.xml",
+            "</w:settings>",
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="w14"><w:evenAndOddHeaders/></mc:Choice><mc:Fallback/></mc:AlternateContent>"#,
+        ),
+        (
+            styles,
+            "</w:style>",
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Fallback><w:pPr><w:pageBreakBefore/></w:pPr></mc:Fallback></mc:AlternateContent>"#,
+        ),
+        (
+            styles,
+            "</w:style>",
+            r#"<w:pPr><w:pageBreakBefore xmlns:x="urn:other" x:val="0" w:val="1"/></w:pPr>"#,
         ),
         (styles, "</w:style>", r#"<w:rPr alias:id="gone"/>"#),
         (styles, "</w:style>", "<w:rPr><w:vanish/></w:rPr>"),

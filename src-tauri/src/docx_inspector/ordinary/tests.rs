@@ -60,6 +60,9 @@ fn selected(bytes: &[u8], mode: Option<&str>) -> Result<Vec<DocBlock>, String> {
 fn only_native_selections_reject_extra_output_style_properties() {
     for (properties, reason) in [
         ("<w:pageBreakBefore/>", "段前分页"),
+        (r#"<w:shd w:val="clear" w:fill="000000"/>"#, "额外的底纹"),
+        ("<w:keepLines/>", "额外的底纹"),
+        (r#"<w:ind w:right="300"/>"#, "额外的底纹"),
         (
             r#"<w:spacing w:line="276" w:lineRule="auto"/>"#,
             "行距或段距",

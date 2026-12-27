@@ -19,6 +19,31 @@ fn numbering() -> String {
 }
 
 #[test]
+fn unused_definitions_still_affect_the_next_available_list_identifier() {
+    let unused = HashSet::new();
+    check_references(&unused, Some(&numbering())).unwrap();
+    for bad in [
+        numbering().replace(r#"w:numId="8""#, r#"w:numId="18446744073709551615""#),
+        numbering().replace(r#"w:abstractNumId="0""#, r#"w:abstractNumId="32768""#),
+        numbering().replace(LIST, &LIST.repeat(2)),
+        numbering().replace("w:numbering", "x:numbering").replace(
+            "<x:numbering ",
+            &format!(r#"<x:numbering xmlns:x="{W_NS}" "#),
+        ),
+        numbering().replace(
+            r#"w:numId="8""#,
+            r#"numId="18446744073709551615" w:numId="8""#,
+        ),
+        numbering().replace(
+            r#"w:abstractNumId="0""#,
+            r#"w:abstractNumId="0" abstractNumId="9""#,
+        ),
+    ] {
+        assert!(check_references(&unused, Some(&bad)).is_err());
+    }
+}
+
+#[test]
 fn collect_both_sides_and_resolve_only_live_lists() {
     let mut ids = HashSet::new();
     for level in ["-1", "0", "8"] {

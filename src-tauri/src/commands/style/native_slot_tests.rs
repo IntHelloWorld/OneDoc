@@ -36,6 +36,11 @@ fn seed(path: &Path, source_kind: &str, native: bool) -> crate::models::OdSaveRe
         shell.slot_meta.prefix_flow = Some(TemplateSlotFlowMode::InlineFlow);
         shell.slot_meta.suffix_flow = Some(TemplateSlotFlowMode::InlineFlow);
         let mut meta = shell.existing_meta.take().unwrap();
+        // A reviewed native master never inherits the seed's built-in
+        // role map. Its selected output styles were checked at conversion.
+        if source_kind == WRITING {
+            meta.role_map = Default::default();
+        }
         meta.slot_meta = Some(shell.slot_meta.clone());
         meta.shell_hash = template_pkg::compute_shell_hash(&shell);
         bytes = template_pkg::write_sanitized_dotx_bytes(&shell, &meta).unwrap();

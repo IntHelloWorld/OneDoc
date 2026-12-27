@@ -49,6 +49,25 @@ impl SelectedOutput {
             if value::<bool>(values, "pageBreakBefore")? == Some(true) {
                 return Err("导出样式会引入原段落没有的段前分页".into());
             }
+            if (props.fill.is_none()
+                && values.contains_key("backgroundColor")
+                && known(values, "backgroundColor") != Some("none"))
+                || (props.keep_lines.is_none() && values.contains_key("keepLines"))
+                || (props.widow_control.is_none() && values.contains_key("widowControl"))
+                || (props.snap_to_grid.is_none() && values.contains_key("snapToGrid"))
+                || (props.left_twips.is_none()
+                    && props.left_chars.is_none()
+                    && values.contains_key("leftIndent"))
+                || (props.right_twips.is_none()
+                    && props.right_chars.is_none()
+                    && values.contains_key("rightIndent"))
+                || (props.hanging_twips.is_none()
+                    && props.hanging_chars.is_none()
+                    && values.contains_key("hangingIndent"))
+                || values.contains_key("inheritedTabs")
+            {
+                return Err("导出样式会引入额外的底纹、分页、制表位或缩进设置".into());
+            }
             if level.is_none()
                 && ((props.before_twips.is_none()
                     && props.before_lines.is_none()
