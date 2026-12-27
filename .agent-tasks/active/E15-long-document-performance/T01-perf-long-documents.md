@@ -1,10 +1,10 @@
-# E14-T22 · [perf] Keep long-document navigation and editing responsive
+# E15-T01 · [perf] Resume long-document measurements after the MVP (formerly E14-T22)
 
-[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T09`, `E14-T16`, `E14-T18`, `E14-T19`, `E14-T28`, `E14-T29` · `task/E14-T22-long-documents`
+[E15](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14` · `task/E15-T01-long-documents`
 
-## Hybrid delivery
+## Scope after E14
 
-Keep the existing candidate separate until native ranges can carry the two originals. Use real changed paragraphs in approved spans of both intact files. Record fixed XML, reflow and fresh hit evidence. Keep the scoped 416 MiB adjustment and all other original ceilings. The historical conversion diagnoses below do not require expanding the general editor.
+Preserve the original E14-T22 investigation below. Its five-page academic report and 75-page tender, budgets and original-file comparisons apply only to this follow-up. References to T01 through T34 in the earlier measurements use the former E14 numbering. Keep the candidate separate until both unchanged sources support safe authoring and real edits. The four-document MVP has no dependency on this work.
 
 ## Outcome and scope
 
@@ -24,7 +24,7 @@ In WebView2 on the 75-page reference, 80 pairs in both directions at page fit, 7
 
 ## Acceptance
 
-- Use the [T01 p95 and memory ceilings](./T01-spike-page-targets.md#measurements-and-release-budgets) on each layout. Include the actual visible frame and usable hit, warm Word work versus cached navigation, and peak Word versus incremental UI working sets. Report nearest-rank quantiles with sample counts and prewarm conditions.
+- Use the p95 and memory ceilings recorded in `E14-T01` on each layout. Include the actual visible frame and usable hit, warm Word work versus cached navigation, and peak Word versus incremental UI working sets. Report nearest-rank quantiles with sample counts and prewarm conditions.
 - Use the long tender and a contrasting case. Report separate cold first-page display and first usable selection, warm jumps to first/middle/last, scroll, hover, cross-page drag, edit-to-fresh-proof, cancellation and peak memory. Record machine, sample counts and p50/p95 where applicable.
 - Add deterministic regression tests for cache eviction, stale completions and request counts. Re-run independent target checks and full-page comparisons. Require no wrong accepted target, no blank flash and no regressions against the approved timing and coverage budgets.
 
@@ -109,7 +109,7 @@ Both inputs also require independent section carriers. Sample two has two sectio
 
 ### Follow-up on 2026-12-27
 
-The user authorized a limited performance adjustment where further optimization did not bring the measured cost within budget. Retain the T01 targets for comparison. For T22 and T24 only, allow up to **416 MiB** incremental working set for the 75-page desktop UI tree without Word. This is 66 MiB above the original target. Keep 350 MiB on the five-page case, 512 MiB per Word process, the original latency limits including 33 ms for both drags, all hit tests, edit freshness and every fidelity and safety requirement. Record overshoots of either threshold. Recheck the same 150 ms sampling interval, reference selection, single-surface wide window tour and post-close behavior on the final candidate.
+The user authorized a limited performance adjustment where further optimization did not bring the measured cost within budget. Retain the T01 targets for comparison. For the deferred long-document measurements only, allow up to **416 MiB** incremental working set for the 75-page desktop UI tree without Word. This is 66 MiB above the original target. Keep 350 MiB on the five-page case, 512 MiB per Word process, the original latency limits including 33 ms for both drags, all hit tests, edit freshness and every fidelity and safety requirement. Record overshoots of either threshold. Recheck the same 150 ms sampling interval, reference selection, single-surface wide window tour and post-close behavior on the final candidate.
 
 A separate experiment disposed of each measured page's PDF.js display operators between rasterization and target extraction. It still measured 400.44 MiB incremental peak on the long file and overlapped with project builds. No reliable improvement over 388.21 and 407.19 MiB on the previous candidate. Reverted that experiment. Earlier worker pooling cost 483.0 MiB. The adjusted ceiling covers the three retained implementation results with less than 9 MiB above their maximum and still excludes that higher-cost trial.
 
@@ -169,14 +169,14 @@ Local evidence is under `.agent-acceptance/2026-12-26-E14-T22/` in `b399b07/`, `
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — Codex / E14 unblock
+- **Claimant / Session** — Codex / parked E14-T22 candidate
 - **Claimed At** — 2026-12-27T12:40:57+08:00
 - **Branch / Base SHA / Worktree** — `task/E14-T22-long-documents` / `e382753` / `E:/Projects/OneDoc-E14-T22`
 - **Modified / Uncommitted** — Clean. Candidate `b399b07` backed up to the matching task branch, unmerged. E05-T07 through T13 landed separately.
 - **Last Green Command** — Fresh `npm run verify` and independent code review on `b399b07`. Tier 1 remains incomplete.
-- **Blocker** — Await the native span and section path. Neither original has the required edit-to-fresh-page measurements.
-- **Next First Action** — After T28 and T29 rebase the retained work. Select supported writing spans on both unchanged originals. Keep fields, mixed breaks, bookmarks, numbering and section carriers native outside those spans. Repeat actual source edits and paired Word checks once the files are representable. Keep OLE inactive.
-- **Decisions** — The authorized 416 MiB allowance applies only to the 75-page UI tree. Preserve the original timing, hit testing, security and exact reproduction requirements. Keep T23 and T24 gated.
+- **Blocker** — Both unchanged inputs still need safe editable regions and real edit-to-fresh-page measurements. The MVP excludes these inputs. Resume only when this follow-up is prioritized after E14 and those capabilities are available.
+- **Next First Action** — Verify the retained branch and local evidence. Start a separate E15 task branch from current main, review the candidate against the integrated code and repeat real edits on both original layouts before landing any performance changes.
+- **Decisions** — Preserve `b399b07` and its matching backup. The 416 MiB adjustment applies only to the 75-page UI tree here. No timing or memory result gates the E14 MVP.
 
 ## 进度日志（追加写）
 
@@ -185,3 +185,4 @@ Local evidence is under `.agent-acceptance/2026-12-26-E14-T22/` in `b399b07/`, `
 - `2026-12-27` — Reopened, landed E05-T01 through T06, repeated the six-input preflight and measured the integrated T22 candidate `b98c1b6`. All 80 reference pages and the first three-page detached file match Word. Remaining original edit and performance gates keep this task blocked.
 - `2026-12-27` — Retested after E05-T07 through T13. Recorded the scoped long-document memory adjustment. Candidate `b399b07` remains blocked on independent original-file edits.
 - `2026-12-27` — Applied the hybrid authoring decision. Retained the existing acceptance evidence and original-file gates.
+- `2026-12-27` — Moved E14-T22 to E15-T01. Preserved the unmerged branch, working copy, history and original evidence. Removed the E14 release dependency.

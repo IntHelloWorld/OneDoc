@@ -1,25 +1,18 @@
-# E14-T23 · [test] Lock the complete authoring and writing workflow
+# E14-T23 · [test] Cover the MVP workflow and permission boundaries
 
-[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T21`, `E14-T22`, `E14-T30`, `E14-T31`, `E14-T32` · `task/E14-T23-workflow-regression`
-
-## Hybrid delivery
-
-Exercise selective conversion, single and multiple native boundaries, fields and cells, examples, cancellation and failure before publication. Test native dependency tampering, split ranges, sessions and old readers. Assert compatibility with unmarked templates, legacy zones and ordinary E12 writing.
+[E14](./EPIC.md) · [MVP scope](./EPIC.md#mvp-cases) · Depends on `E14-T36` · `task/E14-T23-workflow-regression`
 
 ## Outcome and scope
 
-Add synthetic integration and contract tests across the real Studio draft, template persistence, new document, render selection, writer and Agent paths. Exercise unmarked save and the complete course-paper flow. Include an existing single-body master. Keep production fixes and acceptance binaries out of this test PR.
-
-Use unique sample text and assets plus a shared live asset. Verify fixed ranges and exceptions survive independent reopen, example material never appears in the writing package, table actions remain scoped, and cancellation, stale targets and rejected proposals leave state intact.
+Use the smallest existing integration and contract suites that reproduce the four MVP jobs and the interactions found in T35 and T36. Use deterministic synthetic inputs. Keep private documents, live provider access, production fixes and desktop binaries outside this test change.
 
 ## Acceptance
 
-[Source inventory](./T32-spike-native-safety.md) — Include a dormant link, a URI inside a field instruction and separate image and embedding relationships. Verify no implicit activation or external retrieval.
+- Cover unmarked save, one writing region, two regions around a fixed instruction, text and cell fills, keep or clear examples, and multiple documents from a reopened master. Preserve existing readers, established fixtures and ordinary E12 writing.
+- Test manual and Agent changes against the same permissions, including rejected mixed writes, stale selections and proposals, undo, recovery, cancellation and interrupted publication. Assert that source, master and sibling instances remain unchanged.
+- Assert safe refusal of embedded payloads, unresolved external dependencies and tampered snapshots. Check sample isolation, preserved shared resources, reflow and fixed-content ordering. Keep existing automated checks green without adding new long-document benchmarks.
 
-- Cover changed pagination, independent documents from one master, style reuse after sample removal, safe unknown-feature refusal, protected boundaries and existing single-body tracked-export compatibility. Use independent fixture expectations. Preserve all existing Golden files.
-- Run the full repository gate. Test failures require focused owning fixes and a rerun. Automated results alone cannot close the desktop and Word acceptance task.
-
-Tier 0. Run `npm run verify` and record the results. Keep any private test inputs and evidence local.
+Tier 0. Run targeted checks and a fresh `npm run verify`. Follow up any product defect in a focused change. Live desktop acceptance belongs to T24.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
@@ -29,11 +22,12 @@ Tier 0. Run `npm run verify` and record the results. Keep any private test input
 - **Modified / Uncommitted** — -
 - **Last Green Command** — -
 - **Blocker** — -
-- **Next First Action** — Select the smallest existing integration harnesses that cross Studio, native package and Agent boundaries.
-- **Decisions** — -
+- **Next First Action** — Translate the failure-prone steps from the two user exercises into minimal deterministic fixtures.
+- **Decisions** — No performance candidate, 75-page fixture or live provider is required to run these automated tests.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T23.
 - `2026-12-27` — Applied the hybrid authoring decision. Retained the existing acceptance evidence and original-file gates.
 - `2026-12-27` — Applied the T32 offline inventory to the acceptance cases.
+- `2026-12-27` — Replaced the six-original and performance prerequisites with regression checks for MVP use, protection and reuse.

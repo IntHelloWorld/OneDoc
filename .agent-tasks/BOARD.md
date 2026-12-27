@@ -4,7 +4,7 @@
 
 | ID | 任务名称与摘要 | 类型 | 状态 | 依赖 | 认领 / 分支 | 详情 |
 | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
-| `E14` | **`当前主线 · 在 Word 页面上混合制模`** · `先划区，固定内容保留原生 XML，仅转换可写区，保持示例隔离和六份原稿保真` | Epic | `TODO` | `E13` | - | [EPIC.md](./active/E14-direct-template-authoring/EPIC.md) |
+| `E14` | **`当前主线 · 四份文档的制模与写作 MVP`** · `验证固定、填写、写作、模板复用、AI 协作与 Word 导出` | Epic | `TODO` | `E13` | - | [EPIC.md](./active/E14-direct-template-authoring/EPIC.md) |
 | `E14-T01` | `验证真实 Word 页面定位、跨页选择和长文档性能` | `[spike]` | `DONE` | `E13` | `Spike / Go for guarded targets` | [T01](./active/E14-direct-template-authoring/T01-spike-page-targets.md) |
 | `E14-T02` | `核对真实模板的制模步骤、示例用途与多正文需求` | `[spike]` | `DONE` | `E13` | `Spike / Go for E12 contract` | [T02](./active/E14-direct-template-authoring/T02-spike-authoring-cases.md) |
 | `E14-T03` | `评审模板内容、示例隔离和页面定位契约` | `[docs]` | `DONE` | `E14-T01`, `E14-T02` | `cd0f2f5 [docs] define editable template masters and Word page selection` | [T03](./active/E14-direct-template-authoring/T03-docs-authoring-contract.md) |
@@ -29,16 +29,19 @@
 | `E14-T25` | `定义原生固定区与局部编辑的边界和兼容规则` | `[docs]` | `DONE` | `E14-T21` | `339adc7 [docs] Define selective Word conversion and native fixed regions in Studio` | [T25](./active/E14-direct-template-authoring/T25-docs-hybrid-contract.md) |
 | `E14-T26` | `在原稿页面先选可写区，明确确认其余内容固定` | `[feat]` | `DONE` | `E14-T25` | `cf1947a [fix] Enforce reference-only sessions and strict native bookmark pairing` | [T26](./active/E14-direct-template-authoring/T26-feat-source-range.md) |
 | `E14-T27` | `保留两端原生结构，仅转换选区并完成独立保存与导出` | `[feat]` | `DONE` | `E14-T26` | `5fd0862 [feat] Keep native Word edges around a confirmed editable span through detached writing` | [T27](./active/E14-direct-template-authoring/T27-feat-native-slot.md) |
-| `E14-T33` | `保留单节固定版式、页眉页脚和实时页码` | `[feat]` | `DONE` | `E14-T27`, `E14-T32` | `6297c94 [feat] Preserve native paragraph and table formatting with live Word page footers` | [T33](./active/E14-direct-template-authoring/T33-feat-native-page.md) |
-| `E14-T28` | `保留跨节版式、页眉页脚链接、分页和编号` | `[feat]` | `BLOCKED` | `E14-T33` | `Codex / main 79c0681` | [T28](./active/E14-direct-template-authoring/T28-feat-native-sections.md) |
-| `E14-T34` | `一次校验并分别转换多个可写区，跳过中间的固定原文` | `[feat]` | `DONE` | `E14-T27` | `cd8bbdc [feat] Convert ordered Word writing spans atomically against one checked source` | [T34](./active/E14-direct-template-authoring/T34-feat-ordered-spans.md) |
-| `E14-T29` | `在多个写作区之间保留原生固定内容` | `[feat]` | `TODO` | `E14-T34` | - | [T29](./active/E14-direct-template-authoring/T29-feat-hybrid-regions.md) |
-| `E14-T30` | `在原生固定区授权文字填写和表格单元格、样板行` | `[feat]` | `TODO` | `E14-T29` | - | [T30](./active/E14-direct-template-authoring/T30-feat-native-fields.md) |
-| `E14-T31` | `隔离原生示例和私有资源，核验完整与新建效果` | `[feat]` | `TODO` | `E14-T28`, `E14-T29` | - | [T31](./active/E14-direct-template-authoring/T31-feat-hybrid-proofs.md) |
 | `E14-T32` | `核查六份原稿原生保留范围及嵌入对象安全边界` | `[spike]` | `DONE` | `E14-T25` | `Spike / Go for passive spans, reject embedded objects` | [T32](./active/E14-direct-template-authoring/T32-spike-native-safety.md) |
-| `E14-T22` | `用两份原稿的实际写作区复测性能与重排` | `[perf]` | `BLOCKED` | `E14-T09`, `E14-T16`, `E14-T18`, `E14-T19`, `E14-T28`, `E14-T29` | `Codex / task/E14-T22-long-documents` | [T22](./active/E14-direct-template-authoring/T22-perf-long-documents.md) |
-| `E14-T23` | `锁定混合制模、旧模板兼容、示例隔离和权限回归` | `[test]` | `TODO` | `E14-T21`, `E14-T22`, `E14-T30`, `E14-T31`, `E14-T32` | - | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
-| `E14-T24` | `实机完成六份制模、脱离原稿复用和 Word 零像素验收` | `[spike]` | `TODO` | `E14-T23` | - | [T24](./active/E14-direct-template-authoring/T24-spike-desktop-acceptance.md) |
+| `E14-T33` | `保留单节固定版式、页眉页脚和实时页码` | `[feat]` | `DONE` | `E14-T27`, `E14-T32` | `6297c94 [feat] Preserve native paragraph and table formatting with live Word page footers` | [T33](./active/E14-direct-template-authoring/T33-feat-native-page.md) |
+| `E14-T34` | `一次校验并分别转换多个可写区，跳过中间的固定原文` | `[feat]` | `DONE` | `E14-T27` | `cd8bbdc [feat] Convert ordered Word writing spans atomically against one checked source` | [T34](./active/E14-direct-template-authoring/T34-feat-ordered-spans.md) |
+| `E14-T28` | `用红头文件和论文跑通首版，核准科技报告与申请书的安全输入` | `[feat]` | `TODO` | `E14-T33` | - | [T28](./active/E14-direct-template-authoring/T28-feat-native-sections.md) |
+| `E14-T29` | `在多个写作区之间保留固定原文，支持撤销和独立保存` | `[feat]` | `TODO` | `E14-T34` | - | [T29](./active/E14-direct-template-authoring/T29-feat-hybrid-regions.md) |
+| `E14-T30` | `开放固定文字和表格中指定单元格的基础填写` | `[feat]` | `TODO` | `E14-T29` | - | [T30](./active/E14-direct-template-authoring/T30-feat-native-fields.md) |
+| `E14-T31` | `区分初始内容与仅供制模的示例，核对新建文档效果` | `[feat]` | `TODO` | `E14-T30` | - | [T31](./active/E14-direct-template-authoring/T31-feat-hybrid-proofs.md) |
+| `E14-T35` | `整合固定、填写和写作交互，完成四份模板的人工制模与复用` | `[feat]` | `TODO` | `E14-T28`, `E14-T31` | - | [T35](./active/E14-direct-template-authoring/T35-feat-studio-workflow.md) |
+| `E14-T36` | `用自然语言完成填写、分区写作、审阅和 Word 导出` | `[spike]` | `TODO` | `E14-T35` | - | [T36](./active/E14-direct-template-authoring/T36-spike-ai-writing.md) |
+| `E14-T23` | `回归模板复用、权限保护、示例隔离和独立导出` | `[test]` | `TODO` | `E14-T36` | - | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
+| `E14-T24` | `验收四份文档的制模、人工与 AI 写作及 Word 导出` | `[spike]` | `TODO` | `E14-T23` | - | [T24](./active/E14-direct-template-authoring/T24-spike-desktop-acceptance.md) |
+| `E15` | **`MVP 后续 · 长文档性能专项`** · `保留原 E14-T22 成果，暂缓实施` | Epic | `TODO` | `E14` | - | [EPIC.md](./active/E15-long-document-performance/EPIC.md) |
+| `E15-T01` | `原 E14-T22 · 待两份原稿可安全编辑后复测重排、定位与内存` | `[perf]` | `BLOCKED` | `E14` | `Codex / task/E14-T22-long-documents` | [T01](./active/E15-long-document-performance/T01-perf-long-documents.md) |
 | `E05` | **`按需补齐文档表达能力`** · `根据 E13、E14 实测缺口拆分编号、表格、图文等任务，近似预览独立评估` | Epic | `TODO` | `E02-T01`, `E02-T06`, `E03`, `E04`, `E08` | - | [EPIC.md](./active/E05-rich-content-and-fallback/EPIC.md) |
 | `E05-T01` | `保留行内格式显式关闭与继承的区别` | `[fix]` | `DONE` | `E04` | `9494076 [fix] Preserve explicit emphasis resets through direct Word authoring and ODXML` | [T01](./active/E05-rich-content-and-fallback/T01-fix-emphasis-resets.md) |
 | `E05-T02` | `保留单元格的段落间距和首选宽度` | `[feat]` | `DONE` | `E04` | `cf1be87 [feat] Preserve Word table spacing, physical widths and text contrast during direct authoring` | [T02](./active/E05-rich-content-and-fallback/T02-feat-cell-spacing.md) |

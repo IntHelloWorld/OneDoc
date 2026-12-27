@@ -1,30 +1,22 @@
-# E14-T24 · [spike] Validate the complete desktop and Word experience
+# E14-T24 · [spike] Accept the four desktop journeys and their Word outputs
 
-[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T23` · Non-PR investigation
-
-## Hybrid delivery
-
-Use the actual source-first controls on complex originals. Confirm the native material around every selected writing region before publishing. Verify detached same-content and paginating changed-content outputs separately, including multiple spans, native values, examples, undo and restoration. Preserve explicit No-Go for any unsupported active object. Never count a refusal as a completed input.
+[E14](./EPIC.md) · [MVP scope](./EPIC.md#mvp-cases) · Depends on `E14-T23` · Non-PR investigation
 
 ## Outcome and scope
 
-Time box each acceptance pass to two working days. Use the release candidate, an isolated workspace and a clean template library. Start from the six retained DOCX files, including the long tender. Complete authoring and same-content replay via visible controls without editing XML, using internal identifiers, copying raw measurements or injecting source parts. Preserve original and master hashes locally.
-
-Perform the unmarked save and course-paper walkthrough, proof comparison, forms, row insertion, independent table generation and writer/Agent protection. Use labeled synthetic controls for absent features. Reopen without source access, change content and verify reflow, live contents, numbering, pictures and assets. Repeat the selection and performance protocol including cross-page and stale targets.
+Run a bounded desktop acceptance pass on the integrated release candidate. Allow up to two working days per pass. Use a clean workspace and library, the [four case definitions](./EPIC.md#mvp-cases) and the preparation record from T28. Keep the wider compatibility and performance campaigns outside this release decision.
 
 ## Acceptance
 
-[Source inventory](./T32-spike-native-safety.md) — Input four remains a No-Go until an independently vetted passive replacement can retain geometry and match both references. A standalone WMF relationship is insufficient.
-
-- Use fresh paired references for volatile fields. A previous-day image or a cache keyed solely by source bytes cannot establish equality. Repeat a drifted run under stable conditions without masking or editing the source.
-- Run the all-case comparison on independent same-content exports under the established Word procedure. Require stable double references, exact page geometry and zero pixel differences at 144 DPI across all pages. Record changed-content results separately. Verify Word and WPS behavior independently. Neither historic results nor approximate rendering qualify.
-- Complete Tier 2, all twelve smoke journeys and independent review on the verified candidate. Present highlights before archival. Any failure requires a scoped follow-up and rerun. Keep only sanitized conclusions here and all recordings, PNGs, reports, evidence and originals local.
-
-Tier 2. Run `npm run verify` on the candidate and follow the [desktop protocol](../../../docs/guides/DEVELOPMENT_AND_TESTING.md) and [Epic exit criteria](./EPIC.md#exit-criteria).
+1. For each case, record the input as original or prepared. Verify the original is unchanged and any preparation was reviewed. Record what was replaced, what cannot be edited and which file was compared. Never activate objects or resolve external templates. A missing usable input leaves the case open.
+2. Through visible controls, open the DOCX in Studio, select the intended areas, review the starting document and save. Close the source, reopen the master and create two instances. Edit one, save, reopen, preview and export. Verify independence from the original, master and other instance. Test manual editing on every case. Repeat the T36 live Agent journey on at least one of the same four approved baselines using safe test values. Identify that case in the result.
+3. Compare unchanged exports against fresh stable renders of the **declared input** using the [Word procedure](../../../docs/guides/DEVELOPMENT_AND_TESTING.md#15-local-word-comparisons). Record page geometry, changed pixels and a visual disposition for each difference. Keep pixel equality as evidence. Require preserved layout, legibility and all expected content. Reject unexplained shifts, clipping, missing objects, changed fixed content and broken page numbering. Check intentional reflow after writing separately. A copy pass cannot establish support for its untouched source.
+4. Verify correct selection, clear processing feedback, cancellation and recovery from errors. Block hangs, wrong targets, private-data leakage, unauthorized writes, corruption and silent loss. No numeric timing or memory threshold applies.
+5. Require independent candidate review, a fresh `npm run verify` and Tier 2 desktop acceptance. Complete the twelve smoke journeys, inspect Word and WPS results, keep the screencast and lossless PNGs locally and present highlights before archival.
 
 ## 实测结论与裁决
 
-Record the environment, observed results, evidence location, Go or No-Go decision and downstream changes after the investigation. Do not commit prototype code.
+Record one result per case with its baseline, reproduction steps, evidence, differences and limitations. Report Go only when all four journeys and release checks pass. Record any No-Go with a specific correction and retest. No prototype code belongs in this task.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
@@ -34,11 +26,12 @@ Record the environment, observed results, evidence location, Go or No-Go decisio
 - **Modified / Uncommitted** — -
 - **Last Green Command** — -
 - **Blocker** — -
-- **Next First Action** — Record the candidate revision and environment, verify the six inputs and prepare the clean replay workspace.
-- **Decisions** — -
+- **Next First Action** — Pin the candidate and environment, verify the two original inputs and the two declared form baselines, and prepare a clean library.
+- **Decisions** — Use the four-document MVP scope. No T22 prerequisite, universal pixel gate or substitution of prepared results for original-file compatibility.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T24.
 - `2026-12-27` — Applied the hybrid authoring decision. Retained the existing acceptance evidence and original-file gates.
 - `2026-12-27` — Applied the T32 offline inventory to the acceptance cases.
+- `2026-12-27` — Replaced the full compatibility campaign with four desktop journeys, explicit prepared-copy disclosure and usable-output checks. Kept the repository release gates.

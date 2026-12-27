@@ -75,7 +75,7 @@ Nearest-rank p50 / p95 in milliseconds, recomputed from the raw series including
 
 Word peak working set reached 369.3 MiB. Browser tree RSS sampled every 150 ms rose from 384.65 to 657.30 MiB, with possible shared-page double counting. Budget 512 MiB per owned Word process and 350 MiB growth over idle for the desktop UI tree excluding Word. Measure comparable phases separately and record visible desktop paint. Repeat on both layouts with resource release checks.
 
-**Release adjustment on 2026-12-27.** The original target above remains the comparison baseline. For T22 and T24, the 75-page input alone has an incremental desktop UI limit of 416 MiB after repeated measurements and unsuccessful resource-reduction trials. The five-page case retains 350 MiB. All other limits remain unchanged. See [T22 measurements and decision](./T22-perf-long-documents.md#follow-up-on-2026-12-27).
+**Deferred performance baseline.** The original targets remain comparison points for `E15-T01` (formerly E14-T22). Only the 75-page case has a 416 MiB incremental UI allowance. The five-page case retains 350 MiB. See that task's measurements and decision. These timing and memory budgets do not gate the four-document MVP. Safe, fresh targeting still applies.
 
 **Coverage gates for T06 and T08.** Per layout require at least 95% body and 99% table non-space candidate coverage. Require 100% correct on the labeled ordinary centers, 4 pt cell insets, supported picture centers and 2 pt picture insets, split and repeated endpoints and the 80-pair gesture matrix. Require at least 97% confirmed paragraph and empty-paragraph structure separately, all supported breaks, tabs, cell ends and section properties, and at least 25% correct on the combined independent space controls with successes on both sets. Track all unresolved classes and distance bins. Refuse unsafe edge, collision and stale cases, show an explicit adjustment or focused editor, and require zero wrong accepted targets. Recheck on new controls before broadening support.
 
@@ -96,3 +96,4 @@ The same five-page input rendered one day apart changed two digits of a native t
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T01.
 - `2026-12-20` — Measured both layouts, 480 drags, stale refusals and actual repagination. Independent review checked the raw totals. Tier 0 `npm run verify` passed. Updated T03, T05, T06, T08, T09, T22 and T24.
+- `2026-12-27` — Moved the performance reference to E15-T01. Kept the targeting results and earlier measurements.

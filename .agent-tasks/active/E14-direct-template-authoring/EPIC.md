@@ -1,24 +1,33 @@
-# E14 · Direct template authoring on Word pages
+# E14 · Four-document template and writing MVP
 
 ## Goal
 
-A person can open a DOCX, select content directly on Word-rendered pages, assign its purpose and save an independent template. Keep ordinary content editable by default on supported inputs. For a complex input, let the author first choose which complete regions to edit. Preserve checked fixed material in the Word shell and convert only approved editing regions. Make the paragraph strip the natural way to fix material. Let the author see both a complete example and the actual starting document. Preserve the output quality established by [E13](../../archive/2026-12-E13-manual-style-studio/EPIC.md).
+A template author selects content on a Word page and chooses **fixed**, **fill** or **write**. A writer reuses the saved template, fills in details, drafts with the Agent, reviews the actual layout and exports a usable Word document. The author can return to the library and revise the template without changing earlier documents. Keep the existing unmarked workflow available.
 
-The [product design](../../../docs/specs/TEMPLATE_AUTHORING.md) defines the workflow. [ADR-0015](../../../docs/adr/0015-direct-template-authoring.md) defines the architecture and compatibility gates. The [board](../../BOARD.md) owns status and claims. Keep the first version focused on common authoring jobs. Defer custom roles, Agent writing notes, trial filling, nested permissions and continuous Word rendering while typing.
+Use the [board](../../BOARD.md) for status and ownership. The [product design](../../../docs/specs/TEMPLATE_AUTHORING.md) and [hybrid decision](../../../docs/adr/0019-hybrid-template-authoring.md) describe the wider design. This MVP uses the four cases and release criteria below. The six-original compatibility campaign, universal pixel equality and numeric performance budgets are longer-term targets. Retain the security, ownership and compatibility rules.
 
-## Hybrid delivery order
+## MVP cases
 
-1. T25 defines the contract. T32 checks the six original packages independently. Neither step expands the general editor.
-2. T26 and T27 deliver a first usable path in one Studio. Select a writing span on an intact source, explicitly fix the rest, preserve both native sides, reopen a detached template and actually edit and export. Keep the existing unmarked path available.
-3. T28 handles section and story fidelity. T29 uses E12 permissions for several independent spans. T30 opens only explicitly authorized exceptions in fixed text and tables. T31 keeps private examples out of the starting document. Each earlier release must refuse unsupported combinations without dropping content.
-4. Rebase the retained T22 work onto the integrated implementation before measuring actual edits. T23 covers both paths before T24 runs the full acceptance. Never substitute read-only source pages for authoring or count a safety refusal as an equivalent export.
+Use the original [inventory](./T32-spike-native-safety.md) numbering. Keep original files, prepared copies, hashes and evidence private. Do not change the original inventory to make a copy appear to be an original.
 
-## Delivery foundations
+| Case | Authoring input | Useful outcome to demonstrate |
+| --- | --- | --- |
+| 1 · Official letter | Original `redhead` | Write a new body between the fixed tables. Check the heading, closing and page numbers after it grows. |
+| 3 · Thesis format | Original `fd` | Draft and expand a section. Keep the instructions, picture, section layout and page-number restart. |
+| 4 · Hunan graduate technical report | `technical` with an approved passive copy if needed | Fill a report detail and write around a fixed instruction. Preserve the appearance and position of the object without carrying or activating it. |
+| 5 · PKU research proposal | Original `proposal` if safe, otherwise an approved self-contained copy | Fill a table cell and draft two sections independently. Check the floating tables and intervening instructions after reflow. |
 
-- **Decide feasibility.** T01 measures safe selection and interactive cost. T02 verifies the authoring cases and the E12 decision independently. T03 reviews the architecture after both decisions. Revise any failed assumptions before releasing their dependents.
-- **Reach a usable first screen.** Build the editable master and the page pipeline in parallel. T07 must support immediate unmarked save. T08 and T09 add the paragraph strip and editing on the page.
-- **Assign purpose and inspect results.** Land protection before authoring locks. Combine fields, styles, page layout and isolated examples in the two Word proofs.
-- **Write using the template.** Deliver forms, repeatable rows and independent table generation. Connect validated Agent actions, any required multi-body contract and long-document optimization. T23 and T24 close the loop with independent automation and desktop evidence.
+For 4 and 5, allow limited, documented preparation before import. Record the changed elements, reason, author approval, baseline and lost functionality. Keep the real form and writing tasks intact. Never fetch an external template, open an embedded payload, silently drop material or count a refusal as a successful journey. If no safe representative copy exists, report the affected case as open. A prepared-copy result qualifies only that copy.
+
+## Delivery milestones
+
+1. **MVP-1 · First reuse.** In T28, deliver the letter and thesis journeys first. Give the user a runnable revision and short steps to make, reopen and use each template. Screen the remaining two inputs separately. T29 can start from T34 without waiting for either prepared copy.
+2. **MVP-2 · Forms and multiple writing regions.** T29 through T31 supply separate writing spans, basic fills and clean starting content. T35 brings these together on the four forms. Deliver a runnable revision for manual use of the report and proposal.
+3. **MVP-3 · AI-assisted writing.** T36 checks natural-language requests, review and export. T23 locks down the critical regressions. T24 records the four desktop results and release decision.
+
+At each handoff record the runnable revision, task instructions, limitations and evidence. Invite feedback on the actual interaction. Keep acceptance work on later cases independent of the earlier demonstration.
+
+## Task map
 
 | Task | Depends on | Deliverable |
 | --- | --- | --- |
@@ -46,29 +55,28 @@ The [product design](../../../docs/specs/TEMPLATE_AUTHORING.md) defines the work
 | [E14-T25](./T25-docs-hybrid-contract.md) | `E14-T21` | `[docs]` Define the hybrid authoring contract |
 | [E14-T26](./T26-feat-source-range.md) | `E14-T25` | `[feat]` Choose a writing range before conversion |
 | [E14-T27](./T27-feat-native-slot.md) | `E14-T26` | `[feat]` Round-trip a native shell with one editable span |
-| [E14-T33](./T33-feat-native-page.md) | `E14-T27`, `E14-T32` | `[feat]` Retain native formatting and live page numbers in a single section |
-| [E14-T28](./T28-feat-native-sections.md) | `E14-T33` | `[feat]` Keep section and story ownership through reflow |
-| [E14-T29](./T29-feat-hybrid-regions.md) | `E14-T27` | `[feat]` Interleave native material and independent writing spans |
-| [E14-T30](./T30-feat-native-fields.md) | `E14-T29` | `[feat]` Apply declared exceptions inside native content |
-| [E14-T31](./T31-feat-hybrid-proofs.md) | `E14-T28`, `E14-T29` | `[feat]` Separate examples and verify both hybrid proofs |
 | [E14-T32](./T32-spike-native-safety.md) | `E14-T25` | `[spike]` Check native retention and passive object boundaries |
-| [E14-T22](./T22-perf-long-documents.md) | `E14-T09`, `E14-T16`, `E14-T18`, `E14-T19`, `E14-T28`, `E14-T29` | `[perf]` Keep long-document navigation and editing responsive |
-| [E14-T23](./T23-test-workflow-regression.md) | `E14-T21`, `E14-T22`, `E14-T30`, `E14-T31`, `E14-T32` | `[test]` Lock the complete authoring and writing workflow |
-| [E14-T24](./T24-spike-desktop-acceptance.md) | `E14-T23` | `[spike]` Validate the complete desktop and Word experience |
+| [E14-T33](./T33-feat-native-page.md) | `E14-T27`, `E14-T32` | `[feat]` Retain native formatting and live page numbers in a single section |
+| [E14-T34](./T34-feat-ordered-spans.md) | `E14-T27` | `[feat]` Convert ordered writing spans in one transaction |
+| [E14-T28](./T28-feat-native-sections.md) | `E14-T33` | `[feat]` Deliver the first two reusable templates and qualify the other two inputs |
+| [E14-T29](./T29-feat-hybrid-regions.md) | `E14-T34` | `[feat]` Write in separate regions around fixed Word content |
+| [E14-T30](./T30-feat-native-fields.md) | `E14-T29` | `[feat]` Fill approved text and existing cells |
+| [E14-T31](./T31-feat-hybrid-proofs.md) | `E14-T30` | `[feat]` Keep starting content and remove author-only examples |
+| [E14-T35](./T35-feat-studio-workflow.md) | `E14-T28`, `E14-T31` | `[feat]` Integrate the three authoring choices and rehearse all four templates |
+| [E14-T36](./T36-spike-ai-writing.md) | `E14-T35` | `[spike]` Validate real AI writing and review through the desktop |
+| [E14-T23](./T23-test-workflow-regression.md) | `E14-T36` | `[test]` Cover the MVP workflow and permission boundaries |
+| [E14-T24](./T24-spike-desktop-acceptance.md) | `E14-T23` | `[spike]` Accept the four desktop journeys and their Word outputs |
 
 ## Boundaries
 
-- [E12](../../archive/2026-12-E12-multi-body-regions-fullstack/EPIC.md) owns independent bodies separated by protected material. For the [same-section case](./T02-spike-authoring-cases.md#decision-on-protected-interior-writing), require a separately approved E12 ADR and engine tests without the authoring UI. E12 can proceed alongside single-body development and has no dependency on E14 completion.
-- T21 integrates the verified engine through the paragraph strip after E12 completion. No mandatory region names or manual zoning controls. Never infer an additional body from a page or section break. Keep unsupported configurations unsavable with an explanation.
-- [E05](../E05-rich-content-and-fallback/EPIC.md) is deferred during hybrid delivery. Keep the current editable vocabulary. Do not add ordinary editor features just to represent fixed Word content. Existing grid, picture, paragraph, numbering, native equation and safe legacy conversion support are the starting point. Retain strict package validation, passive graphics and the prohibition on object activation.
-- The visible Word page and its logical hit map must have matching document, revision, content view and geometry. Bind authoring intent to logical objects. A stale or uncertain hit cannot edit a neighboring object. Word rendering stays off the pointer path.
-- Separate the source, isolated draft, validated master, full proof and writing instance. Preserve original assets used in live content. Remove author-only examples from every writing path. Require the same target, permission and revision checks for human and Agent writes, including diff acceptance.
-- Follow [AGENTS.md](../../../AGENTS.md) and the [extension guide](../../../docs/guides/EXTENDING_ONEDOC.md). Protect the style hash, ZIP limits, existing 16 profile-less fixtures, DOCX body order and redline alignment. Enforce exhaustive dispatch, typed Agent registry and zero-null IPC parity. Serialize shared files and remove obsolete UI paths in their owning changes.
-- Each implementation task is one focused PR with targeted automated tests and its required owning specs. Apply the [task protocol](../../README.md) and [desktop gates](../../../docs/guides/DEVELOPMENT_AND_TESTING.md). A spike persists only its findings and decision here in the task workspace, with dependent specs revised as needed. Keep private inputs, selection recipes, renders, recordings and logs local.
+- Retain checked native Word material once. Convert only approved writing content. A fill changes only the authorized text or cell. A fixed instruction can move with reflow and stays protected. Reuse the [E12 ownership rules](../../archive/2026-12-E12-multi-body-regions-fullstack/EPIC.md) and preserve existing readers.
+- Use current page geometry and revision-bound targets for both human and Agent edits. Refuse ambiguous or stale operations as a whole. Keep originals, drafts, templates, independent documents and their recovery data separate. Keep author-only examples and private assets out of writing, search, recovery, exports and Agent context.
+- Defer cases 2 and 6, performance optimization (former E14-T22, now `E15-T01`), automatic OLE conversion, general field and drawing support, advanced row and linked-value editing, and new ordinary editor features. Preserve features already available on existing paths.
+- Follow [AGENTS.md](../../../AGENTS.md), the [task protocol](../../README.md) and [desktop gates](../../../docs/guides/DEVELOPMENT_AND_TESTING.md). Use focused PRs, targeted tests and independent review. Keep private material and desktop captures local.
 
 ## Exit criteria
 
-1. Through desktop controls, save an unmarked template and complete the course-paper journey in the design. Exercise edits, selection, undo, both proofs, protected writing, linked fields, sample-only content and both table jobs. No block numbers, raw XML, copy-pasted layout measurements or test-only state injection may substitute for visible authoring actions.
-2. Validate both explicit fixing and opening selected spans only. Compare native regions, relationships, section inheritance and permitted exceptions after changing the writing spans. Recheck selection by target class against independent controls and the T01 budgets. Require no accepted wrong or stale targets. Record coverage and refusals separately. Include the long tender, another layout, cross-page selection and edits that move content to other pages.
-3. For each of the six retained DOCX inputs, save and reopen a real master without the source, create independent documents and verify both matching and changed content. Use the [Word procedure](../../../docs/guides/DEVELOPMENT_AND_TESTING.md#15-local-word-comparisons) on stable double references. Require matching geometry and zero changed pixels on every full page. No masks, tolerance, screenshot substitution, hidden source attachment or relaxed inventory. Inspect changed-content reflow and structure separately.
-4. Verify new instances, recovery, exports, Agent reads and mutation routes with sample sentinels. Check master and source integrity. Require independent review, a green `npm run verify` on the candidate and Tier 2 desktop acceptance with the twelve smoke journeys, Word and WPS checks, recording and lossless key frames. Show highlights before archival. Prior probe or E13 results provide context only.
+1. Complete all four journeys through visible controls. Reopen each master without the working source, create two independent documents, edit and save one, reopen it and export. Check the other document and master are unchanged. Exercise manual editing on all four cases. Complete the real AI journey on at least one of these four approved baselines using non-sensitive values and a model authorized for that input.
+2. Verify input-specific fixed content, writable text, example isolation, correct target selection, pagination and usable Word output. Compare equal-content renders against the declared input using the [Word procedure](../../../docs/guides/DEVELOPMENT_AND_TESTING.md#15-local-word-comparisons). Review differences visibly and structurally. Any missing content, wrong value, broken layout, hidden loss or unauthorized change fails. Check changed content separately.
+3. A timed budget or an exact pixel count alone does not decide the MVP. Require usable interaction, clear feedback, safe cancellation and no persistent hang, stale edit or data loss. Keep zero-pixel results as evidence when achieved.
+4. Require a fresh full verification on the release candidate, independent review and Tier 2 desktop evidence including the twelve smoke journeys, Word and WPS checks, recording, lossless screenshots and highlights before archival. Use the [T24 verdict](./T24-spike-desktop-acceptance.md) for the MVP scope only.

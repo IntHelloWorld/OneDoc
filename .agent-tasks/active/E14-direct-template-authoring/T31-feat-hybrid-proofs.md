@@ -1,16 +1,18 @@
-# E14-T31 · [feat] Separate examples and verify both hybrid proofs
+# E14-T31 · [feat] Keep starting content and remove author-only examples
 
-[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T28`, `E14-T29` · `task/E14-T31-hybrid-proofs`
+[E14](./EPIC.md) · [MVP scope](./EPIC.md#mvp-cases) · Depends on `E14-T30` · `task/E14-T31-hybrid-proofs`
 
 ## Outcome and scope
 
-Allow author-only samples in a hybrid master. Generate complete and starting proofs from their actual inputs. Strip sample-only text, cached values, private parts, previews and relationships from the writing projection. Keep live shared resources. Check that authoring and writing revisions and identity remain distinct through reopen, recovery and export.
+For editable content let the author keep a starting value or mark it as an example to clear when creating a document. Use the complete example view and the new-document view to show the result before saving. Keep approved fixed instructions visible in both views.
 
 ## Acceptance
 
-Use distinct text and binary sentinels, a shared image, cross-section references and a linked name. Verify all Agent, workspace, recovery, preview and export paths. A failure must prevent publication and retain the draft. Verify fresh pages after changes in either view.
+- Reopen a template containing a kept value and an author-only example. The complete view retains the example. The starting view matches a newly created independent document, including empty styled writing positions.
+- Verify with distinctive text and image markers that examples and their private assets never enter the writing snapshot, working files, history, recovery, search, Agent context or exports. Keep shared live resources. If sample removal cannot be verified, prevent publication and preserve the draft.
+- Create two instances. Filling the first must leave the second and the master unchanged. Defer advanced example rules and new preview modes.
 
-Tier 1. Run targeted regression checks and a fresh `npm run verify`. Exercise the changed path in `npm run tauri dev` with an isolated profile, lossless screenshots, transition frames, console and IPC checks. Keep all original documents and evidence local.
+Tier 1. Run focused checks and a fresh `npm run verify`. Exercise the affected workflow in `npm run tauri dev` with an isolated profile, screenshots, transition frames and console and IPC checks. Keep evidence local.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
@@ -20,9 +22,10 @@ Tier 1. Run targeted regression checks and a fresh `npm run verify`. Exercise th
 - **Modified / Uncommitted** — -
 - **Last Green Command** — -
 - **Blocker** — -
-- **Next First Action** — Compare a mixed native and editable example with its projected starting document.
-- **Decisions** — Preserve the supported unmarked workflow. Keep general editor expansion deferred.
+- **Next First Action** — Compare both previews and an actual new document from one template with a kept instruction, an example paragraph and a fillable cell.
+- **Decisions** — Keep or clear is the only new choice. Privacy checks cover every writing route.
 
 ## 进度日志（追加写）
 
 - `2026-12-27` — Planned native retention and selective conversion under E14.
+- `2026-12-27` — Scoped the two previews to retained starting content and isolated examples. Removed the former dependency on resolving cases 2 and 6.

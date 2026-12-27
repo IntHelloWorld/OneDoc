@@ -23,7 +23,7 @@ Tier 0 investigation. Keep all evidence and diagnostics local. Do not commit pro
 5. Floating table placement, many section carriers and an external template attachment require independent validation.
 6. Check long bookmark ranges, a URL in a field instruction, symbol runs, varied page settings and linked stories. External relationship inventory alone cannot prove safety.
 
-Keep all six as required release cases. Defer unsafe objects until a separately verified passive representation exists. Save no source archive, silently stripped object or unvalidated alternative. No editor vocabulary expansion. Local method, inventory and candidate locations are in `.agent-acceptance/2026-12-27-E14-T32/`. Key ordering differed across two inventories. Parsed data matched. No binary payload was opened or rendered.
+Keep the six-input investigation as historical evidence. The [MVP](./EPIC.md#mvp-cases) uses cases 1, 3, 4 and 5. Record a reviewed, safe working copy separately from the corresponding original for cases 4 and 5. Defer unsafe objects until a separately verified passive representation exists. Save no source archive, silently stripped object or unvalidated alternative. No editor vocabulary expansion. Local method, inventory and candidate locations are in `.agent-acceptance/2026-12-27-E14-T32/`. Key ordering differed across two inventories. Parsed data matched. No binary payload was opened or rendered.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
@@ -40,3 +40,4 @@ Keep all six as required release cases. Defer unsafe objects until a separately 
 
 - `2026-12-27` — Planned native retention and selective conversion under E14.
 - `2026-12-27` — Recorded the six-case verdict and updated T28, T23 and T24. Ten frontend tests timed out on the first run. The unchanged full gate passed on retry.
+- `2026-12-27` — Narrowed the release sample to the four MVP cases. The embedded-object No-Go remains in force even when a prepared copy qualifies.
