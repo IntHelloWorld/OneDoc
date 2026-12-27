@@ -4,5 +4,5 @@
 
 | ID | 任务名称与摘要 | 类型 | 状态 | 依赖 | 认领 / 分支 | 详情 |
 | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
-| `E15` | **`MVP 后续 · 长文档性能专项`** · `保留原 E14-T22 成果，暂缓实施` | Epic | `TODO` | `E14` | - | [EPIC.md](./active/E15-long-document-performance/EPIC.md) |
-| `E15-T01` | `原 E14-T22 · 待两份原稿可安全编辑后复测重排、定位与内存` | `[perf]` | `BLOCKED` | `E14` | `Codex / task/E14-T22-long-documents` | [T01](./active/E15-long-document-performance/T01-perf-long-documents.md) |
+| `E15` | **`长文档性能评估`** · `保留原 E14-T22 记录，优化按需再议` | Epic | `TODO` | `E14` | - | [EPIC.md](./active/E15-long-document-performance/EPIC.md) |
+| `E15-T01` | `评估是否合入候选方案，保留复测条件` | `[spike]` | `DONE` | `E14` | `No-Go · 原性能实现未合入，按需重启` | [T01](./active/E15-long-document-performance/T01-spike-long-documents.md) |

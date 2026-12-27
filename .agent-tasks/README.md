@@ -20,6 +20,8 @@
 
 > 根目录严格只保留 `BOARD.md`、`README.md`、`active/`、`archive/` 四项，不再设置额外独立子目录或归档总账；Spike 实测结论直接写回对应 `T0Y-*.md`，跨任务红线与设计约束直接沉入各自 `EPIC.md`。
 
+When the last Epic is archived, keep the board header and its seven-column separator. Git omits an empty `active/` directory on checkout. Create it with the next Epic.
+
 ---
 
 ## 2. 单一状态 SSOT 与 6 态状态机

@@ -1,12 +1,22 @@
-# E15-T01 · [perf] Resume long-document measurements after the MVP (formerly E14-T22)
+# E15-T01 · [spike] Decide whether to ship the long-document candidate (formerly E14-T22)
 
-[E15](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14` · `task/E15-T01-long-documents`
+[E15](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14` · Retained branch `task/E14-T22-long-documents`
+
+## 实测结论与裁决
+
+**No-Go for integration.** The owner deferred further optimization until a concrete need arises. This closes the investigation only. The original performance implementation and its Tier 1 acceptance remain unfinished. The four-document MVP is independent of the two long-document cases.
+
+The nine commits ending at `b399b07be3c889327785452e608a8fa8e839da7f` remain on `task/E14-T22-long-documents` and its matching remote branch. They have not landed on main. Retain the historical worktree and local evidence. The original performance scope and measurements below remain the starting point for a future task.
+
+- The 80 reference pages matched Word. Neither original supplied an accepted edit-to-fresh-page measurement. The separate three-page control cannot establish it.
+- In the last candidate run the 75-page UI working set grew by 370.60 MiB, above the original 350 MiB budget and within the adjusted 416 MiB allowance. Earlier runs showed variability. The five-page case retains its 350 MiB limit.
+- If a real use case returns, open a new implementation task from current main. Recheck safe authoring and real edits on both originals before judging the candidate. Keep the original-file checks, measurements and comparison criteria below.
 
 ## Scope after E14
 
 Preserve the original E14-T22 investigation below. Its five-page academic report and 75-page tender, budgets and original-file comparisons apply only to this follow-up. References to T01 through T34 in the earlier measurements use the former E14 numbering. Keep the candidate separate until both unchanged sources support safe authoring and real edits. The four-document MVP has no dependency on this work.
 
-## Outcome and scope
+## Deferred implementation scope
 
 Measure the desktop path against the T01 budgets. Prioritize visible pages and nearby selections, bound page and geometry caches, deduplicate in-flight requests and cancel obsolete work. Keep local pointer events independent of Word and avoid a whole-document scan before the first usable page.
 
@@ -22,7 +32,7 @@ The tender warm selection and recorded memory peaks exceed the original budgets.
 
 In WebView2 on the 75-page reference, 80 pairs in both directions at page fit, 75% and 100% produced 480 trusted automatic drags and 480 paired scripted scrolls. All endpoints and ordered members matched, including the table on pages 8 through 12 and the paragraph with two anchors. No pointer event started a new Word request. The T01 scripted-scroll control met both ceilings, with nearest-rank hover p50 / p95 of 2.56 / 5.40 ms and drag of 12.25 / 21.38 ms. Automatic drag elapsed time was 44.78 / 75.46 ms. Subtracting just the measured wait for edge scrolling left 23.88 / 36.04 ms, including the extra CDP moves and result read. This exceeds 33 ms at p95. Do not substitute the 4.2 / 10.2 ms event-handler sum for end-to-end results. Recheck both paths and aim to reduce input handling, scheduling and full-window refresh costs. Retain the T01 ceilings. Raw measurements are under `.agent-acceptance/2026-12-20-E14-T08/head/`.
 
-## Acceptance
+## Acceptance for future implementation
 
 - Use the p95 and memory ceilings recorded in `E14-T01` on each layout. Include the actual visible frame and usable hit, warm Word work versus cached navigation, and peak Word versus incremental UI working sets. Report nearest-rank quantiles with sample counts and prewarm conditions.
 - Use the long tender and a contrasting case. Report separate cold first-page display and first usable selection, warm jumps to first/middle/last, scroll, hover, cross-page drag, edit-to-fresh-proof, cancellation and peak memory. Record machine, sample counts and p50/p95 where applicable.
@@ -169,14 +179,14 @@ Local evidence is under `.agent-acceptance/2026-12-26-E14-T22/` in `b399b07/`, `
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — Codex / parked E14-T22 candidate
-- **Claimed At** — 2026-12-27T12:40:57+08:00
-- **Branch / Base SHA / Worktree** — `task/E14-T22-long-documents` / `e382753` / `E:/Projects/OneDoc-E14-T22`
-- **Modified / Uncommitted** — Clean. Candidate `b399b07` backed up to the matching task branch, unmerged. E05-T07 through T13 landed separately.
-- **Last Green Command** — Fresh `npm run verify` and independent code review on `b399b07`. Tier 1 remains incomplete.
-- **Blocker** — Both unchanged inputs still need safe editable regions and real edit-to-fresh-page measurements. The MVP excludes these inputs. Resume only when this follow-up is prioritized after E14 and those capabilities are available.
-- **Next First Action** — Verify the retained branch and local evidence. Start a separate E15 task branch from current main, review the candidate against the integrated code and repeat real edits on both original layouts before landing any performance changes.
-- **Decisions** — Preserve `b399b07` and its matching backup. The 416 MiB adjustment applies only to the 75-page UI tree here. No timing or memory result gates the E14 MVP.
+- **Claimant / Session** — No active claimant. Codex recorded the deferral.
+- **Claimed At** — 2026-12-28T07:30:10+08:00
+- **Branch / Base SHA / Worktree** — Retained `task/E14-T22-long-documents` / `e382753` / `E:/Projects/OneDoc-E14-T22`
+- **Modified / Uncommitted** — Clean candidate `b399b07`, backed up to the matching remote branch and kept separate from main.
+- **Last Green Command** — Historical `npm run verify` on `b399b07`. The archive review checked the matching revisions, 49-file manifest and reference comparisons.
+- **Blocker** — The implementation still lacks verified real edits on the two original layouts. The deferral decision is complete.
+- **Next First Action** — No work scheduled. Revisit only on demand under the conditions above.
+- **Decisions** — No-Go for shipping the candidate. The 416 MiB adjustment applies only to the 75-page UI tree. No timing or memory result gates the E14 MVP.
 
 ## 进度日志（追加写）
 
@@ -186,3 +196,4 @@ Local evidence is under `.agent-acceptance/2026-12-26-E14-T22/` in `b399b07/`, `
 - `2026-12-27` — Retested after E05-T07 through T13. Recorded the scoped long-document memory adjustment. Candidate `b399b07` remains blocked on independent original-file edits.
 - `2026-12-27` — Applied the hybrid authoring decision. Retained the existing acceptance evidence and original-file gates.
 - `2026-12-27` — Moved E14-T22 to E15-T01. Preserved the unmerged branch, working copy, history and original evidence. Removed the E14 release dependency.
+- `2026-12-28` — The owner deferred performance work until needed. Closed the investigation with a No-Go on integration. Left the original performance acceptance open and confirmed that all nine candidate commits are backed up and absent from main. The shared 12-step desktop and Word/WPS checks cover the unchanged application only. The isolated board validation fix `10d7f18` allows an empty checkout after archival. See `.agent-acceptance/2026-12-28-E15/report.md` for the review, recording index and original evidence.
