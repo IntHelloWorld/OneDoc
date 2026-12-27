@@ -29,7 +29,7 @@
 | `E14-T25` | `定义原生固定区与局部编辑的边界和兼容规则` | `[docs]` | `DONE` | `E14-T21` | `339adc7 [docs] Define selective Word conversion and native fixed regions in Studio` | [T25](./active/E14-direct-template-authoring/T25-docs-hybrid-contract.md) |
 | `E14-T26` | `在原稿页面先选可写区，明确确认其余内容固定` | `[feat]` | `DONE` | `E14-T25` | `cf1947a [fix] Enforce reference-only sessions and strict native bookmark pairing` | [T26](./active/E14-direct-template-authoring/T26-feat-source-range.md) |
 | `E14-T27` | `保留两端原生结构，仅转换选区并完成独立保存与导出` | `[feat]` | `DONE` | `E14-T26` | `5fd0862 [feat] Keep native Word edges around a confirmed editable span through detached writing` | [T27](./active/E14-direct-template-authoring/T27-feat-native-slot.md) |
-| `E14-T33` | `保留单节固定版式、页眉页脚和实时页码` | `[feat]` | `TODO` | `E14-T27`, `E14-T32` | - | [T33](./active/E14-direct-template-authoring/T33-feat-native-page.md) |
+| `E14-T33` | `保留单节固定版式、页眉页脚和实时页码` | `[feat]` | `DONE` | `E14-T27`, `E14-T32` | `6297c94 [feat] Preserve native paragraph and table formatting with live Word page footers` | [T33](./active/E14-direct-template-authoring/T33-feat-native-page.md) |
 | `E14-T28` | `保留跨节版式、页眉页脚链接、分页和编号` | `[feat]` | `TODO` | `E14-T33` | - | [T28](./active/E14-direct-template-authoring/T28-feat-native-sections.md) |
 | `E14-T29` | `在多个写作区之间保留原生固定内容` | `[feat]` | `TODO` | `E14-T27` | - | [T29](./active/E14-direct-template-authoring/T29-feat-hybrid-regions.md) |
 | `E14-T30` | `在原生固定区授权文字填写和表格单元格、样板行` | `[feat]` | `TODO` | `E14-T29` | - | [T30](./active/E14-direct-template-authoring/T30-feat-native-fields.md) |
