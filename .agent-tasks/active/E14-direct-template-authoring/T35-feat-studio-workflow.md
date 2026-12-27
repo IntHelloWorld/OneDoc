@@ -17,15 +17,16 @@ Tier 1. Run focused checks and a fresh `npm run verify`. Exercise the affected w
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Walk the report and proposal paths from a clean library. Locate the first unclear or unnecessary decision and resolve it in the existing UI.
-- **Decisions** — Combine the qualified inputs from T28 with T29–T31. Keep the existing shortcuts for simpler documents.
+- **Claimant / Session** — Codex / hybrid authoring
+- **Claimed At** — 2026-12-27T23:27:21+08:00
+- **Branch / Base SHA / Worktree** — main / 317c1f8 / merged branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — npm run verify on 317c1f8, independent review and Tier 1 desktop acceptance passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Guide selection on the existing Word page. A single native area supports prose. Use separate writing regions to add short fields and whole existing origin cells. Keep the previous revision intact after publication errors.
 
 ## 进度日志（追加写）
 
 - `2026-12-27` — Added the MVP-2 interaction and manual reuse milestone for the four-document scope.
+- `2026-12-28` — Landed `317c1f8 [feat] Guide Word template authors through writing, field and fixed selections`. Tier 1 at `.agent-acceptance/2026-12-27-E14-T35/StudioFourB/` covered the four declared inputs, correction, cancellation, undo and redo, a locked publication, retry, revision, independent creation, reopening and export. All 58 starting pages matched Word exports at 144 dpi. Report and proposal writes changed only the intended hosts and two paragraphs apiece. The post-export minimized development window had a close error and its remaining host required a scoped stop. Retain this for a specific close retest before archival. The clean `PortableFour/` session imported all four packages without the inputs, reproduced the report, reopened and exited normally. The report discovery pilot exceeded the local model context before any proposed change. Resolve it before the full live Agent exercise.
