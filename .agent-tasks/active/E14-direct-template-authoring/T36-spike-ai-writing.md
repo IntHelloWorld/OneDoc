@@ -1,6 +1,6 @@
 # E14-T36 · [spike] Validate real AI writing and review through the desktop
 
-[E14](./EPIC.md) · [MVP scope](./EPIC.md#mvp-cases) · Depends on `E14-T35` · Non-PR investigation
+[E14](./EPIC.md) · [MVP scope](./EPIC.md#mvp-cases) · Depends on `E14-T37` · Non-PR investigation
 
 ## Outcome and scope
 
@@ -33,3 +33,4 @@ Record the tested revision, model availability, case and approved baseline, obse
 ## 进度日志（追加写）
 
 - `2026-12-27` — Added an explicit real AI writing, review and export exercise before MVP acceptance.
+- `2026-12-28` — Require T37 before the full exercise following the initial context rejection.

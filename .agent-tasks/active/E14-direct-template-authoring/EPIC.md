@@ -23,7 +23,7 @@ For 4 and 5, allow limited, documented preparation before import. Record the cha
 
 1. **MVP-1 · First reuse.** In T28, deliver the letter and thesis journeys first. Give the user a runnable revision and short steps to make, reopen and use each template. Screen the remaining two inputs separately. T29 can start from T34 without waiting for either prepared copy.
 2. **MVP-2 · Forms and multiple writing regions.** T29 through T31 supply separate writing spans, basic fills and clean starting content. T35 brings these together on the four forms. Deliver a runnable revision for manual use of the report and proposal.
-3. **MVP-3 · AI-assisted writing.** T36 checks natural-language requests, review and export. T23 locks down the critical regressions. T24 records the four desktop results and release decision.
+3. **MVP-3 · AI-assisted writing.** T37 corrects target discovery on protected forms. T36 checks natural-language requests, review and export. T23 locks down the critical regressions. T24 records the four desktop results and release decision.
 
 At each handoff record the runnable revision, task instructions, limitations and evidence. Invite feedback on the actual interaction. Keep acceptance work on later cases independent of the earlier demonstration.
 
@@ -63,7 +63,8 @@ At each handoff record the runnable revision, task instructions, limitations and
 | [E14-T30](./T30-feat-native-fields.md) | `E14-T29` | `[feat]` Fill approved text and existing cells |
 | [E14-T31](./T31-feat-hybrid-proofs.md) | `E14-T30` | `[feat]` Keep starting content and remove author-only examples |
 | [E14-T35](./T35-feat-studio-workflow.md) | `E14-T28`, `E14-T31` | `[feat]` Integrate the three authoring choices and rehearse all four templates |
-| [E14-T36](./T36-spike-ai-writing.md) | `E14-T35` | `[spike]` Validate real AI writing and review through the desktop |
+| [E14-T37](./T37-fix-agent-targets.md) | `E14-T35` | `[fix]` Locate writing targets in protected forms without exhausting the model context |
+| [E14-T36](./T36-spike-ai-writing.md) | `E14-T37` | `[spike]` Validate real AI writing and review through the desktop |
 | [E14-T23](./T23-test-workflow-regression.md) | `E14-T36` | `[test]` Cover the MVP workflow and permission boundaries |
 | [E14-T24](./T24-spike-desktop-acceptance.md) | `E14-T23` | `[spike]` Accept the four desktop journeys and their Word outputs |
 
