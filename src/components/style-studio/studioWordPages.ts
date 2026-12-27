@@ -351,6 +351,8 @@ export class StudioWordPages {
       if (proof && (layout !== undefined || directContent !== undefined)) throw Error("校样含有意外的编辑信息");
       if (directContent !== undefined || (snapshot.directDraft && snapshot.mode === "authoring")) {
         if (!directContent || !snapshot.directDraft || pagination.mode !== "authoring"
+            || (snapshot.directDraft.changes?.sourceRange !== undefined && directContent.nativeFixed !== true)
+            || (directContent.nativeFixed !== undefined && typeof directContent.nativeFixed !== "boolean")
             || typeof directContent.baseHash !== "string" || !/^[0-9a-f]{64}$/.test(directContent.baseHash)
             || !Array.isArray(directContent.blocks) || directContent.blocks.some(b => typeof b?.id !== "string"
               || !b.id || b.id.trim() !== b.id || encoder.encode(b.id).length > 128)
@@ -437,7 +439,7 @@ export class StudioWordPages {
   }
 
   canAssign(window: RailWindow, range: RailRange, content: StudioDirectContent, interior = false) {
-    if (!content || this.visible.directContent !== content) return false;
+    if (!content || content.nativeFixed || this.visible.directContent !== content) return false;
     const current = this.currentRange(window,range);
     return !!current && (interior ? hasRangeHosts(current,content) : hasAssignableHosts(current,content));
   }

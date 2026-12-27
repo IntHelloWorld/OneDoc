@@ -71,7 +71,10 @@ pub(super) fn read_archive_entries_safely<R: Read + std::io::Seek>(
             super::legacy_guard::check_legacy_xml(xml, false)?;
         }
         if let Some(bytes) = entries.get("template.dotx") {
-            crate::template_pkg::validate_template_dotx_bytes(bytes)?;
+            let (_, entry) = crate::template_pkg::validate_managed_odtpl_bytes(bytes)?;
+            if super::protection::native_slot(&entry) {
+                return Err(super::protection::LOCKED.into());
+            }
         }
     }
     entries.retain(|name, _| filter(name));

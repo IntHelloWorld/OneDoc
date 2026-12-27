@@ -31,6 +31,7 @@ import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
 export interface StudioModeBConfirmModalProps {
   open: boolean;
   directChanges?: StudioDirectChanges;
+  nativeFixed?: boolean;
   exampleCount?: number;
   directAuthoring?: boolean;
   forceCopy?: boolean;
@@ -83,7 +84,7 @@ export function StudioModeBConfirmModal(props: StudioModeBConfirmModalProps) {
 }
 
 function StudioModeBConfirmModalBody({
-  directAuthoring, directChanges, exampleCount,
+  directAuthoring, directChanges, nativeFixed, exampleCount,
   forceCopy = false, interiorSave = false,
   previewStale,
   replacementReview,
@@ -295,7 +296,12 @@ function StudioModeBConfirmModalBody({
           {interiorSave && <p data-testid="studio-interior-save" className="rounded-lg bg-amber-50 px-3 py-2 leading-5 text-amber-950">
             本次固定范围和正文归属将另存为新模板。原模板及已创建的文档保持不变。
           </p>}
-          {directAuthoring && (
+          {directAuthoring && nativeFixed && (
+            <p data-testid="studio-native-fixed-save" className="rounded-lg bg-blue-50 px-3 py-2 text-blue-900 leading-5">
+              模板和新建文档将保留可写区的原文及修改，也保留选区外的原文和版式。新建文档只能在可写区内写作，请先核对全部内容和个人信息。
+            </p>
+          )}
+          {directAuthoring && !nativeFixed && (
             <p className="rounded-lg bg-blue-50 px-3 py-2 text-blue-900 leading-5">
               模板将保留全部文字、表格和图片，包括填写项的示例原文和初始值。保存前请核对个人信息。
               新文档的填写项只带入明确设置的初始值，未设置时留空。固定范围内也可填写，其他固定内容受保护。

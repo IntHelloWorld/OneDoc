@@ -25,6 +25,8 @@ use zip::{CompressionMethod, ZipArchive};
 
 pub(crate) mod examples;
 pub(crate) mod multi_body;
+mod native_slot;
+pub(crate) use native_slot::{native_slot, validate_native_span};
 #[path = "authoring_stories.rs"]
 mod stories;
 #[path = "writing.rs"]
@@ -71,6 +73,8 @@ type Parts = BTreeMap<String, (Vec<u8>, CompressionMethod)>;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Master {
     metadata: DotxMetadata,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    native_slot_version: Option<u8>,
     ordinary_blocks: Vec<DocBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     example_ids: Vec<String>,
@@ -132,7 +136,9 @@ pub(crate) fn writing_blocks(mut blocks: Vec<DocBlock>) -> Vec<DocBlock> {
     blocks
 }
 
-fn validate_content(meta: &DotxMetadata, blocks: &[DocBlock]) -> Result<(), String> {
+fn validate_content(master: &Master) -> Result<(), String> {
+    let meta = &master.metadata;
+    let blocks = &master.ordinary_blocks;
     validate_template_id(&meta.template_id)?;
     if meta.template_id != meta.profile.id
         || meta.meta_version != 3
@@ -141,12 +147,23 @@ fn validate_content(meta: &DotxMetadata, blocks: &[DocBlock]) -> Result<(), Stri
         || meta.skeleton.is_some()
         || meta.snippets.is_some()
         || meta.custom_xml_item_id.is_some()
-        || meta
-            .slot_meta
-            .as_ref()
-            .is_none_or(|slot| slot.kind != TemplateSlotKind::StyleOnly)
     {
         return Err("直接制模元数据不完整或包含尚未支持的权限".into());
+    }
+    match (
+        meta.slot_meta.as_ref().map(|slot| slot.kind),
+        master.native_slot_version,
+    ) {
+        (Some(TemplateSlotKind::StyleOnly), None) => {}
+        (Some(TemplateSlotKind::BodyTag), Some(native_slot::VERSION))
+            if master.protection.is_none()
+                && master.form.is_none()
+                && master.example_ids.is_empty()
+                && !blocks.is_empty()
+                && !blocks
+                    .iter()
+                    .any(|b| matches!(b, DocBlock::SectionBreak { .. })) => {}
+        _ => return Err("原生固定区与模板版本、正文或权限不匹配".into()),
     }
     validate_blocks(blocks)?;
     meta.profile.validate_layout_references(blocks)
@@ -217,15 +234,17 @@ fn write_parts(
     }
     let mut master = Master {
         metadata: writing.clone(),
+        native_slot_version: (shell.slot_meta.kind == TemplateSlotKind::BodyTag)
+            .then_some(native_slot::VERSION),
         ordinary_blocks: blocks,
         example_ids,
         protection,
         form,
     };
-    let meta = &mut master.metadata;
-    meta.meta_version = 3;
-    meta.source_kind = MASTER.into();
-    validate_content(meta, &master.ordinary_blocks)?;
+    master.metadata.meta_version = 3;
+    master.metadata.source_kind = MASTER.into();
+    validate_content(&master)?;
+    let meta = &master.metadata;
     if let Some(protection) = &master.protection {
         protection.validate(&master.ordinary_blocks)?;
     }
@@ -327,6 +346,9 @@ pub(crate) fn encode_master(
     example_ids: Vec<String>,
 ) -> Result<Vec<u8>, String> {
     let mut shell = super::sanitize_dotx_bytes(writing_bytes)?;
+    if shell.slot_meta.kind == TemplateSlotKind::BodyTag {
+        check_writing(writing_bytes, &shell)?;
+    }
     let mut meta = shell.existing_meta.take().ok_or("缺少写作版式")?;
     strip_author_reports(&mut meta)?;
     shell.existing_item_id = None;
@@ -433,7 +455,10 @@ pub(super) fn check_writing(bytes: &[u8], shell: &SanitizedDotxShell) -> Result<
         || meta.skeleton.is_some()
         || meta.snippets.is_some()
         || meta.slot_meta.as_ref() != Some(&shell.slot_meta)
-        || shell.slot_meta.kind != TemplateSlotKind::StyleOnly
+        || !matches!(
+            shell.slot_meta.kind,
+            TemplateSlotKind::StyleOnly | TemplateSlotKind::BodyTag
+        )
     {
         return Err("内嵌写作版式与可编辑模板的投影不一致".into());
     }
@@ -459,14 +484,16 @@ pub(crate) fn open(bytes: &[u8]) -> Result<OpenMaster, String> {
         .and_then(|s| s.strip_suffix(FOOTER))
         .ok_or("需要完整的 v3 可编辑模板和 authoring 用途")?;
     let text = quick_xml::escape::unescape(raw).map_err(|e| format!("模板 XML 无效：{e}"))?;
+    let master: Master = serde_json::from_str(&text).map_err(|e| format!("模板内容无效：{e}"))?;
+    validate_content(&master)?;
     let Master {
         mut metadata,
+        native_slot_version: _,
         mut ordinary_blocks,
         example_ids,
         protection,
         form,
-    } = serde_json::from_str(&text).map_err(|e| format!("模板内容无效：{e}"))?;
-    validate_content(&metadata, &ordinary_blocks)?;
+    } = master;
     unpack_media(
         &parts,
         ordinary_blocks.iter_mut(),

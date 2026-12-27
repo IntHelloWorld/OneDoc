@@ -39,6 +39,7 @@ pub(crate) struct StudioFields {
     pub(crate) revision: u64,
     pub(crate) bytes: Arc<Vec<u8>>,
     pub(crate) library: Option<Arc<LibrarySource>>,
+    pub(crate) source_ranges: Arc<Mutex<std::collections::BTreeMap<String, ConfirmedSourceRange>>>,
     pub(crate) receipts: Arc<crate::render_service::studio_authoring::ownership::Receipts>,
     // Pinned once per unassigned source, independently of a caller-supplied session ID.
     fresh_authoring_seed: Option<Uuid>,
@@ -46,6 +47,13 @@ pub(crate) struct StudioFields {
     direct_style_error: Option<String>,
     transaction: Arc<Mutex<()>>,
     projection: Option<Arc<FieldProjection>>,
+}
+
+pub(crate) struct ConfirmedSourceRange {
+    pub(crate) review_id: String,
+    pub(crate) span: std::ops::Range<usize>,
+    pub(crate) style: String,
+    pub(crate) mode: Option<String>,
 }
 
 impl StudioFields {
@@ -63,6 +71,7 @@ impl StudioFields {
             direct_style_error: None,
             source_first: false,
             library: library.map(Arc::new),
+            source_ranges: Arc::default(),
             receipts: Arc::default(),
             transaction: Arc::new(Mutex::new(())),
             projection: None,
@@ -91,16 +100,13 @@ impl StudioFields {
     }
 
     /// Structural review does not need an editable body style.
-    pub(super) fn unassigned_source(&self) -> bool {
+    pub(crate) fn unassigned_source(&self) -> bool {
         self.library.is_none() && self.fresh_authoring_seed.is_some() && self.revision == 0
     }
 
     /// Both direct save and print require an unassigned Word source or a
     /// verified editable master, with no pending legacy field projection.
     pub(crate) fn direct_draft_id(&self) -> Result<String, String> {
-        if self.source_first {
-            return Err("请先确认原稿选区".into());
-        }
         if let Some(error) = &self.direct_style_error {
             return Err(error.clone());
         }

@@ -606,5 +606,7 @@ mod delivery_tests;
 #[cfg(test)]
 mod multi_body_tests;
 #[cfg(test)]
+mod native_slot_tests;
+#[cfg(test)]
 #[path = "style_tests.rs"]
 mod tests;

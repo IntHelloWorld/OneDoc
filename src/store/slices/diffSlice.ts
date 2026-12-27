@@ -272,7 +272,7 @@ export function createDiffSlice(
     }
     const historyPatch = ctx.historyManager.record(cur, { kind: "discrete" });
     const repr = deriveDocumentRepresentations({
-      includeIds: isProtectedWriting(state),
+      includeIds: !!protectedSource(state),
       doc: nextDoc,
       kind: state.activeFileKind,
       fileName: state.activeFileName,
@@ -404,7 +404,7 @@ export function createDiffSlice(
     // result. A general-purpose proposal never gets that authority.
     if (!diff.writingBatch && rejectReview(state, writingChangeIssue(state, nextDoc))) return;
     const repr = deriveDocumentRepresentations({
-      includeIds: isProtectedWriting(state),
+      includeIds: !!protectedSource(state),
       doc: nextDoc,
       kind: state.activeFileKind,
       fileName: state.activeFileName,

@@ -23,6 +23,10 @@ pub(super) fn manifest(bytes: &[u8]) -> Result<OdManifest, String> {
         return Err(RESERVED.into());
     }
     let manifest = serde_json::from_slice(bytes).map_err(error)?;
+    if keys.contains_key("nativeSlotRevision") != super::protection::requires_native_slot(&manifest)
+    {
+        return Err(super::protection::LOCKED.into());
+    }
     if keys.contains_key("repeatRowsHash") != super::protection::requires_row_hash(&manifest) {
         return Err("[OD_PROTECTED] 增行校验信息与文档能力不匹配".into());
     }

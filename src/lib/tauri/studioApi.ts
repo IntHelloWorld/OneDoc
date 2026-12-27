@@ -1,4 +1,5 @@
 import type { DirectFormatRequest, SourceFormatReport, SourceFormatRequest } from "../../types/sourceFormat";
+import type { StudioDirectChanges } from "../../types/studioPageMap";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AttachExemplarAlignRequest,
@@ -16,6 +17,7 @@ import type {
   StudioPagination,
   StudioRangeReply,
   StudioSourceRangeRequest,
+  ConfirmStudioSourceRangeRequest,
   StudioSourceRangeReview,
   StudioRangeRequest,
 } from "../../types/studioCompare";
@@ -99,8 +101,16 @@ export async function renderStudioPages(
   return invoke<StudioPagination>("render_studio_pages", { request });
 }
 
+export function confirmStudioSourceRange(request: ConfirmStudioSourceRangeRequest): Promise<StudioDirectChanges> {
+  return invoke<StudioDirectChanges>("confirm_studio_source_range", { request });
+}
+
 export function reviewStudioSourceRange(request: StudioSourceRangeRequest): Promise<StudioSourceRangeReview> {
   return invoke<StudioSourceRangeReview>("review_studio_source_range", { request });
+}
+
+export function discardStudioSourceRange(sessionId: string, fieldRevision: number, reviewId: string): Promise<void> {
+  return invoke<void>("discard_studio_source_range", { sessionId, fieldRevision, reviewId });
 }
 
 export function reviewStudioRange(request: StudioRangeRequest): Promise<StudioRangeReply> {

@@ -74,6 +74,8 @@ pub fn run() {
             commands::template_studio::render_studio_pages,
             commands::template_studio::review_studio_range,
             commands::template_studio::review_studio_source_range,
+            commands::template_studio::confirm_studio_source_range,
+            commands::template_studio::discard_studio_source_range,
             commands::template_studio::close_studio_draft_session,
             commands::template_studio_fields::inspect_fixed_zone_text_view,
             commands::template_studio_fields::apply_fixed_zone_field_rewrites,

@@ -239,7 +239,8 @@ impl Purpose {
             || entry.shell_refreshed == Some(true)
             || meta.custom_xml_item_id.is_some()
             || meta.slot_meta.as_ref().is_none_or(|slot| {
-                slot.source_selection.is_some()
+                slot.kind != crate::models::TemplateSlotKind::StyleOnly
+                    || slot.source_selection.is_some()
                     || slot.native_toc.is_some()
                     || slot.prefix_flow.is_some()
                     || slot.suffix_flow.is_some()

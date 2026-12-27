@@ -130,10 +130,12 @@ fn inspect(
 ) -> Result<Stories, String> {
     let mut live = Stories::default();
     let active = slots(&shell.sect_pr_xml)?;
-    if slots(&shell.slot_sect_pr_xml)? != active
-        || !shell.prefix_xml.is_empty()
-        || !shell.suffix_xml.is_empty()
-    {
+    if slots(&shell.slot_sect_pr_xml)? != active {
+        return Err(INVALID.into());
+    }
+    if shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag {
+        super::native_slot::validate(shell)?;
+    } else if !shell.prefix_xml.is_empty() || !shell.suffix_xml.is_empty() {
         return Err(INVALID.into());
     }
     let doc = index(&shell.doc_rels)?;

@@ -1,8 +1,10 @@
 import { LockKeyhole, ScanLine } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { RailRange } from "../../lib/studioPageMap/selection";
-import { reviewStudioSourceRange } from "../../lib/tauri";
+import { confirmStudioSourceRange, discardStudioSourceRange, reviewStudioSourceRange } from "../../lib/tauri";
 import type { StudioSourceRangeRequest, StudioSourceRangeReview } from "../../types/studioCompare";
+import type { StudioDirectChanges } from "../../types/studioPageMap";
+import type { StyleProfile } from "../../types/style";
 import { UI_BTN_COBALT_CLS, UI_BTN_SECONDARY_CLS } from "../common/FormControls";
 import { getModalStackDepth, ModalDialog } from "../common/ModalDialog";
 import type { RailWindow } from "./studioWordPages";
@@ -25,20 +27,44 @@ function issue(range: RailRange) {
 }
 
 function checkReview(result: StudioSourceRangeReview, children: number[], tables: number) {
-  if (result?.startChildIdx !== children[0] || result.endChildIdxExclusive !== children.at(-1)! + 1
+  if (typeof result?.reviewId !== "string" || !result.reviewId.trim() ||
+      result.startChildIdx !== children[0] || result.endChildIdxExclusive !== children.at(-1)! + 1
       || !Number.isSafeInteger(result.totalChildren) || result.totalChildren < result.endChildIdxExclusive
       || result.tables !== tables) throw Error(stale);
   if (result.totalChildren === children.length) throw Error("已选中全部原稿。全文可写时，请使用普通制模入口。");
   return result;
 }
 
-type Outcome = { review: StudioSourceRangeReview } | { error: string } | "checking";
+type Outcome = { review: StudioSourceRangeReview } | { error: string } | "checking" | "confirming";
+type Pending = { source: StudioSourceRangeRequest; reviewId?: string };
 
-/** Only review complete source units. A reference never receives edit or save authority. */
-export function SourceRangeReview({ sheet, feedback }: { sheet?: RailWindow; feedback: RailFeedback }) {
+/** Native discard covers both a pending review and an in-flight confirmation.
+ * The original request must also own late replies after a different selection. */
+function discard(request?: Pending) {
+  if (!request?.reviewId) return;
+  const { sessionId, fieldRevision } = request.source;
+  const { reviewId } = request;
+  request.reviewId = undefined;
+  void discardStudioSourceRange(sessionId, fieldRevision, reviewId).catch((error: unknown) => {
+    // Closing the session or replacing the print can retire the review first.
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.startsWith("[STUDIO_PAGE_STALE]")) console.error("无法释放原稿划区授权", error);
+  });
+}
+
+export interface SourceDraft {
+  profile: StyleProfile;
+  headingNumberingMode?: string;
+  accept(changes: StudioDirectChanges): void;
+}
+
+/** A reference never grants edit authority. Only a validated native draft can leave this review. */
+export function SourceRangeReview({ sheet, feedback, draft }: {
+  sheet?: RailWindow; feedback: RailFeedback; draft: SourceDraft;
+}) {
   const { selection, sourceCurrent } = feedback;
   const [outcome, setOutcome] = useState<Outcome>();
-  const pending = useRef<StudioSourceRangeRequest>(undefined);
+  const pending = useRef<Pending>(undefined);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
@@ -48,8 +74,11 @@ export function SourceRangeReview({ sheet, feedback }: { sheet?: RailWindow; fee
 
   useLayoutEffect(() => {
     setOutcome(undefined);
-    return () => { pending.current = undefined; };
-  }, [sheet, selection]);
+    return () => {
+      discard(pending.current);
+      pending.current = undefined;
+    };
+  }, [sheet, selection, draft.profile, draft.headingNumberingMode]);
   useLayoutEffect(() => {
     if (outcome) close.current?.focus({ preventScroll: true });
     else if (restoreFocus.current) {
@@ -59,9 +88,18 @@ export function SourceRangeReview({ sheet, feedback }: { sheet?: RailWindow; fee
   }, [outcome]);
 
   function dismiss() {
+    discard(pending.current);
     pending.current = undefined;
     restoreFocus.current = true;
     setOutcome(undefined);
+  }
+
+  function fail(request: Pending, error: unknown) {
+    discard(request);
+    if (pending.current !== request) return;
+    pending.current = undefined;
+    const message = error instanceof Error ? error.message : String(error);
+    setOutcome({ error: !sourceCurrent?.() || message.startsWith("[STUDIO_PAGE_STALE]") ? stale : message });
   }
 
   async function inspect() {
@@ -71,19 +109,51 @@ export function SourceRangeReview({ sheet, feedback }: { sheet?: RailWindow; fee
         verified.units.some((unit, i) => unit !== selection.units[i])) return setOutcome({ error: stale });
     const { sessionId, revision, fieldRevision, generation, inputSha256, pdfSha256 } = sheet.pages[0].identity;
     const children = verified.units.map(unit => unit.owner.childIndex);
-    const request = { sessionId, revision, fieldRevision, generation, inputSha256, pdfSha256, children };
+    const source = { sessionId, revision, fieldRevision, generation, inputSha256, pdfSha256, children };
+    const request: Pending = { source };
     pending.current = request;
     setOutcome("checking");
     try {
-      const result = await reviewStudioSourceRange(request);
-      if (pending.current !== request) return;
+      const result = await reviewStudioSourceRange(source);
+      if (typeof result?.reviewId === "string" && result.reviewId.trim()) request.reviewId = result.reviewId;
+      if (pending.current !== request) return discard(request);
       if (!sourceCurrent()) throw Error(stale);
       const tables = verified.units.filter(unit => unit.kind === "table").length;
       setOutcome({ review: checkReview(result, children, tables) });
     } catch (error) {
+      fail(request, error);
+    }
+  }
+
+  const review = outcome && typeof outcome === "object" && "review" in outcome ? outcome.review : undefined;
+  async function confirm() {
+    const request = pending.current;
+    if (!review || !request || request.reviewId !== review.reviewId || getModalStackDepth() !== 1) return;
+    if (!sourceCurrent?.()) return fail(request, stale);
+    setOutcome("confirming");
+    try {
+      const result = await confirmStudioSourceRange({
+        source: request.source, review, effectiveProfile: draft.profile,
+        ...(draft.headingNumberingMode && { headingNumberingMode: draft.headingNumberingMode }),
+      });
       if (pending.current !== request) return;
-      const message = error instanceof Error ? error.message : String(error);
-      setOutcome({ error: !sourceCurrent() || message.startsWith("[STUDIO_PAGE_STALE]") ? stale : message });
+      if (!sourceCurrent() || getModalStackDepth() !== 1 ||
+          typeof result?.sourceRange !== "string" || !result.sourceRange.trim() ||
+          typeof result.baseHash !== "string" || !/^[a-f0-9]{64}$/.test(result.baseHash) ||
+          !Array.isArray(result.operations) || result.operations.length) throw Error(stale);
+      // Accept can synchronously unmount this dialog. Transfer ownership to
+      // history before calling it, and reclaim the handle if the handoff fails.
+      request.reviewId = undefined;
+      try {
+        draft.accept({ sourceRange: result.sourceRange, baseHash: result.baseHash, operations: [] });
+      } catch (error) {
+        request.reviewId = review.reviewId;
+        throw error;
+      }
+      pending.current = undefined;
+      setOutcome(undefined);
+    } catch (error) {
+      fail(request, error);
     }
   }
 
@@ -99,14 +169,17 @@ export function SourceRangeReview({ sheet, feedback }: { sheet?: RailWindow; fee
       <h2 className="text-base font-semibold">检查可写区</h2>
       <div className="my-4">
         {outcome === "checking" ? <p role="status">正在核对原稿和选区边界…</p>
+          : outcome === "confirming" ? <p role="status">正在保留固定内容并转换选中的正文…</p>
           : outcome && ("error" in outcome
             ? <p role="alert" data-testid="studio-source-range-error"
                 className="break-words rounded-lg bg-amber-50 p-3 text-amber-950">{outcome.error}</p>
             : <Summary review={outcome.review} />)}
       </div>
-      <div className="flex justify-end">
+      <div className="flex flex-wrap justify-end gap-2">
         <button type="button" ref={close} onClick={dismiss} data-testid="studio-source-range-cancel"
-          className={UI_BTN_SECONDARY_CLS}>{outcome === "checking" ? "取消检查" : "返回原稿"}</button>
+          className={UI_BTN_SECONDARY_CLS}>{outcome === "checking" ? "取消检查" : outcome === "confirming" ? "取消生成" : "返回原稿"}</button>
+        {review && <button type="button" onClick={() => void confirm()} data-testid="studio-source-range-confirm"
+          className={UI_BTN_COBALT_CLS}>固定选区外内容并生成草稿</button>}
       </div>
     </ModalDialog>
   </>;
@@ -130,6 +203,6 @@ function Summary({ review }: { review: StudioSourceRangeReview }) {
       </li>
       {fixed("选区之后", totalChildren - end)}
     </ol>
-    <p className="mt-3 text-xs leading-5 text-slate-600">本次只核对范围。原稿未修改，尚未转换或保存模板。</p>
+    <p className="mt-3 text-xs leading-5 text-slate-600">保留选区前后的原文和版式，只转换可写区。生成草稿不会修改原稿，也不会自动保存模板。</p>
   </div>;
 }

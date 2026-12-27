@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ParagraphRail } from "../../../lib/studioPageMap/selection";
 import * as api from "../../../lib/tauri";
+import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
 import type { StudioSourceRangeReview } from "../../../types/studioCompare";
 import type { PageFragment, TargetMap } from "../../../lib/studioPageMap/targets";
 import type { StudioWordOwner } from "../../../types/studioPageMap";
@@ -66,10 +67,11 @@ function fixture(reference = false, partial = false, reviewSource = false, varia
   const viewer = { isLive: (s: RailWindow) => root.live && s === sheet, canUse } as unknown as StudioWordPages;
   const locate = vi.fn();
   const visible = vi.fn();
+  const draft = { profile: BUILTIN_STYLE_PRESETS[0], accept: vi.fn() };
   const state: StudioWordPageState = { status: "ready", stale: false, page: pages[0], railWindow: sheet };
   const display = (preview = false, page = 1) =>
     <WordTargetInspector viewer={viewer} state={{ ...state, page: pages[page-1] }}
-      controls={<span>Word</span>} preview={preview} reviewSource={reviewSource} onVisible={visible} locate={locate} />;
+      controls={<span>Word</span>} preview={preview} reviewSource={reviewSource ? draft : undefined} onVisible={visible} locate={locate} />;
   const ui = render(display());
   port = screen.getByTestId<HTMLDivElement>("studio-word-raster");
   port.getBoundingClientRect = () => new DOMRect(0,0,320,340);
@@ -85,12 +87,15 @@ function fixture(reference = false, partial = false, reviewSource = false, varia
   const up = (y: number,x = 40) => fireEvent.pointerUp(port,point(x,y));
   const move = (y: number,x = 40) => fireEvent.pointerMove(port,point(x,y));
   const click = (y: number,x = 40,shift = false) => { down(y,x,shift); up(y,x); };
-  return { root, state, visible, port, down, up, move, click, display, ui, canUse, locate };
+  return { root, state, visible, port, down, up, move, click, display, ui, canUse, locate, draft };
 }
 
 describe("review of a proposed source writing range", () => {
-  const result = { startChildIdx: 1, endChildIdxExclusive: 3, totalChildren: 4, tables: 1 };
+  const result = { reviewId: "review", startChildIdx: 1, endChildIdxExclusive: 3, totalChildren: 4, tables: 1 };
   const check = () => screen.getByTestId<HTMLButtonElement>("studio-source-range-check");
+  beforeEach(() => {
+    vi.spyOn(api,"discardStudioSourceRange").mockResolvedValue(undefined);
+  });
 
   it("orders reversed strip endpoints, includes the entire split paragraph, picture and table, and never grants edits", async () => {
     const review = vi.spyOn(api,"reviewStudioSourceRange").mockResolvedValue(result);
@@ -112,6 +117,7 @@ describe("review of a proposed source writing range", () => {
     expect(screen.getAllByText("1 项拟固定")).toHaveLength(2);
     expect(canUse).not.toHaveBeenCalled();
     fireEvent.keyDown(window,{ key:"Escape" });
+    expect(api.discardStudioSourceRange).toHaveBeenCalledWith("session",0,"review");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(check());
     expect(port.dataset.members).toBe("1,2");
@@ -153,15 +159,55 @@ describe("review of a proposed source writing range", () => {
     if (reason === "scale") root.shift = 15;
     if (reason === "retire") root.live = false;
     await act(async () => resolve(result));
+    expect(vi.mocked(api.discardStudioSourceRange).mock.calls).toEqual([["session",0,"review"]]);
     expect(screen.queryByTestId("studio-source-range-review")).toBeNull();
     if (reason === "cancel") expect(port.dataset.members).toBe("1,2");
     if (reason === "scale" || reason === "retire") expect(screen.getByRole("alert").textContent).toContain("已更新");
     else expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it.each(["accepted","failed"])("transfers authority across synchronous unmount only when %s", async resultKind => {
+    vi.spyOn(api,"reviewStudioSourceRange").mockResolvedValue(result);
+    vi.spyOn(api,"confirmStudioSourceRange").mockResolvedValue({
+      sourceRange:"receipt", baseHash:"b".repeat(64), operations:[],
+    });
+    const { click, port, ui, draft } = fixture(true,false,true);
+    draft.accept.mockImplementation(() => {
+      ui.unmount();
+      if (resultKind === "failed") throw Error("rejected");
+    });
+    click(210);
+    fireEvent.keyDown(port,{ key:"ArrowDown",shiftKey:true });
+    fireEvent.click(check());
+    const confirm = await screen.findByTestId("studio-source-range-confirm");
+    await act(async () => { fireEvent.click(confirm); });
+    expect(draft.accept).toHaveBeenCalledOnce();
+    expect(api.discardStudioSourceRange).toHaveBeenCalledTimes(resultKind === "accepted" ? 0 : 1);
+  });
+
+  it("reports unexpected release failures but treats a retired print as already released", async () => {
+    const report = vi.spyOn(console,"error").mockImplementation(() => {});
+    vi.spyOn(api,"reviewStudioSourceRange").mockResolvedValue(result);
+    vi.mocked(api.discardStudioSourceRange)
+      .mockRejectedValueOnce("[STUDIO_PAGE_STALE] closed").mockRejectedValueOnce("IPC unavailable");
+    const { click, port, ui } = fixture(true,false,true);
+    click(210);
+    fireEvent.keyDown(port,{ key:"ArrowDown",shiftKey:true });
+    fireEvent.click(check());
+    const dismiss = await screen.findByTestId("studio-source-range-cancel");
+    await screen.findByTestId("studio-source-range-confirm");
+    await act(async () => { fireEvent.click(dismiss); });
+    expect(report).not.toHaveBeenCalled();
+    fireEvent.click(check());
+    await screen.findByTestId("studio-source-range-confirm");
+    await act(async () => ui.unmount());
+    expect(report).toHaveBeenCalledExactlyOnceWith("无法释放原稿划区授权","IPC unavailable");
+  });
+
   it("rejects stale geometry before IPC, unsupported cuts and mismatched responses", async () => {
     const review = vi.spyOn(api,"reviewStudioSourceRange")
-      .mockRejectedValueOnce("书签跨越边界").mockResolvedValueOnce({ ...result, startChildIdx: 0 });
+      .mockRejectedValueOnce("书签跨越边界").mockResolvedValueOnce({ ...result, startChildIdx: 0 })
+      .mockResolvedValueOnce({ ...result, reviewId: "" });
     const { port, click, root } = fixture(true,false,true);
     click(210);
     fireEvent.keyDown(port,{ key:"ArrowDown",shiftKey:true });
@@ -171,11 +217,12 @@ describe("review of a proposed source writing range", () => {
     expect(screen.getByRole("alert").textContent).toContain("已更新");
     fireEvent.click(screen.getByTestId("studio-source-range-cancel"));
     root.scale = 1;
-    for (const error of ["书签跨越边界","已更新"]) {
+    for (const error of ["书签跨越边界","已更新","已更新"]) {
       fireEvent.click(check());
       expect((await screen.findByTestId("studio-source-range-error")).textContent).toContain(error);
       fireEvent.click(screen.getByTestId("studio-source-range-cancel"));
     }
+    expect(api.discardStudioSourceRange).toHaveBeenCalledOnce();
     expect(port.dataset.editable).toBe("false");
   });
 
@@ -184,7 +231,7 @@ describe("review of a proposed source writing range", () => {
     const review = vi.spyOn(api, "reviewStudioSourceRange")
       .mockImplementationOnce(() => new Promise(done => { resolve = done; }))
       .mockResolvedValueOnce({ ...result, endChildIdxExclusive:2, tables:0 })
-      .mockResolvedValueOnce({ startChildIdx:0, endChildIdxExclusive:1, totalChildren:1, tables:0 });
+      .mockResolvedValueOnce({ ...result, startChildIdx:0, endChildIdxExclusive:1, totalChildren:1, tables:0 });
     const { click } = fixture(true,false,true,"picture");
     click(46);
     fireEvent.click(check());
@@ -193,12 +240,14 @@ describe("review of a proposed source writing range", () => {
     fireEvent.click(check());
     expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ children: [1] }));
     const summary = await screen.findByTestId("studio-source-range-review");
-    await act(async () => resolve({ ...result, startChildIdx:0, endChildIdxExclusive:1, tables:0 }));
+    await act(async () => resolve({ ...result, reviewId:"older", startChildIdx:0, endChildIdxExclusive:1, tables:0 }));
+    expect(vi.mocked(api.discardStudioSourceRange).mock.calls).toEqual([["session",0,"older"]]);
     expect(summary.textContent).toContain("第 2 项");
     fireEvent.click(screen.getByTestId("studio-source-range-cancel"));
     click(46);
     fireEvent.click(check());
     expect((await screen.findByTestId("studio-source-range-error")).textContent).toContain("全文可写");
+    expect(api.discardStudioSourceRange).toHaveBeenCalledTimes(3);
   });
 });
 

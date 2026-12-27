@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../../store/useAppStore";
-import type { OpenStudioDraftSessionRequest, StudioPagination } from "../../../types/studioCompare";
+import type { OpenStudioDraftSessionRequest, OpenStudioLibrarySessionRequest, StudioPagination } from "../../../types/studioCompare";
+import type { StudioDirectChanges } from "../../../types/studioPageMap";
 import { resetModalStackForTests } from "../../common/ModalDialog";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
-import { makeSessionInfo } from "./helpers/studioZoningFixtures";
+import { makeSavedEntry, makeSessionInfo } from "./helpers/studioZoningFixtures";
 
 type Api = typeof import("../../../lib/tauri");
 const native = vi.hoisted(() => ({
@@ -13,6 +14,8 @@ const native = vi.hoisted(() => ({
   openStudioDraftSession: vi.fn(),
   closeStudioDraftSession: vi.fn(async (_session: string) => true),
   reviewStudioSourceRange: vi.fn<Api["reviewStudioSourceRange"]>(),
+  confirmStudioSourceRange: vi.fn<Api["confirmStudioSourceRange"]>(),
+  discardStudioSourceRange: vi.fn<Api["discardStudioSourceRange"]>(),
   renderStudioPages: vi.fn<Api["renderStudioPages"]>(),
   saveStudioTemplate: vi.fn<Api["saveStudioTemplate"]>(),
 }));
@@ -49,20 +52,29 @@ vi.mock("../studioPdfObjects", () => ({
 const initial = useAppStore.getState();
 const source = "C:\\ws\\Study.docx";
 const control = (id: string) => screen.getByTestId<HTMLButtonElement>(id);
+const receipt = { sourceRange:"issued", baseHash:"b".repeat(64), operations:[] };
+const review = { reviewId:"checked", startChildIdx:1, endChildIdxExclusive:2, tables:0, totalChildren:3 };
+const lastPrint = () => native.renderStudioPages.mock.calls.at(-1)![0];
+const original = { type:"paragraph" as const, id:"content", runs:[{ text:"x" }] };
 
 beforeEach(() => {
   vi.clearAllMocks();
   useAppStore.setState({ ...initial, styleStudioOpen: false, dotxTemplates: [], workspacePath: "C:\\ws" });
   useAppStore.getState().openTemplateStudio({ mode: "create_from_word", intent: "from_exemplar" });
   native.pickStudioCompareSourceFile.mockResolvedValue(source);
-  native.openStudioDraftSession.mockImplementation(async ({ sourceFilePath }: OpenStudioDraftSessionRequest) => {
+  native.openStudioDraftSession.mockImplementation(async (request: OpenStudioDraftSessionRequest | OpenStudioLibrarySessionRequest) => {
+    if ("templateId" in request) return {
+      templateId: request.templateId, templateRevision: request.expectedRevision, shellHash: request.expectedShellHash,
+      sessionId: "library", draftDocKey: "saved", ordinaryBlocks:[original], fieldRevision:0,
+    };
+    const { sourceFilePath } = request;
     const info = makeSessionInfo();
     delete info.slotMeta;
     return { ...info, sourceFilePath, sessionId: sourceFilePath === source ? "one" : "two" };
   });
-  native.reviewStudioSourceRange.mockResolvedValue({
-    startChildIdx: 1, endChildIdxExclusive: 2, tables: 0, totalChildren: 3,
-  });
+  native.reviewStudioSourceRange.mockResolvedValue(review);
+  native.confirmStudioSourceRange.mockReset().mockResolvedValue(receipt);
+  native.discardStudioSourceRange.mockReset().mockResolvedValue(undefined);
   native.renderStudioPages.mockImplementation(async req => {
     const pdf = "%PDF-1";
     const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pdf));
@@ -72,15 +84,19 @@ beforeEach(() => {
       inputSha256: "a".repeat(64), environmentSha256: "e".repeat(64), pdfBase64: btoa(pdf),
       pdfSha256: Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join(""),
     };
+    const reference = req.mode === "reference";
+    const changes = req.directDraft?.changes;
+    const op = changes?.operations.at(-1);
     if (req.mode === "authoring") data.directContent = {
-      baseHash: "b".repeat(64), blocks: [{ type:"paragraph",id:"content",runs:[{ text:"x" }] }],
+      baseHash: receipt.baseHash, blocks:[op?.type === "update" ? op.block : original],
+      ...((changes?.sourceRange || req.sessionId === "library") && { nativeFixed:true }),
     };
     if (req.mapPages) data.layout = { pageCount: 1, pages: [{
       pageNumber: 1, cells: [], pictures: [], lines: [{
         x: 20, y: 20, width: 140, height: 18, text: "x", start: 0, end: 1,
         story: 1, rectangle: 1, lineType: 0, owner: {
-          blockId: "source:1", childIndex: 1, paragraphStart: 0, paragraphEnd: 1,
-          marks: [], zone: "source", unit: { ordinal: 1, kind: "paragraph", pictureCount: 0 },
+          blockId: reference ? "source:1" : "content", childIndex: 1, paragraphStart: 0, paragraphEnd: 1,
+          marks: [], zone: reference ? "source" : "editable", unit: { ordinal: reference ? 1 : 0, kind: "paragraph", pictureCount: 0 },
         },
       }],
     }] };
@@ -94,20 +110,163 @@ afterEach(() => {
   useAppStore.setState(initial, true);
 });
 
-async function select() {
-  await screen.findByLabelText("Word 参考范文第 1 页");
+async function select(authoring = false) {
+  await screen.findByLabelText(authoring ? "Word 模板第 1 页" : "Word 参考范文第 1 页");
   fireEvent.click(control("studio-word-locate"));
   await screen.findByTestId("studio-rail-page");
   const port = screen.getByTestId("studio-word-raster");
-  Object.defineProperty(port, "clientHeight", { value: 300 });
+  Object.defineProperty(port, "clientHeight", { value: 300, configurable:true });
   port.getBoundingClientRect = () => new DOMRect(0,0,320,300);
   port.querySelector("canvas")!.getBoundingClientRect = () => new DOMRect(50,20,200,240);
   fireEvent.keyDown(port, { key: "ArrowDown" });
   expect(port.dataset.members).toBe("1");
-  expect(port.dataset.editable).toBe("false");
+  expect(port.dataset.editable).toBe(String(authoring));
+}
+
+async function propose() {
+  const ui = render(<TemplateStudioOverlay />);
+  fireEvent.click(control("studio-source-range-pick"));
+  await select();
+  fireEvent.click(control("studio-source-range-check"));
+  await screen.findByTestId("studio-source-range-confirm");
+  return ui;
+}
+
+async function generate() {
+  await propose();
+  fireEvent.click(control("studio-source-range-confirm"));
+  await screen.findByLabelText("Word 模板第 1 页");
+  expect(screen.getByTestId("studio-native-fixed")).toBeTruthy();
+  expect(lastPrint().directDraft?.changes).toEqual(receipt);
 }
 
 describe("Studio source-first entry", () => {
+  it("confirms the exact checked print once, undoes to read-only, then replays and resets the slot", async () => {
+    await generate();
+    expect(native.confirmStudioSourceRange).toHaveBeenCalledWith({
+      source:native.reviewStudioSourceRange.mock.calls[0][0], review,
+      effectiveProfile:lastPrint().directDraft!.effectiveProfile,
+      ...(lastPrint().directDraft!.headingNumberingMode && { headingNumberingMode:lastPrint().directDraft!.headingNumberingMode }),
+    });
+    expect(screen.getByTestId("studio-dirty-badge")).toBeTruthy();
+    fireEvent.keyDown(window,{ ctrlKey:true,key:"z" });
+    await screen.findByLabelText("Word 参考范文第 1 页");
+    expect(lastPrint().directDraft).toBeUndefined();
+    expect(screen.queryByTestId("studio-primary-save-btn")).toBeNull();
+    expect(screen.queryByTestId("studio-dirty-badge")).toBeNull();
+    fireEvent.keyDown(window,{ ctrlKey:true,key:"s" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(window,{ ctrlKey:true,key:"y" });
+    await screen.findByLabelText("Word 模板第 1 页");
+    expect(lastPrint().directDraft?.changes).toEqual(receipt);
+    fireEvent.click(control("studio-direct-properties"));
+    expect(control("studio-page-settings").disabled).toBe(true);
+    expect(screen.queryByTestId("studio-legacy-mode")).toBeNull();
+    fireEvent.click(control("studio-direct-reset"));
+    fireEvent.click(screen.getByText("确认重置"));
+    await screen.findByLabelText("Word 参考范文第 1 页");
+    expect(screen.queryByTestId("studio-primary-save-btn")).toBeNull();
+    fireEvent.click(screen.getByLabelText("撤销"));
+    await screen.findByLabelText("Word 模板第 1 页");
+    expect(lastPrint().directDraft?.changes).toEqual(receipt);
+    expect(native.confirmStudioSourceRange).toHaveBeenCalledOnce();
+    expect(native.discardStudioSourceRange).not.toHaveBeenCalled();
+    expect(native.saveStudioTemplate).not.toHaveBeenCalled();
+  });
+
+  it("preserves the slot through both proofs and a text edit, then saves and reopens without the source", async () => {
+    await generate();
+    for (const [mode,page] of [["complete","完整示例"],["starting","新建文档效果"]]) {
+      fireEvent.click(control("studio-direct-" + mode));
+      await screen.findByLabelText("Word " + page + "第 1 页");
+      expect(lastPrint().directDraft?.changes).toEqual(receipt);
+      expect(screen.queryByTestId("studio-edit-open")).toBeNull();
+    }
+    fireEvent.click(control("studio-direct-authoring"));
+    await select(true);
+    expect(control("studio-edit-toolbar").querySelectorAll("button")).toHaveLength(1);
+    expect(screen.queryByTestId("studio-rail-toggle-purpose")).toBeNull();
+    fireEvent.click(control("studio-edit-open"));
+    fireEvent.change(control("studio-edit-text"), { target:{ value:"y" } });
+    fireEvent.click(control("studio-edit-confirm"));
+    const changed = { ...receipt, operations:[
+      { type:"update", index:0, id:original.id, block:{ ...original, runs:[{ text:"y" }] } },
+    ] };
+    await waitFor(() => expect(lastPrint().directDraft?.changes).toEqual(changed));
+    await screen.findByTestId("studio-rail-page");
+    const master = makeSavedEntry("native","Study");
+    master.sourceKind = "direct_master";
+    master.slotMeta = { kind:"bodyTag",hasPrefix:true,hasSuffix:false,slotSectionIndex:0 };
+    native.saveStudioTemplate.mockRejectedValueOnce(Error("未能保存，请重试")).mockResolvedValueOnce({
+      entry: master, appliedToLibrary:true, upgradedCurrentDocument:false, splitRoles:[],
+      warnings:[], headerFooterLocked:false,
+    });
+    fireEvent.click(control("studio-primary-save-btn"));
+    await screen.findByTestId("studio-native-fixed-save");
+    fireEvent.click(screen.getByRole("button",{name:"确认保存"}));
+    await screen.findByText(/未能保存，请重试/);
+    expect(native.saveStudioTemplate.mock.calls[0][0]).toMatchObject({
+      directAuthoring:true, directChanges:changed, sessionId:"one",
+    });
+    expect(screen.getByTestId("studio-dirty-badge")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button",{name:"确认保存"}));
+    await waitFor(() => expect(control("studio-direct-create").disabled).toBe(false));
+    expect(native.saveStudioTemplate.mock.calls[1][0].directChanges).toEqual(changed);
+    expect(native.closeStudioDraftSession).toHaveBeenCalledWith("one");
+    expect(native.discardStudioSourceRange).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("studio-direct-reference")).toBeNull();
+    expect(screen.getByTestId("studio-native-fixed")).toBeTruthy();
+    await select(true);
+    expect(lastPrint().sessionId).toBe("library");
+    expect(lastPrint().directDraft?.changes).toBeUndefined();
+    expect(control("studio-edit-toolbar").querySelectorAll("button")).toHaveLength(1);
+    fireEvent.click(control("studio-direct-properties"));
+    expect(control("studio-page-settings").disabled).toBe(true);
+  });
+
+  it.each(["cancel","unmount","stale","geometry"])("discards an issued source receipt on %s", async reason => {
+    let resolve!: (reply: StudioDirectChanges) => void;
+    native.confirmStudioSourceRange.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    const ui = await propose();
+    const page = screen.getByLabelText("Word 参考范文第 1 页");
+    if (reason === "stale") page.getBoundingClientRect = () => new DOMRect(0,0,1,1);
+    fireEvent.click(control("studio-source-range-confirm"));
+    if (reason === "stale") expect(native.confirmStudioSourceRange).not.toHaveBeenCalled();
+    else {
+      if (reason === "cancel") fireEvent.click(control("studio-source-range-cancel"));
+      if (reason === "unmount") ui.unmount();
+      if (reason === "cancel" || reason === "unmount") expect(native.discardStudioSourceRange).toHaveBeenCalledOnce();
+      if (reason === "geometry") page.getBoundingClientRect = () => new DOMRect(0,0,1,1);
+      await act(async () => resolve(receipt));
+    }
+    if (reason === "stale" || reason === "geometry") expect(control("studio-source-range-error").textContent).toContain("已更新");
+    expect(native.discardStudioSourceRange.mock.calls).toEqual([["one",0,review.reviewId]]);
+    expect(screen.queryByTestId("studio-native-fixed")).toBeNull();
+    expect(screen.queryByTestId("studio-primary-save-btn")).toBeNull();
+    expect(native.renderStudioPages).toHaveBeenCalledTimes(2);
+    expect(native.saveStudioTemplate).not.toHaveBeenCalled();
+  });
+
+  it("requires a new review on conversion refusal and refuses a missing receipt or unsolicited edits", async () => {
+    native.confirmStudioSourceRange.mockRejectedValueOnce("第 2 项包含跨区字段")
+      .mockResolvedValueOnce({ baseHash:receipt.baseHash, operations:[] })
+      .mockResolvedValueOnce({ ...receipt, operations:[{type:"remove",id:"content",index:0}] });
+    await propose();
+    for (const message of ["第 2 项","已更新","已更新"]) {
+      fireEvent.click(await screen.findByTestId("studio-source-range-confirm"));
+      expect((await screen.findByTestId("studio-source-range-error")).textContent).toContain(message);
+      fireEvent.click(control("studio-source-range-cancel"));
+      expect(screen.queryByTestId("studio-primary-save-btn")).toBeNull();
+      expect(lastPrint().mode).toBe("reference");
+      fireEvent.click(control("studio-source-range-check"));
+    }
+    fireEvent.click(await screen.findByTestId("studio-source-range-confirm"));
+    await screen.findByLabelText("Word 模板第 1 页");
+    expect(native.reviewStudioSourceRange).toHaveBeenCalledTimes(4);
+    expect(native.discardStudioSourceRange).toHaveBeenCalledTimes(3);
+    expect(lastPrint().directDraft?.changes).toEqual(receipt);
+  });
+
   it("pins a reference without a full conversion, reviews a range, then switches files without saving", async () => {
     const ui = render(<TemplateStudioOverlay />);
     fireEvent.click(control("studio-source-range-pick"));
@@ -126,6 +285,7 @@ describe("Studio source-first entry", () => {
       sessionId: "one", children: [1], revision: native.renderStudioPages.mock.calls[1][0].revision,
     }));
     fireEvent.click(control("studio-source-range-cancel"));
+    expect(native.discardStudioSourceRange.mock.calls).toEqual([["one",0,review.reviewId]]);
     native.pickStudioCompareSourceFile.mockResolvedValueOnce("C:\\ws\\Second.docx");
     fireEvent.click(control("studio-source-range-pick"));
     await waitFor(() => expect(native.renderStudioPages).toHaveBeenCalledTimes(3));

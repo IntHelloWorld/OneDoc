@@ -732,6 +732,27 @@ pub async fn render_studio_pages(
 }
 
 #[tauri::command]
+pub(crate) fn discard_studio_source_range(
+    studio_mgr: State<'_, TemplateStudioSessionManager>,
+    session_id: String,
+    field_revision: u64,
+    review_id: String,
+) -> Result<(), String> {
+    studio_mgr.discard_studio_source_range(&session_id, field_revision, &review_id)
+}
+
+#[tauri::command]
+pub(crate) async fn confirm_studio_source_range(
+    studio_mgr: State<'_, TemplateStudioSessionManager>,
+    request: crate::models::ConfirmStudioSourceRangeRequest,
+) -> Result<crate::models::StudioDirectChanges, String> {
+    let manager = studio_mgr.inner().clone();
+    tokio::task::spawn_blocking(move || manager.confirm_studio_source_range(request))
+        .await
+        .map_err(|e| format!("无法确认原稿选区: {e}"))?
+}
+
+#[tauri::command]
 pub(crate) async fn review_studio_source_range(
     studio_mgr: State<'_, TemplateStudioSessionManager>,
     request: crate::models::StudioSourceRangeRequest,

@@ -24,7 +24,7 @@ interface CanvasProps {
   profile: StyleProfile;
   headingNumberingMode?: string;
   view: StudioPageMode;
-  reviewSource?: boolean;
+  reviewSource?(changes: StudioDirectChanges): void;
   onReviewSource?(): void;
   onReadyChange?(ready: boolean): void;
   changes?: StudioDirectChanges;
@@ -184,7 +184,7 @@ function SessionCanvas({
   }, [editable, state, changes, layoutKey]);
 
   useLayoutEffect(() => {
-    if (!editable || !content?.settings || !onPageSource) return;
+    if (!editable || (!content?.settings && !content?.nativeFixed) || !onPageSource) return;
     onPageSource({ content, current: () => active.current === state && viewer.state === state });
     return () => onPageSource(undefined);
   }, [editable, content, state, onPageSource, viewer]);
@@ -286,7 +286,8 @@ function SessionCanvas({
         disabled={disabled} onClick={onReviewSource}>从原稿划区</button>}
     </div>}
     <WordTargetInspector viewer={viewer} state={state} preview={preview}
-      reviewSource={reference && reviewSource && !disabled}
+      reviewSource={reference && reviewSource && !disabled
+        ? { profile, headingNumberingMode, accept: reviewSource } : undefined}
       placeholder={waiting && <Waiting message={"正在用 Word 排版" + label + "…"} />}
       location={location?.state === state ? location : undefined}
       editor={current && !preview && onCommit && content && (state.railWindow || !content.blocks.length)
@@ -297,7 +298,7 @@ function SessionCanvas({
             directDraft:printed.current,
           } : undefined,
           content, commit, commitCells: onCommitCells && commitCells, locate, onOpenChange, disabled: !editable,
-          style: onApplyStyle ? { profile, headingMode: headingNumberingMode, inspect, apply } : undefined,
+          style: onApplyStyle && !content.nativeFixed ? { profile, headingMode: headingNumberingMode, inspect, apply } : undefined,
           ...(state.page?.identity.revision === restoreRevision.current && { restoreId, restoreRange: restoreRange?.ids }),
         } : undefined}
       locate={() => render(true)}
@@ -357,7 +358,8 @@ function SessionCanvas({
     </p>}
     {view === "authoring" && current && !state.railWindow && content?.blocks.length !== 0 &&
       <div className="border-t border-slate-200 bg-white px-2 py-1.5 text-center text-xs text-slate-500">
-        点击「选择段落和文字」，在页边拖动可选中整段或整表
+        {content?.nativeFixed ? "点击「选择段落和文字」，在可写区选择段落或标题以编辑文字"
+          : "点击「选择段落和文字」，在页边拖动可选中整段或整表"}
       </div>}
   </section>;
 }

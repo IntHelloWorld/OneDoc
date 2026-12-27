@@ -101,11 +101,32 @@ pub(crate) fn prepare(
     mode: Option<&str>,
     changes: Option<StudioDirectChanges>,
 ) -> Result<PreparedMaster, String> {
-    let prepared = build_master(fields, profile, mode, changes)?;
+    let prepared = build_master(fields, profile, mode, changes, None)?;
     if prepared.owners.is_none() {
         validate_master(&prepared.master)?;
     }
     Ok(prepared)
+}
+
+pub(super) fn native_layout_key(profile: &StyleProfile) -> String {
+    let mut layout = profile.clone();
+    layout.id.clear();
+    layout.name.clear();
+    layout.category.clear();
+    layout.description.clear();
+    style_store::compute_style_hash(&layout)
+}
+
+pub(super) fn preflight_source_range(
+    fields: &StudioFields,
+    mut profile: StyleProfile,
+    mode: Option<&str>,
+    range: std::ops::Range<usize>,
+) -> Result<String, String> {
+    profile.id = fields.direct_draft_id()?;
+    let prepared = build_master(fields, profile, mode, None, Some(range))?;
+    validate_master(&prepared.master)?;
+    Ok(prepared.base_hash)
 }
 
 fn build_master(
@@ -113,8 +134,30 @@ fn build_master(
     mut profile: StyleProfile,
     mode: Option<&str>,
     changes: Option<StudioDirectChanges>,
+    initial_range: Option<std::ops::Range<usize>>,
 ) -> Result<PreparedMaster, String> {
     let draft_id = fields.direct_draft_id()?;
+    let range = match changes.as_ref().and_then(|c| c.source_range.as_ref()) {
+        None => initial_range,
+        Some(id) => Some(
+            fields
+                .source_ranges
+                .lock()
+                .map_err(|_| "原稿选区记录已损坏")?
+                .get(id)
+                .filter(|proof| {
+                    proof.style == native_layout_key(&profile) && proof.mode.as_deref() == mode
+                })
+                .map(|proof| proof.span.clone())
+                .ok_or("请重新确认原稿选区")?,
+        ),
+    };
+    if range.is_none() && fields.source_first {
+        return Err("请先确认原稿选区".into());
+    }
+    if range.is_some() && !fields.unassigned_source() {
+        return Err("该会话不支持原稿划区".into());
+    }
     if mode.is_some_and(|mode| !matches!(mode, "suppress" | "native" | "none")) {
         return Err("标题编号策略无效".into());
     }
@@ -141,19 +184,31 @@ fn build_master(
         }
         None => {
             super::check_print_source(&fields.bytes)?;
-            let source = authoring::DirectSource::open(&fields.bytes)?;
-            crate::docx_inspector::direct_page(source.shell(), &mut profile);
-            let mut blocks = crate::docx_inspector::convert_for_review(
-                &fields.bytes,
-                &mut profile,
-                &mut caches,
-                mode,
-            )?;
-            let shell = source.into_single_section()?;
+            let mut convert = |shell: &template_pkg::SanitizedDotxShell| {
+                crate::docx_inspector::direct_page(shell, &mut profile);
+                crate::docx_inspector::convert_for_review(
+                    &fields.bytes,
+                    &mut profile,
+                    &mut caches,
+                    mode,
+                    range.clone(),
+                )
+            };
+            let (mut blocks, shell) = if let Some(span) = &range {
+                let shell = authoring::native_slot(&fields.bytes, span.start, span.end)?;
+                (convert(&shell)?, shell)
+            } else {
+                let source = authoring::DirectSource::open(&fields.bytes)?;
+                (convert(source.shell())?, source.into_single_section()?)
+            };
             // Source order is immutable within the session. The importer normally
             // mints new IDs, so bind each ordinal to this pinned source instead.
+            let scope = match range {
+                Some(span) => format!("{draft_id}:{}:{}", span.start, span.end),
+                None => draft_id.clone(),
+            };
             for (index, block) in blocks.iter_mut().enumerate() {
-                let key = sha256_hex(format!("{draft_id}:{index}").as_bytes());
+                let key = sha256_hex(format!("{scope}:{index}").as_bytes());
                 *block.id_mut() = format!("b-{}", &key[..32]);
             }
             (shell, blocks, None, None, vec![])
@@ -174,11 +229,34 @@ fn build_master(
         .existing_meta
         .as_ref()
         .map_or_else(|| profile.clone(), |m| m.profile.clone());
+    if shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag {
+        if native_layout_key(&base_profile) != native_layout_key(&profile) {
+            return Err("原稿固定区的版式和样式不能重写".into());
+        }
+        if let (Some(meta), Some(choice)) = (&shell.existing_meta, mode) {
+            let saved = meta
+                .double_numbering
+                .as_ref()
+                .map(|n| n.recommended_choice.as_str());
+            if saved != Some(choice) {
+                return Err("原稿固定区的标题编号策略不能重写".into());
+            }
+        }
+    }
     let prior_contents = caches
         .into_iter()
         .map(|(i, rows)| (blocks[i].id().to_owned(), rows))
         .collect();
     if let Some(changes) = changes {
+        if shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag
+            && !changes.operations.iter().all(|op| {
+                matches!(op, crate::models::StudioDirectOperation::Update {block, ..}
+                if matches!(block.as_ref(), DocBlock::Title {..} | DocBlock::Subtitle {..}
+                    | DocBlock::Heading {..} | DocBlock::Paragraph {artwork:None,..}))
+            })
+        {
+            return Err("保留原稿固定区的模板目前仅支持修改可编辑区内的普通段落和标题文字".into());
+        }
         edits::apply(
             &mut blocks,
             ownership::Replay {
@@ -342,7 +420,7 @@ fn representative_values(doc: &mut DocDocument, form: StudioFieldForm) -> Result
 pub(crate) struct CompiledMaster {
     starting: Option<StartingProof>,
     pub owners: Option<Vec<crate::models::StudioRangeOwner>>,
-    shell: template_pkg::SanitizedDotxShell,
+    pub(super) shell: template_pkg::SanitizedDotxShell,
     numbering_mode: Option<String>,
     pub effective_profile: StyleProfile,
     pub settings: crate::models::StudioPageSettings,
@@ -442,7 +520,8 @@ pub(crate) fn compile(
         StudioPageMode::Starting => {
             // Construction below performs the normal field and writing
             // preflight on the actual instance passed to the compiler.
-            let prepared = build_master(fields, draft.effective_profile, mode, draft.changes)?;
+            let prepared =
+                build_master(fields, draft.effective_profile, mode, draft.changes, None)?;
             validate_projection(&prepared.master.blocks)?;
             prepared
         }

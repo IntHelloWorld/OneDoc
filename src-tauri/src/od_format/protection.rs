@@ -15,6 +15,11 @@ pub(super) const FORMAT: &str = "onedoc-protected-document";
 const FIXED: &str = "fixed-edges-v1";
 const FIELDS: &str = "inline-fields-v1";
 const REPEAT: &str = "repeat-rows-v1";
+pub(super) const NATIVE_SLOT: &str = "native-slot-v1";
+
+pub(super) fn requires_native_slot(manifest: &OdManifest) -> bool {
+    matches!(manifest.required_capabilities.as_deref(), Some([cap]) if cap == NATIVE_SLOT)
+}
 
 pub(super) fn requires_row_hash(manifest: &OdManifest) -> bool {
     manifest
@@ -42,7 +47,11 @@ fn row_hash(blocks: &[DocBlock]) -> Result<String, String> {
     ))
 }
 
-pub(super) fn manifest_json(manifest: &OdManifest, blocks: &[DocBlock]) -> Result<String, String> {
+pub(super) fn manifest_json(
+    manifest: &OdManifest,
+    blocks: &[DocBlock],
+    native_slot_revision: Option<&str>,
+) -> Result<String, String> {
     #[derive(serde::Serialize)]
     #[serde(rename_all = "camelCase")]
     struct Stored<'a> {
@@ -50,7 +59,19 @@ pub(super) fn manifest_json(manifest: &OdManifest, blocks: &[DocBlock]) -> Resul
         manifest: &'a OdManifest,
         repeat_rows_hash: String,
     }
-    if requires_row_hash(manifest) {
+    if let Some(revision) = native_slot_revision {
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Pinned<'a> {
+            #[serde(flatten)]
+            manifest: &'a OdManifest,
+            native_slot_revision: &'a str,
+        }
+        serde_json::to_string_pretty(&Pinned {
+            manifest,
+            native_slot_revision: revision,
+        })
+    } else if requires_row_hash(manifest) {
         serde_json::to_string_pretty(&Stored {
             manifest,
             repeat_rows_hash: row_hash(blocks)?,
@@ -90,7 +111,7 @@ pub(super) fn is_protected(manifest: &OdManifest) -> Result<bool, String> {
         }
         FORMAT
             if manifest.schema_version == 1
-                && (matches!(manifest.required_capabilities.as_deref(), Some([cap]) if cap == FIXED || cap == FIELDS)
+                && (matches!(manifest.required_capabilities.as_deref(), Some([cap]) if cap == FIXED || cap == FIELDS || cap == NATIVE_SLOT)
                     || matches!(manifest.required_capabilities.as_deref(), Some([a,b]) if a == FIXED && b == FIELDS)
                     || matches!(manifest.required_capabilities.as_deref(), Some([a,b,c]) if a == FIXED && b == FIELDS && c == REPEAT)) =>
         {
@@ -235,18 +256,39 @@ fn matches_style(entry: &DotxTemplateEntry, style: &StyleProfile) -> Result<(), 
     validate_style_profile(style)
 }
 
+// These fixed edges live entirely inside the verified v2 snapshot. A
+// legacy body tag or a direct style-only snapshot has no such commitment.
+pub(super) fn native_slot(entry: &DotxTemplateEntry) -> bool {
+    entry.source_kind == crate::template_pkg::authoring::WRITING
+        && entry
+            .slot_meta
+            .as_ref()
+            .is_some_and(|slot| slot.kind == crate::models::TemplateSlotKind::BodyTag)
+}
+
+fn check_slot_body(doc: &DocDocument) -> Result<(), String> {
+    if doc.blocks.is_empty()
+        || doc.fields.as_ref().is_some_and(|f| !f.is_empty())
+        || doc
+            .blocks
+            .iter()
+            .any(|b| matches!(b, DocBlock::SectionBreak { .. }) || b.has_field_refs())
+    {
+        return Err("[OD_PROTECTED] 原稿划区文档需要保留正文，不能新增分节或填写项".into());
+    }
+    Ok(())
+}
+
 pub(super) fn check_read(
     payload: &mut OdPackagePayload,
     entries: &Entries,
-    expected: &Bindings,
+    expected: Option<&Bindings>,
 ) -> Result<(), String> {
     let entry = payload.native_template.as_ref().ok_or(LOCKED)?;
-    let policy = entry.writing_policy.as_ref().ok_or(LOCKED)?;
     let doc = &mut payload.document;
     let style = &payload.template_snapshot;
     matches_style(entry, style)?;
     if payload.error.is_some()
-        || payload.manifest.required_capabilities.as_ref() != Some(&capabilities(policy))
         || !payload.warnings.is_empty()
         || !payload.doc_overrides.is_empty()
         || payload.manifest.template_id != entry.id
@@ -254,6 +296,24 @@ pub(super) fn check_read(
         || payload.manifest.template_hash != compute_style_hash(style)
         || try_document_to_od_xml(&doc.blocks, doc.fields.as_ref())? != payload.doc_xml
     {
+        return Err(LOCKED.into());
+    }
+    if native_slot(entry) {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Stamp {
+            native_slot_revision: String,
+        }
+        let stamp: Stamp = serde_json::from_slice(entries.get("manifest.json").ok_or(LOCKED)?)
+            .map_err(|_| LOCKED)?;
+        if entry.template_revision.as_ref() != Some(&stamp.native_slot_revision) {
+            return Err(LOCKED.into());
+        }
+        return check_slot_body(doc);
+    }
+    let policy = entry.writing_policy.as_ref().ok_or(LOCKED)?;
+    let expected = expected.ok_or(LOCKED)?;
+    if payload.manifest.required_capabilities.as_ref() != Some(&capabilities(policy)) {
         return Err(LOCKED.into());
     }
     restore(policy, doc)?;
@@ -296,8 +356,10 @@ pub(super) fn seal(
 }
 
 impl Checked {
+    /// Both typed v3 ownership and a native v2 slot require an unchanged
+    /// embedded snapshot, even when the caller requests a template reset.
     pub(crate) fn protected(&self) -> bool {
-        self.compiler_shell.is_some()
+        self.payload.manifest.format == FORMAT
     }
 
     pub(crate) fn permits_repeat_rows(&self) -> bool {
@@ -346,7 +408,14 @@ impl Checked {
             || hash != Some(&entry.shell_hash)
             || revision.is_none()
             || revision != entry.template_revision.as_deref()
-            || heading.is_some()
+            || heading.is_some_and(|mode| {
+                !native_slot(entry)
+                    || !matches!(mode, "native" | "suppress")
+                    || entry
+                        .double_numbering
+                        .as_ref()
+                        .is_none_or(|n| n.recommended_choice != mode)
+            })
         {
             return Err(LOCKED.into());
         }
@@ -360,12 +429,18 @@ impl Checked {
     ) -> Result<(), String> {
         let original = &self.payload;
         let entry = original.native_template.as_ref().ok_or(LOCKED)?;
+        if doc.style_profile_id != entry.id || !same_style(style, &original.template_snapshot)? {
+            return Err(LOCKED.into());
+        }
+        if native_slot(entry) {
+            if doc.id != original.document.id {
+                return Err(LOCKED.into());
+            }
+            return check_slot_body(doc);
+        }
         let policy = entry.writing_policy.as_ref().ok_or(LOCKED)?;
         policy.validate_document(doc)?;
-        if doc.style_profile_id != entry.id
-            || !same_style(style, &original.template_snapshot)?
-            || !same_edges(policy, &original.document.blocks, &doc.blocks)
-        {
+        if !same_edges(policy, &original.document.blocks, &doc.blocks) {
             return Err(LOCKED.into());
         }
         if let Some(form) = &policy.form {
@@ -403,6 +478,9 @@ pub(crate) fn resolve_native_shell_for_export(
             }
             for doc in docs.iter() {
                 checked.validate_edit(doc, style)?;
+            }
+            if requires_native_slot(&checked.payload.manifest) {
+                return checked.embedded.map(Some).ok_or_else(|| LOCKED.into());
             }
             if let Some(form) = checked
                 .payload

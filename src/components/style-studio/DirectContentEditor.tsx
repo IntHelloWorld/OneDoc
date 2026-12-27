@@ -19,7 +19,7 @@ import { DirectTableCapture } from "./DirectTableCapture";
 import type { DirectStyleContext } from "./directStyleCapture";
 import { onTarget } from "./directFieldPlan";
 import { DirectTableField, DirectTextField, type ReadBlock } from "./DirectEditorFields";
-import { resolveDirectTarget, STALE_TARGET, type EditTarget } from "./directEditTarget";
+import { isNativeText, resolveDirectTarget, STALE_TARGET, type EditTarget } from "./directEditTarget";
 import type { RailFeedback } from "./useWordRailGesture";
 
 export interface DirectEditorContext {
@@ -84,6 +84,9 @@ async function checkImage(uri: string) {
 
 function actions(content: StudioDirectContent, feedback: RailFeedback) {
   const range = feedback.selection;
+  if (content.nativeFixed && (!range || range.units.length !== 1 || !feedback.editable)) {
+    return { hint: "请在可写区选择一个段落或标题。原稿固定内容和版式已锁定。" };
+  }
   if (!content.blocks.length) return { first: true, hint: "模板为空，插入第一项内容。" };
   if (!range) {
     if (feedback.reason === "miss") return { hint: "请从页边选整段，再在编辑框内放置光标。选择图片时请点图像本身。" };
@@ -94,6 +97,9 @@ function actions(content: StudioDirectContent, feedback: RailFeedback) {
   if (!feedback.editable) return { hint: "无法确认文字位置或结构，请从页边选择可编辑的段落。" };
   try {
     const target = resolveDirectTarget(content,range);
+    if (content.nativeFixed) return isNativeText(target.block) && target.text
+      ? { target, hint: "按 Enter 编辑文字，保留原有版式。" }
+      : { hint: "原稿划区模板只支持编辑段落和标题文字。" };
     const policy = content.protection;
     const start = policy?.prefixIds.length ?? 0;
     const end = content.blocks.length - (policy?.suffixIds.length ?? 0);
@@ -147,19 +153,19 @@ export function DirectContentEditor({ editor, feedback, sheet, editTrigger, empt
   return <>
     <div data-testid="studio-edit-toolbar" role="group" aria-label="编辑所选内容"
       className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-slate-200 bg-white px-4 text-xs">
-      {target && sheet && feedback.canEdit && <DirectFormCells editor={editor} target={target}
+      {!content.nativeFixed && target && sheet && feedback.canEdit && <DirectFormCells editor={editor} target={target}
         key={target.block.id + "-" + target.cell?.row + "-" + target.cell?.col}
         sheet={sheet} canEdit={feedback.canEdit} pageCurrent={emptyCurrent} />}
-      {target && sheet && feedback.canEdit && <DirectRepeatRow editor={editor} target={target}
+      {!content.nativeFixed && target && sheet && feedback.canEdit && <DirectRepeatRow editor={editor} target={target}
         key={"repeat-" + target.block.id + "-" + target.cell?.row + "-" + target.cell?.col}
         sheet={sheet} canEdit={feedback.canEdit} pageCurrent={emptyCurrent} />}
       {target && !bound && !target.wholeTable && !target.paragraphCell && <button ref={editTrigger} type="button" disabled={disabled || stale}
         data-testid="studio-edit-open" className={actionButton} onClick={e => open("update",e.currentTarget)}>
         <Pencil size={14} />{target.text ? "编辑"+target.label : "替换图片"}
       </button>}
-      {editor.style && <DirectStyleActions editor={editor} target={target} feedback={feedback} />}
-      <DirectFieldActions editor={editor} target={target} canEdit={feedback.canEdit}
-        pageCurrent={emptyCurrent} listTrigger={bound ? editTrigger : undefined} />
+      {!content.nativeFixed && editor.style && <DirectStyleActions editor={editor} target={target} feedback={feedback} />}
+      {!content.nativeFixed && <DirectFieldActions editor={editor} target={target} canEdit={feedback.canEdit}
+        pageCurrent={emptyCurrent} listTrigger={bound ? editTrigger : undefined} />}
       {(first || after || before) && <button type="button" data-testid="studio-edit-insert"
         disabled={disabled || stale} className={actionButton} onClick={e => open("insert",e.currentTarget)}>
         <Plus size={15} />插入内容
@@ -168,9 +174,11 @@ export function DirectContentEditor({ editor, feedback, sheet, editTrigger, empt
         disabled={disabled || stale} data-testid="studio-edit-remove" onClick={e => open("remove",e.currentTarget)}>
         <Trash2 size={14} />删除{target.label}
       </button>}
-      <DirectExampleActions editor={editor} feedback={feedback} />
-      <DirectTableCapture editor={editor} feedback={feedback} />
-      <InteriorRangeActions editor={editor} feedback={feedback} />
+      {!content.nativeFixed && <>
+        <DirectExampleActions editor={editor} feedback={feedback} />
+        <DirectTableCapture editor={editor} feedback={feedback} />
+        <InteriorRangeActions editor={editor} feedback={feedback} />
+      </>}
       {(!feedback.selection || target || !feedback.assignable) &&
         <span role="status" title={hint} className="truncate text-slate-600">{hint}</span>}
     </div>

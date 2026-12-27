@@ -115,6 +115,7 @@ export interface StudioOwner {
 }
 
 export interface StudioDirectContent {
+  nativeFixed?: boolean;
   owners?: StudioOwner[];
   tableLayouts?: TableLayout[];
   exampleIds?: string[];
@@ -178,6 +179,7 @@ export type StudioDirectOperation =
   | { type: "first"; block: DocBlock };
 
 export interface StudioDirectChanges {
+  sourceRange?: string;
   baseHash: string;
   operations: StudioDirectOperation[];
 }

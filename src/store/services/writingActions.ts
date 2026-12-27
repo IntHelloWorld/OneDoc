@@ -167,7 +167,7 @@ function replay(state: AppState, proof: Proof, issuing: boolean) {
     documentLayoutIssue(blocks,state.effectiveStyle);
   if (issue) throw Error(invalid);
   const {xml} = serializeBlocksWithLineMap(blocks,{
-    profile:state.effectiveStyle,includeIds:!!writingRevision(state),fields:nextFields,
+    profile:state.effectiveStyle,includeIds:!!state.activeNativeTemplate?.writingPolicy,fields:nextFields,
   });
   if (exceedsDocXmlLimit(xml)) throw Error("[OD_PROTECTED] 文档源码超过 20 MiB，请缩短内容。");
   // Keep live document references out of the published diff.

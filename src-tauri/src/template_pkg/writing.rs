@@ -89,7 +89,10 @@ pub(crate) struct OpenWriting {
 fn wrap(v2: &[u8], policy: &WritingPolicy, bindings: &Bindings) -> Result<Parts, String> {
     policy.validate()?;
     let (shell, entry) = validate_managed_odtpl_bytes(v2)?;
-    if entry.source_kind != WRITING || entry.shell_refreshed == Some(true) {
+    if entry.source_kind != WRITING
+        || entry.shell_refreshed == Some(true)
+        || shell.slot_meta.kind != TemplateSlotKind::StyleOnly
+    {
         return Err("[OD_PROTECTED] 需要有效的直接写作版式".into());
     }
     let mut metadata = shell.existing_meta.ok_or("缺少写作元数据")?;

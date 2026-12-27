@@ -1,0 +1,104 @@
+use super::*;
+use crate::style_store::presets::preset_modern_report;
+use crate::template_pkg::authoring::native_slot;
+use std::io::{Cursor, Write};
+use zip::{write::SimpleFileOptions, ZipWriter};
+
+const FIXED: &str = r#"<w:p><w:r><w:rPr><w:strike/></w:rPr><w:t>Fixed</w:t></w:r></w:p>"#;
+const BODY: &str = r#"<w:p><w:pPr><w:spacing w:before="120"/></w:pPr><w:r><w:t xml:space="preserve"> Body </w:t></w:r></w:p>"#;
+const TABLE: &str = concat!(
+    r#"<w:tbl><w:tblPr><w:tblBorders><w:top w:val="double" w:sz="8"/></w:tblBorders></w:tblPr>"#,
+    r#"<w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid>"#,
+    r#"<w:tr><w:tc><w:p><w:r><w:t>Signature</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+);
+
+fn source(body: &str) -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("word/document.xml", SimpleFileOptions::default())
+        .unwrap();
+    write!(
+        zip,
+        r#"<w:document xmlns:w="{}"><w:body>{body}<w:sectPr/></w:body></w:document>"#,
+        crate::ooxml::spec::W_NS
+    )
+    .unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn only_complete_selected_children_enter_the_ordinary_converter() {
+    let bytes = source(&format!("{FIXED}{BODY}<w:p/>{TABLE}"));
+    let shell = native_slot(&bytes, 1, 3).unwrap();
+    assert_eq!(shell.prefix_xml, FIXED);
+    assert_eq!(shell.suffix_xml, TABLE);
+    let mut profile = preset_modern_report();
+    let blocks =
+        convert_for_review(&bytes, &mut profile, &mut BTreeMap::new(), None, Some(1..3)).unwrap();
+    assert_eq!(blocks.len(), 2);
+    assert!(matches!(&blocks[0], DocBlock::Paragraph { runs, .. } if runs[0].text == " Body "));
+    assert!(matches!(&blocks[1], DocBlock::Paragraph { runs, .. } if runs.is_empty()));
+    assert_eq!(profile.paragraph_layouts().len(), 1);
+    assert!(profile.table_layouts.is_none());
+    assert!(
+        convert_ordinary_content(&bytes, &mut preset_modern_report())
+            .unwrap_err()
+            .contains("strike")
+    );
+
+    for (range, location) in [(0..2, "第 1 项"), (1..4, "第 4 项")] {
+        let mut profile = preset_modern_report();
+        let original = serde_json::to_vec(&profile).unwrap();
+        let error = convert_for_review(
+            &bytes,
+            &mut profile,
+            &mut BTreeMap::new(),
+            None,
+            Some(range),
+        )
+        .unwrap_err();
+        assert!(error.contains(location), "{error}");
+        assert_eq!(serde_json::to_vec(&profile).unwrap(), original);
+    }
+}
+
+#[test]
+fn a_partial_group_never_publishes_an_editable_block_or_cached_rows() {
+    let bookmark = source(
+        r#"<w:p><w:bookmarkStart w:id="3" w:name="_Hlk1"/></w:p><w:p/><w:p><w:bookmarkEnd w:id="3"/></w:p>"#,
+    );
+    assert!(convert_for_review(
+        &bookmark,
+        &mut preset_modern_report(),
+        &mut BTreeMap::new(),
+        None,
+        Some(1..2)
+    )
+    .is_err());
+    let field = concat!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> TOC \o "1-3" \h </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>Cache</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    );
+    let bytes = source(&format!("<w:p/>{field}{FIXED}"));
+    let mut prior = BTreeMap::new();
+    let mut profile = preset_modern_report();
+    for selection in [0..0, 0..4, 1..2, 2..3, 1..4, 3..usize::MAX] {
+        assert!(
+            convert_for_review(&bytes, &mut profile, &mut prior, None, Some(selection)).is_err()
+        );
+        assert!(prior.is_empty());
+    }
+    // Exercise the ordinary converter in isolation. A complete TOC is
+    // still barred by the native slot's separate package-wide field gate.
+    assert!(native_slot(&bytes, 1, 3).is_err());
+    let blocks = convert_for_review(&bytes, &mut profile, &mut prior, None, Some(1..3)).unwrap();
+    assert!(matches!(
+        blocks.as_slice(),
+        [DocBlock::Toc {
+            max_level: Some(3),
+            ..
+        }]
+    ));
+    assert_eq!(prior.len(), 1);
+    assert_eq!(prior[&0], ["Cache"]);
+}

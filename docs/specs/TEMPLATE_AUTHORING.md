@@ -43,7 +43,7 @@ These are independent actions. For example, an author who only needs a letterhea
 
 ### Choose writing regions on the original
 
-[Hybrid authoring](../adr/0019-hybrid-template-authoring.md) defines the complete workflow below. Studio currently supports the source selection and structural check. Confirmation, conversion and publication of a native partition are planned. Supported unmarked documents still open for ordinary editing. Existing library templates retain their saved rules.
+[Hybrid authoring](../adr/0019-hybrid-template-authoring.md) defines the complete workflow below. Studio supports one confirmed writing span in a single section with passive native paragraphs or tables on at least one side. Only selected children enter the ordinary converter. The complete and starting views, save, independent reopen, text changes and detached writing reuse the same checked boundaries. A selection containing an unsupported structure must be moved or narrowed. More complex native dependencies, multiple spans and exceptions inside fixed material remain separate work. Supported unmarked documents still open for ordinary editing. Existing library templates retain their saved rules.
 
 Consider a proposal with a detailed cost table, an editable summary and a signed-off declaration. The author wants writers to change only the summary. The proposed flow keeps all three on one work surface.
 

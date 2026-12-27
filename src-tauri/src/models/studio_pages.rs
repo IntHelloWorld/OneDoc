@@ -94,9 +94,19 @@ pub struct StudioSourceRangeRequest {
     pub children: Vec<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConfirmStudioSourceRangeRequest {
+    pub source: StudioSourceRangeRequest,
+    pub review: StudioSourceRangeReview,
+    pub effective_profile: super::StyleProfile,
+    pub heading_numbering_mode: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StudioSourceRangeReview {
+    pub review_id: String,
     pub start_child_idx: usize,
     pub end_child_idx_exclusive: usize,
     pub total_children: usize,

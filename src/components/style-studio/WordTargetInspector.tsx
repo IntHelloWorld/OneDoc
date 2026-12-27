@@ -6,7 +6,7 @@ import { canvasTransform, useWordRailGesture, type RailFeedback } from "./useWor
 import { pageRectangle, WordPaper, WordRailPage } from "./WordRailPage";
 import type { FieldLocation } from "./directFieldLocation";
 import { DirectContentEditor, type DirectEditorContext } from "./DirectContentEditor";
-import { SourceRangeReview } from "./SourceRangeReview";
+import { SourceRangeReview, type SourceDraft } from "./SourceRangeReview";
 
 const names: Record<TargetKind, string> = {
   text: "文字", paragraph: "段落", table: "整表", cell: "单元格", picture: "图片", mark: "空格",
@@ -61,7 +61,7 @@ interface Props {
   editor?: DirectEditorContext;
   location?: FieldLocation;
   preview?: boolean;
-  reviewSource?: boolean;
+  reviewSource?: SourceDraft;
   viewer: StudioWordPages;
   state: StudioWordPageState;
   locate(): void;
@@ -196,7 +196,7 @@ export function WordTargetInspector({ viewer, state, locate, controls, placehold
           className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-700">
           <Pilcrow size={14} />标记
         </button>}
-        {sheet && active && <button type="button" data-testid="studio-rail-toggle-purpose" aria-label="显示模板用途"
+        {sheet && active && !active.content.nativeFixed && <button type="button" data-testid="studio-rail-toggle-purpose" aria-label="显示模板用途"
           title="显示固定范围和仅作示例的内容" aria-pressed={purposes} onClick={() => setPurposes(!purposes)}
           className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-700">
           <Tags size={14} />用途
@@ -210,7 +210,7 @@ export function WordTargetInspector({ viewer, state, locate, controls, placehold
       </button>)}
     </div>
     {reviewSource && !preview && enabled && page?.identity.mode === "reference" &&
-      <SourceRangeReview sheet={sheet} feedback={feedback} />}
+      <SourceRangeReview sheet={sheet} feedback={feedback} draft={reviewSource} />}
     {active && page && <DirectContentEditor editor={active} sheet={sheet} feedback={feedback} editTrigger={editTrigger}
       emptyCurrent={() => viewer.state === state && (!sheet || viewer.isLive(sheet)) && raster.current?.contains(page.canvas) === true} />}
     <div data-testid="studio-word-raster" ref={raster} aria-busy={status === "loading"}

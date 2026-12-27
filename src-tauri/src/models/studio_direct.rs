@@ -21,6 +21,8 @@ pub struct StudioPageSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StudioDirectContent {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_fixed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owners: Option<Vec<StudioRangeOwner>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,6 +57,8 @@ pub struct StudioDirectProtection {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StudioDirectChanges {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_range: Option<String>,
     pub base_hash: String,
     pub operations: Vec<StudioDirectOperation>,
 }
@@ -264,10 +268,10 @@ pub(super) fn direct_changes<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<Option<StudioDirectChanges>, D::Error> {
     let wire = Value::deserialize(d)?;
-    if wire["operations"]
-        .as_array()
-        .is_none_or(|ops| !(1..=256).contains(&ops.len()))
-        || serde_json::to_vec(&wire).map_err(D::Error::custom)?.len() > 16 * 1024 * 1024
+    if wire["operations"].as_array().is_none_or(|ops| {
+        ops.len() > 256
+            || (ops.is_empty() && wire["sourceRange"].as_str().is_none_or(str::is_empty))
+    }) || serde_json::to_vec(&wire).map_err(D::Error::custom)?.len() > 16 * 1024 * 1024
     {
         return Err(D::Error::custom(
             "模板编辑记录为空或超出上限，请先保存现有修改",

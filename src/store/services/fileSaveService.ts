@@ -1,7 +1,7 @@
 import { buildAssetsCacheKey } from "../../lib/odPreviewController";
 import { deepEqual } from "../../lib/style/pointer";
 import {
-  FIXED_STYLE_ERROR, isMultiBodyWriting, isProjectionMaster, isProtectedWriting, isWritingSnapshot,
+  FIXED_STYLE_ERROR, isMultiBodyWriting, isNativeSlot, isProjectionMaster, isProtectedWriting, isWritingSnapshot,
   STALE_WRITING_ERROR, writingChangeIssue, writingContextIssue,
 } from "../../lib/writingPolicy";
 import {
@@ -67,7 +67,8 @@ function savedRevisionPatch(
         !projected.shellHash || !saved.diskRevision) {
       throw Error("保存结果缺少文档对应的写作快照，请重新打开文档。");
     }
-    if (source.writingPolicy && (!deepEqual(source.writingPolicy, projected.writingPolicy) ||
+    if ((source.writingPolicy || isNativeSlot(source)) && (!deepEqual(source.writingPolicy, projected.writingPolicy) ||
+        !deepEqual(source.slotMeta, projected.slotMeta) ||
         projected.templateRevision !== source.templateRevision || projected.shellHash !== source.shellHash)) {
       throw new Error(STALE_WRITING_ERROR);
     }

@@ -336,6 +336,25 @@ describe("on-demand Studio Word pages", () => {
     viewer.close();
   });
 
+  it("requires explicit native retention for every authoring print backed by a source receipt", async () => {
+    const baseHash = "a".repeat(64);
+    const direct = {
+      ...request, draft:undefined, mode:"authoring", directDraft:{
+        effectiveProfile:BUILTIN_STYLE_PRESETS[0], changes:{ baseHash, sourceRange:"issued", operations:[] },
+      },
+    } as RenderStudioPagesRequest;
+    const viewer = new StudioWordPages();
+    const page = await pagination(direct);
+    const content = { baseHash, blocks:[{ id:"p",type:"paragraph" as const,runs:[{text:"x"}] }] };
+    for (const nativeFixed of [undefined,false,"true",true]) {
+      renderPages.mockResolvedValueOnce({ ...page, directContent:{ ...content,nativeFixed } as StudioDirectContent });
+      await viewer.refresh(direct);
+      expect(viewer.state.status).toBe(nativeFixed === true ? "ready" : "failed");
+      expect(viewer.state.directContent?.nativeFixed).toBe(nativeFixed === true ? true : undefined);
+    }
+    viewer.close();
+  });
+
   it("pairs each authoring print with its native snapshot without putting content on the page identity", async () => {
     const content = { baseHash: "a".repeat(64), blocks: [
       { id: "p", type: "paragraph" as const, runs: [{ text: "Changed" }] },

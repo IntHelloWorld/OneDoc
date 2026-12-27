@@ -47,8 +47,9 @@ pub(super) fn decode(
         .ok_or_else(|| "无效的 .od 文件：缺少 manifest.json".to_string())?;
     let manifest = super::legacy_guard::manifest(manifest_bytes)?;
     let protected = protection::is_protected(&manifest)?;
+    let native_slot = protection::requires_native_slot(&manifest);
     let embedded = entries.remove("template.dotx");
-    let (native_template, compiler_shell, bindings) = if protected {
+    let (native_template, compiler_shell, bindings) = if protected && !native_slot {
         let writing =
             crate::template_pkg::authoring::writing::open(embedded.as_deref().ok_or(LOCKED)?)?;
         (
@@ -66,6 +67,13 @@ pub(super) fn decode(
             None,
         )
     };
+    if native_slot
+        != native_template
+            .as_ref()
+            .is_some_and(protection::native_slot)
+    {
+        return Err(LOCKED.into());
+    }
     if native_template.as_ref().is_some_and(|entry| {
         entry.source_kind == crate::template_pkg::authoring::WRITING
             && entry.id != manifest.template_id
@@ -156,8 +164,8 @@ pub(super) fn decode(
         error: parse_error,
         native_template,
     };
-    if let Some(expected) = bindings {
-        protection::check_read(&mut payload, &entries, &expected)?;
+    if protected {
+        protection::check_read(&mut payload, &entries, bindings.as_ref())?;
     }
     super::legacy_guard::reject_multi_body_ids(&payload.document.blocks)?;
     Ok(Checked {
@@ -350,8 +358,11 @@ fn publish(
         }
         policy.validate_document(doc)?;
     }
-    let protected = guarded.is_some() || matches!(template_dotx, OdTemplateDotxWrite::Protect(..));
-    if !protected && doc.blocks.iter().any(DocBlock::has_field_refs) {
+    // Only the typed policy uses a v3 envelope. A native slot keeps its
+    // original v2 shell and declares its own capability below.
+    let typed = guarded.is_some_and(|c| c.compiler_shell.is_some())
+        || matches!(template_dotx, OdTemplateDotxWrite::Protect(..));
+    if !typed && doc.blocks.iter().any(DocBlock::has_field_refs) {
         return Err(LOCKED.into());
     }
     resolve_layout_overrides(template_snapshot, doc_overrides)?
@@ -432,7 +443,7 @@ fn publish(
         updated_at: saved_doc.updated_at.clone(),
     };
 
-    if protected {
+    if typed {
         manifest.format = protection::FORMAT.into();
         let policy = match template_dotx {
             OdTemplateDotxWrite::Protect(_, policy) => policy,
@@ -445,8 +456,6 @@ fn publish(
         manifest.required_capabilities = Some(protection::capabilities(policy));
     }
     let doc_xml = try_document_to_od_xml(&saved_doc.blocks, saved_doc.fields.as_ref())?;
-    let mut manifest_json = protection::manifest_json(&manifest, &saved_doc.blocks)?;
-    manifest_json.push('\n');
     let mut style_json = serde_json::to_string_pretty(&snapshot_norm)
         .map_err(|e| format!("序列化 style.json 失败: {e}"))?;
     style_json.push('\n');
@@ -462,10 +471,6 @@ fn publish(
     zip_entries.insert(
         "doc.xml".to_string(),
         (doc_xml.as_bytes().to_vec(), CompressionMethod::Stored),
-    );
-    zip_entries.insert(
-        "manifest.json".to_string(),
-        (manifest_json.into_bytes(), CompressionMethod::Stored),
     );
     zip_entries.insert(
         "overrides.json".to_string(),
@@ -512,7 +517,7 @@ fn publish(
     };
     let mut writing_template = None;
     if let Some(dotx_bytes) = embedded_dotx_bytes {
-        if !protected {
+        if !typed {
             let entry = read_dotx_entry_from_bytes(&dotx_bytes)?;
             if entry.source_kind == crate::template_pkg::authoring::WRITING {
                 if entry.id != snapshot_norm.id {
@@ -526,6 +531,22 @@ fn publish(
             (dotx_bytes, CompressionMethod::Stored),
         );
     }
+
+    let mut slot_revision = None;
+    if let Some(entry) = writing_template
+        .as_ref()
+        .filter(|e| protection::native_slot(e))
+    {
+        manifest.format = protection::FORMAT.into();
+        manifest.required_capabilities = Some(vec![protection::NATIVE_SLOT.into()]);
+        slot_revision = Some(entry.template_revision.as_deref().ok_or(LOCKED)?);
+    }
+    let mut manifest_json = protection::manifest_json(&manifest, &saved_doc.blocks, slot_revision)?;
+    manifest_json.push('\n');
+    zip_entries.insert(
+        "manifest.json".to_string(),
+        (manifest_json.into_bytes(), CompressionMethod::Stored),
+    );
 
     // Enforce the exact same archive entry count, per-entry 20 MiB, and total 64 MiB limits as read_od_file
     // BEFORE building the archive or modifying any target file on disk.
@@ -549,7 +570,7 @@ fn publish(
             .map_err(|e| format!("封装 .od 压缩包失败: {e}"))?;
     }
 
-    if protected {
+    if typed || slot_revision.is_some() {
         if !warnings.is_empty() {
             return Err(LOCKED.into());
         }

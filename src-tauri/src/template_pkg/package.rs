@@ -129,7 +129,7 @@ fn alloc_unique_rid(used: &mut HashSet<String>) -> String {
     }
 }
 
-fn ensure_rel_entry(
+pub(super) fn ensure_rel_entry(
     rels: &mut Vec<SanitizedRel>,
     used_rids: &mut HashSet<String>,
     rel_type: &str,

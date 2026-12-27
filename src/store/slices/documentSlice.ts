@@ -145,7 +145,7 @@ export function createDocumentSlice(
     const restored = norm.blocks === target.blocks ? target : { ...target, blocks: norm.blocks };
     if (reject(writingHistoryIssue(state, restored, reviewed))) return;
     const repr = deriveDocumentRepresentations({
-      includeIds: isProtectedWriting(state),
+      includeIds: !!protectedSource(state),
       doc: restored,
       kind: state.activeFileKind,
       fileName: state.activeFileName,
@@ -353,7 +353,7 @@ export function createDocumentSlice(
       migrateLegacyNum: true,
     });
     const reconciledBlocks =
-      nextDoc.id === prev.id && !isProtectedWriting(state)
+      nextDoc.id === prev.id && !protectedSource(state)
         ? reconcileBlockIds(prev.blocks, norm.blocks)
         : norm.blocks;
     const finalDoc: DocDocument = {
@@ -369,7 +369,7 @@ export function createDocumentSlice(
     const { rawText: nextRaw, odDocXml: nextOdXml } =
       deriveDocumentRepresentations({
         doc: finalDoc,
-        includeIds: isProtectedWriting(state),
+        includeIds: !!protectedSource(state),
         kind: state.activeFileKind,
         fileName: state.activeFileName,
         activeStyle,
@@ -448,7 +448,7 @@ export function createDocumentSlice(
     });
     const repr = deriveDocumentRepresentations({
       doc: nextDoc,
-      includeIds: isProtectedWriting(state),
+      includeIds: !!protectedSource(state),
       kind: state.activeFileKind,
       fileName: state.activeFileName,
       activeStyle,
@@ -616,11 +616,11 @@ export function createDocumentSlice(
       writingPolicy: protectedSource(state)?.policy,
       migrateLegacyNum: true,
     });
-    const reconciledBlocks = isProtectedWriting(state) ? norm.blocks : reconcileBlockIds(curDoc.blocks, norm.blocks);
+    const reconciledBlocks = protectedSource(state) ? norm.blocks : reconcileBlockIds(curDoc.blocks, norm.blocks);
     const nextFields = normalizeDocumentFields(parsed.fields);
     const canonicalXml = opts?.normalize
       ? serializeBlocksWithLineMap(reconciledBlocks, {
-          includeIds: isProtectedWriting(state),
+          includeIds: !!protectedSource(state),
           profile: activeStyle,
           ...(nextFields ? { fields: nextFields } : {}),
         }).xml

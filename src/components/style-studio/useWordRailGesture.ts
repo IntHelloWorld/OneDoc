@@ -4,6 +4,7 @@ import { pagePoint, sameScale, type PageTransform, type TargetKind } from "../..
 import type { RailPoint, RailRange } from "../../lib/studioPageMap/selection";
 import type { Point, StudioDirectContent } from "../../types/studioPageMap";
 import type { FieldLocation } from "./directFieldLocation";
+import { isNativeText } from "./directEditTarget";
 import type { RailWindow, StudioWordPages } from "./studioWordPages";
 
 export function canvasTransform(el: HTMLElement, generation: number): PageTransform {
@@ -240,9 +241,10 @@ function bind(
     if (!selection) return cancel("incomplete");
     if (!measure()) return;
     const authoring = sheet.pages.every(page => page.identity.mode === "authoring");
-    const editable = authoring && selection.editable;
+    const editable = authoring && selection.editable && (!content?.nativeFixed ||
+      (selection.units.length === 1 && isNativeText(content.blocks[selection.units[0].owner.unit!.ordinal])));
     if (editable && !viewer.canUse(sheet,selection)) return cancel("stale");
-    const assignable = authoring && !!content && viewer.canAssign(sheet,selection,content);
+    const assignable = authoring && !!content && !content.nativeFixed && viewer.canAssign(sheet,selection,content);
     release();
     // A native picker can outlive the modal, current sheet or even session.
     // Recheck the *original* selection and scroll-adjusted origins on return.
@@ -250,7 +252,7 @@ function bind(
       sheet.pages.every((p,i) => port.contains(p.canvas) && !changed(canvasTransform(p.canvas,zoom),i));
     const canEdit = () => editable && unchanged() && viewer.canUse(sheet,selection);
     const canAssign = () => assignable && unchanged() && viewer.canAssign(sheet,selection,content);
-    const canReview = authoring && content && !assignable && viewer.canAssign(sheet,selection,content,true)
+    const canReview = authoring && content && !content.nativeFixed && !assignable && viewer.canAssign(sheet,selection,content,true)
       ? () => unchanged() && viewer.canAssign(sheet,selection,content,true) : undefined;
     const sourceCurrent = sheet.pages.every(page => page.identity.mode === "reference") ? unchanged : undefined;
     show({ selection, editable, assignable, hover: selection.focus, canEdit, canAssign, canReview, sourceCurrent });

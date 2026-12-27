@@ -62,6 +62,9 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
     studio.draft, studio.baseTemplate, history.bodyEdited ? undefined : sourceBody,
   ), [studio.draft, studio.baseTemplate, master, history.bodyEdited, sourceBody]);
   const saveCopy = master?.sourceKind === "multibody_master" || !!history.changes?.operations.some(o => o.type === "applyRange");
+  const nativeFixed = !!history.changes?.sourceRange || !!page?.content.nativeFixed ||
+    (master?.sourceKind === "direct_master" && master.slotMeta?.kind === "bodyTag" &&
+      (master.slotMeta.hasPrefix || master.slotMeta.hasSuffix));
   const closeReset = useStudioConfirmationFocus(resetting);
   const closeSettings = () => {
     setEditingPage(undefined);
@@ -113,6 +116,8 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
                     : master ? <Check size={12} className="text-emerald-600" /> : null}
                   {status}
                 </div>}
+                {nativeFixed && !reviewing && <span className="whitespace-nowrap rounded bg-blue-50 px-1.5 py-0.5 text-xs text-blue-800"
+                  data-testid="studio-native-fixed">原稿划区 · 仅正文可写</span>}
               </div>
               {reviewing ? <div className="truncate text-xs text-slate-600" title={label}>{label}</div>
                 : !empty && <input aria-label="模板名称" data-testid="studio-direct-name" value={studio.draft.name}
@@ -122,6 +127,12 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
             </div>
           </div>
           {reviewing ? <div className="flex items-center gap-1">
+            {history.undoSource && <button type="button" className={tool} onClick={history.undo}
+              disabled={busy || !session || !!invalid} aria-label="撤销" title="撤销重置 (Ctrl+Z)">
+              <Undo2 size={16} />撤销重置</button>}
+            {history.redoSource && <button type="button" className={tool} onClick={history.redo}
+              disabled={busy || !session || !!invalid} aria-label="重做" title="重做划区 (Ctrl+Y)">
+              <Redo2 size={16} />重做划区</button>}
             <button type="button" data-testid="studio-source-range-pick" className={tool} disabled={busy}
               onClick={() => void pick(true)}><FolderOpen size={15} />更换原稿</button>
             <button type="button" data-testid="studio-source-range-exit" className={UI_BTN_SECONDARY_CLS}
@@ -202,7 +213,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
               </div>
             ) : (
               <DirectStudioCanvas onPageSource={setPage} session={session} profile={profile} view={view} onReadyChange={setReady}
-                reviewSource={reviewing && !invalid}
+                reviewSource={reviewing && !invalid ? history.acceptSource : undefined}
                 onReviewSource={!reviewing && source && !invalid && !history.changes ? enterReview : undefined}
                 changes={history.changes} restoreId={history.restoreId} restoreRange={history.restoreRange}
                 onCommitCells={history.commitCells}
@@ -218,10 +229,10 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
               <button type="button" className={tool} aria-label="收起模板属性" onClick={closeProperties}><X size={15} /></button>
             </div>
             <button type="button" ref={settingsButton} className={row + " mb-4 bg-blue-50 text-blue-800"}
-              data-testid="studio-page-settings" disabled={busy || changed || !page}
-              title={page ? "调整整份模板或单节版式、标题编号和目录" : "请在当前模板页面完成排版后设置"}
+              data-testid="studio-page-settings" disabled={nativeFixed || busy || changed || !page}
+              title={nativeFixed ? "原稿划区模板保留原有版式" : page ? "调整整份模板或单节版式、标题编号和目录" : "请在当前模板页面完成排版后设置"}
               onClick={() => {
-                if (!page?.current()) return;
+                if (nativeFixed || !page?.current()) return;
                 setEditingPage(page);
                 controls.setEditing(true);
               }}>
@@ -247,7 +258,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
               <button type="button" disabled={busy} onClick={() => void pick()} data-testid="studio-direct-pick" className={row}>
                 <FolderOpen size={15} />从其他 Word 文档制作模板
               </button>
-              {path && <button type="button" className={row} onClick={legacy} disabled={busy} data-testid="studio-legacy-mode">
+              {path && !nativeFixed && <button type="button" className={row} onClick={legacy} disabled={busy} data-testid="studio-legacy-mode">
                 <ChevronRight size={15} />传统划区制模
               </button>}
             </div>
@@ -255,7 +266,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
         </div>
       </section>
 
-      {editingPage && page === editingPage && <DirectPageSettings content={page.content} profile={profile}
+      {!nativeFixed && editingPage && page === editingPage && <DirectPageSettings content={page.content} profile={profile}
         library={master && session && "ordinaryBlocks" in session && session.ordinaryBlocks
           ? { blocks: session.ordinaryBlocks, profile: master.profile } : undefined}
         onCancel={closeSettings} onApply={(next, operations) => {
@@ -267,7 +278,9 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
       <ModalDialog open={resetting} onClose={() => setResetting(false)} layer="confirm" size="sm"
         ariaLabelledBy="studio-direct-reset-title" panelClassName="p-6">
         <h2 id="studio-direct-reset-title" className="text-sm font-semibold">重置模板修改？</h2>
-        <p className="mb-5 mt-2 text-sm leading-6 text-slate-600">模板内容、固定范围、填写项、样式、名称和说明将恢复到打开时的状态。重置后仍可撤销。</p>
+        <p className="mb-5 mt-2 text-sm leading-6 text-slate-600">{history.changes?.sourceRange
+          ? "将撤回划区和全部草稿修改，返回只读原稿。重置后仍可撤销。"
+          : "模板内容、固定范围、填写项、样式、名称和说明将恢复到打开时的状态。重置后仍可撤销。"}</p>
         <div className="flex justify-end gap-2">
           <button type="button" ref={closeReset} className={UI_BTN_SECONDARY_CLS} onClick={() => setResetting(false)}>取消</button>
           <button type="button" className={UI_BTN_COBALT_CLS} onClick={() => {
@@ -278,6 +291,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
         </div>
       </ModalDialog>
       <StudioOverlayModals
+        nativeFixed={nativeFixed}
         exampleCount={retainedExamples(session && "exampleIds" in session ? session.exampleIds : undefined, history.changes)}
         studio={studio} profile={profile} directAuthoring directChanges={history.changes} studioSessionId={changed || reviewing ? undefined : session?.sessionId}
         reviewedRevision={master?.templateRevision}

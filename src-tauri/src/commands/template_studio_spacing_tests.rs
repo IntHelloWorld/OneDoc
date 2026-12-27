@@ -151,6 +151,7 @@ fn line_based_spacing_checks_native_heading_ids_on_every_path_that_uses_them() {
             &mut preset_modern_report(),
             &mut Default::default(),
             mode,
+            None,
         );
         if mode != Some("suppress") {
             let err = result.unwrap_err();

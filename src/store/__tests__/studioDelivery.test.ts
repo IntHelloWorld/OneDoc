@@ -91,6 +91,77 @@ beforeEach(() => {
 });
 
 describe("Direct masters and writing snapshots", () => {
+  it("keeps native fixed edges pinned through edits, Agent review, undo and save", async () => {
+    const native: DotxTemplateEntry = { ...writing, fields: undefined,
+      slotMeta:{ kind:"bodyTag",hasPrefix:true,hasSuffix:true,slotSectionIndex:0,
+        prefixFlow:"inlineFlow",suffixFlow:"inlineFlow" } };
+    const manifest = { format:"onedoc-protected-document",schemaVersion:1,docId:"a",title:"A",
+      requiredCapabilities:["native-slot-v1"],
+      templateId:native.id,templateName:native.name,templateHash:"style",updatedAt:"today" };
+    const paragraph = (text: string) => ({ type:"paragraph" as const,id:"draft",runs:[{text}] });
+    const doc = { ...store().document,blocks:[paragraph("Editable")] };
+    useAppStore.setState({
+      document:doc, activeNativeTemplate:native, odManifest:manifest, odDiskRevision:"disk",
+      dotxTemplates:[], autoSaveEnabled:false, styleStudioOpen:false,
+    });
+    const preset = BUILTIN_STYLE_PRESETS[0];
+    expect(store().switchDocumentTemplate(preset.id)).toBe(false);
+    expect(store().applyStyleToCurrentDoc(preset)).toBe(false);
+    expect(store().pendingClearDotxOnSave).toBe(false);
+    expect(store().activeNativeTemplate).toBe(native);
+    const section = { type:"section_break" as const,id:"split" };
+    expect(store().updateDocument({ ...doc,blocks:[...doc.blocks,section] })).toBe(false);
+    expect(store().applyAgentProposal("Invalid", [paragraph("Edited"),section])).toContain("OD_PROTECTED");
+    expect(store().pendingDiff).toBeNull();
+    expect(store().applyAgentProposal("Update", [paragraph("Proposed")])).toBeNull();
+    store().acceptAllDiffs();
+    expect(store().odDocXml).toContain("Proposed");
+    expect(store().odDocXml).not.toContain('id="draft"');
+    await store().undo();
+    expect(store().odDocXml).toContain("Editable");
+    expect(store().updateOdDocXml(store().odDocXml.replace("Editable","Edited"))).toBe(true);
+    bridge.writeOdFile.mockImplementationOnce(async (path: string, document: DocDocument) => ({
+      path, document, manifest, assets:{}, warnings:[], writingTemplate:native, diskRevision:"saved",
+      docXml:store().odDocXml,
+    }));
+    expect(await store().saveActiveFile()).toBe(true);
+    expect(bridge.writeOdFile.mock.calls[0][7]).toMatchObject({
+      expectedDiskRevision:"disk", nativeTemplateId:native.id, nativeShellHash:native.shellHash,
+      nativeTemplateRevision:native.templateRevision,
+    });
+    expect(store().odDiskRevision).toBe("saved");
+    expect(store().activeNativeTemplate).toBe(native);
+  });
+
+  it("rejects either missing side of the native-slot binding before recovery", async () => {
+    const native = { ...writing,slotMeta:{kind:"bodyTag",hasPrefix:true,hasSuffix:true,slotSectionIndex:0} };
+    const manifest = { format:"onedoc-protected-document",schemaVersion:1,docId:"a",templateId:native.id,
+      requiredCapabilities:["native-slot-v1"] };
+    for (const broken of [
+      { manifest },
+      { manifest, nativeTemplate:writing },
+      { manifest:{ ...manifest,requiredCapabilities:["native-slot-v1","inline-fields-v1"] },nativeTemplate:native },
+      { manifest:{ ...manifest,format:"onedoc-document",requiredCapabilities:undefined },nativeTemplate:native },
+    ]) {
+      bridge.readOdFile.mockResolvedValueOnce({ path:node.path,document:store().document,docXml:store().odDocXml,
+        templateSnapshot:native.profile,diskRevision:"disk",docOverrides:{},assets:{},warnings:[],...broken });
+      await store().openFileNode(node);
+      expect(store().activeNativeTemplate).toBe(original);
+      expect(bridge.loadRecoveryDraft).not.toHaveBeenCalled();
+    }
+  });
+
+  it("allows changing a style-only writing snapshot and a legacy body tag", () => {
+    for (const template of [
+      { ...original,slotMeta:{ kind:"bodyTag" as const,hasPrefix:true,hasSuffix:false,slotSectionIndex:0 } },
+      { ...writing,slotMeta:{ kind:"styleOnly" as const,hasPrefix:false,hasSuffix:false,slotSectionIndex:0 } },
+    ]) {
+      useAppStore.setState({activeNativeTemplate:template,autoSaveEnabled:false});
+      expect(store().switchDocumentTemplate(BUILTIN_STYLE_PRESETS[0].id)).toBe(true);
+      expect(store().pendingClearDotxOnSave).toBe(true);
+    }
+  });
+
   it("publishes only the native writing projection through the first change, undo and recovery", async () => {
     const library = {
       ...master, templateRevision: "authoring", exampleCount: 2,

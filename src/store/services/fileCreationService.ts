@@ -1,4 +1,4 @@
-import { isProjectionMaster, isProtectedWriting, isWritingSnapshot, STALE_WRITING_ERROR, writingContextIssue } from "../../lib/writingPolicy";
+import { isNativeSlot, isProjectionMaster, isProtectedWriting, isWritingSnapshot, STALE_WRITING_ERROR, writingContextIssue } from "../../lib/writingPolicy";
 import { deepEqual } from "../../lib/style/pointer";
 import {
   BUILTIN_STYLE_PRESETS,
@@ -268,6 +268,9 @@ export function createFileCreationActions(
               templateSnapshot: writing?.profile ?? templateSnap, docOverrides: {},
             });
             if (invalid) throw new Error(invalid);
+            if (direct && (matchedNativeDotx?.slotMeta?.kind === "bodyTag") !== isNativeSlot(writing)) {
+              throw new Error(STALE_WRITING_ERROR);
+            }
             if (direct !== Boolean(writing) || (direct && (!isWritingSnapshot(writing) ||
                 writing.id !== templateSnap.id || writing.profile.id !== writing.id ||
                 !writing.templateRevision || !writing.shellHash || !saved.diskRevision ||

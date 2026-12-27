@@ -14,6 +14,7 @@ import type { useStyleStudioDraft } from "./useStyleStudioDraft";
 export interface StudioOverlayModalsProps {
   profile: StyleProfile;
   directChanges?: StudioDirectChanges;
+  nativeFixed?: boolean;
   exampleCount?: number;
   directAuthoring: boolean;
   studio: ReturnType<typeof useStyleStudioDraft>;
@@ -37,7 +38,7 @@ export interface StudioOverlayModalsProps {
 }
 
 export function StudioOverlayModals({
-  studio, profile, directAuthoring, directChanges, exampleCount,
+  studio, profile, directAuthoring, directChanges, nativeFixed, exampleCount,
   studioSessionId, reviewedRevision, fieldRevision, fieldEdits, pendingDraft, previewStale, replacementReview,
   zoneSelection,
   extractionSourcePath,
@@ -135,6 +136,7 @@ export function StudioOverlayModals({
         open={Boolean(studio.saveDialog)}
         directAuthoring={directAuthoring}
         directChanges={directChanges}
+        nativeFixed={nativeFixed}
         exampleCount={exampleCount}
         forceCopy={studio.saveDialog === "copy"}
         interiorSave={studio.matchedDraftNativeTemplate?.sourceKind === "multibody_master" ||

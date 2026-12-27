@@ -33,6 +33,12 @@ export function isFixed(content: StudioDirectContent, id: string): boolean {
   return !!edges && (edges.prefixIds.includes(id) || edges.suffixIds.includes(id));
 }
 
+/** Native material outside the writable slot is never an editable block. */
+export function isNativeText(block?: DocBlock) {
+  return block?.type === "heading" || block?.type === "title" || block?.type === "subtitle"
+    || (block?.type === "paragraph" && !block.artwork);
+}
+
 export function boundary(text: string, index: number) {
   return index === text.length || segments.segment(text).containing(index)?.index === index;
 }

@@ -415,6 +415,7 @@ async fn direct_edits_use_the_pinned_word_baseline_and_never_queue_a_stale_plan(
     let draft = req.direct_draft.as_mut().unwrap();
     draft.effective_profile.name = "Edited".into();
     draft.changes = Some(crate::models::StudioDirectChanges {
+        source_range: None,
         base_hash: observed.base_hash.clone(),
         operations: vec![crate::models::StudioDirectOperation::Update {
             index: 0,

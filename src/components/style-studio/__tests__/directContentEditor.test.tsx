@@ -97,7 +97,7 @@ function mappedSheet(seq: number, empty: boolean) {
 }
 
 function fixture(blocks: DocBlock[] = [paragraph,table,image], protection?: StudioDirectContent["protection"],
-  form?: StudioDirectContent["form"]) {
+  form?: StudioDirectContent["form"], nativeFixed?: boolean) {
   const geometry = { top: 20, scale: 1, live: true, allowed: true };
   let port: HTMLDivElement;
   function refresh(seq: number, blocks: DocBlock[]): StudioWordPageState {
@@ -106,7 +106,7 @@ function fixture(blocks: DocBlock[] = [paragraph,table,image], protection?: Stud
     page.canvas.getBoundingClientRect = () => new DOMRect(50,geometry.top-(port?.scrollTop ?? 0),
       200*geometry.scale,240*geometry.scale);
     return { page, railWindow: blocks.length ? sheet : undefined, status: "ready", stale: false,
-      directContent: { baseHash: "fixture",blocks,protection,form } };
+      directContent: { baseHash: "fixture",blocks,protection,form,nativeFixed } };
   }
   let state = refresh(1,blocks);
   const viewer = {
@@ -159,6 +159,32 @@ const pair = {
     { blockId:"details",key,occurrenceId:"o_"+"b".repeat(32),cell:{row:0,col:1},start:0,end:2 },
   ],
 };
+
+describe("a writable slot within retained native material", () => {
+  it("allows heading text only and leaves tables, pictures and multi-block ranges read-only", () => {
+    const heading: DocBlock = { id:"letter", type:"heading", level:2, text:"Item" };
+    const { click,port,commit,viewer } = fixture([heading,table,image],undefined,undefined,true);
+    expect(screen.queryByTestId("studio-edit-insert")).toBeNull();
+    for (const y of [80,145]) {
+      click(y);
+      expect(port.dataset.editable).toBe("false");
+      expect(by("toolbar").querySelectorAll("button")).toHaveLength(0);
+    }
+    click(40);
+    fireEvent.keyDown(port,{ key:"ArrowDown",shiftKey:true });
+    expect(port.dataset.members).toBe("7,8");
+    expect(by("toolbar").querySelectorAll("button")).toHaveLength(0);
+    click(40);
+    expect(by("toolbar").querySelectorAll("button")).toHaveLength(1);
+    press("open");
+    change("text","New title");
+    press("confirm");
+    expect(commit).toHaveBeenCalledWith({
+      type:"update",index:0,id:"letter",block:expect.objectContaining({ ...heading,text:"New title" }),
+    });
+    expect(viewer.canAssign).not.toHaveBeenCalled();
+  });
+});
 
 describe("template field authoring", () => {
   it("preselects a verified repeated glyph and creates an independent field with the same label", () => {

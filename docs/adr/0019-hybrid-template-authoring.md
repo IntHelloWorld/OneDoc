@@ -1,6 +1,6 @@
 # ADR-0019 · Select writing regions before converting a Word document
 
-- **Status** Accepted as a design decision. Hybrid authoring is planned. This record introduces no reader, file version or command.
+- **Status** Accepted. One single-section slot is implemented. The broader combinations below remain planned.
 - **Date** 2026-12
 - **Partially supersedes** [ADR-0015](./0015-direct-template-authoring.md) on the scope and order of conversion for an explicitly chosen source range.
 - **Related specifications** [Studio workflow](../specs/TEMPLATE_AUTHORING.md), [Word packaging](../specs/STYLE_AND_OOXML.md), [writing documents](../specs/OD_FORMAT_AND_ODXML.md)
@@ -35,6 +35,8 @@ Reusing the slot does not license a new meaning for an old format.
 | [Multi-body masters and snapshots](../specs/STYLE_AND_OOXML.md#multi-body-masters-and-snapshots) | Preserve v4 typed owners, policy, capabilities and exact inventory. Existing documents keep their original reader and writer. |
 
 Test master and writing formats separately. Reuse an existing format only if its unchanged reader and writer preserve every required property and enforce every permission on reopen. A master combining native sides with editable starting blocks beyond those guarantees needs a separately versioned contract. Require explicit purpose, version and capabilities for new representations, including a new writing format when necessary. Prove that older readers refuse unsupported packages without modifying them. Reject missing or unknown capabilities, stale snapshots and incompatible upgrades before recovery, Agent access or replacement. Never silently downgrade.
+
+**Single-slot implementation.** The v3 master explicitly opts into `nativeSlotVersion: 1`. It contains only the selected ordinary initial blocks and a checked v2 `direct_writing` shell with a physical `bodyTag`. A detached document uses the protected manifest with the sole capability `native-slot-v1`. Its disk-only `nativeSlotRevision` binds the exact embedded writing shell. A missing shell, different revision, unsupported capability or inconsistent slot fails before the editable document opens. This preserves the existing ordinary document vocabulary and prevents a reader from silently dropping the fixed material. The [package specification](../specs/STYLE_AND_OOXML.md#direct-authoring-masters) describes the supported grammar and the older readers' rejection paths.
 
 ### Deliver additional permissions independently
 

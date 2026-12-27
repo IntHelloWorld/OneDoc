@@ -39,6 +39,7 @@ pub(in crate::render_service::studio_session) struct SourcePrint {
     input: String,
     pdf: String,
     members: BTreeMap<usize, Member>,
+    pending: std::sync::Mutex<Option<Review>>,
 }
 
 impl SourcePrint {
@@ -50,6 +51,7 @@ impl SourcePrint {
             input: page.input_sha256.clone(),
             pdf: page.pdf_sha256.clone(),
             members: members(page.layout.as_ref()?),
+            pending: Default::default(),
         })
     }
 
@@ -107,6 +109,7 @@ impl SourcePrint {
             previous = Some(member);
         }
         Ok(Review {
+            review_id: uuid::Uuid::new_v4().to_string(),
             start_child_idx: start,
             end_child_idx_exclusive: end,
             total_children: total,
@@ -264,7 +267,109 @@ impl TemplateStudioSessionManager {
             if !Arc::ptr_eq(&print, &printed()?) {
                 return Err(STALE.into());
             }
+            *print.pending.lock().map_err(|_| STALE)? = Some(review.clone());
             Ok(review)
+        })
+    }
+
+    /// A cancellation can arrive before or just after confirmation. Never
+    /// disturb a newer review on the same print or an unrelated history item.
+    pub(crate) fn discard_studio_source_range(
+        &self,
+        session_id: &str,
+        field_revision: u64,
+        review_id: &str,
+    ) -> Result<(), String> {
+        let guard = self.inner.lock().map_err(|_| STALE)?;
+        let Some(entry) = guard.sessions.get(session_id) else {
+            return Ok(());
+        };
+        if entry.fields.revision != field_revision {
+            return Ok(());
+        }
+        if let Some(print) = &entry.source_print {
+            let mut pending = print.pending.lock().map_err(|_| STALE)?;
+            if pending
+                .as_ref()
+                .is_some_and(|review| review.review_id == review_id)
+            {
+                *pending = None;
+            }
+        }
+        entry
+            .fields
+            .source_ranges
+            .lock()
+            .map_err(|_| STALE)?
+            .retain(|_, receipt| receipt.review_id != review_id);
+        Ok(())
+    }
+
+    /// Keep the reference proof separate from the receipt used by draft history.
+    /// A failed preflight changes neither the selection nor the authoring draft.
+    pub(crate) fn confirm_studio_source_range(
+        &self,
+        input: crate::models::ConfirmStudioSourceRangeRequest,
+    ) -> Result<crate::models::StudioDirectChanges, String> {
+        let req = input.source;
+        let review = input.review;
+        self.with_fields(&req.session_id, req.field_revision, |fields| {
+            let span = review.start_child_idx..review.end_child_idx_exclusive;
+            let print = {
+                let guard = self.inner.lock().map_err(|_| STALE)?;
+                current(
+                    guard.sessions.get(&req.session_id).ok_or(STALE)?,
+                    fields,
+                    &req,
+                )?
+            };
+            if print.pending.lock().map_err(|_| STALE)?.as_ref() != Some(&review)
+                || !req.children.iter().copied().eq(span.clone())
+            {
+                return Err(STALE.into());
+            }
+            let style = crate::render_service::studio_authoring::native_layout_key(
+                &input.effective_profile,
+            );
+            let base_hash = crate::render_service::studio_authoring::preflight_source_range(
+                fields,
+                input.effective_profile,
+                input.heading_numbering_mode.as_deref(),
+                span.clone(),
+            )?;
+            let guard = self.inner.lock().map_err(|_| STALE)?;
+            let active = current(
+                guard.sessions.get(&req.session_id).ok_or(STALE)?,
+                fields,
+                &req,
+            )?;
+            if !Arc::ptr_eq(&print, &active) {
+                return Err(STALE.into());
+            }
+            let mut pending = print.pending.lock().map_err(|_| STALE)?;
+            let mut receipts = fields.source_ranges.lock().map_err(|_| STALE)?;
+            if pending.as_ref() != Some(&review) {
+                return Err(STALE.into());
+            }
+            if receipts.len() >= 256 {
+                return Err("本次会话选区记录已满，请保存模板后重新打开".into());
+            }
+            let token = uuid::Uuid::new_v4().to_string();
+            receipts.insert(
+                token.clone(),
+                super::super::fields::ConfirmedSourceRange {
+                    review_id: review.review_id,
+                    span,
+                    style,
+                    mode: input.heading_numbering_mode,
+                },
+            );
+            *pending = None;
+            Ok(crate::models::StudioDirectChanges {
+                base_hash,
+                source_range: Some(token),
+                operations: vec![],
+            })
         })
     }
 }

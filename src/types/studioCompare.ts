@@ -141,7 +141,15 @@ export interface StudioSourceRangeRequest {
   children: number[];
 }
 
+export interface ConfirmStudioSourceRangeRequest {
+  source: StudioSourceRangeRequest;
+  review: StudioSourceRangeReview;
+  effectiveProfile: StyleProfile;
+  headingNumberingMode?: string;
+}
+
 export interface StudioSourceRangeReview {
+  reviewId: string;
   startChildIdx: number;
   endChildIdxExclusive: number;
   totalChildren: number;

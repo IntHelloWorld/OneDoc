@@ -1,8 +1,10 @@
-//! Explicit, all-or-nothing conversion for an unmarked template. This does
-//! not reuse the role clustering or the lossy diagnostic document.
+//! Explicit, all-or-nothing conversion of an ordinary body or a reviewed
+//! interval. Fixed edges never enter the converter or consume layout IDs.
 mod evidence;
 mod run_switches;
 mod table;
+#[cfg(test)]
+mod tests;
 
 use super::doc_parser::parse_document_xml;
 use super::equation_import::EquationImport;
@@ -16,9 +18,10 @@ use crate::common::xml::escape_xml_attr;
 use crate::models::{DocBlock, PictureLayout, StyleProfile, TextRun};
 use crate::ooxml::package::{parse_document_rels, DocumentRels, DocxPackage, ImageReadOutcome};
 use crate::template_pkg::{
-    body_regions::parse_raw_body_children, inspect_docx_body_structure_bytes,
-    MAX_DOTX_ARCHIVE_BYTES,
+    authoring::validate_native_span, body_regions::parse_raw_body_children,
+    inspect_docx_body_structure_bytes, MAX_DOTX_ARCHIVE_BYTES,
 };
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 struct Source {
@@ -348,16 +351,20 @@ pub(crate) fn convert_ordinary_content(
     bytes: &[u8],
     profile: &mut StyleProfile,
 ) -> Result<Vec<DocBlock>, String> {
-    convert_for_review(bytes, profile, &mut std::collections::BTreeMap::new(), None)
+    convert_for_review(bytes, profile, &mut BTreeMap::new(), None, None)
 }
 
 pub(crate) fn convert_for_review(
     bytes: &[u8],
     profile: &mut StyleProfile,
-    prior: &mut std::collections::BTreeMap<usize, Vec<String>>,
+    prior: &mut BTreeMap<usize, Vec<String>>,
     mode: Option<&str>,
+    selection: Option<std::ops::Range<usize>>,
 ) -> Result<Vec<DocBlock>, String> {
-    let report = inspect_docx_body_structure_bytes(bytes)?;
+    let report = match &selection {
+        Some(range) => validate_native_span(bytes, range.start, range.end)?,
+        None => inspect_docx_body_structure_bytes(bytes)?,
+    };
     let mut pkg = DocxPackage::from_snapshot(bytes)?;
     let xml = pkg.read_xml("word/document.xml")?.ok_or("缺少文档正文")?;
     let (doc, body, children, _) = parse_raw_body_children(&xml)?;
@@ -371,6 +378,7 @@ pub(crate) fn convert_for_review(
     if children.len() != report.total_top_level_children {
         return Err("无法核对原文全部内容".into());
     }
+    let range = selection.unwrap_or(0..children.len());
     let mut source = Source::open(
         pkg,
         bytes,
@@ -379,8 +387,9 @@ pub(crate) fn convert_for_review(
     )?;
     let mut working = profile.clone();
     let mut blocks = Vec::new();
-    let mut i = 0;
-    while i < children.len() {
+    let mut caches = BTreeMap::new();
+    let mut i = range.start;
+    while i < range.end {
         let at = |reason: String| format!("无法直接保存正文第 {} 项：{reason}", i + 1);
         if let Some(toc) = report
             .toc_notices
@@ -388,14 +397,14 @@ pub(crate) fn convert_for_review(
             .find(|n| n.range.start_child_idx == i)
         {
             let end = toc.range.end_child_idx_exclusive;
-            if end <= i || end > children.len() {
+            if end <= i || end > range.end {
                 return Err(at("目录范围无效".into()));
             }
             blocks.push(
                 evidence::contents(
                     &children[i..end],
                     id(),
-                    prior.entry(blocks.len()).or_default(),
+                    caches.entry(blocks.len()).or_default(),
                 )
                 .map_err(at)?,
             );
@@ -407,6 +416,9 @@ pub(crate) fn convert_for_review(
         }
     }
     working.validate_layout_references(&blocks)?;
+    for (index, rows) in caches {
+        prior.entry(index).or_default().extend(rows);
+    }
     *profile = working;
     Ok(blocks)
 }

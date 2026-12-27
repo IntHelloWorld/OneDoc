@@ -6,6 +6,7 @@ import { useAppStore } from "../../store/useAppStore";
 import type { DotxTemplateEntry, StyleProfile } from "../../types/style";
 import { getModalStackDepth } from "../common/ModalDialog";
 import { fixedGrid, type CellOperation } from "./directCellPlan";
+import { isNativeText } from "./directEditTarget";
 import { applyStyleChange, type DirectStyleChange } from "./directStyleCapture";
 import type { useStyleStudioDraft } from "./useStyleStudioDraft";
 import { useStudioWindowClose } from "./useStudioHistory";
@@ -51,8 +52,12 @@ function appendChanges(
   if (changes && changes.baseHash !== content.baseHash) {
     throw new Error("模板内容已更改，请重新选择。");
   }
+  if ((changes?.sourceRange && !content.nativeFixed) || (content.nativeFixed && added.some(op =>
+    op.type !== "update" || !isNativeText(content.blocks[op.index]) || op.block.type !== content.blocks[op.index].type))) {
+    throw new Error("当前草稿只支持修改可写区内的段落和标题文字。");
+  }
   const operations = changes ? [...changes.operations, ...added] : added;
-  const next = { baseHash: content.baseHash, operations };
+  const next = { ...changes, baseHash: content.baseHash, operations };
   if (operations.length > 256 || new TextEncoder().encode(JSON.stringify(next)).length > 16 * 1024 * 1024) {
     throw new Error("本轮编辑内容过多，请先保存模板，重新打开后继续编辑。");
   }
@@ -61,7 +66,7 @@ function appendChanges(
 
 // A focused input is one edit. Compare the authored values so typing and then
 // erasing an alteration does not leave a phantom undo step.
-function useDirectHistory(studio: Studio) {
+function useDirectHistory(studio: Studio, switchSource: () => void) {
   const { draft, setDraft } = studio;
   const [opened] = useState(draft);
   const [history, setHistory] = useState<History>({ past: [], future: [] });
@@ -72,6 +77,7 @@ function useDirectHistory(studio: Studio) {
 
   function apply(next: EditState) {
     const { profile, ...rest } = next;
+    if (rest.changes?.sourceRange !== content.changes?.sourceRange) switchSource();
     setContent(rest);
     if (profile !== draft) setDraft(profile);
   }
@@ -119,6 +125,7 @@ function useDirectHistory(studio: Studio) {
   }
 
   function applyPage(snapshot: StudioDirectContent, profile: StyleProfile, operations: StudioDirectOperation[]) {
+    if (snapshot.nativeFixed || content.changes?.sourceRange) throw Error("原稿划区模板不支持调整版式。");
     const changes = operations.length ? appendChanges(content.changes, snapshot, operations) : content.changes;
     record({ profile: { ...draft, numbering: profile.numbering }, changes });
   }
@@ -149,6 +156,12 @@ function useDirectHistory(studio: Studio) {
   }
 
   return {
+    acceptSource(changes: StudioDirectChanges) {
+      if (current.changes || !changes.sourceRange) throw Error("原稿已改变，请重新划区。");
+      record({ profile: draft, changes });
+    },
+    undoSource: !!history.past.at(-1)?.changes?.sourceRange,
+    redoSource: !!history.future.at(-1)?.changes?.sourceRange,
     change, finish, opened, commit, commitCells, applyStyle, applyPage, changes: content.changes, restoreId: content.restoreId, restoreRange: content.restoreRange,
     canUndo: Boolean(history.past.length), canRedo: Boolean(history.future.length),
     undo: () => restore(true), redo: () => restore(false),
@@ -160,15 +173,18 @@ function useDirectHistory(studio: Studio) {
 export function useDirectStudioControls(
   studio: Studio, master: DotxTemplateEntry | undefined, ready: boolean, hasSourceBody = false,
 ) {
-  const history = useDirectHistory(studio);
+  const [chosenView, setView] = useState<StudioPageMode>("authoring");
+  const [properties, setProperties] = useState(false);
+  const history = useDirectHistory(studio, () => {
+    setProperties(false);
+    setView("authoring");
+  });
   const externalDirty = !!history.changes || (hasSourceBody && !!history.bodyEdited);
   const dirty = studio.isDirtyDraft || externalDirty;
   studio.externalDirtyRef.current = externalDirty;
   const [inspectSource, setInspectSource] = useState(false);
-  const reviewing = !master && (studio.sourceFirst || inspectSource);
-  const [chosenView, setView] = useState<StudioPageMode>("authoring");
+  const reviewing = !master && !history.changes?.sourceRange && (studio.sourceFirst || inspectSource);
   const view = reviewing ? "reference" : chosenView;
-  const [properties, setProperties] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [operation, setOperation] = useState<"pick" | "create">();
   const [error, setError] = useState("");
@@ -249,15 +265,16 @@ export function useDirectStudioControls(
         else if (view !== "authoring") setView("authoring");
         else studio.requestReturnToWorkspace();
       }
-      if (reviewing || !(event.ctrlKey || event.metaKey)) return;
+      if (!(event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
       if (key === "s" && !event.shiftKey) {
         event.preventDefault();
         save();
       } else if (ready && (key === "z" || key === "y")) {
         event.preventDefault();
-        if (key === "y" || event.shiftKey) history.redo();
-        else history.undo();
+        if (key === "y" || event.shiftKey) {
+          if (!reviewing || history.redoSource) history.redo();
+        } else if (!reviewing || history.undoSource) history.undo();
       }
     }
     window.addEventListener("keydown", keys);

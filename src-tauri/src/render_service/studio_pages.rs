@@ -447,6 +447,8 @@ impl TemplateStudioSessionManager {
                             master.bytes,
                             projection,
                             authoring.then_some(StudioDirectContent {
+                                native_fixed: master.shell.slot_meta.kind
+                                    == crate::models::TemplateSlotKind::BodyTag,
                                 owners: master.owners,
                                 table_layouts: master.effective_profile.table_layouts,
                                 settings: master.settings,

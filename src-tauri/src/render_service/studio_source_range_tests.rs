@@ -24,7 +24,13 @@ fn source_first_keeps_only_an_in_memory_snapshot_and_structural_metadata() {
     manager
         .with_fields(&session.session_id, 0, |fields| {
             assert!(fields.current(None).is_err());
-            assert!(fields.direct_draft_id().is_err());
+            assert!(crate::render_service::studio_authoring::prepare(
+                fields,
+                preset_modern_report(),
+                None,
+                None
+            )
+            .is_err());
             Ok(())
         })
         .unwrap();
@@ -131,6 +137,7 @@ fn fixture() -> (Request, SourcePrint, Vec<u8>) {
     };
     let bytes = crate::docx_compiler::compile_docx_bytes(&doc, &preset_modern_report()).unwrap();
     let print = SourcePrint {
+        pending: Default::default(),
         input: request.input_sha256.clone(),
         pdf: request.pdf_sha256.clone(),
         members: members(&StudioWordLayout {
@@ -145,9 +152,11 @@ fn fixture() -> (Request, SourcePrint, Vec<u8>) {
 fn reviews_all_physical_members_and_rejects_split_or_displaced_content() {
     let (mut req, mut print, bytes) = fixture();
     let mut report = inspect_native_boundaries(&bytes).unwrap();
+    let review = print.check(&req, &report).unwrap();
     assert_eq!(
-        print.check(&req, &report).unwrap(),
+        review,
         Review {
+            review_id: review.review_id.clone(),
             start_child_idx: 1,
             end_child_idx_exclusive: 3,
             total_children: 4,
@@ -217,6 +226,199 @@ fn requires_every_line_and_anchor_from_the_same_source() {
         });
         assert!(print.check(&req, &report).is_err());
     }
+}
+
+fn tiny_source() -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (part, xml) in [
+        (
+            "[Content_Types].xml",
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#,
+        ),
+        (
+            "word/document.xml",
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:strike/></w:rPr><w:t>Cover</w:t></w:r></w:p><w:p><w:r><w:t>text</w:t></w:r></w:p><w:p><w:r><w:t>text</w:t></w:r></w:p><w:p><w:r><w:t>End</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/></w:sectPr></w:body></w:document>"#,
+        ),
+    ] {
+        archive
+            .start_file(part, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(xml.as_bytes()).unwrap();
+    }
+    archive.finish().unwrap().into_inner()
+}
+
+#[test]
+fn confirmed_span_is_session_bound_replayable_and_keeps_native_ends() {
+    use crate::models::{
+        ConfirmStudioSourceRangeRequest, StudioDirectDraft, StudioDirectOperation,
+    };
+    use crate::render_service::studio_authoring::{compile, prepare};
+    let (req, print, _) = fixture();
+    let manager = TemplateStudioSessionManager::default();
+    let mut fields = StudioFields::new(&req.session_id, tiny_source(), None, None);
+    fields.source_first = true;
+    let entry = StudioSessionEntry {
+        session_dir: None,
+        fields: fields.clone(),
+        base_profile: preset_modern_report(),
+        base_role_map: Default::default(),
+        double_numbering: None,
+        page_request: Some((7, Uuid::parse_str(&req.generation).unwrap())),
+        direct_print: None,
+        source_print: Some(Arc::new(print)),
+        highest_revision: 0,
+        completed_revision: 0,
+        last_engine: None,
+    };
+    manager
+        .inner
+        .lock()
+        .unwrap()
+        .sessions
+        .insert(req.session_id.clone(), entry);
+    let check = || ConfirmStudioSourceRangeRequest {
+        source: req.clone(),
+        review: manager.review_studio_source_range(req.clone()).unwrap(),
+        effective_profile: preset_modern_report(),
+        heading_numbering_mode: None,
+    };
+    let cancelled = check();
+    let discard = |r: &ConfirmStudioSourceRangeRequest| {
+        manager
+            .discard_studio_source_range(
+                &r.source.session_id,
+                r.source.field_revision,
+                &r.review.review_id,
+            )
+            .unwrap()
+    };
+    discard(&cancelled);
+    assert!(manager.confirm_studio_source_range(cancelled).is_err());
+    let late = check();
+    let orphan = manager.confirm_studio_source_range(late.clone()).unwrap();
+    let old = check();
+    discard(&late);
+    assert!(prepare(&fields, preset_modern_report(), None, Some(orphan)).is_err());
+    let current = check();
+    let confirm = |r| manager.confirm_studio_source_range(r);
+    assert!(confirm(old).is_err());
+    let mut wrong = current.clone();
+    wrong.review.total_children += 1;
+    assert!(confirm(wrong).is_err());
+    let mut wrong = current.clone();
+    wrong.source.children.pop();
+    assert!(confirm(wrong).is_err());
+    let mut wrong = current.clone();
+    wrong.source.pdf_sha256.push('1');
+    assert!(confirm(wrong).is_err());
+    let mut wrong = current.clone();
+    wrong.heading_numbering_mode = Some("unknown".into());
+    assert!(confirm(wrong).is_err());
+    let mut changes = confirm(current.clone()).unwrap();
+    assert!(confirm(current).is_err());
+    assert!(changes.operations.is_empty());
+    let other = StudioFields::new("other", tiny_source(), None, None);
+    assert!(prepare(&other, preset_modern_report(), None, Some(changes.clone())).is_err());
+    let mut drift = preset_modern_report();
+    drift.typography.body.color = "FF0000".into();
+    assert!(prepare(&fields, drift, None, Some(changes.clone())).is_err());
+    let mut spoof = changes.clone();
+    spoof.base_hash.push('1');
+    assert!(prepare(&fields, preset_modern_report(), None, Some(spoof)).is_err());
+    let mut publication = preset_modern_report();
+    publication.id = "tpl-source-reopen".into();
+    publication.name = "Reviewed text".into();
+    let prepared = prepare(&fields, publication, None, Some(changes.clone())).unwrap();
+    let master = crate::template_pkg::authoring::open(&prepared.bytes).unwrap();
+    check_native_reopen(&manager, &master.entry, &prepared.bytes);
+    assert_eq!(master.blocks.len(), 2);
+    assert!(!master
+        .shell
+        .settings_xml
+        .as_deref()
+        .unwrap()
+        .contains("compatibilityMode"));
+    assert!(!master
+        .shell
+        .styles_xml
+        .as_deref()
+        .unwrap()
+        .contains("docDefaults"));
+    assert!(master.shell.prefix_xml.contains("w:strike"));
+    assert!(master.shell.suffix_xml.contains("End"));
+    let make_draft = |changes| StudioDirectDraft {
+        effective_profile: preset_modern_report(),
+        changes: Some(changes),
+        heading_numbering_mode: None,
+    };
+    let wire = serde_json::to_value(make_draft(changes.clone())).unwrap();
+    let draft: StudioDirectDraft = serde_json::from_value(wire).unwrap();
+    let proof = compile(&fields, draft, StudioPageMode::Starting, None).unwrap();
+    assert_eq!(proof.doc.blocks.len(), 2);
+    let mut unsupported = changes.clone();
+    unsupported.operations.push(StudioDirectOperation::SetPage {
+        page: Box::new(preset_modern_report().page),
+        header_footer: Box::new(preset_modern_report().header_footer),
+    });
+    assert!(prepare(&fields, preset_modern_report(), None, Some(unsupported)).is_err());
+    let mut block = master.blocks[0].clone();
+    let DocBlock::Paragraph { runs, .. } = &mut block else {
+        panic!()
+    };
+    runs[0].text = "updated".into();
+    changes.operations.push(StudioDirectOperation::Update {
+        index: 0,
+        id: block.id().into(),
+        block: Box::new(block.clone()),
+    });
+    let edited = compile(
+        &fields,
+        make_draft(changes),
+        StudioPageMode::Authoring,
+        None,
+    )
+    .unwrap();
+    assert_eq!(edited.doc.blocks[0], block);
+    assert_eq!(edited.shell.prefix_xml, master.shell.prefix_xml);
+    assert_eq!(edited.shell.suffix_xml, master.shell.suffix_xml);
+}
+
+fn check_native_reopen(
+    manager: &TemplateStudioSessionManager,
+    entry: &crate::models::DotxTemplateEntry,
+    bytes: &[u8],
+) {
+    let root = crate::test_support::TempTestDir::new("native-slot-library");
+    std::fs::write(root.path().join(format!("{}.dotx", entry.id)), bytes).unwrap();
+    let info = manager
+        .open_library_session(
+            root.path().to_owned(),
+            crate::models::OpenStudioLibrarySessionRequest {
+                template_id: entry.id.clone(),
+                expected_revision: entry.template_revision.clone().unwrap(),
+                expected_shell_hash: entry.shell_hash.clone(),
+            },
+        )
+        .unwrap();
+    manager
+        .with_fields(&info.session_id, 0, |fields| {
+            use crate::render_service::studio_authoring::prepare;
+            let mut profile = entry.profile.clone();
+            prepare(fields, profile.clone(), None, None)?;
+            let choice = &entry.double_numbering.as_ref().unwrap().recommended_choice;
+            let other = if choice == "suppress" {
+                "native"
+            } else {
+                "suppress"
+            };
+            assert!(prepare(fields, profile.clone(), Some(other), None).is_err());
+            profile.page.margin_top_mm += 1.;
+            assert!(prepare(fields, profile, None, None).is_err());
+            Ok(())
+        })
+        .unwrap();
 }
 
 #[test]

@@ -33,9 +33,16 @@ interface WritingContext {
   docOverrides: object;
 }
 
+/** Native edges are outside ODXML. Their embedded snapshot owns the entire shared layout. */
+export function isNativeSlot(entry?: DotxTemplateEntry | null): entry is DotxTemplateEntry & {
+  sourceKind: "direct_writing"; slotMeta: { kind: "bodyTag" }
+} {
+  return entry?.sourceKind === "direct_writing" && entry.slotMeta?.kind === "bodyTag";
+}
+
 export function isProtectedWriting(state: Pick<WritingContext, "activeFileKind" | "activeNativeTemplate" | "odManifest">): boolean {
   return state.activeFileKind === "od" && (
-    isMultiBodyWriting(state) ||
+    isMultiBodyWriting(state) || isNativeSlot(state.activeNativeTemplate) ||
     state.odManifest?.format === FIXED_FORMAT || state.odManifest?.requiredCapabilities !== undefined ||
     state.activeNativeTemplate?.sourceKind === "protected_writing" || state.activeNativeTemplate?.writingPolicy !== undefined
   );
@@ -101,12 +108,34 @@ function shapeIssue(policy: WritingPolicy, doc: DocDocument, baseline?: DocBlock
     ?? repeatIssue(doc.blocks,policy,policy.form);
 }
 
+function nativeBodyIssue(doc: DocDocument): string | null {
+  if (!doc.blocks.length || doc.blocks.some(block => block.type === "section_break") ||
+      (doc.fields && Object.keys(doc.fields).length)) {
+    return "[OD_PROTECTED] 原稿划区文档需要保留正文，不能新增分节或填写项。";
+  }
+  return writingMarkerIssue(doc.blocks);
+}
+
 /** The package, document, embedded snapshot and capabilities must agree before any editable state is published. */
 export function writingContextIssue(state: WritingContext): string | null {
   if (isMultiBodyWriting(state)) return "[OD_PROTECTED] 请在对应正文区域内编辑段落或源码，填写项请单独修改。";
   if (!isProtectedWriting(state)) return writingMarkerIssue(state.document.blocks);
   const { activeNativeTemplate: native, odManifest: manifest, document: doc } = state;
   const policy = native?.writingPolicy;
+  if (isNativeSlot(native)) {
+    if (manifest?.format !== FIXED_FORMAT || manifest.schemaVersion !== 1 ||
+        !deepEqual(manifest.requiredCapabilities, ["native-slot-v1"]) || policy !== undefined ||
+        !(native.slotMeta.hasPrefix || native.slotMeta.hasSuffix) ||
+        !state.odDiskRevision || !native.templateRevision || !native.shellHash ||
+        native.id !== native.profile.id || native.id !== state.templateSnapshot.id ||
+        native.id !== manifest.templateId || native.id !== doc.styleProfileId ||
+        !validWritingId(doc.id) || manifest.docId !== doc.id) return STALE_WRITING_ERROR;
+    if (!state.docOverrides || Object.keys(state.docOverrides).length || !deepEqual(
+      { ...native.profile, schemaVersion: native.profile.schemaVersion ?? 1 },
+      { ...state.templateSnapshot, schemaVersion: state.templateSnapshot.schemaVersion ?? 1 },
+    )) return FIXED_STYLE_ERROR;
+    return nativeBodyIssue(doc);
+  }
   if (manifest?.format !== FIXED_FORMAT || manifest.schemaVersion !== 1 ||
       !state.odDiskRevision ||
       native?.sourceKind !== "protected_writing" || !native.templateRevision || !native.shellHash ||
@@ -155,6 +184,7 @@ function proposalIssue(state: WritingContext, next: DocDocument, local: boolean,
   if (issue) return issue;
   const current = state.document;
   if (next.id !== current.id || next.styleProfileId !== current.styleProfileId) return STALE_WRITING_ERROR;
+  if (isNativeSlot(state.activeNativeTemplate)) return nativeBodyIssue(next);
   const policy = state.activeNativeTemplate!.writingPolicy!;
   // Value-only updates retain the very same blocks validated above.
   if (current.blocks === next.blocks) return fieldIssue(policy, next.fields);
