@@ -101,10 +101,14 @@ function pending<T>() {
   return { promise, complete };
 }
 
-function queuePages(count = 3, fail?: number) {
+function queuePages(count = 3, fail?: number, pause?: number) {
   const order: number[] = [];
+  const paints: { canvas: HTMLCanvasElement; detached: boolean; usesFontDocument: boolean }[] = [];
+  const gate = pending<void>();
+  const cancel = vi.fn();
+  const cleanup = vi.fn();
   const destroy = vi.fn(async () => {});
-  pdfViewerMocks.getDocument.mockImplementationOnce(() => ({
+  pdfViewerMocks.getDocument.mockImplementationOnce((options: { url: string; ownerDocument?: Document }) => ({
     promise: Promise.resolve({
       numPages: count, loadingTask: { destroy },
       getPage: async (n: number) => ({
@@ -112,10 +116,14 @@ function queuePages(count = 3, fail?: number) {
           width: 560 * scale, height: 840 * scale,
           convertToViewportPoint: (x: number, y: number): [number, number] => [x * scale, y * scale],
         }),
-        cleanup: vi.fn(),
-        render: () => ({
-          cancel: vi.fn(),
-          promise: Promise.resolve().then(() => {
+        cleanup,
+        render: ({ canvas }: { canvas: HTMLCanvasElement }) => ({
+          cancel,
+          promise: Promise.resolve().then(async () => {
+            // Record the owner during painting, before adoption changes it.
+            paints.push({ canvas, detached: !canvas.isConnected,
+              usesFontDocument: canvas.ownerDocument === (options.ownerDocument ?? document) });
+            if (pause === n) await gate.promise;
             if (fail === n) throw new Error("Page render failed");
             order.push(n);
           }),
@@ -124,7 +132,7 @@ function queuePages(count = 3, fail?: number) {
     }),
     destroy,
   }));
-  return { order, destroy };
+  return { order, paints, cancel, cleanup, resume: gate.complete, destroy };
 }
 
 beforeEach(() => {
@@ -332,18 +340,28 @@ describe("versioned multi-body output", () => {
     expect(screen.queryByTestId("multi-body-preview")).toBeNull();
   });
 
-  it("prints only the complete isolated canvas sequence and never reports a saved path", async () => {
+  it("paints in the PDF font document and prints only those finished canvases in the script-free frame", async () => {
     const pages = queuePages();
-    const printed: string[] = [];
+    const inspect = (canvas: HTMLCanvasElement, i: number) => ({
+      number: canvas.dataset.pageNumber, painted: canvas === pages.paints[i].canvas,
+      pixels: [canvas.width, canvas.height], size: [canvas.style.width, canvas.style.height],
+    });
+    const printed: ReturnType<typeof inspect>[] = [];
+    let sandbox: string | null = null;
     bridge.print.mockImplementation(() => {
-      const doc = (screen.getByTestId("multi-body-print-frame") as HTMLIFrameElement).contentDocument!;
-      printed.push(...Array.from(doc.querySelectorAll("canvas"), c => c.dataset.pageNumber!));
+      const frame = screen.getByTestId<HTMLIFrameElement>("multi-body-print-frame");
+      sandbox = frame.getAttribute("sandbox");
+      printed.push(...Array.from(frame.contentDocument!.querySelectorAll("canvas"), inspect));
     });
     render(<OutputWindow />);
     fireEvent.keyDown(window, { ctrlKey: true, key: "p" });
     await waitFor(() => expect(bridge.print).toHaveBeenCalledOnce());
     expect(pages.order).toEqual([1, 2, 3]);
-    expect(printed).toEqual(["1", "2", "3"]);
+    expect(sandbox).toBe("allow-same-origin allow-modals");
+    expect(pages.paints.every(page => page.usesFontDocument && page.detached)).toBe(true);
+    expect(printed).toEqual(["1", "2", "3"].map(number => ({
+      number, painted: true, pixels: [1120, 1680], size: ["560pt", "840pt"],
+    })));
     expect(bridge.output.mock.calls.map(c => c[0])).toEqual([
       request("print"), { action: "confirm", key, renderId: "render-print" },
     ]);
@@ -354,6 +372,26 @@ describe("versioned multi-body output", () => {
     expect(bridge.picker).not.toHaveBeenCalled();
     expect(bridge.refresh).not.toHaveBeenCalled();
     expect(pages.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("never attaches an unfinished print page, even if rendering resolves after cancellation", async () => {
+    const pages = queuePages(3, undefined, 2);
+    render(<OutputWindow />);
+    fireEvent.click(screen.getByTestId("multi-body-print"));
+    await waitFor(() => expect(pages.paints).toHaveLength(2));
+    const frame = screen.getByTestId<HTMLIFrameElement>("multi-body-print-frame");
+    const body = frame.contentDocument!.body;
+    expect(body.children).toHaveLength(1);
+    expect(body.firstElementChild).toBe(pages.paints[0].canvas);
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(pages.cancel).toHaveBeenCalledOnce();
+    expect(frame.isConnected).toBe(false);
+    await act(async () => pages.resume());
+    expect(body.contains(pages.paints[1].canvas)).toBe(false);
+    expect(pages.cleanup).toHaveBeenCalledTimes(2);
+    expect(pages.destroy).toHaveBeenCalledOnce();
+    expect(bridge.output).toHaveBeenCalledOnce();
+    expect(bridge.print).not.toHaveBeenCalled();
   });
 
   it("cancels a deferred print when another file replaces the active document", async () => {
@@ -388,6 +426,9 @@ describe("versioned multi-body output", () => {
     fireEvent.click(screen.getByTestId("multi-body-print"));
     await waitFor(() => expect(state().toast?.type).toBe("error"));
     expect(failed.order).toEqual([1]);
+    expect(failed.paints[1].detached).toBe(true);
+    expect(failed.cleanup).toHaveBeenCalledTimes(2);
+    expect(failed.destroy).toHaveBeenCalledOnce();
     expect(state().toast!.text).toContain("Page render failed");
     expect(bridge.print).not.toHaveBeenCalled();
     expect(bridge.parentPrint).not.toHaveBeenCalled();

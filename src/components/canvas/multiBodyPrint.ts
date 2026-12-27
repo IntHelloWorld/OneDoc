@@ -51,20 +51,22 @@ export async function printWordPages(
       const size = page.getViewport({ scale: 1 });
       const viewport = page.getViewport({ scale: 2 });
       if (!(size.width > 0 && size.height > 0)) throw new Error("打印页面尺寸无效。");
-      const canvas = doc.createElement("canvas");
+      // PDF.js registers embedded fonts in the main document. Paint there
+      // offscreen, then let the print frame adopt the completed canvas.
+      const canvas = document.createElement("canvas");
       canvas.dataset.pageNumber = String(n);
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
       const dimensions = size.width + "pt " + size.height + "pt";
       style.append("\n@page word" + n + " { size:" + dimensions + "; margin:0 }");
       canvas.style.cssText = "page:word" + n + ";width:" + size.width + "pt;height:" + size.height + "pt";
-      doc.body.appendChild(canvas);
       const render = page.render({ canvas, viewport, intent: "print" });
       const cancel = () => render.cancel();
       signal.addEventListener("abort", cancel, { once: true });
       try {
         await render.promise;
         check();
+        doc.body.appendChild(canvas);
       } finally {
         signal.removeEventListener("abort", cancel);
         page.cleanup();
