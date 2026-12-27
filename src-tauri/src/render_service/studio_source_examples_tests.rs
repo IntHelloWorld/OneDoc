@@ -307,6 +307,55 @@ fn native_examples_v3_restore_without_exposing_marks_or_private_media_to_writing
 }
 
 #[test]
+fn native_slot_longer_body_keeps_letter_tables_and_thesis_numbering_in_order() {
+    let doc = "word/document.xml";
+    let numbered = numbered_source("PAGE");
+    let original = part(&numbered, doc);
+    let content = original
+        .split_once("<w:body>")
+        .unwrap()
+        .1
+        .split_once("<w:sectPr>")
+        .unwrap()
+        .0;
+    let heading = TABLE.replace("Signature", "Letterhead");
+    for (prefix, suffix) in [(heading.as_str(), TABLE), (FIXED, CARRIER)] {
+        let input = replace(&numbered, doc, content, &format!("{prefix}{BODY}{suffix}"));
+        let (fields, mut draft) = reviewed(input, 1..2, None);
+        let master = authoring::open(&save(&fields, &draft)).unwrap();
+        let mut paragraph = master.blocks[0].clone();
+        let DocBlock::Paragraph { runs, .. } = &mut paragraph else {
+            panic!()
+        };
+        let text = "Extended writing. ".repeat(80);
+        runs[0].text = text.clone();
+        draft
+            .changes
+            .as_mut()
+            .unwrap()
+            .operations
+            .push(StudioDirectOperation::Update {
+                index: 0,
+                id: paragraph.id().into(),
+                block: Box::new(paragraph),
+            });
+        let start = compile(&fields, draft, StudioPageMode::Starting, None).unwrap();
+        let xml = part(&start.bytes, doc);
+        assert_eq!(xml.matches(text.trim_end()).count(), 1);
+        let (before, after) = xml.split_once(text.trim_end()).unwrap();
+        assert!(before.contains(prefix) && after.contains(suffix));
+        assert_eq!(xml.matches(prefix).count(), 1);
+        assert_eq!(xml.matches(suffix).count(), 1);
+        assert!(!xml.contains(">same<"));
+        assert!(after.contains(r#"<w:footerReference w:type="default" r:id="f"/>"#));
+        assert_eq!(
+            part(&start.bytes, "word/footer1.xml"),
+            part(&numbered, "word/footer1.xml")
+        );
+    }
+}
+
+#[test]
 fn native_examples_v3_empty_slot_keeps_its_paragraph_and_no_sample_runs() {
     let (fields, mut draft) = reviewed(source(&format!("{FIXED}{SAMPLE}")), 1..2, None);
     let author = compile(&fields, draft.clone(), StudioPageMode::Authoring, None).unwrap();

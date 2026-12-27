@@ -179,6 +179,82 @@ fn native_fields_proofs_detach_fill_and_export_only_the_permitted_text() {
 }
 
 #[test]
+fn native_fields_fill_one_cell_between_growing_regions_without_rewriting_a_floating_table() {
+    let floating = TABLE.replace(
+        "<w:tblPr>",
+        r#"<w:tblPr><w:tblpPr w:horzAnchor="page" w:vertAnchor="text" w:tblpX="420" w:tblpY="800" w:leftFromText="12" w:rightFromText="30"/>"#,
+    );
+    let body = format!("{BODY}{FIXED}{GRID}{floating}{BODY}");
+    let (fields, mut draft) = approve(&body, 0, 4);
+    let author = compile(&fields, draft.clone(), StudioPageMode::Authoring, None).unwrap();
+    draft.changes.as_mut().unwrap().operations.push(bind(
+        &author.doc.blocks,
+        2,
+        2,
+        Some((0, 0)),
+        0,
+        "SAMPLE",
+    ));
+    let bytes = master_bytes(&fields, draft);
+    let master = multi_body::open_master(&bytes, &compute_template_revision(&bytes)).unwrap();
+    let instance = master
+        .initialize_writing("Proposal", "2026-01-01T00:00:00Z")
+        .unwrap();
+    let dir = TempTestDir::new("native-proposal");
+    let path = dir.path().join("proposal.od");
+    let file = od_format::seed_multi_body(
+        &path,
+        &instance.initial,
+        &instance.snapshot,
+        &instance.revision,
+    )
+    .unwrap();
+    let mut edited = file.doc().clone();
+    let mut scope = MultiBodyScope {
+        field_keys: vec![key(2)],
+        ..Default::default()
+    };
+    edited.fields = Some(BTreeMap::from([(key(2), "A & B".into())]));
+    let introduction = "Detailed introduction. ".repeat(60);
+    for (index, text) in [(0, introduction.as_str()), (4, "Research plan")] {
+        let block = &mut edited.blocks[index];
+        scope
+            .owner_ids
+            .push(file.policy().block_owner_id(block.id()).unwrap());
+        let DocBlock::Paragraph { runs, .. } = block else {
+            panic!()
+        };
+        runs[0].text = text.into();
+    }
+    file.save(&path, &path, &edited, file.assets(), &scope)
+        .unwrap();
+    let reopened = od_format::open_multi_body(&path).unwrap();
+    let output = WordProjection::new(&reopened, reopened.doc(), reopened.assets(), 1)
+        .unwrap()
+        .finish(BookmarkInjectionMode::Disabled)
+        .unwrap();
+    let xml = part(&output.docx, "word/document.xml");
+    assert_eq!(xml.matches("<w:tbl>").count(), 2);
+    assert!(!xml.contains("SAMPLE") && !xml.contains(">same<"));
+    let filled_grid = GRID.replace(
+        "<w:t>SAMPLE</w:t>",
+        r#"<w:t xml:space="preserve">A &amp; B</w:t>"#,
+    );
+    assert_eq!(xml.matches("A &amp; B").count(), 1);
+    let mut remaining = xml.as_str();
+    for fragment in [
+        introduction.trim_end(),
+        FIXED,
+        &filled_grid,
+        &floating,
+        ">Research plan<",
+    ] {
+        assert_eq!(xml.matches(fragment).count(), 1);
+        remaining = remaining.split_once(fragment).unwrap().1;
+    }
+}
+
+#[test]
 fn native_fields_require_one_host_per_key_and_whole_cell_origins() {
     let (fields, draft) = marked();
     let base = compile(&fields, draft.clone(), StudioPageMode::Authoring, None).unwrap();
