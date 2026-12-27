@@ -4,7 +4,7 @@
 
 | ID | 任务名称与摘要 | 类型 | 状态 | 依赖 | 认领 / 分支 | 详情 |
 | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
-| `E14` | **`当前主线 · 在 Word 真实页面上制模`** · `默认可写，按段落固定，区分完整示例和新建文档，保持六份 DOCX 零像素差异` | Epic | `TODO` | `E13` | - | [EPIC.md](./active/E14-direct-template-authoring/EPIC.md) |
+| `E14` | **`当前主线 · 在 Word 页面上混合制模`** · `先划区，固定内容保留原生 XML，仅转换可写区，保持示例隔离和六份原稿保真` | Epic | `TODO` | `E13` | - | [EPIC.md](./active/E14-direct-template-authoring/EPIC.md) |
 | `E14-T01` | `验证真实 Word 页面定位、跨页选择和长文档性能` | `[spike]` | `DONE` | `E13` | `Spike / Go for guarded targets` | [T01](./active/E14-direct-template-authoring/T01-spike-page-targets.md) |
 | `E14-T02` | `核对真实模板的制模步骤、示例用途与多正文需求` | `[spike]` | `DONE` | `E13` | `Spike / Go for E12 contract` | [T02](./active/E14-direct-template-authoring/T02-spike-authoring-cases.md) |
 | `E14-T03` | `评审模板内容、示例隔离和页面定位契约` | `[docs]` | `DONE` | `E14-T01`, `E14-T02` | `cd0f2f5 [docs] define editable template masters and Word page selection` | [T03](./active/E14-direct-template-authoring/T03-docs-authoring-contract.md) |
@@ -26,8 +26,16 @@
 | `E14-T19` | `提取可复用表格样式，以新数据从零建表` | `[feat]` | `DONE` | `E14-T13`, `E14-T16` | `62e3173 [feat] Capture reusable table layouts and build fresh tables from new data` | [T19](./active/E14-direct-template-authoring/T19-feat-new-tables.md) |
 | `E14-T20` | `让写作 Agent 按模板权限填写、增行和生成新表` | `[feat]` | `DONE` | `E14-T18`, `E14-T19` | `9b810bf [feat] Review permitted Agent field and table actions as one batch` | [T20](./active/E14-direct-template-authoring/T20-feat-agent-writing.md) |
 | `E14-T21` | `验证固定段落前后独立写作，按专项契约接入` | `[feat]` | `DONE` | `E14-T02`, `E14-T11`, `E14-T20`, `E12` | `3aa5004 [feat] Review fixed interior ranges in the Studio paragraph strip` | [T21](./active/E14-direct-template-authoring/T21-feat-interior-locks.md) |
-| `E14-T22` | `实测并优化长文档首屏、悬停、跨页拖选和重排` | `[perf]` | `BLOCKED` | `E14-T09`, `E14-T16`, `E14-T18`, `E14-T19` | `Codex / task/E14-T22-long-documents` | [T22](./active/E14-direct-template-authoring/T22-perf-long-documents.md) |
-| `E14-T23` | `锁定制模、复用、示例隔离与 Agent 编辑回归` | `[test]` | `TODO` | `E14-T21`, `E14-T22` | - | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
+| `E14-T25` | `定义原生固定区与局部编辑的边界和兼容规则` | `[docs]` | `TODO` | `E14-T21` | - | [T25](./active/E14-direct-template-authoring/T25-docs-hybrid-contract.md) |
+| `E14-T26` | `在原稿页面先选可写区，明确确认其余内容固定` | `[feat]` | `TODO` | `E14-T25` | - | [T26](./active/E14-direct-template-authoring/T26-feat-source-range.md) |
+| `E14-T27` | `保留两端原生结构，仅转换选区并完成独立保存与导出` | `[feat]` | `TODO` | `E14-T26` | - | [T27](./active/E14-direct-template-authoring/T27-feat-native-slot.md) |
+| `E14-T28` | `保留跨节版式、页眉页脚链接、分页和编号` | `[feat]` | `TODO` | `E14-T27` | - | [T28](./active/E14-direct-template-authoring/T28-feat-native-sections.md) |
+| `E14-T29` | `在多个写作区之间保留原生固定内容` | `[feat]` | `TODO` | `E14-T27` | - | [T29](./active/E14-direct-template-authoring/T29-feat-hybrid-regions.md) |
+| `E14-T30` | `在原生固定区授权文字填写和表格单元格、样板行` | `[feat]` | `TODO` | `E14-T29` | - | [T30](./active/E14-direct-template-authoring/T30-feat-native-fields.md) |
+| `E14-T31` | `隔离原生示例和私有资源，核验完整与新建效果` | `[feat]` | `TODO` | `E14-T28`, `E14-T29` | - | [T31](./active/E14-direct-template-authoring/T31-feat-hybrid-proofs.md) |
+| `E14-T32` | `核查六份原稿原生保留范围及嵌入对象安全边界` | `[spike]` | `TODO` | `E14-T25` | - | [T32](./active/E14-direct-template-authoring/T32-spike-native-safety.md) |
+| `E14-T22` | `用两份原稿的实际写作区复测性能与重排` | `[perf]` | `BLOCKED` | `E14-T09`, `E14-T16`, `E14-T18`, `E14-T19`, `E14-T28`, `E14-T29` | `Codex / task/E14-T22-long-documents` | [T22](./active/E14-direct-template-authoring/T22-perf-long-documents.md) |
+| `E14-T23` | `锁定混合制模、旧模板兼容、示例隔离和权限回归` | `[test]` | `TODO` | `E14-T21`, `E14-T22`, `E14-T30`, `E14-T31`, `E14-T32` | - | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
 | `E14-T24` | `实机完成六份制模、脱离原稿复用和 Word 零像素验收` | `[spike]` | `TODO` | `E14-T23` | - | [T24](./active/E14-direct-template-authoring/T24-spike-desktop-acceptance.md) |
 | `E05` | **`按需补齐文档表达能力`** · `根据 E13、E14 实测缺口拆分编号、表格、图文等任务，近似预览独立评估` | Epic | `TODO` | `E02-T01`, `E02-T06`, `E03`, `E04`, `E08` | - | [EPIC.md](./active/E05-rich-content-and-fallback/EPIC.md) |
 | `E05-T01` | `保留行内格式显式关闭与继承的区别` | `[fix]` | `DONE` | `E04` | `9494076 [fix] Preserve explicit emphasis resets through direct Word authoring and ODXML` | [T01](./active/E05-rich-content-and-fallback/T01-fix-emphasis-resets.md) |

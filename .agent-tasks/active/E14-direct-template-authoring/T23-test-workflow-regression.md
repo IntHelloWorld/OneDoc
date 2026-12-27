@@ -1,6 +1,10 @@
 # E14-T23 · [test] Lock the complete authoring and writing workflow
 
-[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T21`, `E14-T22` · `task/E14-T23-workflow-regression`
+[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T21`, `E14-T22`, `E14-T30`, `E14-T31`, `E14-T32` · `task/E14-T23-workflow-regression`
+
+## Hybrid delivery
+
+Exercise selective conversion, single and multiple native boundaries, fields and cells, examples, cancellation and failure before publication. Test native dependency tampering, split ranges, sessions and old readers. Assert compatibility with unmarked templates, legacy zones and ordinary E12 writing.
 
 ## Outcome and scope
 
@@ -29,3 +33,4 @@ Tier 0. Run `npm run verify` and record the results. Keep any private test input
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T23.
+- `2026-12-27` — Applied the hybrid authoring decision. Retained the existing acceptance evidence and original-file gates.

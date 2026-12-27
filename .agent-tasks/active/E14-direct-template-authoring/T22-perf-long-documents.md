@@ -1,6 +1,10 @@
 # E14-T22 · [perf] Keep long-document navigation and editing responsive
 
-[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T09`, `E14-T16`, `E14-T18`, `E14-T19` · `task/E14-T22-long-documents`
+[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T09`, `E14-T16`, `E14-T18`, `E14-T19`, `E14-T28`, `E14-T29` · `task/E14-T22-long-documents`
+
+## Hybrid delivery
+
+Keep the existing candidate separate until native ranges can carry the two originals. Use real changed paragraphs in approved spans of both intact files. Record fixed XML, reflow and fresh hit evidence. Keep the scoped 416 MiB adjustment and all other original ceilings. The historical conversion diagnoses below do not require expanding the general editor.
 
 ## Outcome and scope
 
@@ -170,8 +174,8 @@ Local evidence is under `.agent-acceptance/2026-12-26-E14-T22/` in `b399b07/`, `
 - **Branch / Base SHA / Worktree** — `task/E14-T22-long-documents` / `e382753` / `E:/Projects/OneDoc-E14-T22`
 - **Modified / Uncommitted** — Clean. Candidate `b399b07` backed up to the matching task branch, unmerged. E05-T07 through T13 landed separately.
 - **Last Green Command** — Fresh `npm run verify` and independent code review on `b399b07`. Tier 1 remains incomplete.
-- **Blocker** — The five- and 75-page originals still fail direct authoring on a live TIME field and a mixed page break respectively. Both require independent section support. Neither has the required edit-to-fresh-page measurements.
-- **Next First Action** — Extend typed conversion with the owning tests for mixed run-level breaks and independent section geometry, story linkage and page-number restarts. Preserve the native TIME update, bookmark ranges and native numbering. Repeat actual source edits and paired Word checks once the files are representable. Keep OLE inactive.
+- **Blocker** — Await the native span and section path. Neither original has the required edit-to-fresh-page measurements.
+- **Next First Action** — After T28 and T29 rebase the retained work. Select supported writing spans on both unchanged originals. Keep fields, mixed breaks, bookmarks, numbering and section carriers native outside those spans. Repeat actual source edits and paired Word checks once the files are representable. Keep OLE inactive.
 - **Decisions** — The authorized 416 MiB allowance applies only to the 75-page UI tree. Preserve the original timing, hit testing, security and exact reproduction requirements. Keep T23 and T24 gated.
 
 ## 进度日志（追加写）
@@ -180,3 +184,4 @@ Local evidence is under `.agent-acceptance/2026-12-26-E14-T22/` in `b399b07/`, `
 - `2026-12-27` — Blocked after two desktop runs and a separate PDF worker experiment. See the desktop measurements and original-file preflight above. Full verification and independent review passed for `accd6fa`. No merge.
 - `2026-12-27` — Reopened, landed E05-T01 through T06, repeated the six-input preflight and measured the integrated T22 candidate `b98c1b6`. All 80 reference pages and the first three-page detached file match Word. Remaining original edit and performance gates keep this task blocked.
 - `2026-12-27` — Retested after E05-T07 through T13. Recorded the scoped long-document memory adjustment. Candidate `b399b07` remains blocked on independent original-file edits.
+- `2026-12-27` — Applied the hybrid authoring decision. Retained the existing acceptance evidence and original-file gates.

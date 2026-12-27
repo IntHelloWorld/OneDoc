@@ -2,6 +2,10 @@
 
 [E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T23` · Non-PR investigation
 
+## Hybrid delivery
+
+Use the actual source-first controls on complex originals. Confirm the native material around every selected writing region before publishing. Verify detached same-content and paginating changed-content outputs separately, including multiple spans, native values, examples, undo and restoration. Preserve explicit No-Go for any unsupported active object. Never count a refusal as a completed input.
+
 ## Outcome and scope
 
 Time box each acceptance pass to two working days. Use the release candidate, an isolated workspace and a clean template library. Start from the six retained DOCX files, including the long tender. Complete authoring and same-content replay via visible controls without editing XML, using internal identifiers, copying raw measurements or injecting source parts. Preserve original and master hashes locally.
@@ -34,3 +38,4 @@ Record the environment, observed results, evidence location, Go or No-Go decisio
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T24.
+- `2026-12-27` — Applied the hybrid authoring decision. Retained the existing acceptance evidence and original-file gates.
