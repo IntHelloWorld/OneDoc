@@ -111,51 +111,68 @@ function purpose(unit: RailUnit, content?: StudioDirectContent) {
   if (policy.suffixIds[suffix] === blockId) return "suffix";
 }
 
-// Pointer updates only change a subset of the printed strips. Keep the
-// geometry, fixed boundaries and example markers of all other rows intact.
-const StripRow = memo(function StripRow({ rows, i, examples, height, highlight }: {
-  rows: readonly { unit: RailUnit; piece: RailPiece; fixed: ReturnType<typeof purpose> }[];
-  i: number;
-  examples: ReadonlySet<string>;
-  height: number;
-  highlight?: "selected" | "hover";
-}) {
+type Row = { unit: RailUnit; piece: RailPiece; fixed: ReturnType<typeof purpose> };
+
+// Keep one stable DOM slot per measured line, table row or picture. The
+// three appearances share the same geometry and keys. Extending a range
+// across a page only switches the affected rows' paint and strip emphasis.
+function prepareRow(rows: readonly Row[], i: number, examples: ReadonlySet<string>, map: TargetMap) {
   const { unit, piece, fixed } = rows[i];
   const start = fixed && rows[i-1]?.fixed !== fixed;
   const end = fixed && rows[i+1]?.fixed !== fixed;
   const example = examples.has(unit.owner.blockId);
   const label = example ? "仅作示例" : fixed && (fixed === "prefix" ? "开头固定" : fixed === "interior" ? "中间固定" : "结尾固定");
-  return <div className="absolute inset-x-0 flex justify-center py-px"
-    role={label ? "img" : undefined} data-example={example || undefined} aria-label={label} title={label}
-    data-fixed-side={fixed}
-    data-child-index={unit.owner.childIndex} data-complete={unit.complete}
-    data-highlighted={highlight}
-    style={{ top: piece.top * 100 / height + "%", height: (piece.bottom-piece.top) * 100 / height + "%" }}>
+  const strip = { top: piece.top * 100 / map.height + "%", height: (piece.bottom-piece.top) * 100 / map.height + "%" };
+  const boxes = piece.boxes.map(box => ({
+    style: pageRectangle(box,map), locked: !!fixed && box.kind === "picture",
+  }));
+  const markers = <>
     {example && !examples.has(rows[i-1]?.unit.owner.blockId) &&
       <BookOpen aria-hidden size={14} className="absolute left-px top-0 z-10 rounded bg-teal-50 p-px text-teal-800" />}
     {fixed && <span aria-hidden className={"absolute inset-y-0 left-0 w-1 border-l-2 border-amber-600/70 "+
       (start ? "rounded-tl border-t-2 " : "")+(end ? "rounded-bl border-b-2" : "")} />}
     {start && <LockKeyhole aria-hidden data-testid="studio-rail-lock" size={14}
       className="absolute left-px top-0 z-10 rounded bg-amber-50 p-px text-amber-800" />}
-    <div className={"rounded-full " + (highlight === "selected" ? "w-2 bg-blue-600"
+  </>;
+  function appearance(highlight?: "selected" | "hover") {
+    const stripe = highlight === "selected" ? "w-2 bg-blue-600"
       : highlight === "hover" ? "w-2 bg-sky-500"
       : example ? "w-1 bg-teal-600/75"
       : fixed && unit.complete ? "w-1 bg-amber-500/75"
-      : unit.complete ? "w-1 bg-slate-300" : "w-1 border border-dashed border-slate-400")} />
-  </div>;
-});
+      : unit.complete ? "w-1 bg-slate-300" : "w-1 border border-dashed border-slate-400";
+    const tint = highlight === "selected" ? "bg-blue-500/15 ring-blue-500/40"
+      : highlight === "hover" ? "bg-sky-400/15 ring-sky-500/50" : "ring-amber-600/60";
+    return {
+      strip: <div key={i} className="absolute inset-x-0 flex justify-center py-px" style={strip}
+        role={label ? "img" : undefined} data-example={example || undefined} aria-label={label} title={label}
+        data-fixed-side={fixed} data-child-index={unit.owner.childIndex} data-complete={unit.complete}
+        data-highlighted={highlight}>
+        {markers}
+        <div className={"rounded-full " + stripe} />
+      </div>,
+      boxes: boxes.map(({ style, locked },j) => <span key={j} style={style}
+        data-testid={highlight ? "studio-word-highlight" : locked ? "studio-rail-fixed-picture" : undefined}
+        className={highlight || locked ? "absolute ring-1 ring-inset " + tint : "absolute invisible"} />),
+    };
+  }
+  return { unit, idle: appearance(), hover: appearance("hover"), selected: appearance("selected") };
+}
 
 export const WordRailPage = memo(function WordRailPage({
   page, units, content, zoom, marks, selected, hover, fragment,
 }: Props) {
   const { targets: map } = page;
-  const rows = useMemo(() => units.flatMap(unit =>
-    unit.pieces.filter(p => p.pageNumber === map.pageNumber).map(piece => ({
-      unit, piece, fixed: page.identity.mode === "authoring" ? purpose(unit,content) : undefined,
-    } as const))), [map,units,content,page.identity.mode]);
+  const rows = useMemo(() => {
+    const draft = page.identity.mode === "authoring" ? content : undefined;
+    const examples = new Set(draft?.exampleIds);
+    const pieces = units.flatMap(unit =>
+      unit.pieces.filter(p => p.pageNumber === map.pageNumber).map((piece): Row => ({
+        unit, piece, fixed: purpose(unit,draft),
+      })));
+    return pieces.map((_,i) => prepareRow(pieces,i,examples,map));
+  }, [map,units,content,page.identity.mode]);
   const active = useMemo(() => new Set(selected?.units),[selected]);
-  const examples = useMemo(() => new Set(page.identity.mode === "authoring" ? content?.exampleIds : undefined),
-    [content,page.identity.mode]);
+  const painted = rows.map(row => active.has(row.unit) ? row.selected : hover === row.unit ? row.hover : row.idle);
   const fillable = useMemo(() => {
     if (!content?.form || page.identity.mode !== "authoring") return [];
     const ids = new Set(content.form.occurrences.flatMap(o => o.cell
@@ -175,26 +192,16 @@ export const WordRailPage = memo(function WordRailPage({
   return <WordPaper page={page} zoom={zoom} mapped>
     <div data-testid="studio-rail-strip" data-page-number={map.pageNumber}
       className="absolute inset-y-0 -left-[18px] w-4 cursor-pointer">
-      {rows.map(({ unit },i) => <StripRow key={i} rows={rows} i={i} examples={examples} height={map.height}
-        highlight={active.has(unit) ? "selected" : hover === unit ? "hover" : undefined} />)}
+      {painted.map(row => row.strip)}
     </div>
     <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" style={{ contain: "layout" }}>
-      {rows.map(({ unit,piece,fixed },i) => {
-        const chosen = active.has(unit);
-        if (!chosen && hover !== unit) return fixed && piece.boxes.map((box,j) =>
-          box.kind === "picture" && <span key={i+"-"+j} data-testid="studio-rail-fixed-picture"
-            className="absolute ring-1 ring-inset ring-amber-600/60" style={pageRectangle(box,map)} />);
-        const tint = chosen ? "bg-blue-500/15 ring-blue-500/40" : "bg-sky-400/15 ring-sky-500/50";
-        return piece.boxes.map((box,j) =>
-          <span data-testid="studio-word-highlight" key={i+"-"+j}
-            className={"absolute ring-1 ring-inset " + tint} style={pageRectangle(box,map)} />);
-      })}
+      {painted.map(row => row.boxes)}
       {fillable.map((box,i) => <span key={i} data-testid="studio-cells-permission" style={pageRectangle(box,map)}
         className="absolute rounded-sm bg-emerald-400/10 ring-1 ring-inset ring-emerald-600/70" />)}
-      {text && <svg data-testid="studio-rail-text" viewBox={"0 0 " + map.width + " " + map.height}
+      <svg data-testid={text ? "studio-rail-text" : undefined} viewBox={"0 0 " + map.width + " " + map.height}
         preserveAspectRatio="none" className="absolute inset-0 h-full w-full text-blue-600">
-        <path d={text} fill="currentColor" fillOpacity={.2} />
-      </svg>}
+        <path d={text || undefined} fill="currentColor" fillOpacity={.2} />
+      </svg>
       {cells.map((cell,i) => <span key={i} data-testid="studio-edit-cell-highlight" style={pageRectangle(cell,map)}
         className="absolute bg-blue-600/15 ring-2 ring-inset ring-blue-600" />)}
       {fragment && <span style={pageRectangle(fragment,map)} className="absolute bg-sky-500/25" />}

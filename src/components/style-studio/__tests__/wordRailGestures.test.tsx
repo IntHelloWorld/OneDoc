@@ -158,6 +158,36 @@ describe("Word page strip gestures", () => {
     expect(port.querySelector("[data-highlighted]")).toBeNull();
   });
 
+  it("reuses line, picture and text overlays without leaving a selection on either sheet", () => {
+    const { port, move, down, up } = fixture(true,false,420);
+    move(210,80);
+    const boxes = screen.getAllByTestId("studio-word-highlight");
+    const positions = boxes.map(box => box.style.cssText);
+    expect(boxes).toHaveLength(3);
+    expect(boxes.every(box => box.classList.contains("bg-sky-400/15"))).toBe(true);
+    down(210,80);
+    move(300,80);
+    up(300,80);
+    const paths = screen.getAllByTestId("studio-rail-text").map(svg => svg.querySelector("path")!);
+    expect(paths).toHaveLength(2);
+    expect(boxes.every(box => box.isConnected && box.classList.contains("bg-blue-500/15"))).toBe(true);
+    fireEvent.keyDown(window,{ key:"Escape" });
+    expect(port.dataset.members).toBeUndefined();
+    expect(boxes.every(box => box.isConnected && box.classList.contains("invisible"))).toBe(true);
+    expect(paths.every(path => path.isConnected && !path.hasAttribute("d"))).toBe(true);
+    expect(screen.queryByTestId("studio-word-highlight")).toBeNull();
+    down(300,80);
+    move(210,80);
+    up(210,80);
+    expect(port.dataset.anchorCp).toBe("7");
+    expect(port.dataset.focusCp).toBe("2");
+    expect(paths.every(path => path.isConnected && path.hasAttribute("d"))).toBe(true);
+    screen.getAllByTestId("studio-word-highlight").forEach((box,i) => {
+      expect(box).toBe(boxes[i]);
+      expect(box.style.cssText).toBe(positions[i]);
+    });
+  });
+
   it("extends in reverse with Shift-click, then advances the interval using the keyboard", () => {
     const { click, port, canUse } = fixture();
     click(300);
