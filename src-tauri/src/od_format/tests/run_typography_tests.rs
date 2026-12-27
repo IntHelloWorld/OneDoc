@@ -3,6 +3,45 @@ use crate::models::{DocBlock, TextRun};
 use serde_json::json;
 
 #[test]
+fn explicit_resets_override_only_the_enclosing_marks_and_remain_rich() {
+    let xml = r#"<od-doc><p>a<b><i>b<span bold="false" italic="false">c<b>d</b>e</span>f</i></b>g</p><h2><span bold="false">h</span></h2><table><tr><td><span italic="false">i</span></td></tr></table></od-doc>"#;
+    let (blocks, warnings) = od_xml_to_blocks(xml).unwrap();
+    assert!(warnings.is_empty());
+    let wire = serde_json::to_value(&blocks).unwrap();
+    assert_eq!(
+        wire[0]["runs"],
+        json!([
+            {"text":"a"}, {"text":"b","bold":true,"italic":true},
+            {"text":"c","bold":false,"italic":false}, {"text":"d","bold":true,"italic":false},
+            {"text":"e","bold":false,"italic":false}, {"text":"f","bold":true,"italic":true}, {"text":"g"}
+        ])
+    );
+    assert_eq!(wire[1]["runs"][0]["bold"], false);
+    assert_eq!(wire[2]["rowRuns"][0][0][0]["italic"], false);
+    let canonical = blocks_to_od_xml(&blocks);
+    assert!(canonical.contains(
+        r#"<span bold="false" italic="false">c</span><b><span italic="false">d</span></b>"#
+    ));
+    assert_eq!(od_xml_to_blocks(&canonical).unwrap().0, blocks);
+    for body in [
+        r#"<p bold="false"/>"#,
+        r#"<span italic="false"/>"#,
+        r#"<p><span bold="0"/></p>"#,
+        r#"<p><span bold="&#000000000102;alse">x</span></p>"#,
+        r#"<p><span italic="true"/></p>"#,
+        r#"<p><span bold="false" BOLD="false"/></p>"#,
+    ] {
+        assert!(od_xml_to_blocks(&format!("<od-doc>{body}</od-doc>")).is_err());
+    }
+    for key in ["bold", "italic"] {
+        for malformed in ["null", "0", r#""false""#] {
+            let json = format!(r#"{{"text":"a","{key}":{malformed}}}"#);
+            assert!(serde_json::from_str::<TextRun>(&json).is_err());
+        }
+    }
+}
+
+#[test]
 fn run_typography_nested_slots_restore_and_canonicalize() {
     let xml = r##"<od-doc><p><b><sup><span color="#123" font-ascii="A &amp; B" snap-to-grid="true">a<span snap-to-grid="false" spacing-twips="-7" size-half-pt="21" hint="eastAsia" font-east-asia="宋体" font-h-ansi="West">  </span>b</span></sup></b>c</p></od-doc>"##;
     let (blocks, warnings) = od_xml_to_blocks(xml).unwrap();

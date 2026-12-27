@@ -83,7 +83,7 @@ fn write_profile_rpr(
     write_fonts(w, properties, Some(font_en), Some(&spec.font_zh))?;
 
     let bold = override_bold.unwrap_or(spec.bold);
-    if bold || explicit_script_weight {
+    if bold || explicit_script_weight || run.is_some_and(|r| r.bold.is_some()) {
         write_bold_pair(w, bold)?;
     } else if override_bold == Some(false) {
         write_empty(w, "w:b", &[("w:val", "0")])?;
@@ -95,6 +95,9 @@ fn write_profile_rpr(
         write_empty(w, "w:iCs", &[])?;
     } else if override_italic == Some(false) {
         write_empty(w, "w:i", &[("w:val", "0")])?;
+        if run.is_some_and(|r| r.italic.is_some()) {
+            write_empty(w, "w:iCs", &[("w:val", "0")])?;
+        }
     }
 
     if run.and_then(|r| r.underline) == Some(true) {
@@ -494,15 +497,8 @@ pub(super) fn write_styleref_run(
         start_el(w, "w:rPr", &[])?;
         let properties = run.typography.as_deref();
         write_fonts(w, properties, is_code.then_some("Consolas"), None)?;
-        match run.bold {
-            Some(true) => {
-                write_empty(w, "w:b", &[])?;
-                write_empty(w, "w:bCs", &[])?;
-            }
-            Some(false) => {
-                write_empty(w, "w:b", &[("w:val", "0")])?;
-            }
-            None => {}
+        if let Some(bold) = run.bold {
+            write_bold_pair(w, bold)?;
         }
         match run.italic {
             Some(true) => {
@@ -511,6 +507,7 @@ pub(super) fn write_styleref_run(
             }
             Some(false) => {
                 write_empty(w, "w:i", &[("w:val", "0")])?;
+                write_empty(w, "w:iCs", &[("w:val", "0")])?;
             }
             None => {}
         }

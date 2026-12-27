@@ -22,8 +22,8 @@ fn marks(s: &str) -> impl Iterator<Item = char> + '_ {
 }
 
 fn same(a: &TextRun, b: &TextRun) -> bool {
-    a.bold.unwrap_or(false) == b.bold.unwrap_or(false)
-        && a.italic.unwrap_or(false) == b.italic.unwrap_or(false)
+    a.bold == b.bold
+        && a.italic == b.italic
         && a.underline.unwrap_or(false) == b.underline.unwrap_or(false)
         && a.superscript == b.superscript
         && a.code.unwrap_or(false) == b.code.unwrap_or(false)

@@ -38,8 +38,8 @@ export interface StudioBeforeAfterPaneProps {
 export function renderHtmlRuns(runs: TextRun[]) {
   return runs.flatMap((run, index) => runPreviewSegments(run).map(({ text, style }, part) => (
     <span key={index + "-" + part} style={{
-      fontWeight: run.bold ? 700 : undefined,
-      fontStyle: run.italic ? "italic" : undefined,
+      fontWeight: run.bold === undefined ? undefined : run.bold ? 700 : 400,
+      fontStyle: run.italic === undefined ? undefined : run.italic ? "italic" : "normal",
       textDecoration: run.underline ? "underline" : undefined,
       fontFamily: run.code ? "monospace" : undefined,
       color: run.color,

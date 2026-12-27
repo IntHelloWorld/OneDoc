@@ -157,7 +157,8 @@ function getBlockPlainTextForInlineDiff(b: DocBlock): string | null {
       return b.runs ? null : b.text;
     case "paragraph":
       // Show both rendered paragraphs when placement or formatting may change.
-      if (b.artwork || b.runs.some((run) => run.superscript || run.typography)) return null;
+      if (b.artwork || b.runs.some((run) => run.superscript || run.typography ||
+        run.bold === false || run.italic === false)) return null;
       return b.runs.map((r) => r.text).join("");
     case "quote":
       return b.text;

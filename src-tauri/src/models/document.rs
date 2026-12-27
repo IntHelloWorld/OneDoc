@@ -17,9 +17,17 @@ pub struct TextRun {
     pub field_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub math: Option<MathKind>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::run_typography::present"
+    )]
     pub bold: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::run_typography::present"
+    )]
     pub italic: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub underline: Option<bool>,
@@ -110,8 +118,8 @@ impl TextRun {
 
     pub(crate) fn has_text_style(&self) -> bool {
         self.field_ref.is_some()
-            || self.bold == Some(true)
-            || self.italic == Some(true)
+            || self.bold.is_some()
+            || self.italic.is_some()
             || self.underline == Some(true)
             || self.superscript == Some(true)
             || self.code == Some(true)

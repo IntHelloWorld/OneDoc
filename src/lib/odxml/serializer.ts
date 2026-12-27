@@ -94,9 +94,11 @@ function serializeRuns(
         : '<od-ref id="' + run.fieldRef + '"/>';
       const color = run.color && isSafeColorValue(run.color) &&
         (!stripDefaults || !isRedundantRunColor(run.color, roleDefaultColor)) ? run.color : undefined;
-      if (color || run.typography) {
+      if (color || run.typography || run.bold === false || run.italic === false) {
         const attrs = attrsToString([
           ["color", color],
+          ["bold", run.bold === false ? "false" : undefined],
+          ["italic", run.italic === false ? "false" : undefined],
           ...(run.typography ? serializeTypographyAttributes(run.typography) : []),
         ]);
         inner = `<span${attrs}>${inner}</span>`;

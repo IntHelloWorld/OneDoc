@@ -24,6 +24,36 @@ const documentOf = (blocks: DocBlock[]): DocDocument => ({
 });
 
 describe("explicit run typography in ODXML", () => {
+  it("preserves negative emphasis across nested marks, edits and single-run hosts", () => {
+    const parsed = parse('<p>a<b><i>b<span bold="false" italic="false">c<b>d</b>e</span>f</i></b>g</p>' +
+      '<h2><span bold="false">h</span></h2><table><tr><td><span italic="false">i</span></td></tr></table>');
+    expect(parsed.warnings).toEqual([]);
+    const [p,h,t] = parsed.blocks;
+    expect(p).toMatchObject({runs:[
+      {text:"a"}, {text:"b",bold:true,italic:true}, {text:"c",bold:false,italic:false},
+      {text:"d",bold:true,italic:false}, {text:"e",bold:false,italic:false},
+      {text:"f",bold:true,italic:true}, {text:"g"}
+    ]});
+    expect(h).toMatchObject({runs:[{text:"h", bold:false}]});
+    expect(t).toMatchObject({rowRuns:[[[{text:"i",italic:false}]]]});
+    const normalized = blocksToOdXml(parsed.blocks, {profile});
+    expect(normalized).toContain('<span bold="false" italic="false">c</span><b><span italic="false">d</span></b>');
+    expect(odXmlToBlocks(normalized).blocks).toEqual(parsed.blocks);
+    const marks = [{text:"A"}, {text:"B",bold:false}, {text:"C",italic:false}];
+    expect(mergeRuns(marks)).toStrictEqual(marks);
+    expect(runsListEqual([marks[0]], [{text:"A",bold:false}])).toBe(false);
+    expect(() => runsToMarkdown(marks)).toThrow(/Markdown/);
+    for (const value of [null, "false", 0]) {
+      const run = {text: "A", bold: value} as unknown as TextRun;
+      expect(() => blocksToOdXml([paragraph([run])])).toThrow(/布尔值/);
+    }
+    for (const body of ['<p bold="false"/>','<span italic="false"/>','<p><span bold="0"/></p>',
+      '<p><span bold="&#000000000102;alse">x</span></p>',
+      '<p><span italic="true"/></p>', '<p><span bold="false" BOLD="false"/></p>']) {
+      expect(parse(body).error).toBeTruthy();
+    }
+  });
+
   it("matches the native span and wire contract in od_format/tests/run_typography_tests.rs", () => {
     const parsed = parse('<p><b><sup><span color="#123" font-ascii="A &amp; B" snap-to-grid="true">a' +
       '<span snap-to-grid="false" spacing-twips="-7" size-half-pt="21" hint="eastAsia" font-east-asia="宋体" font-h-ansi="West">' +

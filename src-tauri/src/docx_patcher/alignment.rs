@@ -469,8 +469,11 @@ pub(super) fn validate_tracked_run_edits(
                 index + 1
             ));
         }
-        let old_fonts = before.and_then(|b| marked_block(b, |run| run.typography.is_some()));
-        let new_fonts = after.and_then(|b| marked_block(b, |run| run.typography.is_some()));
+        let local_format = |run: &TextRun| {
+            run.typography.is_some() || run.bold == Some(false) || run.italic == Some(false)
+        };
+        let old_fonts = before.and_then(|b| marked_block(b, local_format));
+        let new_fonts = after.and_then(|b| marked_block(b, local_format));
         if old_fonts != new_fonts || (old_fonts.is_some() && modified) {
             return Err(format!(
                 "无法导出红线修订：{side}第 {} 个内容块涉及行内排版变动。请改用普通 DOCX 导出以保留格式。",

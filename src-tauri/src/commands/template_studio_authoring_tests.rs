@@ -779,5 +779,7 @@ async fn active_input_is_refused_before_publishing_an_unmarked_reference() {
 
 #[path = "template_studio_direct_edit_tests.rs"]
 mod direct_edit_tests;
+#[path = "template_studio_input_tests.rs"]
+mod input_tests;
 #[path = "template_studio_protection_tests.rs"]
 mod protection_tests;

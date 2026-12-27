@@ -48,6 +48,14 @@ afterEach(() => {
 });
 
 describe("local typography in native OD text", () => {
+  it("honors emphasis resets in an emphasized paragraph", () => {
+    const runs = [{ text: "Inherit" }, { text: "Reset", bold: false, italic: false }];
+    const ui = render(<p style={{ fontWeight: 700, fontStyle: "italic" }}>{renderRuns(runs)}</p>);
+    expect(ui.getByText("Inherit").style.fontWeight).toBe("");
+    expect(ui.getByText("Reset").style.fontWeight).toBe("400");
+    expect(ui.getByText("Reset").style.fontStyle).toBe("normal");
+  });
+
   it("edits a whitespace-only selection, rejects lossy Markdown and supports save, undo, redo and reset", () => {
     const original = paragraph([{ text: "A   B", underline: true }]);
     const { edit, card } = setup(original);

@@ -97,6 +97,8 @@ export function extractInlineRuns(
         ...extractInlineRuns(node.children, warnings, blockId, {
           ...inherited,
           color: nextColor,
+          ...(node.attrs.has("bold") && { bold: false }),
+          ...(node.attrs.has("italic") && { italic: false }),
           ...(node.typography && { typography: { ...inherited.typography, ...node.typography } }),
         })
       );

@@ -50,9 +50,14 @@ const ATTRS: [&str; 7] = [
     "spacing-twips",
     "snap-to-grid",
 ];
+const RESETS: [&str; 2] = ["bold", "italic"];
 
 pub(super) fn typography_key(key: &str) -> Option<&'static str> {
-    ATTRS.iter().copied().find(|k| key.eq_ignore_ascii_case(k))
+    ATTRS
+        .iter()
+        .chain(&RESETS)
+        .copied()
+        .find(|k| key.eq_ignore_ascii_case(k))
 }
 
 fn number<T: FromStr>(raw: &str) -> Result<T, String> {
@@ -69,11 +74,20 @@ pub(super) fn parse_typography(
     tag: &str,
     attrs: &HashMap<String, String>,
 ) -> Result<Option<Box<RunTypography>>, String> {
-    if !ATTRS.iter().any(|&name| attrs.contains_key(name)) {
+    let has_properties = ATTRS.iter().any(|&name| attrs.contains_key(name));
+    if !has_properties && !RESETS.iter().any(|&name| attrs.contains_key(name)) {
         return Ok(None);
     }
     if tag != "span" || !matches!(parent, SpanContext::Text | SpanContext::Cell) {
         return Err("行内排版属性仅可用于段落、标题、列表项或表格单元格内的 <span>".into());
+    }
+    for key in RESETS {
+        if attrs.get(key).is_some_and(|v| v != "false") {
+            return Err(format!("行内 {key} 仅可用 false 取消格式"));
+        }
+    }
+    if !has_properties {
+        return Ok(None);
     }
     let properties = RunTypography {
         ascii: attrs.get("font-ascii").cloned(),
@@ -94,6 +108,10 @@ pub(super) fn parse_typography(
 
 #[derive(Default, Clone)]
 pub(super) struct SpanStyle {
+    // Depth at the last explicit reset. A nested b/i can turn the mark
+    // back on without the outer b/i leaking through the reset.
+    pub(super) bold_reset: Option<usize>,
+    pub(super) italic_reset: Option<usize>,
     pub(super) color: Option<String>,
     pub(super) typography: Option<Box<RunTypography>>,
 }
@@ -131,6 +149,12 @@ pub(super) fn span_attributes(run: &TextRun) -> String {
         .filter(|c| is_safe_color_value(c))
     {
         write!(attrs, r#" color="{}""#, escape_xml_attr(color)).unwrap();
+    }
+    if run.bold == Some(false) {
+        attrs.push_str(r#" bold="false""#);
+    }
+    if run.italic == Some(false) {
+        attrs.push_str(r#" italic="false""#);
     }
     if let Some(p) = &run.typography {
         for (key, value) in [

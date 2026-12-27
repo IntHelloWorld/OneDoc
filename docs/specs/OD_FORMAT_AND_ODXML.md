@@ -182,6 +182,8 @@ Validate a raw image source before embedding it. A direct edit cannot detach an 
 
 A `TextRun` may carry a `typography` object for direct character formatting. Keep only the properties the author selected. A single innermost `<span>` stores color and typography together. Inner spans override individual fields independently. Spaces are significant. For example, `<span font-ascii="Arial" hint="eastAsia" spacing-twips="0" snap-to-grid="false">A </span>` changes the Latin font and explicitly disables character grid fitting.
 
+Explicit emphasis resets use `bold="false"` and `italic="false"` on that same span, after `color` and before the typography attributes. Allow each once and reject any other value. `<b>` and `<i>` enable emphasis inside a reset. Closing the inner tag restores the surrounding state. For example, `<b>A<span bold="false">B</span>C</b>` cancels bold only on `B`. Each `TextRun` distinguishes inheritance (omitted), enabled (`true`) and disabled (`false`), including standalone heading and table runs. Keep these states distinct when merging or editing text. Markdown cannot express an explicit reset.
+
 | ODXML attribute | Run property | Accepted value |
 | --- | --- | --- |
 | `font-ascii` | `ascii` | Font name for basic Latin |

@@ -18,7 +18,7 @@ export const typographyAttributes = new Map<string, keyof RunTypography>(
 );
 
 export function hasRunTypography(runs: readonly TextRun[]): boolean {
-  return runs.some(run => run.typography !== undefined);
+  return runs.some(run => run.typography !== undefined || run.bold === false || run.italic === false);
 }
 
 /** Keep unsupported proposals and reusable snippets out of text-file history. */

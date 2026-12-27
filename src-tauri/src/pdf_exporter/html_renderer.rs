@@ -241,9 +241,13 @@ fn render_runs_html(runs: &[TextRun]) -> String {
         }
         if r.bold == Some(true) {
             s = format!("<strong>{s}</strong>");
+        } else if r.bold == Some(false) {
+            s = format!(r#"<span style="font-weight:normal">{s}</span>"#);
         }
         if r.italic == Some(true) {
             s = format!("<em>{s}</em>");
+        } else if r.italic == Some(false) {
+            s = format!(r#"<span style="font-style:normal">{s}</span>"#);
         }
         if r.underline == Some(true) {
             s = format!("<u>{s}</u>");

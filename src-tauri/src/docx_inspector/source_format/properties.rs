@@ -47,7 +47,7 @@ pub(super) fn missing(key: &str, why: &str) -> SourceFormatProperty {
     }
 }
 
-fn on_off(value: &str) -> Option<bool> {
+pub(super) fn on_off(value: &str) -> Option<bool> {
     match value {
         "1" | "true" | "on" => Some(true),
         "0" | "false" | "off" => Some(false),

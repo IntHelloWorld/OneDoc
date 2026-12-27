@@ -108,8 +108,8 @@ function styledRuns(runs: TextRun[]): ReactElement[] {
         key={idx + "-" + part}
         className={cls}
         style={{
-          fontWeight: r.bold ? 700 : undefined,
-          fontStyle: r.italic ? "italic" : undefined,
+          fontWeight: r.bold === undefined ? undefined : r.bold ? 700 : 400,
+          fontStyle: r.italic === undefined ? undefined : r.italic ? "italic" : "normal",
           color: r.color || undefined,
           ...style,
         }}

@@ -239,8 +239,17 @@ impl OrdinaryFormats {
             let run = ordinary.next().ok_or("文字片段数量不一致")?;
             let mut style = None;
             let mut direct = Layer::new("run", None);
+            let mut emphasis = std::collections::BTreeMap::new();
+            let mut invalid = false;
             scan(raw, "r", |parent, name, e| {
                 if parent == "/r/rPr" {
+                    // A run exposes one bold and one italic override. Reject
+                    // duplicate, malformed or independently styled CS slots.
+                    if let Some(key) = ["b", "i", "bCs", "iCs"].into_iter().find(|k| *k == name) {
+                        let state =
+                            attr(e, "val").map_or(Some(true), |s| super::properties::on_off(&s));
+                        invalid |= state.is_none() || emphasis.insert(key, state).is_some();
+                    }
                     if name == "rStyle" {
                         style = attr(e, "val");
                     } else {
@@ -248,6 +257,13 @@ impl OrdinaryFormats {
                     }
                 }
             })?;
+            if invalid
+                || [("bCs", "b"), ("iCs", "i")].into_iter().any(|(cs, key)| {
+                    emphasis.contains_key(cs) && emphasis.get(cs) != emphasis.get(key)
+                })
+            {
+                return Err("无法保留无效、重复或分文字系统的粗体和斜体".into());
+            }
             let mut values = base.clone();
             self.styles.apply(
                 "characterStyle",
@@ -260,9 +276,6 @@ impl OrdinaryFormats {
             run.typography = typography(&values, t)?.map(Box::new);
             run.bold = value(&values, "bold")?;
             run.italic = value(&values, "italic")?;
-            if run.bold == Some(false) || run.italic == Some(false) {
-                return Err("无法保留取消粗体或斜体的显式格式".into());
-            }
             if let Some(c) = known(&values, "color").filter(|c| *c != "auto") {
                 run.color = Some(c.into());
             }

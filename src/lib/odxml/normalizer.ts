@@ -371,7 +371,7 @@ const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
   em: new Set([]),
   u: new Set([]),
   sup: new Set([]),
-  span: new Set(["color", ...typographyAttributes.keys()]),
+  span: new Set(["color", "bold", "italic", ...typographyAttributes.keys()]),
   br: new Set([]),
 };
 

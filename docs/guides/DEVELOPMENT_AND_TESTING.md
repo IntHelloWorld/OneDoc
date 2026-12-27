@@ -64,6 +64,8 @@ tool_timeout_sec = 300
 
 ### 1.5 Local Word comparisons
 
+For an optional native import diagnostic, set `ONEDOC_DIRECT_INPUT` to a local DOCX and run `cargo test --manifest-path src-tauri/Cargo.toml --lib input_tests::local_direct_replay`. The test reads a private copy into a disposable Studio session, saves and reopens the unmarked master, then compiles a detached writing document after removing its temporary master. Set `ONEDOC_DIRECT_EXPORT` to a fresh local destination to retain the resulting DOCX. Clear both variables before running other tests. This check does not exercise the desktop or establish visual equality.
+
 Use `Word 单页` in the Studio reference footer to inspect the first, middle and final physical pages. Confirm that the page appears before any text mapping. Compare the print output against a full Word reference using the same rasterizer for both PDFs. Capture UI screenshots separately. Refresh a document with a native time field across a digit change. Verify a new pagination and output identity, then test a failed refresh, its stale indicator and retry.
 
 For mixed-format headings, exercise the inline editor, save and reopen the document, then change the title. Check the title in generated contents, the number and first styled character, the next baseline and the full-page comparison. Include a plain control and a heading whose handwritten number crosses a formatting boundary.

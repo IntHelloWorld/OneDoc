@@ -433,6 +433,7 @@ export function parseXmlTree(
       }
       const attrName = xml.slice(attrStart, pos).toLowerCase();
       const field = typographyAttributes.get(attrName);
+      const reset = attrName === "bold" || attrName === "italic";
       const pictureAttr = pictureAttributes.has(attrName);
       if (!attrName) {
         return {
@@ -465,7 +466,7 @@ export function parseXmlTree(
           if ((pictureAttr || attrName === "artwork") && rawVal.includes("<")) {
             return { error: `第 ${attrLine} 行 ${attrName} 含有未转义的字符`, errorLine: attrLine };
           }
-          if ((field || pictureAttr || attrName === "artwork") && invalidScalarReference(rawVal)) {
+          if ((field || reset || pictureAttr || attrName === "artwork") && invalidScalarReference(rawVal)) {
             return { error: `第 ${attrLine} 行 ${attrName} 含无效的数字字符引用`, errorLine: attrLine };
           }
           attrVal = decodeXmlEntities(rawVal, attrLine, warnings);
@@ -538,13 +539,18 @@ export function parseXmlTree(
           };
         }
       }
-      if (field) {
+      if (field || reset) {
         if (tagName !== "span" || !hasValue || attrs.has(attrName) || !inRunContext(context)) {
           return {
             error: `第 ${attrLine} 行 ${attrName} 仅可用于文字中的 <span>，须提供值且不能重复`,
             errorLine: attrLine,
           };
         }
+        if (reset && attrVal !== "false") {
+          return { error: `第 ${attrLine} 行 ${attrName} 仅可用 false 取消格式`, errorLine: attrLine };
+        }
+      }
+      if (field) {
         const parsed = parseTypographyAttribute(field, attrVal);
         if ("error" in parsed) {
           return { error: `第 ${attrLine} 行 ${attrName}：${parsed.error}`, errorLine: attrLine };

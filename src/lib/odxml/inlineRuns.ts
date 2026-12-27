@@ -4,6 +4,9 @@ import { InlineMathError } from "../inlineMath";
 import { runTypographyError, sameTypography } from "./runTypography";
 
 export function assertRunFormatting(run: TextRun): void {
+  for (const mark of [run.bold, run.italic]) {
+    if (mark !== undefined && typeof mark !== "boolean") throw new Error("粗体和斜体须为布尔值");
+  }
   if (run.fieldRef !== undefined && (!validOccurrenceId(run.fieldRef) || run.text !== "\ufffc" || run.math !== undefined)) {
     throw new Error(FIELD_SOURCE_ERROR);
   }
@@ -19,8 +22,8 @@ export function assertRunFormatting(run: TextRun): void {
 
 function sameRunMarks(a: TextRun, b: TextRun): boolean {
   return (
-    Boolean(a.bold) === Boolean(b.bold) &&
-    Boolean(a.italic) === Boolean(b.italic) &&
+    a.bold === b.bold &&
+    a.italic === b.italic &&
     Boolean(a.underline) === Boolean(b.underline) &&
     a.superscript === b.superscript &&
     Boolean(a.code) === Boolean(b.code) &&
@@ -64,8 +67,8 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
       prev.text += r.text;
     } else {
       const clean: TextRun = { text: r.text };
-      if (r.bold) clean.bold = true;
-      if (r.italic) clean.italic = true;
+      if (r.bold !== undefined) clean.bold = r.bold;
+      if (r.italic !== undefined) clean.italic = r.italic;
       if (r.underline) clean.underline = true;
       if (r.superscript) clean.superscript = true;
       if (r.code) clean.code = true;
@@ -79,7 +82,7 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
 
 export function hasAnyRunFormatting(runs: TextRun[]): boolean {
   return runs.some(
-    (r) => r.math !== undefined || r.fieldRef !== undefined || r.bold || r.italic || r.underline ||
+    (r) => r.math !== undefined || r.fieldRef !== undefined || r.bold !== undefined || r.italic !== undefined || r.underline ||
       r.superscript || r.code || Boolean(r.color) || r.typography !== undefined
   );
 }

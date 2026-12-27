@@ -4,6 +4,22 @@ use super::helpers::*;
 use crate::models::{DocBlock, TextRun};
 
 #[test]
+fn html_cancels_emphasis_explicitly_inside_an_emphasized_role() {
+    let mut style = sample_gbt9704_style();
+    style.typography.body.bold = true;
+    style.typography.body.italic = true;
+    let block = serde_json::from_value(serde_json::json!({
+        "id":"p", "type":"paragraph", "runs":[{"text":"A"},{"text":"B","bold":false,"italic":false}]
+    }))
+    .unwrap();
+    let doc = sample_pdf_doc("pdf", "Text", &style, "now", vec![block]);
+    let html = render_document_html(&doc, &style, None);
+    assert!(html.contains(
+        r#"A<span style="font-style:normal"><span style="font-weight:normal">B</span></span>"#
+    ));
+}
+
+#[test]
 fn picture_layout_html_retains_visible_box_filters_and_escaped_host_text() {
     let style = sample_gbt9704_style();
     let image = serde_json::from_value(serde_json::json!({

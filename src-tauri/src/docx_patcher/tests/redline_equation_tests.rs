@@ -140,6 +140,21 @@ fn styled_page_break_redline_requires_unchanged_assignment_before_write() {
 }
 
 #[test]
+fn emphasis_resets_are_not_flattened_into_inherited_text_in_redline() {
+    let dir = TempTestDir::new("redline_resets");
+    let path = dir.path().join("out.docx");
+    for mark in ["bold", "italic"] {
+        let reset = serde_json::from_value(serde_json::json!({"text":"x", (mark):false})).unwrap();
+        let after = paragraph("p", vec![reset]);
+        let before = paragraph("p", vec![TextRun::plain("x")]);
+        assert!(export(&path, vec![before], vec![after])
+            .unwrap_err()
+            .contains("行内排版"));
+        assert!(!path.exists());
+    }
+}
+
+#[test]
 fn run_typography_only_edits_stop_redline_before_writing() {
     let dir = TempTestDir::new("redline_fonts");
     let path = dir.path().join("out.docx");

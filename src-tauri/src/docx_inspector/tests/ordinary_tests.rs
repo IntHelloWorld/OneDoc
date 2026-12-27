@@ -137,7 +137,7 @@ fn explicit_body_overrides_heading_style_and_keeps_measured_tabs() {
 }
 
 #[test]
-fn preserve_supported_image_effects_and_refuse_ambiguous_style_overrides() {
+fn preserve_only_supported_image_effects() {
     let pic = PIC.replace(
         r#"r:embed="r1"/>"#,
         r#"r:embed="r1"><a:grayscl/><a:biLevel thresh="50000"/></a:blip>"#,
@@ -147,8 +147,29 @@ fn preserve_supported_image_effects_and_refuse_ambiguous_style_overrides() {
     assert!(
         matches!(&blocks[0],DocBlock::Image{layout:Some(l),..} if l.grayscale==Some(true) && l.bilevel==Some(true))
     );
-    for bad in [raw.replace("50000","10000"),raw.replace("grayscl","blur"),
-        r#"<w:p><w:pPr><w:pStyle w:val="Head"/></w:pPr><w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t>Plain</w:t></w:r></w:p>"#.into()] {
+    for bad in [
+        raw.replace("50000", "10000"),
+        raw.replace("grayscl", "blur"),
+    ] {
         assert!(convert_ordinary_content(&source(&bad), &mut preset_gov_gbt9704()).is_err());
     }
+}
+
+#[test]
+fn styled_heading_distinguishes_explicit_off_from_inheritance_and_invalid_values() {
+    let raw = r#"<w:p><w:pPr><w:pStyle w:val="Head"/></w:pPr><w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t>Plain</w:t></w:r><w:r><w:t>Default</w:t></w:r></w:p>"#;
+    let blocks = convert_ordinary_content(&source(raw), &mut preset_gov_gbt9704()).unwrap();
+    let DocBlock::Heading {
+        level: 1,
+        runs: Some(runs),
+        ..
+    } = &blocks[0]
+    else {
+        panic!("expected a styled heading with explicit run formatting")
+    };
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].bold, Some(false));
+    assert_eq!(runs[1].bold, None);
+    let malformed = raw.replace(r#"<w:b w:val="0"/>"#, r#"<w:b w:val="maybe"/>"#);
+    assert!(convert_ordinary_content(&source(&malformed), &mut preset_gov_gbt9704()).is_err());
 }

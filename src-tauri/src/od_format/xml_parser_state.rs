@@ -120,8 +120,18 @@ impl InlineRunBuilder {
         if text.is_empty() {
             return;
         }
-        let bold = if self.bold > 0 { Some(true) } else { None };
-        let italic = if self.italic > 0 { Some(true) } else { None };
+        let SpanStyle {
+            color,
+            typography,
+            bold_reset,
+            italic_reset,
+        } = self.spans.last().cloned().unwrap_or_default();
+        let mark = |depth: usize, reset: Option<usize>| match reset {
+            Some(start) => Some(depth > start),
+            None => (depth > 0).then_some(true),
+        };
+        let bold = mark(self.bold, bold_reset);
+        let italic = mark(self.italic, italic_reset);
         let underline = if self.underline > 0 { Some(true) } else { None };
         let superscript = if self.superscript > 0 {
             Some(true)
@@ -129,7 +139,6 @@ impl InlineRunBuilder {
             None
         };
         let code = if self.code > 0 { Some(true) } else { None };
-        let SpanStyle { color, typography } = self.spans.last().cloned().unwrap_or_default();
 
         if let Some(last) = self.runs.last_mut() {
             if last.math.is_none()
@@ -190,6 +199,12 @@ impl InlineRunBuilder {
                     None => None,
                 };
                 let mut style = self.spans.last().cloned().unwrap_or_default();
+                if attrs.contains_key("bold") {
+                    style.bold_reset = Some(self.bold);
+                }
+                if attrs.contains_key("italic") {
+                    style.italic_reset = Some(self.italic);
+                }
                 style.overlay(col, typography);
                 self.spans.push(style);
             }
