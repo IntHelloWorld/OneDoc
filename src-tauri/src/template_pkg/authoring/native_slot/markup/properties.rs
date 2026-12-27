@@ -101,3 +101,27 @@ pub(super) fn table_look(tag: &BytesStart<'_>) -> Result<(), String> {
     }
     Ok(())
 }
+
+// A stop is a paragraph property. An inline w:tab is a separate, empty
+// run child and must never accept the attributes checked here.
+pub(super) fn tab_stop(tag: &BytesStart<'_>) -> Result<u16, String> {
+    let mut pos = None;
+    let mut kind = None;
+    let mut leader = false;
+    for attribute in tag.attributes() {
+        let attr = attribute.map_err(|_| BAD)?;
+        let value = attr.unescape_value().map_err(|_| BAD)?;
+        match attr.key.as_ref() {
+            b"w:val" if matches!(value.as_ref(), "clear" | "left" | "right") => {
+                kind = Some(value == "clear");
+            }
+            b"w:pos" if number(&value, 0, 31680) => pos = Some(value.parse().map_err(|_| BAD)?),
+            b"w:leader" if value == "dot" => leader = true,
+            _ => return Err(BAD.into()),
+        }
+    }
+    if kind.is_none_or(|clear| clear && leader) {
+        return Err(BAD.into());
+    }
+    pos.ok_or_else(|| BAD.into())
+}

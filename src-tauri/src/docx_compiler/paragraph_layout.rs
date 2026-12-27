@@ -31,6 +31,7 @@ fn spacing_side(
 pub(super) struct Layout<'a> {
     pub(super) paragraph: Option<&'a ParagraphLayout>,
     pub(super) picture_minimum: Option<i64>,
+    pub(super) preserve_body_spacing: bool,
     pub(super) heading: Option<&'a HeadingLayout>,
 }
 
@@ -179,9 +180,12 @@ impl<'a> Layout<'a> {
         w: &mut XmlWriter,
         spec: Option<&TextStyleSpec>,
     ) -> Result<(), String> {
+        // The confirmed Word body already carries resolved spacing. Leave
+        // missing values implicit in its retained styles and document grid.
+        // Supplying the role defaults here shifts later fixed paragraphs.
         self.write_spacing_values(
             w,
-            spec,
+            spec.filter(|_| !self.preserve_body_spacing),
             self.heading.and_then(|l| l.before_twips),
             self.heading.and_then(|l| l.after_twips),
             self.paragraph.and_then(|l| l.line),

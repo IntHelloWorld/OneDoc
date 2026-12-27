@@ -186,7 +186,10 @@ impl<'a> RoleFormatting<'a> {
         Self {
             spec: get_typography_spec(&style.typography, role),
             bound_id: ctx.and_then(|c| get_role_style_id(&c.role_map, role)),
-            layout: Layout::default(),
+            layout: Layout {
+                preserve_body_spacing: role == "body" && ctx.is_some_and(|c| c.native_slot),
+                ..Layout::default()
+            },
             native_heading: def
                 .outline_lvl
                 .and_then(|_| ctx?.native_heading_styles.get(role)),

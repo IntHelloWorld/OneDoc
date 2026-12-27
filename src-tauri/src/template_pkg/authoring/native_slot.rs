@@ -4,9 +4,7 @@ use super::{stories as direct_stories, DirectSource, SanitizedDotxShell};
 use crate::common::zip_guard::{
     read_archive_ordered_entries_safely, resolve_ooxml_target, SafeZipEntry,
 };
-use crate::models::{
-    DocxBodyStructureReport, TemplateSlotFlowMode, TemplateSlotKind, TemplateSlotMeta,
-};
+use crate::models::{DocxBodyStructureReport, TemplateSlotKind};
 use crate::template_pkg::{
     body_regions::parse_raw_body_children,
     body_sanitize::REL_NS,
@@ -21,27 +19,37 @@ use quick_xml::{events::Event, Reader};
 use std::{collections::HashSet, io::Cursor};
 use zip::ZipArchive;
 
+mod bookmarks;
 mod links;
 mod markup;
+mod numbering;
+mod pictures;
 mod stories;
 mod styles;
 #[cfg(test)]
 mod tests;
+mod vml;
 
 pub(super) const VERSION: u8 = 1;
-const INVALID: &str = "原生固定区需要一个连续正文区、至少一侧固定内容和同节行内衔接";
+const INVALID: &str = "原生固定区需要一个连续正文区、至少一侧固定内容和一致的分节边界";
 const DOC: &str = "word/document.xml";
 
-fn slot(prefix: bool, suffix: bool) -> TemplateSlotMeta {
-    TemplateSlotMeta {
-        kind: TemplateSlotKind::BodyTag,
-        source_selection: None,
-        native_toc: None,
-        prefix_flow: prefix.then_some(TemplateSlotFlowMode::InlineFlow),
-        suffix_flow: suffix.then_some(TemplateSlotFlowMode::InlineFlow),
-        has_prefix: prefix,
-        has_suffix: suffix,
-        slot_section_index: 0,
+// Callers also validate the full fragment grammar. The active section is
+// the next physical section end, never a copy of the preceding one.
+pub(super) fn section_xml(fragment: &str) -> Result<Vec<&str>, String> {
+    let mut reader = Reader::from_str(fragment);
+    let mut sections = Vec::new();
+    loop {
+        let start = reader.buffer_position() as usize;
+        match reader.read_event().map_err(|e| e.to_string())? {
+            Event::Start(e) if e.name().as_ref() == b"w:sectPr" => {
+                reader.read_to_end(e.name()).map_err(|e| e.to_string())?;
+            }
+            Event::Empty(e) if e.name().as_ref() == b"w:sectPr" => (),
+            Event::Eof => return Ok(sections),
+            _ => continue,
+        }
+        sections.push(fragment[start..reader.buffer_position() as usize].trim_start());
     }
 }
 
@@ -92,31 +100,28 @@ fn check_layout_links(shell: &SanitizedDotxShell, rels: &[SanitizedRel]) -> Resu
 }
 
 /// Called for both the original conversion and each reconstituted shell.
-/// Keep relationships out of retained body material until the exact
-/// dependencies and their authorship can be proved on both sides.
-pub(super) fn validate(shell: &SanitizedDotxShell) -> Result<(), String> {
+/// Return the sole fixed image relationship and part for the shared inventory.
+pub(super) fn validate(shell: &SanitizedDotxShell) -> Result<Option<(String, String)>, String> {
     let prefix = !shell.prefix_xml.is_empty();
     let suffix = !shell.suffix_xml.is_empty();
     if !(prefix || suffix)
-        || shell.slot_meta != slot(prefix, suffix)
+        || shell.slot_meta.kind != TemplateSlotKind::BodyTag
         || shell.slot_had_inline_sect_pr
-        || shell.slot_sect_pr_xml != shell.sect_pr_xml
         || !shell.fields.is_empty()
         || !shell.diagnostics.is_empty()
     {
         return Err(INVALID.into());
     }
     stories::validate(shell)?;
-    if !shell.media.is_empty() {
-        return Err("原生固定区暂不支持媒体关系".into());
-    }
     check_layout_links(shell, &shell.doc_rels)?;
     links::check_shell(shell)?;
     styles::validate(shell)?;
+    numbering::validate(shell)?;
     for (key, value) in shell.doc_root_attrs.iter().chain(&shell.body_attrs) {
         let allowed = match key.as_str() {
             "xmlns:w" => value == W_NS,
             "xmlns:r" => value == REL_NS,
+            "xmlns:w14" => value == "http://schemas.microsoft.com/office/word/2010/wordml",
             "xmlns" | "mc:Ignorable" => true,
             other => other.starts_with("xmlns:"),
         };
@@ -125,13 +130,33 @@ pub(super) fn validate(shell: &SanitizedDotxShell) -> Result<(), String> {
         }
     }
     markup::check(&shell.sect_pr_xml, true)?;
-    markup::check(&shell.prefix_xml, false)?;
-    markup::check(&shell.suffix_xml, false)
+    let picture = markup::edges(shell)?;
+    bookmarks::validate(&shell.prefix_xml, &shell.suffix_xml)?;
+    // Recompute the actual join and mirror from the canonical physical tag.
+    // A stored flag cannot turn a page break into a synthetic section.
+    let document = crate::template_pkg::package::shell_document_xml(shell);
+    let regions = crate::template_pkg::body_regions::extract_body_regions(
+        &document,
+        SlotExtractionRequest::AutoStrict,
+    )?;
+    if regions.slot_meta != shell.slot_meta
+        || regions.slot_sect_pr_xml != shell.slot_sect_pr_xml
+        || regions.prefix_xml != shell.prefix_xml
+        || regions.suffix_xml != shell.suffix_xml
+        || regions.trailing_sect_pr_xml != shell.sect_pr_xml
+    {
+        return Err(INVALID.into());
+    }
+    pictures::validate(shell, picture)
 }
 
 // Inspect the raw input independently of any bookmark or field pruning.
 // Only the ordinary converter may consume drawings in the selected span.
-fn check_source(xml: &str, has_solid_background: bool) -> Result<(), String> {
+fn check_source(
+    xml: &str,
+    has_solid_background: bool,
+    selected: std::ops::Range<usize>,
+) -> Result<(), String> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().expand_empty_elements = true;
     let mut depth = 0;
@@ -160,7 +185,10 @@ fn check_source(xml: &str, has_solid_background: bool) -> Result<(), String> {
                     2 if !body_seen => return Err("原生固定区不支持带有子元素的页面背景".into()),
                     2 => {
                         index += 1;
-                        if !matches!(e.name().as_ref(), b"w:p" | b"w:tbl" | b"w:sectPr") {
+                        if !matches!(
+                            e.name().as_ref(),
+                            b"w:p" | b"w:tbl" | b"w:sectPr" | b"w:bookmarkEnd"
+                        ) {
                             return Err(format!("原稿正文第 {index} 项的顶层结构不受支持"));
                         }
                     }
@@ -169,11 +197,14 @@ fn check_source(xml: &str, has_solid_background: bool) -> Result<(), String> {
                 if e.name().as_ref() == b"w:p" {
                     brace = false;
                 }
+                if matches!(e.local_name().as_ref(), b"bookmarkStart" | b"bookmarkEnd")
+                    && (depth < 2 || selected.contains(&(index - 1)))
+                {
+                    return Err("写作区含有无法转为正文的书签".into());
+                }
                 if matches!(
                     e.local_name().as_ref(),
-                    b"bookmarkStart"
-                        | b"bookmarkEnd"
-                        | b"hyperlink"
+                    b"hyperlink"
                         | b"fldChar"
                         | b"fldSimple"
                         | b"instrText"
@@ -183,7 +214,7 @@ fn check_source(xml: &str, has_solid_background: bool) -> Result<(), String> {
                         | b"subDoc"
                 ) {
                     return Err(format!(
-                        "原稿正文第 {index} 项：暂不支持书签、域、链接、控件或嵌入对象"
+                        "原稿正文第 {index} 项：暂不支持域、链接、控件或嵌入对象"
                     ));
                 }
                 depth += 1;
@@ -301,6 +332,7 @@ fn check_package(entries: &[SafeZipEntry], shell: &SanitizedDotxShell) -> Result
         }
     }
     stories::check_original(entries, shell)?;
+    pictures::original(entries, &doc_rels, shell)?;
     check_layout_links(shell, &doc_rels)
 }
 
@@ -318,7 +350,7 @@ fn check_extraction(
         .find(|entry| entry.name == DOC)
         .ok_or(INVALID)?;
     let xml = std::str::from_utf8(&doc.bytes).map_err(|e| e.to_string())?;
-    check_source(xml, shell.background.is_some())?;
+    check_source(xml, shell.background.is_some(), start..end)?;
     let (_, _, children, section) = parse_raw_body_children(xml)?;
     if end > children.len() || section.as_deref() != Some(&shell.sect_pr_xml) {
         return Err("原生固定区需要可完整保留的末尾分节设置".into());
@@ -390,31 +422,48 @@ pub(crate) fn native_slot(
     start: usize,
     end: usize,
 ) -> Result<SanitizedDotxShell, String> {
-    let mut shell = DirectSource::open(bytes)?.into_single_section()?;
+    let DirectSource {
+        mut shell,
+        sections,
+    } = DirectSource::open(bytes)?;
     let report = validate_native_span(bytes, start, end)?;
+    if sections.inline.iter().any(|(i, _)| start < *i && *i <= end) {
+        return Err("写作区包含分节符，请将分节段落保留在固定区".into());
+    }
+    let preceding = sections
+        .inline
+        .iter()
+        .take_while(|(i, _)| *i <= start)
+        .count();
     let request = SlotExtractionRequest::user_range(start, end);
-    let checked = source_shell(bytes, request, None)?;
+    let mut retained = crate::template_pkg::direct_sections::DirectSections::default();
+    let mut checked = source_shell(bytes, request, Some(&mut retained))?;
+    if retained.inline != sections.inline {
+        return Err(INVALID.into());
+    }
     check_extraction(bytes, start, end, &checked)?;
-    let slot = slot(start > 0, end < report.total_top_level_children);
+    pictures::transfer(&mut shell, &mut checked)?;
     let mut physical = checked.slot_meta;
     physical.kind = TemplateSlotKind::BodyTag;
     physical.source_selection = None;
-    if physical != slot
+    if physical.has_prefix != (start > 0)
+        || physical.has_suffix != (end < report.total_top_level_children)
+        || physical.slot_section_index != preceding
+        || physical.native_toc.is_some()
         || checked.slot_had_inline_sect_pr
         || checked.existing_meta.is_some()
         || checked.background != shell.background
-        || checked.slot_sect_pr_xml != shell.slot_sect_pr_xml
         || checked.sect_pr_xml != shell.sect_pr_xml
         || !checked.fields.is_empty()
         || !checked.diagnostics.is_empty()
     {
         return Err(INVALID.into());
     }
-    // Only the two verified fragments cross from the legacy extractor.
-    // The direct source owns the audited styles, stories and relationship set.
+    // The direct source still owns the audited styles and story relationships.
+    shell.slot_sect_pr_xml = checked.slot_sect_pr_xml;
     shell.prefix_xml = checked.prefix_xml;
     shell.suffix_xml = checked.suffix_xml;
-    shell.slot_meta = slot;
+    shell.slot_meta = physical;
     // Empty roots preserve Word's implicit defaults. Injecting a default
     // Normal style would restyle the fixed text, and compatibilityMode=15
     // changes the placement of tables in documents with absent settings.

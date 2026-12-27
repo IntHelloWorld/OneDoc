@@ -7,7 +7,7 @@ use super::sections::SectionHeaderFooterRefs;
 use crate::common::xml::{attr_val, local_name_bytes};
 use crate::models::{StudioZoneSelection, StyleProfile, TemplateSlotFlowMode, TemplateSlotKind};
 use crate::ooxml::spec::{CT_FOOTER, CT_HEADER, REL_FOOTER, REL_HEADER, W_NS};
-use crate::template_pkg::{SanitizedDotxShell, SanitizedRel};
+use crate::template_pkg::{authoring, SanitizedDotxShell, SanitizedRel};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::BTreeMap;
@@ -558,6 +558,31 @@ where
     let prefix = split_top_level_elements(prefix_xml)?;
     let suffix = split_top_level_elements(suffix_xml)?;
 
+    // A direct slot owns only the editable children. Its section is
+    // already closed by the first fixed suffix carrier or the terminal
+    // sectPr. Preserve linked stories and the original restart sequence
+    // even when a retained section break immediately precedes the slot.
+    if let Some(meta) = native_slot_meta(shell) {
+        if meta.slot_meta.as_ref() != Some(&shell.slot_meta)
+            || shell.slot_had_inline_sect_pr
+            || shell.sect_pr_xml.trim().is_empty()
+            || sections.len() != 1
+            || ledger.spans.iter().any(|span| span.kind == "section_break")
+            || snapshot.page != effective_style.page
+            || snapshot.header_footer != effective_style.header_footer
+        {
+            return Err("原稿固定区的分节、页面设置和页眉页脚不能重写".into());
+        }
+        position_ledger(ledger, prefix.elements.len(), suffix.elements.len());
+        return Ok(SlotAssemblyPlan {
+            prefix_elements: prefix.elements,
+            section_sect_prs: vec![shell.slot_sect_pr_xml.clone()],
+            emit_body_closing_sect_break: false,
+            suffix_elements: suffix.elements,
+            trailing_sect_pr: shell.sect_pr_xml.clone(),
+        });
+    }
+
     // A manual range can follow fixed pages in the same native section.
     // A page break changes flow, but does not end that section's linked stories.
     let independent_page =
@@ -717,23 +742,8 @@ where
         (false, last_body_sect_pr)
     };
 
-    let prefix_count = prefix_elements.len();
-    let editable_count = ledger.zones.editable_range.end;
     let suffix_count = usize::from(emit_body_closing_sect_break) + suffix_elements.len();
-
-    for span in &mut ledger.spans {
-        span.elem_range =
-            (span.elem_range.start + prefix_count)..(span.elem_range.end + prefix_count);
-        span.anchor_elem = span.anchor_elem.map(|a| a + prefix_count);
-    }
-    let zones = BodyZoneRanges {
-        prefix_range: 0..prefix_count,
-        editable_range: prefix_count..(prefix_count + editable_count),
-        suffix_range: (prefix_count + editable_count)
-            ..(prefix_count + editable_count + suffix_count),
-    };
-    ledger.zones = zones.clone();
-
+    position_ledger(ledger, prefix_elements.len(), suffix_count);
     Ok(SlotAssemblyPlan {
         prefix_elements,
         section_sect_prs,
@@ -741,4 +751,29 @@ where
         suffix_elements,
         trailing_sect_pr,
     })
+}
+
+pub(super) fn native_slot_meta(shell: &SanitizedDotxShell) -> Option<&crate::models::DotxMetadata> {
+    shell.existing_meta.as_ref().filter(|m| {
+        shell.slot_meta.kind == TemplateSlotKind::BodyTag
+            && matches!(
+                m.source_kind.as_str(),
+                authoring::MASTER | authoring::WRITING
+            )
+    })
+}
+
+fn position_ledger(ledger: &mut EmissionLedger, prefix_count: usize, suffix_count: usize) {
+    let editable_count = ledger.zones.editable_range.end;
+    for span in &mut ledger.spans {
+        span.elem_range =
+            (span.elem_range.start + prefix_count)..(span.elem_range.end + prefix_count);
+        span.anchor_elem = span.anchor_elem.map(|a| a + prefix_count);
+    }
+    ledger.zones = BodyZoneRanges {
+        prefix_range: 0..prefix_count,
+        editable_range: prefix_count..(prefix_count + editable_count),
+        suffix_range: (prefix_count + editable_count)
+            ..(prefix_count + editable_count + suffix_count),
+    };
 }

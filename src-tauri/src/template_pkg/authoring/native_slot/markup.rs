@@ -1,12 +1,14 @@
 //! A closed grammar for native edges and section properties. Only a section
 //! story reference can carry a relationship ID. The containing package
-//! resolves each reference separately against the original relationships.
+//! resolves style, numbering, namespace and relationship dependencies.
 use quick_xml::{
     events::{BytesStart, Event},
     Reader,
 };
 use std::collections::HashSet;
 
+mod grid;
+mod passive;
 mod properties;
 #[cfg(test)]
 mod tests;
@@ -25,14 +27,33 @@ pub(super) fn has_placeholder(brace: &mut bool, text: &str) -> bool {
 
 fn child(parent: &str, name: &str) -> bool {
     match parent {
-        "body" => matches!(name, "p" | "tbl"),
+        "body" => matches!(name, "p" | "tbl" | "bookmarkEnd"),
         "section" => name == "sectPr",
         "sectPr" => matches!(
             name,
-            "headerReference" | "footerReference" | "pgSz" | "pgMar" | "cols" | "docGrid"
+            "headerReference"
+                | "footerReference"
+                | "pgSz"
+                | "pgMar"
+                | "pgBorders"
+                | "pgNumType"
+                | "cols"
+                | "titlePg"
+                | "docGrid"
         ),
         "tbl" => matches!(name, "tblPr" | "tblGrid" | "tr"),
-        "tblPr" => matches!(name, "tblW" | "tblBorders" | "tblLayout" | "tblLook" | "jc"),
+        "tblPr" => matches!(
+            name,
+            "tblStyle"
+                | "tblW"
+                | "tblBorders"
+                | "tblLayout"
+                | "tblLook"
+                | "jc"
+                | "tblCellMar"
+                | "tblInd"
+        ),
+        "tblPrEx" => matches!(name, "tblBorders" | "tblLayout" | "tblCellMar"),
         "tblBorders" | "tcBorders" => {
             matches!(
                 name,
@@ -40,17 +61,71 @@ fn child(parent: &str, name: &str) -> bool {
             )
         }
         "tblGrid" => name == "gridCol",
-        "tr" => matches!(name, "trPr" | "tc"),
-        "trPr" => matches!(name, "trHeight" | "cantSplit"),
+        "tr" => matches!(name, "tblPrEx" | "trPr" | "tc"),
+        "trPr" => matches!(name, "trHeight" | "cantSplit" | "tblHeader" | "jc"),
         "tc" => matches!(name, "tcPr" | "p"),
-        "tcPr" => matches!(name, "tcW" | "gridSpan" | "shd" | "tcBorders" | "vAlign"),
-        "p" => matches!(name, "pPr" | "r"),
-        "pPr" => matches!(name, "jc" | "spacing" | "ind" | "pBdr"),
-        "pBdr" => matches!(name, "top" | "bottom" | "left" | "right"),
-        "r" => matches!(name, "rPr" | "t" | "tab"),
+        "tcPr" => matches!(
+            name,
+            "tcW" | "gridSpan" | "shd" | "tcBorders" | "vAlign" | "vMerge"
+        ),
+        "p" => matches!(name, "pPr" | "r" | "bookmarkStart" | "bookmarkEnd"),
+        "pPr" => matches!(
+            name,
+            "jc" | "spacing"
+                | "ind"
+                | "pBdr"
+                | "pStyle"
+                | "rPr"
+                | "sectPr"
+                | "tabs"
+                | "shd"
+                | "numPr"
+                | "outlineLvl"
+                | "adjustRightInd"
+                | "autoSpaceDE"
+                | "autoSpaceDN"
+                | "bidi"
+                | "contextualSpacing"
+                | "keepLines"
+                | "keepNext"
+                | "kinsoku"
+                | "overflowPunct"
+                | "pageBreakBefore"
+                | "snapToGrid"
+                | "textAlignment"
+                | "topLinePunct"
+                | "widowControl"
+                | "wordWrap"
+        ),
+        "pBdr" | "pgBorders" | "tblCellMar" => matches!(name, "top" | "bottom" | "left" | "right"),
+        "numPr" => matches!(name, "ilvl" | "numId"),
+        "tabs" => name == "tab",
+        "r" => matches!(
+            name,
+            "rPr" | "t" | "tab" | "br" | "cr" | "sym" | "lastRenderedPageBreak"
+        ),
         "rPr" => matches!(
             name,
-            "b" | "i" | "bCs" | "iCs" | "strike" | "color" | "rFonts" | "sz" | "szCs"
+            "b" | "i"
+                | "bCs"
+                | "iCs"
+                | "strike"
+                | "color"
+                | "rFonts"
+                | "sz"
+                | "szCs"
+                | "rStyle"
+                | "caps"
+                | "highlight"
+                | "lang"
+                | "kern"
+                | "noProof"
+                | "shd"
+                | "snapToGrid"
+                | "spacing"
+                | "u"
+                | "vertAlign"
+                | "w"
         ),
         _ => false,
     }
@@ -116,13 +191,6 @@ pub(super) fn attribute(name: &str, key: &str, value: &str) -> bool {
     }
 }
 
-#[derive(Default)]
-struct Grid {
-    columns: usize,
-    width: usize,
-    span: usize,
-}
-
 struct Frame {
     name: String,
     seen: HashSet<String>,
@@ -136,14 +204,45 @@ impl Frame {
         }
     }
 
-    fn push(&mut self, tag: &BytesStart<'_>, grid: &mut Grid) -> Result<Self, String> {
+    fn ordered(&self, name: &str, depth: usize) -> bool {
+        match (self.name.as_str(), name) {
+            // Only the body / p / pPr path has this depth. A nested cell
+            // paragraph may contain the same formatting, never a section.
+            ("pPr", "sectPr") => depth == 3,
+            ("pPr", _) if self.seen.contains("sectPr") || self.seen.contains("rPr") => false,
+            ("tblPrEx", "tblLayout") => !self.seen.contains("tblCellMar"),
+            ("tblPrEx", "tblBorders") => {
+                !self.seen.contains("tblLayout") && !self.seen.contains("tblCellMar")
+            }
+            ("tr", "trPr") => !self.seen.contains("tc"),
+            ("numPr", "ilvl") => !self.seen.contains("numId"),
+            ("r", "rPr")
+            | (_, "tblPr" | "tblPrEx" | "pPr" | "tcPr" | "pStyle" | "rStyle" | "tblStyle") => {
+                self.seen.is_empty()
+            }
+            _ => true,
+        }
+    }
+
+    fn push(
+        &mut self,
+        tag: &BytesStart<'_>,
+        depth: usize,
+        grid: &mut grid::Grid,
+        ids: &mut HashSet<u32>,
+    ) -> Result<Self, String> {
         let qname = tag.name();
         let name = std::str::from_utf8(qname.as_ref())
             .map_err(|_| BAD)?
             .strip_prefix("w:")
             .ok_or(BAD)?;
-        if !child(&self.name, name) {
+        if !child(&self.name, name) || !self.ordered(name, depth) {
             return Err(format!("{BAD}（{} / {name}）", self.name));
+        }
+        if matches!(name, "bookmarkStart" | "bookmarkEnd") {
+            super::bookmarks::attributes(tag)?;
+            self.seen.insert(name.to_owned());
+            return Ok(Self::new(name));
         }
         if matches!(name, "headerReference" | "footerReference") {
             let kind = properties::story_reference(tag)?;
@@ -152,12 +251,18 @@ impl Frame {
             }
             return Ok(Self::new(name));
         }
-        if (name.ends_with("Pr") && name != "sectPr" && !self.seen.is_empty())
-            || (!self.seen.insert(name.to_owned())
-                && !matches!(
-                    name,
-                    "p" | "tbl" | "gridCol" | "tr" | "tc" | "r" | "t" | "tab"
-                ))
+        if self.name == "tabs" {
+            let pos = properties::tab_stop(tag)?;
+            if self.seen.len() >= 64 || !self.seen.insert(pos.to_string()) {
+                return Err(BAD.into());
+            }
+            return Ok(Self::new(name));
+        }
+        if !self.seen.insert(name.to_owned())
+            && !matches!(
+                name,
+                "p" | "tbl" | "gridCol" | "tr" | "tc" | "r" | "t" | "tab" | "br" | "cr" | "sym"
+            )
         {
             return Err(format!("{BAD}（{} / {name}）", self.name));
         }
@@ -170,74 +275,117 @@ impl Frame {
                 properties::table_look(tag)?;
                 return Ok(Self::new(name));
             }
-            "tbl" => *grid = Grid::default(),
-            "gridCol" if grid.columns >= 63 => return Err(BAD.into()),
-            "gridCol" => grid.columns += 1,
-            "tr" if grid.columns == 0 => return Err(BAD.into()),
-            "tr" => grid.width = 0,
-            "tc" => grid.span = 1,
-            _ => {}
+            _ => grid.start(name)?,
         }
-        let mut has_val = false;
+        let mut attrs = passive::Attributes::default();
         for attr in tag.attributes() {
             let attr = attr.map_err(|e| e.to_string())?;
             let key = std::str::from_utf8(attr.key.as_ref()).map_err(|_| BAD)?;
+            if (key == "w14:paraId"
+                || matches!(name, "pStyle" | "rStyle" | "tblStyle" | "numId" | "ilvl"))
+                && attr.value.contains(&b'&')
+            {
+                return Err(BAD.into());
+            }
             let value = attr.unescape_value().map_err(|e| e.to_string())?;
-            if !attribute(name, key, &value) {
+            if !attrs.accept(&self.name, name, key, &value) {
                 return Err(format!("{BAD}（{name} / {key}）"));
             }
+            if key == "w14:paraId" && !ids.insert(u32::from_str_radix(&value, 16).map_err(|_| BAD)?)
+            {
+                return Err(BAD.into());
+            }
             if key == "w:val" {
-                has_val = true;
-                if name == "gridSpan" {
-                    grid.span = value.parse().map_err(|_| BAD)?;
+                match name {
+                    "gridSpan" => grid.span = value.parse().map_err(|_| BAD)?,
+                    "vMerge" => grid.merge(&value),
+                    // Some writers pair ilvl=-1 with numId=0 to remove
+                    // numbering. Never treat it as a real outline level.
+                    "ilvl" if value == "-1" => {
+                        self.seen.insert("clear".into());
+                    }
+                    "numId" if self.seen.contains("clear") && value != "0" => {
+                        return Err(BAD.into())
+                    }
+                    _ => {}
                 }
             }
         }
-        if !has_val
-            && matches!(
-                name,
-                "gridSpan"
-                    | "sz"
-                    | "szCs"
-                    | "jc"
-                    | "vAlign"
-                    | "color"
-                    | "top"
-                    | "bottom"
-                    | "left"
-                    | "right"
-                    | "insideH"
-                    | "insideV"
-            )
-        {
-            return Err(BAD.into());
+        if !attrs.complete(&self.name, name) {
+            return Err(format!("{BAD}（{} / {name}）", self.name));
         }
         Ok(Self::new(name))
     }
 
-    fn finish(self, grid: &mut Grid) -> Result<(), String> {
+    fn finish(self, grid: &mut grid::Grid) -> Result<(), String> {
         match self.name.as_str() {
-            "pBdr" if self.seen.is_empty() => return Err(BAD.into()),
+            "pBdr" | "pgBorders" | "tblCellMar" | "tabs" | "tblPrEx" if self.seen.is_empty() => {
+                return Err(BAD.into())
+            }
+            "numPr" if !self.seen.contains("numId") || !self.seen.contains("ilvl") => {
+                return Err(BAD.into())
+            }
             "tbl" if !self.seen.contains("tr") => return Err(BAD.into()),
-            "tr" if grid.width != grid.columns => return Err(BAD.into()),
             "tc" if !self.seen.contains("p") => return Err(BAD.into()),
-            "tc" => grid.width += grid.span,
-            _ => {}
+            _ => grid.finish(&self.name)?,
         }
         Ok(())
     }
 }
 
+pub(super) fn edges(shell: &super::SanitizedDotxShell) -> Result<Option<String>, String> {
+    let mut ids = HashSet::new();
+    let mut picture = None;
+    for xml in [&shell.prefix_xml, &shell.suffix_xml] {
+        scan(xml, false, &mut ids, &mut picture)?;
+    }
+    if !ids.is_empty()
+        && !shell
+            .doc_root_attrs
+            .iter()
+            .chain(&shell.body_attrs)
+            .any(|(k, _)| k == "xmlns:w14")
+    {
+        return Err(BAD.into());
+    }
+    Ok(picture)
+}
+
 pub(super) fn check(xml: &str, section: bool) -> Result<(), String> {
+    scan(xml, section, &mut HashSet::new(), &mut None)
+}
+
+fn scan(
+    xml: &str,
+    section: bool,
+    ids: &mut HashSet<u32>,
+    picture: &mut Option<String>,
+) -> Result<(), String> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().expand_empty_elements = true;
     let mut stack = vec![Frame::new(if section { "section" } else { "body" })];
-    let mut grid = Grid::default();
+    let mut grid = grid::Grid::default();
     let mut brace = false;
     loop {
+        let start = reader.buffer_position() as usize;
         match reader.read_event().map_err(|e| e.to_string())? {
+            Event::Start(tag) if tag.name().as_ref() == b"w:pict" => {
+                let parent = stack.last_mut().ok_or(BAD)?;
+                if parent.name != "r" || picture.is_some() {
+                    return Err(BAD.into());
+                }
+                reader.read_to_end(tag.name()).map_err(|e| e.to_string())?;
+                *picture = Some(super::vml::picture(
+                    &xml[start..reader.buffer_position() as usize],
+                )?);
+                parent.seen.insert("pict".to_string());
+            }
             Event::Start(tag) => {
-                let next = stack.last_mut().ok_or(BAD)?.push(&tag, &mut grid)?;
+                let depth = stack.len();
+                let next = stack
+                    .last_mut()
+                    .ok_or(BAD)?
+                    .push(&tag, depth, &mut grid, ids)?;
                 if next.name == "p" {
                     brace = false;
                 }

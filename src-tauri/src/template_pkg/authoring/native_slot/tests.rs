@@ -1,4 +1,7 @@
 use super::*;
+use crate::models::{TemplateSlotFlowMode, TemplateSlotMeta};
+#[path = "tests/sections_tests.rs"]
+mod sections;
 use crate::models::{DocBlock, DotxMetadata, DotxRoleMap, StyleProfile, TextRun};
 use crate::ooxml::spec::{
     A_NS, CT_FONT_TABLE, CT_NUMBERING, CT_SETTINGS, CT_STYLES, CT_THEME, PKG_CONTENT_TYPES_NS,
@@ -10,6 +13,19 @@ use crate::template_pkg::{
     package::serialize_dotx_zip_entries,
     validate_managed_odtpl_bytes, write_sanitized_dotx_bytes,
 };
+
+fn slot(prefix: bool, suffix: bool, slot_section_index: usize) -> TemplateSlotMeta {
+    TemplateSlotMeta {
+        kind: TemplateSlotKind::BodyTag,
+        source_selection: None,
+        native_toc: None,
+        prefix_flow: prefix.then_some(TemplateSlotFlowMode::InlineFlow),
+        suffix_flow: suffix.then_some(TemplateSlotFlowMode::InlineFlow),
+        has_prefix: prefix,
+        has_suffix: suffix,
+        slot_section_index,
+    }
+}
 
 const TABLE: &str = concat!(
     r#"<w:tbl><w:tblPr><w:tblW w:w="8000" w:type="dxa"/><w:tblBorders>"#,
@@ -85,7 +101,7 @@ fn physical_slot_reopens_without_source_ordinals_or_the_editable_text_in_writing
         let shell = authoring::native_slot(&bytes, start, start + 1).unwrap();
         assert_eq!(
             shell.slot_meta,
-            slot(!prefix.is_empty(), !suffix.is_empty())
+            slot(!prefix.is_empty(), !suffix.is_empty(), 0)
         );
         assert_eq!(shell.prefix_xml, prefix);
         assert_eq!(shell.suffix_xml, suffix);
@@ -236,17 +252,34 @@ fn refuses_incompatible_permissions_and_owner_packages() {
 }
 
 #[test]
+fn paired_navigation_marks_stay_entirely_on_a_fixed_side() {
+    let prefix = r#"<w:p><w:bookmarkStart w:id="7" w:name="_Hlk1234"/><w:r><w:t>Cover</w:t></w:r></w:p><w:bookmarkEnd w:id="7"/>"#;
+    let suffix =
+        r#"<w:p><w:bookmarkStart w:id="8" w:name="_GoBack"/><w:bookmarkEnd w:id="8"/></w:p>"#;
+    let input = source(&format!("{prefix}{BODY}{suffix}"));
+    let shell = native_slot(&input, 2, 3).unwrap();
+    let reopened = open(&master(&writing(&shell))).unwrap();
+    assert_eq!(reopened.shell.prefix_xml, prefix);
+    assert_eq!(reopened.shell.suffix_xml, suffix);
+    assert!(native_slot(&input, 1, 3).is_err());
+    assert!(native_slot(&input, 2, 4).is_err());
+    let start = prefix.split("<w:bookmarkEnd").next().unwrap();
+    let end = r#"<w:bookmarkEnd w:id="7"/>"#;
+    assert!(native_slot(&source(&format!("{start}{BODY}{end}")), 1, 2).is_err());
+}
+
+#[test]
 fn illegal_cuts_and_invisible_extraction_changes_fail_before_authoring() {
     let bytes = source(&format!("{TABLE}{BODY}{TAIL}"));
     for (start, end) in [(0, 3), (1, 1), (2, 1), (0, 4), (1, usize::MAX)] {
         assert!(native_slot(&bytes, start, end).is_err());
     }
     for bad in [
-        r#"<w:p><w:pPr><w:sectPr/></w:pPr></w:p>"#,
-        r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:sectPr/><w:sectPr/></w:pPr></w:p>"#,
+        r#"<w:p><w:r><w:br w:type="unknown"/></w:r></w:p>"#,
         r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r></w:p>"#,
         r#"<w:p><w:fldSimple w:instr=" TIME "><w:r><w:t>Time</w:t></w:r></w:fldSimple></w:p>"#,
-        r#"<w:p><w:bookmarkStart w:id="1" w:name="_GoBack"/><w:bookmarkEnd w:id="1"/></w:p>"#,
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="_Untrusted"/><w:bookmarkEnd w:id="1"/></w:p>"#,
         r#"<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden</w:t></w:r></w:p>"#,
         r#"<w:p><w:r><w:t>{</w:t></w:r><w:r><w:t>{field}}</w:t></w:r></w:p>"#,
         r#"<w:p><w:r><w:t>{{body}}</w:t></w:r></w:p>"#,
@@ -613,4 +646,82 @@ fn recomputing_the_shell_hash_cannot_grant_new_markup_or_flow_semantics() {
         assert!(validate(&changed).is_err());
         assert!(validate_managed_odtpl_bytes(&writing(&changed)).is_err());
     }
+}
+
+pub(super) const PICTURE: &str = concat!(
+    r##"<w:pict><v:shape id="Picture 123" o:spid="_x0000_s3141" type="#_x0000_t75" "##,
+    r#"style="height:42.50pt;width:90.00pt;rotation:0f;" o:ole="f" filled="f" "#,
+    r##"fillcolor="#FFFFFF" stroked="f" o:preferrelative="t" coordsize="21600,21600" coordorigin="0,0">"##,
+    r##"<v:fill on="f" color2="#FFFFFF" focus="0%"/>"##,
+    r#"<v:imagedata r:id="rId57" gain="65536f" gamma="0" blacklevel="0f" o:title=""/>"#,
+    r#"<o:lock v:ext="edit" aspectratio="t" position="f" cropping="f" rotation="f" "#,
+    r#"selection="f" grouping="f" text="f"/><w10:wrap type="none"/>"#,
+    "<w10:anchorlock/></v:shape></w:pict>"
+);
+
+fn picture_source() -> Vec<u8> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let pic = format!("<w:p><w:r>{PICTURE}</w:r></w:p>");
+    let mut parts = read_parts(&source(&format!("{pic}{BODY}{TAIL}"))).unwrap();
+    let xml = xml(&parts,DOC).unwrap().replace("<w:document ", &format!(r#"<w:document xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w10="urn:schemas-microsoft-com:office:word" xmlns:r="{REL_NS}" "#));
+    xml_part(&mut parts, DOC, xml.into_bytes());
+    let types = format!(
+        r#"<Types xmlns="{PKG_CONTENT_TYPES_NS}"><Default Extension="png" ContentType="image/png"/></Types>"#
+    );
+    xml_part(&mut parts, "[Content_Types].xml", types.into_bytes());
+    let links = format!(
+        r#"<Relationships xmlns="{PKG_RELS_NS}"><Relationship Id="rId57" Type="{REL_NS}/image" Target="media/image1.png"/></Relationships>"#
+    );
+    xml_part(
+        &mut parts,
+        "word/_rels/document.xml.rels",
+        links.into_bytes(),
+    );
+    let png=STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
+    parts.insert(
+        "word/media/image1.png".into(),
+        (png, zip::CompressionMethod::Stored),
+    );
+    pack(&parts)
+}
+
+#[test]
+fn one_fixed_picture_owns_the_same_png_in_the_writing_snapshot() {
+    let bytes = picture_source();
+    let shell = native_slot(&bytes, 1, 2).unwrap();
+    let reopened = open(&master(&writing(&shell))).unwrap();
+    assert!(reopened.shell.prefix_xml.contains(PICTURE));
+    let path = "word/media/image1.png";
+    assert_eq!(
+        reopened.shell.media[path],
+        read_parts(&bytes).unwrap()[path].0
+    );
+    assert_eq!(reopened.shell.media.len(), 1);
+    let rels = "word/_rels/document.xml.rels";
+    for bad in [
+        replace(&bytes, DOC, "urn:schemas-microsoft-com:vml", "urn:fake"),
+        replace(&bytes, DOC, "rId57", "rId58"),
+        replace(&bytes, DOC, PICTURE, &PICTURE.repeat(2)),
+        replace(&bytes, "[Content_Types].xml", "image/png", "image/jpeg"),
+        replace(&bytes, rels, "/image\"", "/oleObject\""),
+        replace(
+            &bytes,
+            rels,
+            "media/image1.png",
+            "media/../media/image1.png",
+        ),
+    ] {
+        assert!(native_slot(&bad, 1, 2).is_err());
+    }
+    let mut parts = read_parts(&bytes).unwrap();
+    parts.get_mut(path).unwrap().0[0] = 0;
+    assert!(native_slot(&pack(&parts), 1, 2).is_err());
+    let mut stale = shell.clone();
+    stale.media.get_mut(path).unwrap()[0] = 0;
+    assert!(validate(&stale).is_err());
+    assert!(validate_managed_odtpl_bytes(&writing(&stale)).is_err());
+    let mut orphan = shell.clone();
+    orphan.prefix_xml = TAIL.to_owned();
+    assert!(validate(&orphan).is_err());
+    assert!(validate_managed_odtpl_bytes(&writing(&orphan)).is_err());
 }

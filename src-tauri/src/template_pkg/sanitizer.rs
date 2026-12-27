@@ -477,7 +477,25 @@ fn extract(
         .map(|s| std::str::from_utf8(s))
         .transpose()
         .map_err(|_| "word/styles.xml 不是合法 UTF-8".to_string())?;
-    let regions = extract_with_styles(doc_xml, mode, &hf_stories, styles)?;
+    // Native fixed ranges validate the complete bookmark inventory on
+    // acquisition and reopen. Removing temporary names here would invalidate
+    // otherwise intact Word fragments before their references can be checked.
+    let native_edges = (direct.is_some()
+        && matches!(mode, SlotExtractionRequest::UserTopLevelRange { .. }))
+        || (managed
+            && existing_meta.as_ref().is_some_and(|m| {
+                matches!(
+                    m.source_kind.as_str(),
+                    super::authoring::MASTER | super::authoring::WRITING
+                ) && m
+                    .slot_meta
+                    .as_ref()
+                    .is_some_and(|s| s.kind == crate::models::TemplateSlotKind::BodyTag)
+            }));
+    let mut regions = extract_with_styles(doc_xml, mode, &hf_stories, styles)?;
+    if native_edges {
+        regions.prunable_doc_bookmarks.clear();
+    }
     let mut doc_root_attrs = regions.doc_root_attrs;
     let body_attrs = regions.body_attrs;
     if !doc_root_attrs.iter().any(|(k, _)| k == "xmlns:w") {
@@ -581,33 +599,17 @@ fn extract(
         .map(|xml| sanitize_ooxml_xml(xml, &HashSet::new(), false, &mut warnings))
         .transpose()?;
 
-    let numbering_xml = match entry_map.get("word/numbering.xml") {
-        Some(raw) => {
-            let xml = std::str::from_utf8(raw)
-                .map_err(|_| "word/numbering.xml 不是合法 UTF-8".to_string())?;
-            Some(sanitize_ooxml_xml(
-                xml,
-                &HashSet::new(),
-                false,
-                &mut warnings,
-            )?)
-        }
-        None => None,
+    let mut layout = |part: &str, settings| {
+        entry_map
+            .get(part)
+            .map(|raw| {
+                let xml = std::str::from_utf8(raw).map_err(|_| format!("{part} 不是合法 UTF-8"))?;
+                sanitize_ooxml_xml(xml, &HashSet::new(), settings, &mut warnings)
+            })
+            .transpose()
     };
-
-    let settings_xml = match entry_map.get("word/settings.xml") {
-        Some(raw) => {
-            let xml = std::str::from_utf8(raw)
-                .map_err(|_| "word/settings.xml 不是合法 UTF-8".to_string())?;
-            Some(sanitize_ooxml_xml(
-                xml,
-                &HashSet::new(),
-                true,
-                &mut warnings,
-            )?)
-        }
-        None => None,
-    };
+    let numbering_xml = layout("word/numbering.xml", false)?;
+    let settings_xml = layout("word/settings.xml", true)?;
 
     let mut extracted_fonts = Vec::new();
     let font_table_xml = match entry_map.get("word/fontTable.xml") {

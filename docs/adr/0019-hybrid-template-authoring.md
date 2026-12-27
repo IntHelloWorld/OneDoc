@@ -1,6 +1,6 @@
 # ADR-0019 · Select writing regions before converting a Word document
 
-- **Status** Accepted. One single-section slot is implemented. The broader combinations below remain planned.
+- **Status** Accepted. One slot can retain checked section boundaries on both sides. The broader combinations below remain planned.
 - **Date** 2026-12
 - **Partially supersedes** [ADR-0015](./0015-direct-template-authoring.md) on the scope and order of conversion for an explicitly chosen source range.
 - **Related specifications** [Studio workflow](../specs/TEMPLATE_AUTHORING.md), [Word packaging](../specs/STYLE_AND_OOXML.md), [writing documents](../specs/OD_FORMAT_AND_ODXML.md)
@@ -40,7 +40,7 @@ Test master and writing formats separately. Reuse an existing format only if its
 
 ### Deliver additional permissions independently
 
-- **Sections.** Keep physical sections independent of writing owners. Preserve ordered carriers, adjacent boundaries, margins, orientation, borders, breaks, numbering restarts and each header and footer variant. For a linked footer, retain the preceding provider and the link across a paginating edit. Preserve an explicit replacement even if it prints identically. The current section inventory alone cannot prove this round trip. Refuse unsupported crossings.
+- **Sections.** Keep physical sections independent of writing owners. Preserve ordered carriers, adjacent boundaries, margins, orientation, borders, breaks, numbering restarts and each header and footer variant. For a linked footer, retain the preceding provider and the link across a paginating edit. Preserve an explicit replacement even if it prints identically. The single-slot writer validates the physical join against the reconstructed template and reuses both carriers without injecting a closing paragraph. Test the active section, linked stories and pagination in Word. Refuse unsupported crossings.
 - **Several spans.** A fixed instruction between two narratives requires a versioned representation for native material. Apply [the existing owner rules](./0017-multi-body-writing.md) for stable identities, order and independent edits. Both narratives may grow in one section. The instruction may reflow but keeps its position between them. Review fixing, opening, resizing and releasing against the current draft. A release must convert the affected material without loss. Preserve the previous state if it cannot.
 - **Exceptions.** Authorize only reviewed [linked occurrences](./0016-inline-writing-fields.md), cell origins and [pattern rows](./0018-repeatable-form-rows.md) at checked native locations. Protect surrounding runs, paragraph separators, merged continuations, totals and undeclared columns. Apply linked values atomically. Adding data to an approved table and creating an independent table remain separate operations.
 

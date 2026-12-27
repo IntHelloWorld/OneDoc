@@ -131,3 +131,95 @@ fn reopened_stories_reject_hidden_content_wrong_roots_external_and_nested_fields
         assert!(validate(&wrong).is_err(), "{bad}");
     }
 }
+
+const COMPLEX: &str = concat!(
+    r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+    r#"<w:r><w:instrText>PA</w:instrText></w:r>"#,
+    r#"<w:r><w:instrText xml:space="preserve">GE   \* MERGEFORMAT </w:instrText></w:r>"#,
+    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+    r#"<w:r w:rsidR="00000011"><w:rPr><w:noProof/><w:lang w:val="zh-CN"/></w:rPr><w:t>1</w:t></w:r>"#,
+    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+);
+
+fn gallery() -> String {
+    let control = concat!(
+        r#"<w:sdt><w:sdtPr><w:id w:val="-42"/><w:docPartObj>"#,
+        r#"<w:docPartGallery w:val="Page Numbers (Bottom of Page)"/>"#,
+        r#"<w:docPartUnique/></w:docPartObj></w:sdtPr>"#,
+        r#"<w:sdtEndPr><w:rPr><w:sz w:val="21"/></w:rPr></w:sdtEndPr>"#,
+        r#"<w:sdtContent><w:p><w:pPr><w:pStyle w:val="Footer"/><w:jc w:val="center"/></w:pPr>"#,
+    );
+    format!(
+        r#"<w:ftr xmlns:w="{W_NS}">{control}{COMPLEX}</w:p></w:sdtContent></w:sdt><w:p/></w:ftr>"#
+    )
+}
+
+#[test]
+fn complex_page_code_and_result_must_balance_in_one_paragraph_and_safe_control() {
+    let story = gallery();
+    grammar::check(&story, "ftr").unwrap();
+    for bad in [
+        story.replace("PA</w:instrText>", "PAGEREF </w:instrText>"),
+        story.replace("MERGEFORMAT", "MERGEFORMAT \\h"),
+        story.replace("separate", "begin"),
+        story.replace("begin", "end"),
+        story.replace("end\"", "separate\""),
+        story.replace(
+            "w:fldCharType=\"end\"",
+            "w:fldCharType=\"end\" w:dirty=\"1\"",
+        ),
+        story.replace("</w:r><w:r>", "</w:r></w:p><w:p><w:r>"),
+        story.replace("PA</w:instrText>", "PA</w:instrText><w:t>x</w:t>"),
+        story.replace(">1<", ">1X<"),
+        story.replace(COMPLEX, ""),
+        story.replace(COMPLEX, &format!("{COMPLEX}{PAGE}")),
+        story.replace("<w:docPartUnique/>", r#"<w:dataBinding w:xpath="any"/>"#),
+        story.replace("<w:sdtPr>", r#"<w:sdtPr><w:tag w:val="od:body"/>"#),
+        story.replace("Page Numbers (Bottom of Page)", "Other"),
+    ] {
+        assert!(grammar::check(&bad, "ftr").is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn inline_story_ownership_includes_shared_and_dormant_references_but_no_slot_mirror() {
+    let (_, mut shell) = fixture();
+    shell.footers.insert(FOOTER.into(), gallery());
+    for (id, num) in [("a", 1), ("b", 2), ("c", 3)] {
+        let target = format!("header{num}.xml");
+        let story = format!(
+            r#"<w:hdr xmlns:w="{W_NS}"><w:p w:rsidRDefault="AABB1122" w:rsidP="11223344"><w:pPr><w:pStyle w:val="Heading"/><w:rPr><w:szCs w:val="21"/></w:rPr></w:pPr><w:r w:rsidRPr="11223344"><w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr><w:t>{id}</w:t></w:r><w:r><w:ptab w:relativeTo="margin" w:alignment="center" w:leader="none"/></w:r></w:p></w:hdr>"#
+        );
+        shell.headers.insert(format!("word/{target}"), story);
+        shell.doc_rels.push(SanitizedRel {
+            id: id.into(),
+            target,
+            rel_type: format!("{REL_NS}/header"),
+        });
+    }
+    let carrier = format!(
+        r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="a"/>{REFERENCE}</w:sectPr></w:pPr></w:p>"#
+    );
+    shell.sect_pr_xml=r#"<w:sectPr><w:headerReference w:type="default" r:id="b"/><w:headerReference w:type="first" r:id="c"/></w:sectPr>"#.into();
+    shell.slot_sect_pr_xml = shell.sect_pr_xml.clone();
+    shell.prefix_xml = carrier.clone();
+    validate(&shell).unwrap();
+    shell.prefix_xml.clear();
+    shell.suffix_xml = format!("{carrier}{carrier}");
+    shell.slot_sect_pr_xml = format!(
+        r#"<w:sectPr><w:headerReference w:type="default" r:id="a"/>{REFERENCE}</w:sectPr>"#
+    );
+    validate(&shell).unwrap();
+    for prefix in [
+        String::new(),
+        carrier.replace("r:id=\"a\"", "r:id=\"f\""),
+        carrier.replace(REFERENCE, &format!("{REFERENCE}{REFERENCE}")),
+        carrier.replace(REFERENCE, ""),
+    ] {
+        let mut changed = shell.clone();
+        changed.suffix_xml = prefix;
+        assert!(validate(&changed).is_err());
+    }
+    shell.headers.remove("word/header3.xml");
+    assert!(validate(&shell).is_err());
+}

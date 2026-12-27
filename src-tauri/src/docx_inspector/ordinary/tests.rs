@@ -25,6 +25,93 @@ fn source(body: &str) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+// Plain supplies the input paragraph. Only the emitted role uses Base.
+fn styled_source(target: &str, base: &str, overrides: &str, paragraph: &str) -> Vec<u8> {
+    let w = crate::ooxml::spec::W_NS;
+    let document = format!(
+        r#"<w:document xmlns:w="{w}"><w:body><w:p/><w:p><w:pPr><w:pStyle w:val="Plain"/>{paragraph}</w:pPr><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#
+    );
+    let styles = format!(
+        r#"<w:styles xmlns:w="{w}">
+        <w:style w:type="paragraph" w:styleId="Plain" w:default="1"><w:name w:val="Plain"/></w:style>
+        <w:style w:type="paragraph" w:styleId="Base"><w:pPr>{base}</w:pPr></w:style>
+        <w:style w:type="paragraph" w:styleId="{target}"><w:basedOn w:val="Base"/><w:pPr>{overrides}</w:pPr></w:style>
+        </w:styles>"#
+    );
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, xml) in [("word/document.xml", document), ("word/styles.xml", styles)] {
+        zip.start_file(path, SimpleFileOptions::default()).unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+fn selected(bytes: &[u8], mode: Option<&str>) -> Result<Vec<DocBlock>, String> {
+    convert_for_review(
+        bytes,
+        &mut preset_modern_report(),
+        &mut BTreeMap::new(),
+        mode,
+        Some(1..2),
+    )
+}
+
+#[test]
+fn only_native_selections_reject_extra_output_style_properties() {
+    for (properties, reason) in [
+        ("<w:pageBreakBefore/>", "段前分页"),
+        (
+            r#"<w:spacing w:line="276" w:lineRule="auto"/>"#,
+            "行距或段距",
+        ),
+        (r#"<w:spacing w:after="160"/>"#, "行距或段距"),
+        (r#"<w:numPr><w:numId w:val="1"/></w:numPr>"#, "自动编号"),
+        (r#"<w:pBdr><w:left w:val="single"/></w:pBdr>"#, "边框"),
+        (r#"<w:pBdr><w:bottom w:val="single"/></w:pBdr>"#, "边框"),
+    ] {
+        let bytes = styled_source("Normal", properties, "", "");
+        let error = selected(&bytes, None).unwrap_err();
+        assert!(
+            error.contains("第 2 项") && error.contains(reason),
+            "{error}"
+        );
+        convert_ordinary_content(&bytes, &mut preset_modern_report()).unwrap();
+        let unused = styled_source("Heading1", properties, "", "");
+        selected(&unused, None).unwrap();
+    }
+}
+
+#[test]
+fn selected_output_respects_direct_and_inherited_resets() {
+    let numbered = r#"<w:numPr><w:numId w:val="1"/></w:numPr>"#;
+    let base =
+        format!(r#"<w:pageBreakBefore/>{numbered}<w:pBdr><w:bottom w:val="single"/></w:pBdr>"#);
+    let resets = r#"<w:pageBreakBefore w:val="0"/><w:numPr><w:numId w:val="0"/></w:numPr>"#;
+    let rule =
+        r#"<w:pBdr><w:bottom w:val="single" w:sz="8" w:space="1" w:color="010203"/></w:pBdr>"#;
+    selected(&styled_source("Normal", &base, resets, rule), None).unwrap();
+    let left = base.replace("bottom", "left");
+    assert!(selected(&styled_source("Normal", &left, resets, rule), None).is_err());
+
+    // The unnumbered imported heading explicitly cancels Word numbering
+    // when the detected heading is used, but not in the "none" preview.
+    let outline = r#"<w:outlineLvl w:val="0"/>"#;
+    let heading = styled_source("Heading1", numbered, "", outline);
+    assert!(matches!(
+        selected(&heading, None).unwrap().as_slice(),
+        [DocBlock::Heading {
+            numbered: Some(false),
+            ..
+        }]
+    ));
+    selected(&heading, Some("suppress")).unwrap();
+    assert!(selected(&heading, Some("none"))
+        .unwrap_err()
+        .contains("自动编号"));
+    let paged = styled_source("Heading1", "<w:pageBreakBefore/>", "", outline);
+    assert!(selected(&paged, None).unwrap_err().contains("段前分页"));
+}
+
 #[test]
 fn only_complete_selected_children_enter_the_ordinary_converter() {
     let bytes = source(&format!("{FIXED}{BODY}<w:p/>{TABLE}"));

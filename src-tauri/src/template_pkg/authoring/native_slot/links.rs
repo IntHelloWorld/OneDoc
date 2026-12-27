@@ -146,7 +146,25 @@ fn overrides(xml: &[u8]) -> Result<HashMap<String, String>, String> {
     let mut types = HashMap::new();
     read_table(xml, PKG_CONTENT_TYPES_NS, b"Types", |e| {
         match e.local_name().as_ref() {
-            b"Default" => return Ok(()),
+            b"Default" => {
+                if e.try_get_attribute("Extension")
+                    .map_err(|_| BAD_TYPES)?
+                    .is_some_and(|a| a.value.eq_ignore_ascii_case(b"png"))
+                {
+                    let content = e
+                        .try_get_attribute("ContentType")
+                        .map_err(|_| BAD_TYPES)?
+                        .ok_or(BAD_TYPES)?;
+                    if content.value.as_ref() != b"image/png"
+                        || types
+                            .insert("png".to_string(), "image/png".to_string())
+                            .is_some()
+                    {
+                        return Err(BAD_TYPES.into());
+                    }
+                }
+                return Ok(());
+            }
             b"Override" => {}
             _ => return Err(BAD_TYPES.into()),
         }
@@ -184,6 +202,14 @@ pub(super) fn check_source(entries: &[SafeZipEntry]) -> Result<(), String> {
         .unwrap_or_default();
     for entry in entries {
         let path = entry.name.as_str();
+        if path.starts_with("word/media/") && path.ends_with(".png") {
+            let declared = types
+                .get(&format!("/{path}").to_ascii_lowercase())
+                .or_else(|| types.get("png"));
+            if declared.map(String::as_str) != Some("image/png") {
+                return Err(BAD_TYPES.into());
+            }
+        }
         if let Some((ct, _, _)) = layout(path) {
             if types
                 .get(&format!("/{path}").to_ascii_lowercase())

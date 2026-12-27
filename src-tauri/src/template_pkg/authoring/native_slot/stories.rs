@@ -65,22 +65,30 @@ pub(super) fn validate(shell: &SanitizedDotxShell) -> Result<(), String> {
     }
     let mut used = HashSet::new();
     let mut parts = HashSet::new();
-    for ((expected, _), id) in slots(&shell.sect_pr_xml)? {
-        let &(kind, target) = links.get(id.as_str()).ok_or(BAD)?;
-        if kind != expected {
-            return Err(BAD.into());
-        }
-        if !used.insert(id) {
-            continue;
-        }
-        let path = resolve_ooxml_target("word", target).ok_or(BAD)?;
-        let (stories, root) = match kind {
-            "header" if is_word_header_part_path(&path) => (&shell.headers, "hdr"),
-            "footer" if is_word_footer_part_path(&path) => (&shell.footers, "ftr"),
-            _ => return Err(BAD.into()),
-        };
-        if parts.insert(path.clone()) {
-            grammar::check(stories.get(&path).ok_or(BAD)?, root)?;
+    // The slot mirror does not own any story. An absent variant continues
+    // to inherit, so only explicit references count as owners.
+    let sections = super::section_xml(&shell.prefix_xml)?
+        .into_iter()
+        .chain(super::section_xml(&shell.suffix_xml)?)
+        .chain([shell.sect_pr_xml.as_str()]);
+    for section in sections {
+        for ((expected, _), id) in slots(section)? {
+            let &(kind, target) = links.get(id.as_str()).ok_or(BAD)?;
+            if kind != expected {
+                return Err(BAD.into());
+            }
+            if !used.insert(id) {
+                continue;
+            }
+            let path = resolve_ooxml_target("word", target).ok_or(BAD)?;
+            let (stories, root) = match kind {
+                "header" if is_word_header_part_path(&path) => (&shell.headers, "hdr"),
+                "footer" if is_word_footer_part_path(&path) => (&shell.footers, "ftr"),
+                _ => return Err(BAD.into()),
+            };
+            if parts.insert(path.clone()) {
+                grammar::check(stories.get(&path).ok_or(BAD)?, root)?;
+            }
         }
     }
     if used.len() != links.len() || parts.len() != shell.headers.len() + shell.footers.len() {

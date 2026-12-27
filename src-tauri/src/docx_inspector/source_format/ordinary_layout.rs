@@ -18,9 +18,61 @@ pub(in super::super) struct OrdinaryFormats {
     // Only roles actually emitted by this draft need an inheritance check.
     output_lines: Option<HashMap<String, (bool, bool)>>,
     output_emphasis: Option<HashMap<String, emphasis::OutputEmphasis>>,
+    selected_output: Option<SelectedOutput>,
     // Exactly one working profile per source. Index settings independently
     // of display names and IDs, including explicit zeroes and false values.
     layouts: Option<LayoutIndex>,
+}
+
+// The ordinary writer may use a different paragraph style from the
+// selected source. Cache only output styles actually used by the span.
+struct SelectedOutput {
+    reset_numbering: [bool; 5],
+    styles: HashMap<String, Values>,
+}
+
+impl SelectedOutput {
+    fn check(
+        &mut self,
+        styles: &Styles,
+        ids: &[String],
+        level: Option<u8>,
+        props: &ParagraphLayout,
+    ) -> Result<(), String> {
+        for (index, id) in ids.iter().enumerate() {
+            let values = match self.styles.entry(id.clone()) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(styles.output_paragraph(id)?)
+                }
+            };
+            if value::<bool>(values, "pageBreakBefore")? == Some(true) {
+                return Err("导出样式会引入原段落没有的段前分页".into());
+            }
+            if level.is_none()
+                && ((props.before_twips.is_none()
+                    && props.before_lines.is_none()
+                    && values.contains_key("spaceBeforePt"))
+                    || (props.after_twips.is_none()
+                        && props.after_lines.is_none()
+                        && values.contains_key("spaceAfterPt"))
+                    || (props.line.is_none() && values.contains_key("lineSpacingValue")))
+            {
+                return Err("导出样式会引入原段落没有的行距或段距".into());
+            }
+            // The alternate candidate is always a native heading. Its
+            // explicit numbered=false writes numId=0 on that paragraph.
+            let reset = index > 0 || self.reset_numbering[usize::from(level.unwrap_or(0))];
+            if !reset && value::<u32>(values, "numId")?.is_some_and(|id| id != 0) {
+                return Err("导出样式会引入原段落没有的自动编号".into());
+            }
+            // A direct bottom rule wins only over the same inherited edge.
+            if inherited_border(values, props.bottom_border.is_some()) {
+                return Err("导出样式会引入原段落没有的边框".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 fn value<T: FromStr>(v: &Values, key: &str) -> Result<Option<T>, String> {
@@ -64,10 +116,10 @@ fn typography(values: &Values, mut t: RunTypography) -> Result<Option<RunTypogra
     Ok(Some(t))
 }
 
-fn inherited_border(v: &Values) -> bool {
+fn inherited_border(v: &Values, direct_bottom: bool) -> bool {
     v.contains_key("inheritedBorders")
         || v.contains_key("unsupportedBorders")
-        || known(v, "inheritedBottom") == Some("true")
+        || (!direct_bottom && known(v, "inheritedBottom") == Some("true"))
         || known(v, "inheritedLeft") == Some("true")
 }
 
@@ -304,12 +356,20 @@ impl OrdinaryFormats {
             defaults,
             output_lines,
             output_emphasis,
+            selected_output: None,
             layouts: None,
         })
     }
 
     pub(in super::super) fn checks_output_styles(&self) -> bool {
         self.output_lines.is_some() || self.output_emphasis.is_some()
+    }
+
+    pub(in super::super) fn guard_selected_output(&mut self, reset_numbering: [bool; 5]) {
+        self.selected_output = Some(SelectedOutput {
+            reset_numbering,
+            styles: HashMap::new(),
+        });
     }
 
     /// A twip-only override cannot displace a nonzero line count supplied
@@ -354,7 +414,7 @@ impl OrdinaryFormats {
             self.parts.numbering.as_deref(),
             &mut warnings,
         )?;
-        if inherited_border(&base) {
+        if inherited_border(&base, false) {
             return Err("无法保留样式中继承的段落边框".into());
         }
         let mut marked = base.clone();
@@ -392,6 +452,9 @@ impl OrdinaryFormats {
         })?;
         border_check?;
         props.bottom_border = border.finish()?;
+        if let Some(output) = &mut self.selected_output {
+            output.check(&self.styles, output_styles, level, &props)?;
+        }
         if !tabs.is_empty() {
             props.tab_stops_twips = Some(tabs.into_iter().collect::<Result<_, _>>()?);
         }
@@ -426,7 +489,7 @@ impl OrdinaryFormats {
         if known(&base, "numId").is_some_and(|n| n != "0") {
             return Err("无法保留表内自动编号".into());
         }
-        if inherited_border(&base) {
+        if inherited_border(&base, false) {
             return Err("无法保留表格样式中继承的段落边框".into());
         }
         check_spacing(&base)?;

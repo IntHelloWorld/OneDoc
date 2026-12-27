@@ -4,7 +4,8 @@ use super::slot_assembly_tests::{
     minimal_root_rels_xml, minimal_styles_xml, para_block, read_docx_part, wrap_document_xml,
 };
 use crate::docx_compiler::{
-    compile_docx_with_sanitized_shell_and_options, NativeShellCompileOptions,
+    compile_docx_with_sanitized_shell_and_ledger_with_options,
+    compile_docx_with_sanitized_shell_and_options, NativeShellCompileOptions, NativeTocOrigin,
 };
 use crate::models::{
     BodyChildRange, DocBlock, DotxMetadata, TemplateSlotFlowMode, TemplateSlotKind,
@@ -15,7 +16,7 @@ use crate::ooxml::spec::{
 };
 use crate::style_store::presets::preset_gov_gbt9704;
 use crate::template_pkg::{
-    compute_shell_hash, extract_and_sanitize_dotx_bytes, sanitize_dotx_bytes,
+    authoring, compute_shell_hash, extract_and_sanitize_dotx_bytes, sanitize_dotx_bytes,
     write_sanitized_dotx_bytes, SanitizedDotxShell, SlotExtractionRequest, ONEDOC_META_VERSION,
 };
 
@@ -304,6 +305,7 @@ fn edited_shell_cannot_reuse_stale_user_selection_to_bypass_isolation() {
 const CLOSING: &str =
     r#"<w:p><w:pPr><w:sectPr><w:titlePg/><w:docGrid w:linePitch="312"/></w:sectPr></w:pPr></w:p>"#;
 const NARRATIVE: &str = "<w:p><w:r><w:t>Original</w:t></w:r></w:p>";
+const BODY_TAG: &str = r#"<w:sdt><w:sdtPr><w:tag w:val="od:body"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>{{body}}</w:t></w:r></w:p></w:sdtContent></w:sdt>"#;
 
 fn middle_section(contents: &str, selection: SlotExtractionRequest) -> SanitizedDotxShell {
     let body = format!(
@@ -377,7 +379,6 @@ fn bounded_manual_section_honors_explicit_header_and_number_restart() {
 
 #[test]
 fn only_the_adjacent_retained_paragraph_can_close_a_manual_section() {
-    let automatic = r#"<w:sdt><w:sdtPr><w:tag w:val="od:body"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>{{body}}</w:t></w:r></w:p></w:sdtContent></w:sdt>"#;
     let excluded = SlotExtractionRequest::UserTopLevelRange {
         start_child_idx: 1,
         end_child_idx_exclusive: 2,
@@ -396,15 +397,137 @@ fn only_the_adjacent_retained_paragraph_can_close_a_manual_section() {
     for shell in [
         drifted,
         synthetic,
-        reopen(&middle_section(
-            automatic,
-            SlotExtractionRequest::AutoStrict,
-        )),
+        reopen(&middle_section(BODY_TAG, SlotExtractionRequest::AutoStrict)),
         reopen(&middle_section(&intervening, selection)),
         reopen(&middle_section(&intervening, excluded)),
     ] {
         let xml = read_docx_part(&compile(&shell, None), "word/document.xml");
         assert!(xml.contains(r#"<w:pgNumType w:start="1"/>"#), "{xml}");
         assert!(xml.contains(r#"r:id="rIdOd"#), "{xml}");
+    }
+}
+
+// The same physical tag has different ownership in a legacy template.
+// Vary only the validated package purpose at the compiler boundary.
+fn direct(mut shell: SanitizedDotxShell, kind: &str) -> SanitizedDotxShell {
+    assert_eq!(shell.slot_meta.kind, TemplateSlotKind::BodyTag);
+    shell.existing_meta.as_mut().unwrap().source_kind = kind.into();
+    shell
+}
+
+#[test]
+fn direct_slot_preserves_adjacent_carriers_linked_page_numbers_and_ledger_after_reflow() {
+    let style = preset_gov_gbt9704();
+    let doc = make_doc(
+        &style,
+        vec![
+            para_block("before", "First"),
+            DocBlock::PageBreak {
+                id: "break".into(),
+                layout_ref: None,
+            },
+            para_block("after", "Next"),
+        ],
+    );
+    for (kind, side) in [(authoring::WRITING, ""), (authoring::MASTER, "<w:p/>")] {
+        let content = format!("{side}{BODY_TAG}{side}");
+        let shell = direct(
+            reopen(&middle_section(&content, SlotExtractionRequest::AutoStrict)),
+            kind,
+        );
+        let probe = std::sync::OnceLock::new();
+        let (bytes, ledger) = compile_docx_with_sanitized_shell_and_ledger_with_options(
+            &doc,
+            &style,
+            &shell,
+            None,
+            None,
+            &NativeShellCompileOptions::default(),
+            Some(&probe),
+        )
+        .unwrap();
+        assert_valid_opc_package(&bytes);
+        let xml = read_docx_part(&bytes, "word/document.xml");
+        assert!(xml.contains(&format!("<w:body>{}", shell.prefix_xml)));
+        assert!(xml.contains(&format!(
+            "{}{}</w:body>",
+            shell.suffix_xml, shell.sect_pr_xml
+        )));
+        assert_eq!(xml.matches("<w:sectPr").count(), 3);
+        assert_eq!(xml.matches("<w:pgNumType").count(), 2);
+        assert!(xml.contains(r#"<w:br w:type="page"/>"#));
+        let rels = read_docx_part(&bytes, "word/_rels/document.xml.rels");
+        assert!(!rels.contains("odHeader") && !rels.contains("odFooter"));
+        assert_eq!(
+            read_docx_part(&bytes, "word/footer1.xml"),
+            shell.footers["word/footer1.xml"]
+        );
+        // The first section restarts at 7. The writer inherits it, while
+        // the final section (after the fixed carrier) restarts at 2.
+        assert_eq!(probe.get(), Some(&NativeTocOrigin::Document(7)));
+        let gap = usize::from(!side.is_empty());
+        let start = 1 + gap;
+        assert_eq!(ledger.zones.prefix_range, 0..start);
+        assert_eq!(ledger.zones.editable_range, start..start + 3);
+        assert_eq!(ledger.zones.suffix_range, start + 3..start + 5 + gap);
+        assert_eq!(ledger.spans.len(), 3);
+        for (index, span) in ledger.spans.iter().enumerate() {
+            let at = start + index;
+            assert_eq!(span.elem_range, at..at + 1);
+            assert_eq!(span.anchor_elem, Some(at));
+        }
+    }
+}
+
+#[test]
+fn direct_slot_after_a_fixed_break_keeps_the_terminal_section_without_an_extra_paragraph() {
+    let front = r#"<w:p><w:pPr><w:sectPr><w:footerReference w:type="default" r:id="rId5"/><w:pgNumType w:start="9"/></w:sectPr></w:pPr><w:r><w:t>Cover</w:t></w:r></w:p>"#;
+    let end = r#"<w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgNumType w:fmt="decimal"/></w:sectPr>"#;
+    let source = shell_with_body(
+        &format!("{front}{BODY_TAG}{end}"),
+        SlotExtractionRequest::AutoStrict,
+    );
+    let shell = direct(reopen(&source), authoring::WRITING);
+    let bytes = compile(&shell, None);
+    let xml = read_docx_part(&bytes, "word/document.xml");
+    assert!(xml.contains(&format!("<w:body>{front}")));
+    assert!(xml.contains(&format!("</w:p>{end}</w:body>")));
+    assert_eq!(xml.matches("<w:p>").count(), 2);
+    assert!(
+        !xml.contains("w:spacing"),
+        "native body spacing should stay implicit"
+    );
+    assert_eq!(xml.matches("w:footerReference").count(), 1);
+    let rels = read_docx_part(&bytes, "word/_rels/document.xml.rels");
+    assert!(!rels.contains("odHeader") && !rels.contains("odFooter"));
+}
+
+#[test]
+fn direct_slot_refuses_leading_and_internal_writer_sections() {
+    let shell = direct(
+        reopen(&middle_section(BODY_TAG, SlotExtractionRequest::AutoStrict)),
+        authoring::WRITING,
+    );
+    let style = preset_gov_gbt9704();
+    for at in [0, 1] {
+        let mut blocks = vec![para_block("a", "First"), para_block("b", "Second")];
+        blocks.insert(
+            at,
+            serde_json::from_value(serde_json::json!({
+                "type":"section_break","id":"restart","pageNumberStart":1
+            }))
+            .unwrap(),
+        );
+        let doc = make_doc(&style, blocks);
+        let err = compile_docx_with_sanitized_shell_and_options(
+            &doc,
+            &style,
+            &shell,
+            None,
+            None,
+            &NativeShellCompileOptions::default(),
+        )
+        .unwrap_err();
+        assert!(err.contains("原稿固定区"), "{err}");
     }
 }

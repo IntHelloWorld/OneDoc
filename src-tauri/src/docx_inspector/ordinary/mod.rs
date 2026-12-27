@@ -69,6 +69,7 @@ impl Source {
         bytes: &[u8],
         prefix: String,
         mode: Option<&str>,
+        selected: bool,
     ) -> Result<Self, String> {
         let rel_xml = pkg
             .read_xml("word/_rels/document.xml.rels")?
@@ -99,21 +100,25 @@ impl Source {
             .as_deref()
             .map(parse_numbering_xml)
             .unwrap_or_default();
-        let formats = OrdinaryFormats::load(bytes)?;
+        let mut formats = OrdinaryFormats::load(bytes)?;
         let table_styles = table::TableStyles::read(styles_xml.as_deref());
         // The unbound native compiler uses a localized style ID only when
         // inheriting Word's numbering. Imported headings suppress the number
         // itself but still inherit paragraph properties from that style.
         let mut output_styles = ["Normal", "Heading1", "Heading2", "Heading3", "Heading4"]
             .map(|name| vec![name.to_owned()]);
-        if formats.checks_output_styles() && mode != Some("suppress") {
+        if selected || (formats.checks_output_styles() && mode != Some("suppress")) {
             let report = super::double_numbering::detect_double_heading_numbering(
                 &styles,
                 &numbering,
                 &Default::default(),
             );
-            for (ids, role) in output_styles[1..].iter_mut().zip(["h1", "h2", "h3", "h4"]) {
-                if let Some(hit) = report.affected_roles.iter().find(|h| h.role == role) {
+            let mut reset_numbering = [false; 5];
+            for (level, role) in (1..=4).zip(["h1", "h2", "h3", "h4"]) {
+                let ids = &mut output_styles[level];
+                if mode == Some("suppress") {
+                    reset_numbering[level] = report.has_native_heading_numbering;
+                } else if let Some(hit) = report.affected_roles.iter().find(|h| h.role == role) {
                     // An explicit "none" uses the standard name in the initial
                     // preview. A reopened master with no override can select
                     // native numbering, so both style chains must be safe.
@@ -121,8 +126,12 @@ impl Source {
                         ids.push(hit.style_id.clone());
                     } else {
                         ids[0].clone_from(&hit.style_id);
+                        reset_numbering[level] = true;
                     }
                 }
+            }
+            if selected {
+                formats.guard_selected_output(reset_numbering);
             }
         }
         Ok(Self {
@@ -378,13 +387,14 @@ pub(crate) fn convert_for_review(
     if children.len() != report.total_top_level_children {
         return Err("无法核对原文全部内容".into());
     }
-    let range = selection.unwrap_or(0..children.len());
     let mut source = Source::open(
         pkg,
         bytes,
         format!("<w:document{}><w:body{}>", attrs(doc), attrs(body)),
         mode,
+        selection.is_some(),
     )?;
+    let range = selection.unwrap_or(0..children.len());
     let mut working = profile.clone();
     let mut blocks = Vec::new();
     let mut caches = BTreeMap::new();

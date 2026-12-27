@@ -130,12 +130,21 @@ fn inspect(
 ) -> Result<Stories, String> {
     let mut live = Stories::default();
     let active = slots(&shell.sect_pr_xml)?;
-    if slots(&shell.slot_sect_pr_xml)? != active {
-        return Err(INVALID.into());
-    }
+    let mut retained = Vec::new();
     if shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag {
-        super::native_slot::validate(shell)?;
-    } else if !shell.prefix_xml.is_empty() || !shell.suffix_xml.is_empty() {
+        if let Some((id, path)) = super::native_slot::validate(shell)? {
+            live.doc_ids.insert(id);
+            live.media.insert(path);
+        }
+        for fragment in [&shell.prefix_xml, &shell.suffix_xml] {
+            for section in super::native_slot::section_xml(fragment)? {
+                retained.push(slots(section)?);
+            }
+        }
+    } else if slots(&shell.slot_sect_pr_xml)? != active
+        || !shell.prefix_xml.is_empty()
+        || !shell.suffix_xml.is_empty()
+    {
         return Err(INVALID.into());
     }
     let doc = index(&shell.doc_rels)?;
@@ -143,6 +152,7 @@ fn inspect(
         .inline
         .iter()
         .flat_map(|(_, slots)| slots)
+        .chain(retained.iter().flatten())
         .chain(&active);
     for (&(expected, _), id) in assignments {
         let rel = doc.get(id.as_str()).ok_or(INVALID)?;
@@ -303,7 +313,7 @@ fn check_inventory(shell: &SanitizedDotxShell, live: &Stories) -> Result<(), Str
     }
     for rel in &shell.doc_rels {
         match kind(rel)? {
-            "header" | "footer" if live.doc_ids.contains(&rel.id) => {}
+            "header" | "footer" | "image" if live.doc_ids.contains(&rel.id) => {}
             "theme" if shell.theme_entries.contains_key(&target(rel)?) => {}
             "styles" | "numbering" | "settings" | "fontTable" => {}
             _ => return Err(INVALID.into()),

@@ -325,8 +325,7 @@ pub(super) fn compile_with_toc_policy(
 
     let meta_opt = shell.existing_meta.as_ref();
     let snapshot = meta_opt.map(|m| &m.profile).unwrap_or(effective_style);
-    // Single-body direct masters and v4 share section inheritance. Resolve
-    // overrides on the disposable output, never on persisted block data.
+    // Resolve section inheritance on the disposable output only.
     let direct = !toc.multi_body()
         && meta_opt.is_some_and(|m| m.source_kind == crate::template_pkg::authoring::WRITING);
     let direct_sections = direct
@@ -404,6 +403,7 @@ pub(super) fn compile_with_toc_policy(
     }
     let mut ctx = StyleRefContext {
         direct,
+        native_slot: super::slot_plan::native_slot_meta(shell).is_some(),
         linked_toc: None,
         role_map,
         native_heading_styles: super::body_emitter::native_heading_styles(
