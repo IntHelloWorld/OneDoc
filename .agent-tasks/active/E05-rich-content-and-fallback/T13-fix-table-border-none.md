@@ -14,15 +14,16 @@ Keep the retained originals and desktop evidence local. Run targeted checks and 
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — Unclaimed
-- **Claimed At** — Pending
-- **Branch / Base SHA / Worktree** — Pending
-- **Modified / Uncommitted** — None
-- **Last Green Command** — Pending
-- **Blocker** — None
-- **Next First Action** — Reproduce the gap with a synthetic DOCX and check the retained case.
-- **Decisions** — Preserve all legacy golden fixtures and reject unsupported combinations explicitly.
+- **Claimant / Session** — Codex / E14 unblock
+- **Claimed At** — 2026-12-27T12:32:00+08:00
+- **Branch / Base SHA / Worktree** — `main` / `ed6ec0e` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `ed6ec0e`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — A zero width still emits nil by default. Preserve an explicit none independently and reject inconsistent or malformed suppressions. Changing to a positive width removes the setting.
 
 ## 进度日志（追加写）
 
 - `2026-12-27` — Scoped from the E14-T22 direct authoring preflight.
+- `2026-12-27` — Landed `ed6ec0e [fix] Preserve distinct Word border suppression values on tables and cells`. Tier 1 edgesA toggled only the top edge from none to nil and back. The six restored suppression values were checked after independent export. Fresh stable Word renders matched all three pages of the first original, the one-page explicit-spacing synthetic and the one-page isolated table from the second original with no changed pixels. These were unmodified exports. The full second original still stops on a field. The five unsupported originals produced no template. One Sidecar test hung in the first full run. A new full run passed unchanged. Evidence is local under `.agent-acceptance/2026-12-27-E05-T13/`.
