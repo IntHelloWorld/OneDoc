@@ -1,6 +1,6 @@
 import { BookOpen, LockKeyhole } from "lucide-react";
 import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
-import type { RailRange, RailUnit } from "../../lib/studioPageMap/selection";
+import type { RailPiece, RailRange, RailUnit } from "../../lib/studioPageMap/selection";
 import type { PageFragment, TargetMap } from "../../lib/studioPageMap/targets";
 import type { PageRect, StudioDirectContent, WordMarkKind } from "../../types/studioPageMap";
 import type { RailWindow, StudioWordPage } from "./studioWordPages";
@@ -64,10 +64,10 @@ const Marks = memo(function Marks({ map }: { map: TargetMap }) {
   </div>;
 });
 
-function textBoxes(map: TargetMap, selected?: RailRange): PageRect[] {
+function textPath(map: TargetMap, selected?: RailRange): string {
   const from = selected?.anchor.fragment;
   const to = selected?.focus.fragment;
-  if (from?.kind !== "text" || to?.kind !== "text") return [];
+  if (from?.kind !== "text" || to?.kind !== "text") return "";
   const start = Math.min(from.start, to.start);
   const end = Math.max(from.end, to.end);
   const boxes: PageRect[] = [];
@@ -83,7 +83,9 @@ function textBoxes(map: TargetMap, selected?: RailRange): PageRect[] {
       boxes.push({ x: f.x, y: f.y, width: f.width, height: f.height });
     }
   }
-  return boxes;
+  // One overlay per page. Separate subpaths keep the measured gaps and
+  // fractional glyph boundaries without laying out a DOM node for each.
+  return boxes.map(b => `M${b.x} ${b.y}h${b.width}v${b.height}h-${b.width}Z`).join("");
 }
 
 interface Props {
@@ -109,6 +111,40 @@ function purpose(unit: RailUnit, content?: StudioDirectContent) {
   if (policy.suffixIds[suffix] === blockId) return "suffix";
 }
 
+// Pointer updates only change a subset of the printed strips. Keep the
+// geometry, fixed boundaries and example markers of all other rows intact.
+const StripRow = memo(function StripRow({ rows, i, examples, height, highlight }: {
+  rows: readonly { unit: RailUnit; piece: RailPiece; fixed: ReturnType<typeof purpose> }[];
+  i: number;
+  examples: ReadonlySet<string>;
+  height: number;
+  highlight?: "selected" | "hover";
+}) {
+  const { unit, piece, fixed } = rows[i];
+  const start = fixed && rows[i-1]?.fixed !== fixed;
+  const end = fixed && rows[i+1]?.fixed !== fixed;
+  const example = examples.has(unit.owner.blockId);
+  const label = example ? "仅作示例" : fixed && (fixed === "prefix" ? "开头固定" : fixed === "interior" ? "中间固定" : "结尾固定");
+  return <div className="absolute inset-x-0 flex justify-center py-px"
+    role={label ? "img" : undefined} data-example={example || undefined} aria-label={label} title={label}
+    data-fixed-side={fixed}
+    data-child-index={unit.owner.childIndex} data-complete={unit.complete}
+    data-highlighted={highlight}
+    style={{ top: piece.top * 100 / height + "%", height: (piece.bottom-piece.top) * 100 / height + "%" }}>
+    {example && !examples.has(rows[i-1]?.unit.owner.blockId) &&
+      <BookOpen aria-hidden size={14} className="absolute left-px top-0 z-10 rounded bg-teal-50 p-px text-teal-800" />}
+    {fixed && <span aria-hidden className={"absolute inset-y-0 left-0 w-1 border-l-2 border-amber-600/70 "+
+      (start ? "rounded-tl border-t-2 " : "")+(end ? "rounded-bl border-b-2" : "")} />}
+    {start && <LockKeyhole aria-hidden data-testid="studio-rail-lock" size={14}
+      className="absolute left-px top-0 z-10 rounded bg-amber-50 p-px text-amber-800" />}
+    <div className={"rounded-full " + (highlight === "selected" ? "w-2 bg-blue-600"
+      : highlight === "hover" ? "w-2 bg-sky-500"
+      : example ? "w-1 bg-teal-600/75"
+      : fixed && unit.complete ? "w-1 bg-amber-500/75"
+      : unit.complete ? "w-1 bg-slate-300" : "w-1 border border-dashed border-slate-400")} />
+  </div>;
+});
+
 export const WordRailPage = memo(function WordRailPage({
   page, units, content, zoom, marks, selected, hover, fragment,
 }: Props) {
@@ -116,7 +152,7 @@ export const WordRailPage = memo(function WordRailPage({
   const rows = useMemo(() => units.flatMap(unit =>
     unit.pieces.filter(p => p.pageNumber === map.pageNumber).map(piece => ({
       unit, piece, fixed: page.identity.mode === "authoring" ? purpose(unit,content) : undefined,
-    }))), [map,units,content,page.identity.mode]);
+    } as const))), [map,units,content,page.identity.mode]);
   const active = useMemo(() => new Set(selected?.units),[selected]);
   const examples = useMemo(() => new Set(page.identity.mode === "authoring" ? content?.exampleIds : undefined),
     [content,page.identity.mode]);
@@ -127,7 +163,7 @@ export const WordRailPage = memo(function WordRailPage({
     return map.fragments.filter(f => f.kind === "cell" && !f.hint && f.cell &&
       ids.has(JSON.stringify([f.owner.blockId,f.cell.row,f.cell.col])));
   }, [content, page.identity.mode, map]);
-  const text = useMemo(() => textBoxes(map,selected),[map,selected]);
+  const text = useMemo(() => textPath(map,selected),[map,selected]);
   const cells = useMemo(() => {
     const from = selected?.anchor.fragment?.cell;
     const to = selected?.focus.fragment?.cell;
@@ -139,32 +175,10 @@ export const WordRailPage = memo(function WordRailPage({
   return <WordPaper page={page} zoom={zoom} mapped>
     <div data-testid="studio-rail-strip" data-page-number={map.pageNumber}
       className="absolute inset-y-0 -left-[18px] w-4 cursor-pointer">
-      {rows.map(({ unit, piece, fixed },i) => {
-        const start = fixed && rows[i-1]?.fixed !== fixed;
-        const end = fixed && rows[i+1]?.fixed !== fixed;
-        const example = examples.has(unit.owner.blockId);
-        const label = example ? "仅作示例" : fixed && (fixed === "prefix" ? "开头固定" : fixed === "interior" ? "中间固定" : "结尾固定");
-        return <div key={i} className="absolute inset-x-0 flex justify-center py-px"
-          role={label ? "img" : undefined} data-example={example || undefined} aria-label={label} title={label}
-          data-fixed-side={fixed}
-          data-child-index={unit.owner.childIndex} data-complete={unit.complete}
-          data-highlighted={active.has(unit) ? "selected" : hover === unit ? "hover" : undefined}
-          style={{ top: piece.top * 100 / map.height + "%", height: (piece.bottom-piece.top) * 100 / map.height + "%" }}>
-          {example && !examples.has(rows[i-1]?.unit.owner.blockId) &&
-            <BookOpen aria-hidden size={14} className="absolute left-px top-0 z-10 rounded bg-teal-50 p-px text-teal-800" />}
-          {fixed && <span aria-hidden className={"absolute inset-y-0 left-0 w-1 border-l-2 border-amber-600/70 "+
-            (start ? "rounded-tl border-t-2 " : "")+(end ? "rounded-bl border-b-2" : "")} />}
-          {start && <LockKeyhole aria-hidden data-testid="studio-rail-lock" size={14}
-            className="absolute left-px top-0 z-10 rounded bg-amber-50 p-px text-amber-800" />}
-          <div className={"rounded-full " + (active.has(unit) ? "w-2 bg-blue-600"
-            : hover === unit ? "w-2 bg-sky-500"
-            : example ? "w-1 bg-teal-600/75"
-            : fixed && unit.complete ? "w-1 bg-amber-500/75"
-            : unit.complete ? "w-1 bg-slate-300" : "w-1 border border-dashed border-slate-400")} />
-        </div>;
-      })}
+      {rows.map(({ unit },i) => <StripRow key={i} rows={rows} i={i} examples={examples} height={map.height}
+        highlight={active.has(unit) ? "selected" : hover === unit ? "hover" : undefined} />)}
     </div>
-    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" style={{ contain: "layout" }}>
       {rows.map(({ unit,piece,fixed },i) => {
         const chosen = active.has(unit);
         if (!chosen && hover !== unit) return fixed && piece.boxes.map((box,j) =>
@@ -177,7 +191,10 @@ export const WordRailPage = memo(function WordRailPage({
       })}
       {fillable.map((box,i) => <span key={i} data-testid="studio-cells-permission" style={pageRectangle(box,map)}
         className="absolute rounded-sm bg-emerald-400/10 ring-1 ring-inset ring-emerald-600/70" />)}
-      {text.map((box,i) => <span key={i} style={pageRectangle(box,map)} className="absolute bg-blue-600/20" />)}
+      {text && <svg data-testid="studio-rail-text" viewBox={"0 0 " + map.width + " " + map.height}
+        preserveAspectRatio="none" className="absolute inset-0 h-full w-full text-blue-600">
+        <path d={text} fill="currentColor" fillOpacity={.2} />
+      </svg>}
       {cells.map((cell,i) => <span key={i} data-testid="studio-edit-cell-highlight" style={pageRectangle(cell,map)}
         className="absolute bg-blue-600/15 ring-2 ring-inset ring-blue-600" />)}
       {fragment && <span style={pageRectangle(fragment,map)} className="absolute bg-sky-500/25" />}

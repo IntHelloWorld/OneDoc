@@ -35,7 +35,9 @@ function fixture(reference = false, partial = false, height = 340) {
   }
   const maps = [
     map(1, box(blank,16,0,1,"paragraph"), { ...box(blank,16,0,1,"mark"), hint: true, mark: "empty" },
-      box(split,180,1,5,"paragraph"), box(split,180,2,3,"text"), box(split,130,1,2,"picture")),
+      box(split,180,1,5,"paragraph"), box(split,180,2,3,"text"),
+      { ...box(split,180,3,4,"text"), x:40 }, { ...box(split,180,4,5,"text"), x:65.25 },
+      box(split,130,1,2,"picture")),
     map(2, box(split,10,5,9,"paragraph"), box(split,10,7,8,"text"), box(table,80,9,12,"table")),
     map(3, box(table,10,12,16,"table"), box(boundary,68,16,17,"paragraph")),
   ];
@@ -132,6 +134,28 @@ describe("Word page strip gestures", () => {
     down(46,80);
     up(46,80);
     expect(port.dataset.members).toBeUndefined();
+  });
+
+  it("paints one text path per selected page, preserving fractional gaps and exact CPs", () => {
+    const { port, move, down, up } = fixture();
+    down(300,80);
+    move(210,80);
+    const highlights = screen.getAllByTestId("studio-rail-text");
+    expect(highlights).toHaveLength(2);
+    expect(highlights[0].getAttribute("viewBox")).toBe("0 0 200 240");
+    expect(highlights[0].getAttribute("preserveAspectRatio")).toBe("none");
+    expect(highlights[0].querySelector("path")?.getAttribute("d")).toBe("M20 180h40v20h-40ZM65.25 180h20v20h-20Z");
+    expect(highlights[1].querySelector("path")?.getAttribute("d")).toBe("M20 10h20v20h-20Z");
+    expect(port.querySelectorAll('[data-highlighted="selected"]')).toHaveLength(2);
+    move(210,100);
+    expect(highlights[0].querySelector("path")?.getAttribute("d")).toBe("M40 180h20v20h-20ZM65.25 180h20v20h-20Z");
+    up(210,100);
+    expect(port.dataset.anchorCp).toBe("7");
+    expect(port.dataset.focusCp).toBe("3");
+    expect(screen.getAllByTestId("studio-rail-text")[0]).toBe(highlights[0]);
+    fireEvent.keyDown(window,{key:"Escape"});
+    expect(screen.queryByTestId("studio-rail-text")).toBeNull();
+    expect(port.querySelector("[data-highlighted]")).toBeNull();
   });
 
   it("extends in reverse with Shift-click, then advances the interval using the keyboard", () => {
