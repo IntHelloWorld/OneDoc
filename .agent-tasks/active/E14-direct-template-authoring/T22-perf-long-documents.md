@@ -103,19 +103,80 @@ The five-page input uses an unconditional table style chain with direct override
 
 Both inputs also require independent section carriers. Sample two has two sections with a linked default footer and numbering restarts. Sample six has eight sections, adjacent section boundaries, page borders and landscape content. Validation of part ownership is only the first step. The current independent master rejects inline sections because it cannot preserve their page geometry, linkage and numbering. Bind these to stable, editable document boundaries before retiming. Keep active embedded objects rejected.
 
+### Follow-up on 2026-12-27
+
+The user authorized a limited performance adjustment where further optimization did not bring the measured cost within budget. Retain the T01 targets for comparison. For T22 and T24 only, allow up to **416 MiB** incremental working set for the 75-page desktop UI tree without Word. This is 66 MiB above the original target. Keep 350 MiB on the five-page case, 512 MiB per Word process, the original latency limits including 33 ms for both drags, all hit tests, edit freshness and every fidelity and safety requirement. Record overshoots of either threshold. Recheck the same 150 ms sampling interval, reference selection, single-surface wide window tour and post-close behavior on the final candidate.
+
+A separate experiment disposed of each measured page's PDF.js display operators between rasterization and target extraction. It still measured 400.44 MiB incremental peak on the long file and overlapped with project builds. No reliable improvement over 388.21 and 407.19 MiB on the previous candidate. Reverted that experiment. Earlier worker pooling cost 483.0 MiB. The adjusted ceiling covers the three retained implementation results with less than 9 MiB above their maximum and still excludes that higher-cost trial.
+
+Retested the unchanged performance implementation on `747e162` with a fresh profile and the same 35 second idle stabilization. The long input measured 610.65 MiB idle, 395.10 MiB incremental peak at the window starting on page 71 and 770.71 MiB total five seconds after close, over 594 samples. Word peaked at 352.84 MiB and exited. In 480 automatic edge drags, nearest-rank hover p50 / p95 was 6.491 / 8.491 ms and full drag was 22.653 / 30.250 ms. In 480 paired scripted drags the results were 6.467 / 7.414 ms and 8.590 / 16.754 ms respectively. All 960 matched endpoints and ordered members. Pointer activity made zero Word calls. Both expected render refusals occurred before entering the original reference. Other local builds were active during part of this run. Keep the slower earlier results visible and do not infer that all future runs will meet the drag budget.
+
+Local evidence is under `.agent-acceptance/2026-12-26-E14-T22/tenderEarly/` and `tenderRetest/`. Reference timings cannot substitute for original-file edit and reflow measurements.
+
+### Independent authoring after the compatibility work
+
+The E05 follow-ups addressed table style inheritance and row placement, explicit highlight resets, hundredth-line paragraph spacing, long-document layout capacity, independent script emphasis and Word border suppression. Keep the earlier results as dated baselines. The expanded dictionary accepts up to 512 distinct paragraph layouts, sufficient for the known lower bound. The 512-layout desktop control survived reopening and detached export. Older readers can reject profiles beyond the previous bound. The implicit-leading minimal controls still show baseline differences when unspecified spacing defaults are materialized. The controlled explicit-leading spacing sample matched. The remaining style metadata ambiguity on foreign same-local-name attributes warrants separate review.
+
+The strict projection now groups adjacent equivalent plain text within a single paragraph, preserving whitespace and differing run properties. The isolated table from the second original then passed the complete detached round trip. It still differed by one pixel at a rule endpoint. In a separate diagnostic copy, changing only the six table border values from `nil` back to `none` made both this table and a two-pixel synthetic counterexample match. The production model now distinguishes the two. No diagnostic post-processing is allowed for acceptance.
+
+| Original | Latest desktop outcome |
+| --- | --- |
+| 1 | Unmarked save, removal of the working source, reopen, independent writing and export. All three pages match paired Word references at 144 DPI. |
+| 2 | Dynamic field at child 19. The table at child 10 no longer blocks conversion. |
+| 3 | Top-level bookmark end at child 28. |
+| 4 | An embedded OLE part remains disallowed. |
+| 5 | Floating table placement at child 2. |
+| 6 | A manual page break mixed with text at child 43. Explicit highlights and independent script emphasis no longer stop the first and seventeenth items. |
+
+A failed render and a failed explicit save on each unsupported file produced ten expected IPC rejections. None published a template. Further gaps may surface after each first refusal. Preserve field updates, section-specific geometry, story linkage and resets across edits. Do not flatten or remove any of these elements to time an edit. The original five- and 75-page documents still cannot produce the required independent edit-to-fresh-page distributions.
+
+### Strict per-item audit on the landed compatibility changes
+
+Ran an isolated, test-only diagnostic on `e382753` with hash-checked inputs. The probe invoked the ordinary converter on individual children and kept the original strict rules. These counts describe which individual conversions returned successfully. They cannot establish complete authoring, layout fidelity or coverage of unrelated cases. An item can expose another issue after its first refusal is resolved.
+
+- The five-page document passed on 43 of 50 children, including the table and the contents control. The seven remaining refusals are a live TIME field at 19, an inline section at 20, a leading page break in the same paragraph as text at 30 and four paragraphs with style-linked native numbering at 44, 45, 46 and 49.
+- The 75-page document passed on 1,046 of 1,191 children. The remaining 145 include 126 paragraphs, ten tables and nine top-level bookmark ends. Paragraphs first fail on symbols (44), inherited tabs (23), automatic spacing (15), text or object checks (14), structured controls (10), section properties (7), run switches (5), mixed page breaks (4), and one each for a field, alternate content, vertical alignment and a paragraph rule. Five tables first fail on row exceptions, two on paragraph properties, one on a top edge, one on a structured control and one on vertical alignment.
+- Section ownership validation succeeds for the three headers and one footer on the short input and eleven headers and thirteen footers on the long input. Section conversion still fails independently at 20 and 308. Adjacent section boundaries, differing page geometry, footer linkage and numbering resets need to survive edits and independent export. A single reusable section cannot preserve them.
+
+For a focused first case, use child 30 of the five-page file. A leading page break in a paragraph or heading must keep its own run formatting, a single body child, the correct offset for the leading Word character and the existing paragraph identity. Substituting an extra paragraph or a paragraph property would change these invariants. Preserve bookmark boundaries on the long input. A live time field needs its instruction, result and refresh semantics, including invalidation after a change. The isolated diagnostic log is in `integratedProbe/` under the local T22 evidence directory.
+
+### Integrated candidate on 2026-12-27
+
+Rebased the nine candidate commits on `e382753`. Clean `b399b07` passed a fresh `npm run verify`. Independent review verified the SHA, the 49-file manifest and full results. Earlier development runs had a stalled Sidecar test and a separate Word teardown timeout during compatibility testing. The affected checks passed on retry without exclusions. The table below records new measurements under the same hardware, isolated development profiles, idle interval and sampling procedure as above. Each memory journey preceded the recorded gestures and the capture pass. Hover and drag entries are sample counts and nearest-rank p50 / p95 in milliseconds. Full automatic times include the wait for scrolling. The earlier cold, warm and cancellation baselines belong to their recorded revisions.
+
+| Measure | 75 pages | 5 pages |
+| --- | ---: | ---: |
+| Automatic hover | 480 · 7.239 / 8.998 | 84 · 7.073 / 8.172 |
+| Automatic drag | 480 · 23.974 / 25.967 | 84 · 24.185 / 26.301 |
+| Scripted hover | 480 · 7.268 / 8.274 | 84 · 7.446 / 8.383 |
+| Scripted drag | 480 · 8.924 / 10.434 | 84 · 9.377 / 12.793 |
+| UI idle / incremental peak, MiB | 608.51 / 370.60 | 613.07 / 209.92 |
+| Peak owned Word, MiB | 370.17 | 304.55 |
+| UI total five seconds after close, MiB | 890.45 | 741.82 |
+| Process samples | 522 | 109 |
+
+Both owned Word processes exited. The long document exceeded the original UI limit by 20.60 MiB. Eleven of its automatic drags took over 33 ms. All other drags completed within 33 ms. The p95 met the original target on both layouts in this run. Earlier long-input p95 results above 33 ms remain evidence of variability. All 1,128 gestures matched both endpoints and ordered members at three zoom levels with zero additional Word requests during pointer activity.
+
+All 80 reference pages matched two stable independent Word renders at 144 DPI, with the same geometry, zero changed pixels and the same visible TIME value. The offline date extractor logged a font warning. Text and table coverage remained 33,342/33,555 and 3,590/3,600 on the long file and 1,245/1,302 and 40/40 on the short file. Guarded wrong hits stayed at zero. The combined space control yielded 162/634. Independent review confirmed the source and all 16 window PDF hashes, 80 endpoint checks and the timing and memory results. Each reference session's memory, gesture and capture passes recorded one initial render rejection before selecting the reference. The driver marked those six passes as errors. Checked the reports individually against the expected source failures. No other reported session problem or driver assertion failed.
+
+As a separate authoring control, five edits to the first retained document produced 3, 4, 3, 4 and 3 pages. Fresh display was 1,868.3 / 1,965.4 ms, mapping 2,397.7 / 2,528.4 ms and usable verified hit 2,402.7 / 2,531.7 ms. The control verified the edited text after reopening the paragraph, disabled stale selection and observed no blank frame. These results cannot establish edit-to-fresh-page timing on the two required originals. Tier 1 remains incomplete.
+
+Local evidence is under `.agent-acceptance/2026-12-26-E14-T22/` in `b399b07/`, `tenderIntegrated/`, `secondIntegrated/`, `targets-b399b07/` and `metrics-b399b07.json`. The six-input desktop check and detached rule comparisons are under `.agent-acceptance/2026-12-27-E05-T13/`.
+
 ## 接力现场（Handoff，暂停时覆盖写）
 
 - **Claimant / Session** — Codex / E14 unblock
-- **Claimed At** — `2026-12-27T00:30:04+08:00` (original claim retained)
-- **Branch / Base SHA / Worktree** — `task/E14-T22-long-documents` / `ef452d9` / `E:/Projects/OneDoc-E14-T22`
-- **Modified / Uncommitted** — Clean. Candidate `b98c1b6` backed up to the matching remote task branch, unmerged. E05-T01 through T06 landed independently on main.
-- **Last Green Command** — `npm run verify` on `b98c1b6` via `npm run verify:changed`, with independent review. Tier 1 remains incomplete.
-- **Blocker** — The 75-page results are not consistently within 350 MiB and 33 ms. The two designated source documents still cannot enter direct editing and no original edit/reflow distributions exist for them.
-- **Next First Action** — Rebase onto current main. Profile transient WebView2/GPU and renderer memory during wide navigation separately from variation in gesture timing across windows. Verify the conditions for safe release of PDF display resources before text measurement. In E05, address validated section carriers and actual typed table style inheritance on the smaller input first, then formatting resets, paragraph capacity and passive structures on the long input. Repeat all six direct preflights after each capability change and measure edits on the original two layouts.
-- **Decisions** — Keep the original budgets, safety rules, precision and target controls. No substitution of the three-page control, no source replay as an independent master, no waiver and no T23/T24 start.
+- **Claimed At** — 2026-12-27T12:40:57+08:00
+- **Branch / Base SHA / Worktree** — `task/E14-T22-long-documents` / `e382753` / `E:/Projects/OneDoc-E14-T22`
+- **Modified / Uncommitted** — Clean. Candidate `b399b07` backed up to the matching task branch, unmerged. E05-T07 through T13 landed separately.
+- **Last Green Command** — Fresh `npm run verify` and independent code review on `b399b07`. Tier 1 remains incomplete.
+- **Blocker** — The five- and 75-page originals still fail direct authoring on a live TIME field and a mixed page break respectively. Both require independent section support. Neither has the required edit-to-fresh-page measurements.
+- **Next First Action** — Extend typed conversion with the owning tests for mixed run-level breaks and independent section geometry, story linkage and page-number restarts. Preserve the native TIME update, bookmark ranges and native numbering. Repeat actual source edits and paired Word checks once the files are representable. Keep OLE inactive.
+- **Decisions** — The authorized 416 MiB allowance applies only to the 75-page UI tree. Preserve the original timing, hit testing, security and exact reproduction requirements. Keep T23 and T24 gated.
 
 ## 进度日志（追加写）
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T22.
 - `2026-12-27` — Blocked after two desktop runs and a separate PDF worker experiment. See the desktop measurements and original-file preflight above. Full verification and independent review passed for `accd6fa`. No merge.
 - `2026-12-27` — Reopened, landed E05-T01 through T06, repeated the six-input preflight and measured the integrated T22 candidate `b98c1b6`. All 80 reference pages and the first three-page detached file match Word. Remaining original edit and performance gates keep this task blocked.
+- `2026-12-27` — Retested after E05-T07 through T13. Recorded the scoped long-document memory adjustment. Candidate `b399b07` remains blocked on independent original-file edits.
