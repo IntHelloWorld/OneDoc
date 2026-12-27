@@ -12,6 +12,37 @@ fn layout(body: Value) -> Value {
 }
 
 #[test]
+fn placement_indent_and_cell_marks_are_strict_optional_records() {
+    let source = json!([layout(json!({
+        "indentTwips":31680,
+        "rowDefaults":{"placement":"right","cell":{"mark":{"ascii":"Base","sizeHalfPt":28}}},
+        "rows":[{"row":1,"style":{"placement":"center"}}],
+        "cells":[{"row":1,"col":0,"style":{"mark":{"eastAsia":"Other"}}}]
+    }))]);
+    let layouts = deserialize_layouts(&source).unwrap().unwrap();
+    assert_eq!(serde_json::to_value(&layouts).unwrap(), source);
+    let style = &layouts[0];
+    assert_eq!(style.row_style(0).placement.as_deref(), Some("right"));
+    assert_eq!(style.row_style(1).placement.as_deref(), Some("center"));
+    assert_eq!(style.cell_style(1, 1).mark.unwrap().size_half_pt, Some(28));
+    assert_eq!(style.cell_style(1, 0).mark.unwrap().size_half_pt, None);
+    for extra in [
+        json!({"indentTwips":null}),
+        json!({"indentTwips":-1}),
+        json!({"indentTwips":31681}),
+        json!({"rowDefaults":{"placement":null}}),
+        json!({"rowDefaults":{"placement":"justify"}}),
+        json!({"rowDefaults":{"cell":{"mark":null}}}),
+        json!({"rowDefaults":{"cell":{"mark":{}}}}),
+        json!({"rowDefaults":{"cell":{"mark":{"ascii":"A,B"}}}}),
+        json!({"rowDefaults":{"cell":{"mark":{"sizeHalfPt":401}}}}),
+        json!({"rowDefaults":{"cell":{"mark":{"text":"not formatting"}}}}),
+    ] {
+        assert!(deserialize_layouts(&json!([layout(extra)])).is_err());
+    }
+}
+
+#[test]
 fn preferred_cell_widths_require_an_unmerged_rectangular_fixed_grid() {
     let source = json!([layout(json!({
         "columnTwips":[500,500],"preferredCellTwips":[400,600],"fixed":true

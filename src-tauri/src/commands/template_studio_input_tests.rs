@@ -2,6 +2,9 @@
 //! A private input can be exercised locally without adding it to the suite.
 use super::*;
 
+#[path = "template_studio_table_style_tests.rs"]
+mod table_style_tests;
+
 enum InputProfile {
     Emphasized,
     Modern,

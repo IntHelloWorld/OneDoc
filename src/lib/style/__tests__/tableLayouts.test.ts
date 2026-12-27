@@ -43,6 +43,27 @@ const table: Table = {
 };
 
 describe("reusable table layouts", () => {
+  it("preserves placement, indentation and cell marks independently of visible runs", () => {
+    const form: TableLayout = {
+      id: "form", name: "Form", indentTwips: 31680,
+      rowDefaults: { placement: "right", cell: { mark: { ascii: "Base", sizeHalfPt: 28 } } },
+      rows: [{ row: 1, style: { placement: "center" } }],
+      cells: [{ row: 1, col: 0, style: { mark: { eastAsia: "Other" } } }],
+    };
+    expect(validateTableLayouts([form])).toBeNull();
+    const styles = resolveTableStyles(form);
+    expect(styles.row(0).placement).toBe("right");
+    expect(styles.row(1).placement).toBe("center");
+    expect(styles.cell(1, 1).mark).toEqual({ ascii: "Base", sizeHalfPt: 28 });
+    expect(styles.cell(1, 0).mark).toEqual({ eastAsia: "Other" });
+    for (const invalid of [
+      { indentTwips: null }, { indentTwips: -1 }, { indentTwips: 31681 },
+      { rowDefaults: { placement: null } }, { rowDefaults: { placement: "justify" } },
+      ...[null, {}, { ascii: "A,B" }, { sizeHalfPt: 401 }, { text: "not formatting" }]
+        .map(mark => ({ rowDefaults: { cell: { mark } } })),
+    ]) expect(validateTableLayouts([{ ...form, ...invalid }])).not.toBeNull();
+  });
+
   it("keeps explicit role colors in layouts with automatic text contrast", () => {
     const style = { ...base, tableLayouts: [{ ...layout, autoTextColor: true }] };
     const color = style.typography.tableHeader.color;

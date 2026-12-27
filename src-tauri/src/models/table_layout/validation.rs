@@ -70,6 +70,9 @@ fn validate_cell(style: &CellStyle) -> Result<(), String> {
     if let Some(line) = style.line {
         line.validate()?;
     }
+    if let Some(mark) = &style.mark {
+        mark.validate()?;
+    }
     for fill in [&style.fill, &style.paragraph_fill].into_iter().flatten() {
         if fill != "none" && !is_rgb(fill) {
             return Err("单元格或段落底纹需为 #RRGGBB 或 none".into());
@@ -90,6 +93,12 @@ fn validate_cell(style: &CellStyle) -> Result<(), String> {
 fn validate_row(style: &RowStyle) -> Result<(), String> {
     if *style == RowStyle::default() {
         return Err("表格行样式不能为空".into());
+    }
+    if !matches!(
+        style.placement.as_deref(),
+        None | Some("left" | "center" | "right")
+    ) {
+        return Err("表格行位置无效".into());
     }
     if style.height_twips.is_some_and(|h| h > MAX_TWIPS)
         || !matches!(
@@ -136,6 +145,7 @@ fn validate_layout(layout: &TableLayout) -> Result<(), String> {
         return Err("表格版式名称需为 1 至 64 个字符，不能含控制字符或首尾空白".into());
     }
     if layout.width_twips.is_none()
+        && layout.indent_twips.is_none()
         && layout.column_twips.is_none()
         && layout.auto_text_color.is_none()
         && layout.inherit_alignment.is_none()
@@ -153,6 +163,9 @@ fn validate_layout(layout: &TableLayout) -> Result<(), String> {
     }
     if layout.width_twips.is_some_and(|n| n > MAX_TWIPS) {
         return Err("表格宽度需在 0 至 31680 缇之间".into());
+    }
+    if layout.indent_twips.is_some_and(|n| n > MAX_TWIPS) {
+        return Err("表格缩进需在 0 至 31680 缇之间".into());
     }
     if let Some(pattern) = &layout.reuse {
         validate_pattern(layout, pattern)?;

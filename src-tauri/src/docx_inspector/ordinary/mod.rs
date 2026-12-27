@@ -25,6 +25,7 @@ struct Source {
     rels: DocumentRels,
     formats: OrdinaryFormats,
     styles: ParsedStylesSheet,
+    table_styles: Result<table::TableStyles, String>,
     numbering: ParsedNumberingDef,
     theme: ThemeInfo,
     prefix: String,
@@ -77,10 +78,12 @@ impl Source {
             .map(parse_numbering_xml)
             .unwrap_or_default();
         let formats = OrdinaryFormats::load(bytes)?;
+        let table_styles = table::TableStyles::read(styles_xml.as_deref());
         Ok(Self {
             pkg,
             rels,
             styles,
+            table_styles,
             numbering,
             theme,
             formats,
@@ -144,14 +147,28 @@ impl Source {
                 if text != facts.text {
                     return Err("表格文字无法完整保留".into());
                 }
-                self.formats.table_runs(
+                let (selected, mut layout) = self
+                    .table_styles
+                    .as_mut()
+                    .map_err(|reason| reason.clone())?
+                    .resolve(t.tbl_style_id.as_deref())?;
+                let mark_weight = self.formats.table_runs(
+                    selected.as_deref(),
                     &facts.runs,
                     t.rows
                         .iter_mut()
                         .flat_map(|r| &mut r.cells)
                         .flat_map(|c| c.paragraphs.iter_mut().flatten()),
                 )?;
-                table::convert(raw, t, profile, id())
+                if let Some(weight) = mark_weight {
+                    layout
+                        .row_defaults
+                        .get_or_insert_default()
+                        .cell
+                        .get_or_insert_default()
+                        .end_mark_bold = Some(weight);
+                }
+                table::convert(raw, t, layout, selected.as_deref(), profile, id())
             }
             _ => Err("正文元素发生非预期转换".into()),
         }

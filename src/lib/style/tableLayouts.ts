@@ -45,11 +45,13 @@ const cellStyle: Check = value => validFields<TableCellStyle>(value, {
   beforeTwips: twips,
   afterTwips: twips,
   line: isParagraphLine,
+  mark: item => !runTypographyError(item),
   verticalAlign: align => align === "top" || align === "center" || align === "bottom",
   align: align => align === "left" || align === "center" || align === "right" || align === "justify",
   endMarkBold: flag, wordWrap: flag, autoSpaceDE: flag, autoSpaceDN: flag, overflowPunct: flag,
 });
 const rowStyle: Check = value => validFields<TableRowStyle>(value, {
+  placement: side => side === "left" || side === "center" || side === "right",
   heightTwips: twips,
   heightRule: rule => rule === "atLeast" || rule === "exact" || rule === "auto",
   cantSplit: flag,
@@ -104,6 +106,7 @@ function validPattern(value: unknown): value is TableReuse {
 const layoutChecks: Checks<Omit<TableLayout, "id" | "name">> = {
   reuse: validPattern,
   widthTwips: twips,
+  indentTwips: twips,
   columnTwips: validColumns,
   preferredCellTwips: validColumns,
   autoTextColor: flag,

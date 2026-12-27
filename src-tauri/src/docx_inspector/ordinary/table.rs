@@ -6,12 +6,15 @@ use super::super::table_import::import_structured_table;
 use crate::common::xml::local_name_str;
 use crate::models::{
     validate_table_layouts, validate_table_references, Border, Borders, CellStyle, DocBlock,
-    Margins, ParagraphLine, ParagraphLineRule, RowStyle, StyleProfile, TableCellRule, TableLayout,
-    TableRowRule,
+    Margins, ParagraphLine, ParagraphLineRule, RowStyle, RunTypography, StyleProfile,
+    TableCellRule, TableLayout, TableRowRule,
 };
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::collections::HashSet;
+
+mod styles;
+pub(super) use styles::TableStyles;
 
 struct Tag<'a> {
     name: String,
@@ -27,7 +30,11 @@ impl Tag<'_> {
             .attributes()
             .flatten()
             .find(|a| a.key.as_ref().strip_prefix(b"w:") == Some(key.as_bytes()))
-            .map(|a| String::from_utf8_lossy(&a.value).into_owned())
+            .map(|a| {
+                a.unescape_value()
+                    .expect("attributes checked by walk")
+                    .into_owned()
+            })
     }
 
     fn unsupported(&self) -> String {
@@ -38,6 +45,14 @@ impl Tag<'_> {
         for attr in self.start.attributes() {
             let attr = attr.map_err(|e| e.to_string())?;
             let key = std::str::from_utf8(attr.key.as_ref()).map_err(|e| e.to_string())?;
+            // Other readers match properties by local name. A namespace
+            // declaration must never double as an attribute for those readers.
+            if key
+                .strip_prefix("xmlns:")
+                .is_some_and(|k| keys.contains(&k))
+            {
+                return Err("表格样式的命名空间声明与属性冲突".into());
+            }
             if !key.starts_with("xmlns:")
                 && !key.strip_prefix("w:").is_some_and(|k| keys.contains(&k))
             {
@@ -80,7 +95,7 @@ impl Tag<'_> {
         self.leaf(&["type", "w"])?;
         let width = self.number("w")?;
         match self.attr("type").as_deref() {
-            None | Some("dxa") => Ok(width),
+            None | Some("dxa") if width <= 31_680 => Ok(width),
             Some("auto") if self.name == "tblW" && width == 0 => Ok(0),
             _ => Err(self.unsupported()),
         }
@@ -124,23 +139,21 @@ impl Tag<'_> {
 
     fn border(&self) -> Result<Border, String> {
         self.leaf(&["val", "sz", "space", "color"])?;
-        if self.attr("space").is_some_and(|s| s != "0") {
+        let color = self.attr("color");
+        if self.attr("space").is_some_and(|s| s != "0")
+            || color.as_deref().is_some_and(|c| {
+                c != "auto" && (c.len() != 6 || !c.bytes().all(|b| b.is_ascii_hexdigit()))
+            })
+        {
             return Err(self.unsupported());
         }
-        match self.attr("val").as_deref() {
-            Some("nil" | "none") => Ok(Border::default()),
-            Some("single") => {
-                let size = self.number("sz")?;
-                if size == 0 {
-                    return Err(self.unsupported());
-                }
-                Ok(Border {
-                    size,
-                    color: self
-                        .attr("color")
-                        .map(|c| if c == "auto" { c } else { format!("#{c}") }),
-                })
-            }
+        let size = self.attr("sz").map(|_| self.number("sz")).transpose()?;
+        match (self.attr("val").as_deref(), size) {
+            (Some("nil" | "none"), None | Some(0..=96)) => Ok(Border::default()),
+            (Some("single"), Some(size @ 2..=96)) => Ok(Border {
+                size,
+                color: color.map(|c| if c == "auto" { c } else { format!("#{c}") }),
+            }),
             _ => Err(self.unsupported()),
         }
     }
@@ -154,8 +167,10 @@ impl Tag<'_> {
         walk(self.inner, repeat, visit)
     }
 
-    fn margins(&self) -> Result<Margins, String> {
-        let mut margins = Margins::default();
+    fn margins(&self, mut margins: Margins) -> Result<Margins, String> {
+        if self.inner.trim().is_empty() {
+            return Err(self.unsupported());
+        }
         self.children("", |e| {
             let target = match e.name.as_str() {
                 "top" => &mut margins.top,
@@ -170,8 +185,10 @@ impl Tag<'_> {
         Ok(margins)
     }
 
-    fn borders(&self) -> Result<Borders, String> {
-        let mut borders = Borders::default();
+    fn borders(&self, mut borders: Borders) -> Result<Borders, String> {
+        if self.inner.trim().is_empty() {
+            return Err(self.unsupported());
+        }
         self.children("", |e| {
             let target = match e.name.as_str() {
                 "top" => &mut borders.top,
@@ -210,11 +227,12 @@ fn walk(
             _ => return Err("表格中含有不可保留的 XML 内容".into()),
         };
         let name = local_name_str(start.name().as_ref());
-        if !start.name().as_ref().starts_with(b"w:") {
+        if start.name().as_ref().strip_prefix(b"w:") != Some(name.as_bytes()) {
             return Err(format!("无法识别表格元素 {name}"));
         }
         for attribute in start.attributes() {
             let attribute = attribute.map_err(|e| e.to_string())?;
+            attribute.unescape_value().map_err(|e| e.to_string())?;
             if attribute.key.as_ref() == b"xmlns:w"
                 && attribute.value.as_ref() != crate::ooxml::spec::W_NS.as_bytes()
             {
@@ -228,9 +246,14 @@ fn walk(
     }
 }
 
-fn table_properties(tag: Tag<'_>, layout: &mut TableLayout) -> Result<(), String> {
+fn table_properties(
+    tag: Tag<'_>,
+    layout: &mut TableLayout,
+    selected: Option<&str>,
+) -> Result<(), String> {
     tag.children("", |e| {
         match e.name.as_str() {
+            "tblStyle" if Some(e.value()?.as_str()) == selected => {}
             "tblW" => layout.width_twips = Some(e.width()?),
             "tblLayout" => {
                 e.leaf(&["type"])?;
@@ -240,13 +263,17 @@ fn table_properties(tag: Tag<'_>, layout: &mut TableLayout) -> Result<(), String
                     _ => return Err(e.unsupported()),
                 });
             }
-            "tblBorders" => layout.borders = Some(e.borders()?),
-            "tblCellMar" => layout.margins = Some(e.margins()?),
+            "tblBorders" => {
+                layout.borders = Some(e.borders(layout.borders.take().unwrap_or_default())?)
+            }
+            "tblCellMar" => {
+                layout.margins = Some(e.margins(layout.margins.take().unwrap_or_default())?)
+            }
             // Preserve omitted placement independently of explicit centering.
             "jc" if e.value()? == "center" => layout.inherit_alignment = None,
-            "tblInd" if e.width()? == 0 => {}
-            // Word's default look without a style has no conditional rules.
-            // A named table style or a custom conditional look needs resolution.
+            "tblInd" => layout.indent_twips = Some(e.width()?),
+            // The selected style chain is unconditional. Look flags do not
+            // imply that the physical first row is a repeating header.
             "tblLook" => {
                 let standard = [
                     ("val", "04A0"),
@@ -269,6 +296,36 @@ fn table_properties(tag: Tag<'_>, layout: &mut TableLayout) -> Result<(), String
         }
         Ok(())
     })
+}
+
+fn mark_properties(tag: Tag<'_>, style: &mut CellStyle) -> Result<(), String> {
+    let mut mark = RunTypography::default();
+    tag.children("", |e| {
+        match e.name.as_str() {
+            "b" => style.end_mark_bold = Some(e.switch()?),
+            "rFonts" => {
+                e.leaf(&["ascii", "hAnsi", "eastAsia", "hint"])?;
+                mark.ascii = e.attr("ascii");
+                mark.h_ansi = e.attr("hAnsi");
+                mark.east_asia = e.attr("eastAsia");
+                mark.hint = e.attr("hint").map(|s| s.parse()).transpose()?;
+                if mark.ascii.is_none() && mark.h_ansi.is_none() && mark.east_asia.is_none() {
+                    return Err(e.unsupported());
+                }
+            }
+            "sz" => {
+                e.leaf(&["val"])?;
+                mark.size_half_pt = Some(e.number("val")?);
+            }
+            _ => return Err(e.unsupported()),
+        }
+        Ok(())
+    })?;
+    if !mark.is_empty() {
+        mark.validate()?;
+        style.mark = Some(mark);
+    }
+    Ok(())
 }
 
 fn paragraph(tag: Tag<'_>, last: bool) -> Result<CellStyle, String> {
@@ -294,13 +351,7 @@ fn paragraph(tag: Tag<'_>, last: bool) -> Result<CellStyle, String> {
                 "autoSpaceDE" => result.auto_space_de = Some(e.switch()?),
                 "autoSpaceDN" => result.auto_space_dn = Some(e.switch()?),
                 "overflowPunct" => result.overflow_punct = Some(e.switch()?),
-                "rPr" if last => e.children("", |mark| {
-                    if mark.name != "b" {
-                        return Err(mark.unsupported());
-                    }
-                    result.end_mark_bold = Some(mark.switch()?);
-                    Ok(())
-                })?,
+                "rPr" if last => mark_properties(e, &mut result)?,
                 _ => return Err(e.unsupported()),
             }
             Ok(())
@@ -345,8 +396,8 @@ impl Builder {
                         span: data.grid_span.unwrap_or(1),
                         value: e.width()?,
                     }),
-                    "tcBorders" => style.borders = Some(e.borders()?),
-                    "tcMar" => style.margins = Some(e.margins()?),
+                    "tcBorders" => style.borders = Some(e.borders(Borders::default())?),
+                    "tcMar" => style.margins = Some(e.margins(Margins::default())?),
                     "shd" => style.fill = Some(e.shading()?),
                     "vAlign" => style.vertical_align = Some(e.value()?),
                     _ => return Err(e.unsupported()),
@@ -357,6 +408,7 @@ impl Builder {
                 paragraphs += 1;
                 let mut current = paragraph(child, paragraphs == data.paragraphs.len())?;
                 style.end_mark_bold = current.end_mark_bold.take();
+                style.mark = current.mark.take();
                 if common.as_ref().is_some_and(|prior| prior != &current) {
                     return Err("同一单元格内的段落版式不同，无法统一保留".into());
                 }
@@ -406,15 +458,9 @@ impl Builder {
                             value: e.width()?,
                         });
                     }
-                    "trHeight" => {
-                        e.leaf(&["hRule", "val"])?;
-                        style.height_twips = Some(e.number("val")?);
-                        style.height_rule = e.attr("hRule");
-                    }
                     "tblHeader" if row == 0 => self.layout.repeat_header = Some(e.switch()?),
                     "tblHeader" if !e.switch()? => {}
-                    "cantSplit" => style.cant_split = Some(e.switch()?),
-                    _ => return Err(e.unsupported()),
+                    _ => styles::row_property(e, &mut style)?,
                 }
                 Ok(())
             }),
@@ -495,16 +541,15 @@ impl Builder {
     }
 }
 
-fn layout_for(raw: &str, table: &ParsedTable, columns: usize) -> Result<TableLayout, String> {
+fn layout_for(
+    raw: &str,
+    table: &ParsedTable,
+    columns: usize,
+    layout: TableLayout,
+    selected: Option<&str>,
+) -> Result<TableLayout, String> {
     let mut builder = Builder {
-        layout: TableLayout {
-            width_twips: Some(0),
-            compact_after: Some(true),
-            auto_text_color: Some(true),
-            inherit_alignment: Some(true),
-            inherit_cell_alignment: Some(true),
-            ..Default::default()
-        },
+        layout,
         columns,
         widths: Vec::new(),
     };
@@ -514,7 +559,7 @@ fn layout_for(raw: &str, table: &ParsedTable, columns: usize) -> Result<TableLay
             return Err(root.unsupported());
         }
         walk(root.inner, "tr", |child| match child.name.as_str() {
-            "tblPr" => table_properties(child, &mut builder.layout),
+            "tblPr" => table_properties(child, &mut builder.layout, selected),
             "tblGrid" => {
                 let mut grid = Vec::new();
                 child.children("gridCol", |e| {
@@ -549,6 +594,8 @@ fn layout_for(raw: &str, table: &ParsedTable, columns: usize) -> Result<TableLay
 pub(super) fn convert(
     raw: &str,
     t: ParsedTable,
+    inherited: TableLayout,
+    selected: Option<&str>,
     profile: &mut StyleProfile,
     id: String,
 ) -> Result<DocBlock, String> {
@@ -562,7 +609,7 @@ pub(super) fn convert(
     else {
         return Err("表格缺少可核对的物理网格".into());
     };
-    let mut layout = layout_for(raw, &t, headers.len())?;
+    let mut layout = layout_for(raw, &t, headers.len(), inherited, selected)?;
     let existing = profile.table_layouts.as_deref().unwrap_or_default();
     for prior in existing {
         layout.id.clone_from(&prior.id);

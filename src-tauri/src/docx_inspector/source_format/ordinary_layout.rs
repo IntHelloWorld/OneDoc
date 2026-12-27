@@ -349,13 +349,14 @@ impl OrdinaryFormats {
 
     pub(in super::super) fn table_runs<'a>(
         &self,
+        selected: Option<&str>,
         fragments: &[&str],
         runs: impl Iterator<Item = &'a mut TextRun>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<bool>, String> {
         let mut warnings = Vec::new();
-        let base = Paragraph::default().resolve(
+        let mut base = Paragraph::default().resolve(
             &self.styles,
-            None,
+            selected,
             true,
             self.parts.numbering.as_deref(),
             &mut warnings,
@@ -366,7 +367,20 @@ impl OrdinaryFormats {
         if inherited_border(&base) {
             return Err("无法保留表格样式中继承的段落边框".into());
         }
-        self.apply_runs(fragments, runs, base, None, warnings)
+        // In a source table the first physical row need not be a header.
+        // Prevent the preset header role from fabricating a bold weight
+        // when the selected Word style and document have none.
+        let mut weight = None;
+        if selected.is_some() {
+            if !base.contains_key("bold") {
+                let mut regular = Layer::new("tableStyle", selected);
+                regular.set("bold", Some("false".into()), Some("boolean"));
+                base.extend(regular.values);
+            }
+            weight = value(&base, "bold")?;
+        }
+        self.apply_runs(fragments, runs, base, None, warnings)?;
+        Ok(weight)
     }
 
     fn apply_runs<'a>(

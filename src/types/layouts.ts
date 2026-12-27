@@ -62,6 +62,7 @@ export type TableBorders = Partial<Record<TableEdge | "insideH" | "insideV", Tab
 
 export interface TableCellStyle extends ParagraphSpacing {
   endMarkBold?: boolean;
+  mark?: RunTypography;
   margins?: TableMargins;
   borders?: Pick<TableBorders, TableEdge>;
   fill?: string;
@@ -75,6 +76,7 @@ export interface TableCellStyle extends ParagraphSpacing {
 }
 
 export interface TableRowStyle {
+  placement?: "left" | "center" | "right";
   heightTwips?: number;
   heightRule?: "atLeast" | "exact" | "auto";
   cantSplit?: boolean;
@@ -108,6 +110,7 @@ export interface TableLayout {
   name: string;
   reuse?: TableReuse;
   widthTwips?: number;
+  indentTwips?: number;
   columnTwips?: number[];
   /** A uniform row of Word cell preferences for a fixed, unmerged grid. */
   preferredCellTwips?: number[];

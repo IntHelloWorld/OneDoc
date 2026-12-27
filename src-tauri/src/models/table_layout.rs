@@ -36,6 +36,12 @@ pub struct TableLayout {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub indent_twips: Option<u16>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "columns"
     )]
     pub column_twips: Option<Vec<u16>>,
@@ -206,6 +212,13 @@ pub struct Border {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RowStyle {
+    /// Physical row placement (trPr/jc), independent of paragraph alignment.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub placement: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -293,6 +306,12 @@ pub struct CellStyle {
         deserialize_with = "present"
     )]
     pub end_mark_bold: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub mark: Option<super::RunTypography>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -427,6 +446,7 @@ impl TableLayout {
         if let Some(rules) = &self.rows {
             if let Ok(i) = rules.binary_search_by_key(&row, |r| r.row) {
                 let delta = &rules[i].style;
+                apply(&mut style.placement, &delta.placement);
                 style.height_twips = delta.height_twips.or(style.height_twips);
                 apply(&mut style.height_rule, &delta.height_rule);
                 style.cant_split = delta.cant_split.or(style.cant_split);
@@ -479,6 +499,7 @@ impl CellStyle {
         self.after_twips = delta.after_twips.or(self.after_twips);
         self.line = delta.line.or(self.line);
         self.end_mark_bold = delta.end_mark_bold.or(self.end_mark_bold);
+        apply(&mut self.mark, &delta.mark);
         apply(&mut self.vertical_align, &delta.vertical_align);
         apply(&mut self.align, &delta.align);
         self.word_wrap = delta.word_wrap.or(self.word_wrap);

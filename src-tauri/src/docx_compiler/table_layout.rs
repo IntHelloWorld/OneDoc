@@ -78,6 +78,9 @@ fn write_shading(w: &mut XmlWriter, fill: Option<&str>) -> Result<(), String> {
 }
 
 pub(super) fn write_table_options(w: &mut XmlWriter, layout: &TableLayout) -> Result<(), String> {
+    if let Some(n) = layout.indent_twips {
+        write_empty(w, "w:tblInd", &[("w:w", &n.to_string()), ("w:type", "dxa")])?;
+    }
     if let Some(borders) = &layout.borders {
         write_borders(w, "w:tblBorders", borders)?;
     }
@@ -112,6 +115,9 @@ pub(super) fn write_row_options(
     }
     if header {
         write_switch(w, "w:tblHeader", layout.repeat_header)?;
+    }
+    if let Some(placement) = row.placement.as_deref() {
+        write_empty(w, "w:jc", &[("w:val", placement)])?;
     }
     Ok(())
 }
@@ -170,7 +176,8 @@ pub(super) fn write_cell_paragraph(
         write_empty(w, "w:jc", &[("w:val", map_align(align))])?;
     }
     let weight = cell.end_mark_bold.filter(|_| last_paragraph);
-    write_mark_rpr(w, spec, weight, None, auto_color)?;
+    let mark = cell.mark.as_ref().filter(|_| last_paragraph);
+    write_mark_rpr(w, spec, weight, mark, auto_color)?;
     end_el(w, "w:pPr")
 }
 
