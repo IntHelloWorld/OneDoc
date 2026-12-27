@@ -1,6 +1,6 @@
 # E14-T24 · [spike] Accept the four desktop journeys and their Word outputs
 
-[E14](./EPIC.md) · [MVP scope](./EPIC.md#mvp-cases) · Depends on `E14-T38` · Non-PR investigation
+[E14](./EPIC.md) · [MVP scope](./EPIC.md#mvp-cases) · Depends on `E14-T39` · Non-PR investigation
 
 ## Outcome and scope
 
@@ -20,17 +20,21 @@ Run a bounded desktop acceptance pass on the integrated release candidate. Allow
 
 No-Go on `bf87fb9`. All four manual journeys and the live report export passed. A print-frame check found missing glyphs and empty text on the 14 output canvases even though the Word file, preview and page count were correct. The empty-frame control also produced a sandbox script diagnostic. Preserve isolation. Correct the rendering in T38 and repeat the desktop walk on the integrated build. See the private `FourCases` and `LiveReplay` results under `.agent-acceptance/2026-12-28-E14/`.
 
+### Second candidate
+
+No-Go on `c338f82`. All four manual writing and export paths completed. The masters and other instances stayed intact. A separate cold-start pass opened the template library at 1.9 seconds. It incorrectly reported an empty list until four entries appeared at 19.0 seconds. Correct the loading indication in T39 and repeat the integrated checks. See the private `FourRetest` results under `.agent-acceptance/2026-12-28-E14/`.
+
 Record one result per case with its baseline, reproduction steps, evidence, differences and limitations. Report Go only when all four journeys and release checks pass. Record any No-Go with a specific correction and retest. No prototype code belongs in this task.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
 - **Claimant / Session** — Codex / hybrid authoring
-- **Claimed At** — 2026-12-28T01:43:29+08:00
-- **Branch / Base SHA / Worktree** — desktop acceptance / bf87fb9 / E:/Projects/OneDoc-E14-T24
-- **Modified / Uncommitted** — No code changes. First-pass evidence stays local.
-- **Last Green Command** — npm run verify on bf87fb9 and four independent Word comparisons with one accepted punctuation difference.
-- **Blocker** — The isolated multi-body print pages lose text. Require T38 and a successful desktop retest.
-- **Next First Action** — Recheck rendering after T38 and repeat the four release journeys.
+- **Claimed At** — 2026-12-28T02:52:52+08:00
+- **Branch / Base SHA / Worktree** — desktop acceptance / c338f82 / E:/Projects/OneDoc-E14-T24
+- **Modified / Uncommitted** — No code changes. Second-pass evidence stays local.
+- **Last Green Command** — npm run verify on c338f82 and four manual exports verified against the prior candidate.
+- **Blocker** — The Studio manager reports an empty library while it is still loading. Require T39 and a successful desktop retest.
+- **Next First Action** — Recheck cold startup after T39 and repeat the integrated release walk.
 - **Decisions** — Use the four-document MVP scope. No T22 prerequisite, universal pixel gate or substitution of prepared results for original-file compatibility.
 
 ## 进度日志（追加写）
@@ -40,3 +44,4 @@ Record one result per case with its baseline, reproduction steps, evidence, diff
 - `2026-12-27` — Applied the T32 offline inventory to the acceptance cases.
 - `2026-12-27` — Replaced the full compatibility campaign with four desktop journeys, explicit prepared-copy disclosure and usable-output checks. Kept the repository release gates.
 - `2026-12-28` — No-Go on bf87fb9 for printing. The Word export and the approved baselines are unaffected. Added T38 before the release retest.
+- `2026-12-28` — No-Go on c338f82 for the incorrect empty library message. Added T39 before the retest.

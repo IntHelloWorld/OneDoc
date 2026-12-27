@@ -67,7 +67,8 @@ At each handoff record the runnable revision, task instructions, limitations and
 | [E14-T36](./T36-spike-ai-writing.md) | `E14-T37` | `[spike]` Validate real AI writing and review through the desktop |
 | [E14-T23](./T23-test-workflow-regression.md) | `E14-T36` | `[test]` Cover the MVP workflow and permission boundaries |
 | [E14-T38](./T38-fix-print-fonts.md) | `E14-T23` | `[fix]` Preserve Chinese text on isolated print pages |
-| [E14-T24](./T24-spike-desktop-acceptance.md) | `E14-T38` | `[spike]` Accept the four desktop journeys and their Word outputs |
+| [E14-T39](./T39-fix-library-loading.md) | `E14-T38` | `[fix]` Show library loading before reporting an empty list |
+| [E14-T24](./T24-spike-desktop-acceptance.md) | `E14-T39` | `[spike]` Accept the four desktop journeys and their Word outputs |
 
 ## Boundaries
 
