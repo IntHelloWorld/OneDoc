@@ -1,6 +1,6 @@
 # E14-T29 · [feat] Interleave native material and independent writing spans
 
-[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T27` · `task/E14-T29-hybrid-regions`
+[E14](./EPIC.md) · [Design](../../../docs/specs/TEMPLATE_AUTHORING.md) · Depends on `E14-T34` · `task/E14-T29-hybrid-regions`
 
 ## Outcome and scope
 
@@ -26,3 +26,4 @@ Tier 1. Run targeted regression checks and a fresh `npm run verify`. Exercise th
 ## 进度日志（追加写）
 
 - `2026-12-27` — Planned native retention and selective conversion under E14.
+- `2026-12-27` — Split ordered source conversion into T34. T29 retains the native middle fragment, versioned master and snapshot, owner binding, range editing and all desktop acceptance. Use an initial three-paragraph source with a fixed struck-through instruction between two ordinary writing spans. Verify both proofs and the export contain one original instruction. Reject a release that would lose its formatting.
