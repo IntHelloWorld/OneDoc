@@ -6,6 +6,7 @@ import { findFragments, hitPage, pagePoint, sameScale, type PageFragment, type P
   type TargetKind, type TargetMap } from "../../lib/studioPageMap/targets";
 import type { Point, StudioDirectContent, StudioWordLayout } from "../../types/studioPageMap";
 import { readPrintedPage } from "./studioPdfObjects";
+import { lostRaster, StudioPageRasters } from "./studioPageRasters";
 import { validateExamples } from "./directExamplePlan";
 import { validateStudioOwners } from "./interiorRangePlan";
 import { validateStudioFields } from "./directFieldPlan";
@@ -112,13 +113,6 @@ async function decodePdf(pdf: string, expected: string) {
   return data;
 }
 
-const lostRaster = "Word 页面绘图已中断，请重新排版。";
-
-function freeRaster(canvas: HTMLCanvasElement) {
-  canvas.width = 0;
-  canvas.height = 0;
-}
-
 /** A single Word export backs every page in this pool. PDF.js decodes the
  * requested page first. Never scan text or layout to display a page. */
 class PagePool {
@@ -137,8 +131,7 @@ class PagePool {
     private pagination: Pagination,
     private layout: StudioWordLayout | undefined,
     snapshot: RenderStudioPagesRequest,
-    private readonly rasters: Set<HTMLCanvasElement>,
-    private readonly recycled: HTMLCanvasElement[],
+    private readonly rasters: StudioPageRasters,
     readonly directContent?: StudioDirectContent,
     private painted?: StudioWordPage,
   ) {
@@ -174,7 +167,7 @@ class PagePool {
     for (const page of this.pages.values()) retained.add(page.canvas);
   }
 
-  forget(canvas: EventTarget | null) {
+  forget(canvas: HTMLCanvasElement) {
     for (const [n, page] of this.pages) {
       if (page.canvas === canvas) {
         this.pages.delete(n);
@@ -215,13 +208,9 @@ class PagePool {
       }
       const reuse = this.painted?.identity.pageNumber === pageNumber ? this.painted.canvas : undefined;
       if (reuse) this.painted = undefined;
-      const existing = reuse ?? this.recycled.pop();
-      const canvas = existing ?? document.createElement("canvas");
+      const canvas = reuse ?? this.rasters.begin();
       if (!reuse) {
         unpublished = canvas;
-        if (existing && existing.getContext("2d")?.isContextLost()) {
-          throw new Error(lostRaster);
-        }
         if (canvas.width !== width) canvas.width = width;
         if (canvas.height !== height) canvas.height = height;
         const job = page.render({ canvas, viewport });
@@ -244,14 +233,13 @@ class PagePool {
       const geometry = this.layout?.pages.find(p => p.pageNumber === pageNumber);
       const targets = geometry ? resolvePage(geometry, await readPrintedPage(page)) : undefined;
       if (this.retired) throw new Error("页面已失效");
-      if (canvas.getContext("2d")?.isContextLost()) throw new Error(lostRaster);
+      this.rasters.finish(canvas);
       const result = Object.freeze({ identity, canvas, targets });
       if (this.pages.size >= PAGE_LIMIT) {
         const oldest = this.pages.keys().next().value!;
         this.maps.delete(oldest);
         this.pages.delete(oldest);
       }
-      this.rasters.add(canvas);
       unpublished = undefined;
       this.pages.set(pageNumber, result);
       if (targets && targets.fragments.length && this.pagination.mode === "authoring") {
@@ -259,7 +247,7 @@ class PagePool {
       }
       return result;
     } finally {
-      if (unpublished) freeRaster(unpublished);
+      if (unpublished) this.rasters.discard(unpublished);
       page.cleanup();
     }
   }
@@ -317,7 +305,7 @@ class PagePool {
       if (!page.targets) throw new Error("缺少段落定位信息");
       pages.push(page as RailPage);
     }
-    if (pages.some(sheet => sheet.canvas.getContext("2d")?.isContextLost())) throw new Error(lostRaster);
+    if (pages.some(sheet => !this.rasters.intact(sheet.canvas))) throw new Error(lostRaster);
     return Object.freeze({
       pages: Object.freeze(pages), rail: new ParagraphRail(pages.map(p => p.targets)),
     });
@@ -378,20 +366,16 @@ export class StudioWordPages {
   // Single-page visits retain rasters and resolved hits only. A multi-page
   // selection uses one generation and has its own five-page pool.
   private readonly visits = new Map<number,RailPage>();
-  private readonly rasters = new Set<HTMLCanvasElement>();
+  private readonly rasters = new StudioPageRasters(canvas => this.onContextLost(canvas));
   private committed = false;
-  private readonly recycled: HTMLCanvasElement[] = [];
-  private donors?: Set<HTMLCanvasElement>;
 
   constructor(private readonly onChange?: (state: StudioWordPageState) => void) {}
 
   get state() { return this.visible; }
 
-  private readonly onContextLost = (event: Event) => {
+  private onContextLost(canvas: HTMLCanvasElement) {
     const { page, railWindow } = this.visible;
-    if (!page) return;
-    const canvas = event.currentTarget;
-    if (page.canvas !== canvas && !railWindow?.pages.some(sheet => sheet.canvas === canvas)) {
+    if (page?.canvas !== canvas && !railWindow?.pages.some(sheet => sheet.canvas === canvas)) {
       this.pool?.forget(canvas);
       for (const [number, visit] of this.visits) {
         if (visit.canvas === canvas) this.visits.delete(number);
@@ -399,20 +383,25 @@ export class StudioWordPages {
       if (this.committed) this.freeDetached();
       return;
     }
-    // A restored 2D context has an empty backing surface. Its old target
-    // map must never become active again, even on a cached return.
+    this.invalidatePrint();
+  }
+
+  private invalidatePrint() {
     ++this.serial;
     this.release();
     this.publish({ status: "failed", stale: false, error: lostRaster });
-  };
+  }
 
   private publish(state: StudioWordPageState) {
-    if (state.status !== "loading") this.clearRecycled();
-    this.committed = false;
-    state.page?.canvas.addEventListener("contextlost", this.onContextLost);
-    for (const sheet of state.railWindow?.pages ?? []) {
-      sheet.canvas.addEventListener("contextlost", this.onContextLost);
+    // A context can be lost after an awaited request has resolved but
+    // before its caller resumes. Check every sheet at the handoff.
+    if ((state.page && !this.rasters.intact(state.page.canvas))
+        || state.railWindow?.pages.some(sheet => !this.rasters.intact(sheet.canvas))) {
+      this.invalidatePrint();
+      return;
     }
+    if (state.status !== "loading") this.rasters.clearRecycled();
+    this.committed = false;
     this.visible = Object.freeze(state);
     if (this.onChange) this.onChange(this.visible);
     else this.afterCommit(this.visible);
@@ -434,23 +423,7 @@ export class StudioWordPages {
     for (const page of state.railWindow?.pages ?? []) retained.add(page.canvas);
     for (const page of this.visits.values()) retained.add(page.canvas);
     this.pool?.retain(retained);
-    for (const canvas of this.rasters) {
-      if (retained.has(canvas) || canvas.parentNode || canvas.isConnected) continue;
-      this.rasters.delete(canvas);
-      canvas.removeEventListener("contextlost", this.onContextLost);
-      // Only a sheet detached by this navigation may donate a backing
-      // surface. Never lend pixels, identities or a mounted DOM node.
-      const context = this.donors?.delete(canvas) && canvas.getContext("2d");
-      if (context && !context.isContextLost()) {
-        context.reset();
-        canvas.removeAttribute("aria-label");
-        delete canvas.dataset.mode;
-        delete canvas.dataset.pageNumber;
-        this.recycled.push(canvas);
-      } else {
-        freeRaster(canvas);
-      }
-    }
+    this.rasters.freeDetached(retained);
   }
 
   private async print(request: RenderStudioPagesRequest) {
@@ -465,13 +438,8 @@ export class StudioWordPages {
     }
   }
 
-  private clearRecycled() {
-    this.donors = undefined;
-    this.recycled.splice(0).forEach(freeRaster);
-  }
-
   private release(keepVisits = false, next?: RenderStudioPagesRequest) {
-    this.clearRecycled();
+    this.rasters.clearRecycled();
     if (!keepVisits) this.visits.clear();
     const job = this.nativeJob;
     const continuing = next?.window && job?.sessionId === next.sessionId
@@ -522,6 +490,10 @@ export class StudioWordPages {
   showVisit(pageNumber: number) {
     const hit = this.visits.get(pageNumber);
     if (!hit || !this.pool || this.visible.status !== "ready") return false;
+    if (!this.rasters.intact(hit.canvas)) {
+      this.onContextLost(hit.canvas);
+      return false;
+    }
     const railWindow = this.pool.activate(hit);
     const page = railWindow.pages[0];
     this.visits.delete(pageNumber);
@@ -598,7 +570,7 @@ export class StudioWordPages {
       pdf = await task.promise;
       if (id !== this.serial) return;
     }
-    this.pool = new PagePool(pdf,pagination,layout,snapshot,this.rasters,this.recycled,directContent,painted);
+    this.pool = new PagePool(pdf,pagination,layout,snapshot,this.rasters,directContent,painted);
     return { pool:this.pool,pdf };
   }
 
@@ -616,9 +588,10 @@ export class StudioWordPages {
       ? old : undefined;
     if (page && select && options?.navigate && request.window?.map && request.window.count > 1
         && !request.window.refresh && page.identity.mode === request.mode && this.visible.railWindow) {
-      this.donors = new Set(this.visible.railWindow.pages.map(sheet => sheet.canvas));
+      this.rasters.donate(this.visible.railWindow.pages.map(sheet => sheet.canvas));
     }
     this.publish({ page, stale: !!page, status: "loading" });
+    if (id !== this.serial) return;
     try {
       const snapshot = structuredClone(request);
       let paint;
@@ -677,10 +650,12 @@ export class StudioWordPages {
     }
     const { page } = this.visible;
     this.publish({ page, stale: !!page, status: "loading" });
+    if (id !== this.serial) return;
     try {
       const result = await pool.request(pageNumber, replace);
       if (id !== this.serial) return;
       this.publish({ page: result, stale: false, status: "ready", directContent: pool.directContent });
+      if (id !== this.serial) return;
       // A full proof's speculative neighbors can evict pages without
       // publishing a new view. Finish their cleanup after the last raster.
       void pool.prepareNeighbors(pageNumber).then(() => {

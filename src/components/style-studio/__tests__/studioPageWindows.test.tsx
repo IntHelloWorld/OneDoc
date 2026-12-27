@@ -250,6 +250,139 @@ describe("physical page windows", () => {
     expect(surfaces.every(c => !c.width && !c.height)).toBe(true);
   });
 
+  it("repaints a speculative proof neighbor after its context was restored empty", async () => {
+    const viewer = new StudioWordPages();
+    const sample = request(1,5);
+    const { window:_window,directContent:_content,layout:_layout,...printout } = await respond(sample,5);
+    const { sessionId,documentId,revision,expectedFieldRevision,engine } = sample;
+    print.mockResolvedValueOnce({ ...printout,mode:"starting" });
+    await viewer.refresh({
+      sessionId,documentId,revision,expectedFieldRevision,engine,
+      mode:"starting",directDraft:{ effectiveProfile:BUILTIN_STYLE_PRESETS[0] },
+    },2);
+    await vi.waitFor(() => expect(raster).toHaveBeenCalledWith(1));
+    const neighbor = surfaces[1];
+    expect(raster.mock.calls[1]).toEqual([3]);
+    neighbor.dispatchEvent(new Event("contextlost"));
+    neighbor.dispatchEvent(new Event("contextrestored"));
+    expect(neighbor.width).toBe(0);
+    expect(viewer.state.page?.identity.pageNumber).toBe(2);
+    await viewer.show(3);
+    expect(raster.mock.calls.filter(([n]) => n === 3)).toHaveLength(2);
+    expect(viewer.state.page?.canvas).not.toBe(neighbor);
+    expect(viewer.state.status).toBe("ready");
+    viewer.close();
+  });
+
+  it.each([2,3])("rejects an unpublished sheet restored while drawing page %d", async delayed => {
+    const viewer = new StudioWordPages();
+    raster.mockImplementation(page => {
+      if (page !== delayed) return;
+      const second = surfaces[1];
+      second.dispatchEvent(new Event("contextlost"));
+      second.dispatchEvent(new Event("contextrestored"));
+    });
+    await visit(viewer,1,3);
+    expect(viewer.state).toMatchObject({ status:"failed",stale:true,error:expect.stringContaining("绘图") });
+    expect(viewer.state.page?.canvas).toBe(surfaces[0]);
+    expect(viewer.state.railWindow).toBeUndefined();
+    expect(viewer.capture(2,2)).toBeUndefined();
+    expect(surfaces.slice(1).every(c => !c.width && !c.height)).toBe(true);
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledWith("studio-pages:studio",print.mock.calls.at(-1)![0].revision);
+    raster.mockReset();
+    await visit(viewer,1,3);
+    expect(viewer.capture(1,3)).toBeDefined();
+    viewer.close();
+    expect(surfaces.every(c => !c.width && !c.height)).toBe(true);
+  });
+
+  it("ignores a lost paint from a cancelled request after the replacement window commits", async () => {
+    const viewer = new StudioWordPages();
+    let finish!: () => void;
+    const blocked = new Promise<void>(resolve => { finish = resolve; });
+    raster.mockImplementation(n => n === 2 ? blocked : undefined);
+    const old = visit(viewer,1,3);
+    await vi.waitFor(() => expect(raster).toHaveBeenCalledWith(2));
+    const pending = surfaces[1];
+    viewer.cancel();
+    raster.mockReset();
+    await visit(viewer,20,3);
+    const next = viewer.state;
+    pending.dispatchEvent(new Event("contextlost"));
+    pending.dispatchEvent(new Event("contextrestored"));
+    finish();
+    await old;
+    expect(pending.width).toBe(0);
+    expect(viewer.state).toBe(next);
+    expect(viewer.capture(20,22)).toBeDefined();
+    viewer.close();
+  });
+
+  it("does not publish a window whose context was lost while releasing its PDF", async () => {
+    const viewer = new StudioWordPages();
+    destroy.mockImplementationOnce(async () => {
+      surfaces[1].dispatchEvent(new Event("contextlost"));
+      surfaces[1].dispatchEvent(new Event("contextrestored"));
+    });
+    await visit(viewer,1,3);
+    expect(viewer.state).toMatchObject({ status:"failed",error:expect.stringContaining("绘图") });
+    expect(viewer.state.page).toBeUndefined();
+    expect(viewer.capture(1,3)).toBeUndefined();
+    expect(surfaces.every(c => !c.width && !c.height)).toBe(true);
+    expect(cancel).toHaveBeenCalledOnce();
+    viewer.close();
+  });
+
+  it("removes the paint watch and frees the backing surface when render throws", async () => {
+    const viewer = new StudioWordPages();
+    const remove = vi.spyOn(HTMLCanvasElement.prototype,"removeEventListener");
+    raster.mockImplementationOnce(() => { throw Error("paint error"); });
+    try {
+      await visit(viewer,1,3);
+      expect(viewer.state).toMatchObject({ status:"failed",error:"paint error" });
+      expect(remove).toHaveBeenCalledWith("contextlost",expect.any(Function));
+      expect(surfaces[0].width).toBe(0);
+      await visit(viewer,10);
+      const current = viewer.state;
+      surfaces[0].dispatchEvent(new Event("contextlost"));
+      expect(viewer.state).toBe(current);
+      expect(viewer.capture(10,10)).toBeDefined();
+    } finally {
+      viewer.close();
+      remove.mockRestore();
+    }
+  });
+
+  it("removes retired watches and ignores their callbacks after reusing the same canvas", async () => {
+    const viewer = new StudioWordPages();
+    const add = vi.spyOn(HTMLCanvasElement.prototype,"addEventListener");
+    const remove = vi.spyOn(HTMLCanvasElement.prototype,"removeEventListener");
+    const context = vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({
+      reset:vi.fn(),isContextLost:() => false,
+    } as unknown as CanvasRenderingContext2D);
+    try {
+      await visit(viewer,1,3);
+      const old = viewer.state.railWindow!.pages[1].canvas;
+      const index = add.mock.calls.findIndex(([name],i) => name === "contextlost" && add.mock.contexts[i] === old);
+      const callback = add.mock.calls[index][1] as EventListener;
+      await visit(viewer,16,3);
+      expect(remove).toHaveBeenCalledWith("contextlost",callback);
+      const current = viewer.state.railWindow!;
+      expect(current.pages.some(page => page.canvas === old)).toBe(true);
+      callback.call(old,new Event("contextlost"));
+      expect(viewer.isLive(current)).toBe(true);
+      old.dispatchEvent(new Event("contextlost"));
+      expect(viewer.state.status).toBe("failed");
+      expect(viewer.isLive(current)).toBe(false);
+    } finally {
+      viewer.close();
+      context.mockRestore();
+      remove.mockRestore();
+      add.mockRestore();
+    }
+  });
+
   it("resets detached sheets for one navigation without transferring selection authority", async () => {
     const viewer = new StudioWordPages();
     await visit(viewer,1,5);
