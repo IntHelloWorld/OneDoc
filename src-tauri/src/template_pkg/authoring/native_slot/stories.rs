@@ -114,6 +114,16 @@ fn payload(xml: &str) -> Result<&str, String> {
     Ok(xml)
 }
 
+pub(super) fn header(xml: &str) -> Result<String, String> {
+    grammar::check(xml, "hdr")?;
+    let body = payload(xml)?;
+    Ok(if body.len() == xml.len() {
+        body.to_string()
+    } else {
+        format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>{body}"#)
+    })
+}
+
 pub(super) fn check_original(
     entries: &[SafeZipEntry],
     shell: &SanitizedDotxShell,

@@ -132,7 +132,7 @@ fn inspect(
     let active = slots(&shell.sect_pr_xml)?;
     let mut retained = Vec::new();
     if shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag {
-        if let Some((id, path)) = super::native_slot::validate(shell)? {
+        for (id, path) in super::native_slot::validate(shell)? {
             live.doc_ids.insert(id);
             live.media.insert(path);
         }

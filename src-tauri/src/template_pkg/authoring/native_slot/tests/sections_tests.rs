@@ -89,3 +89,45 @@ fn a_fresh_hash_cannot_move_the_active_section_or_insert_a_synthetic_carrier() {
         assert!(encode_master(&forged, vec![paragraph("middle")], None, None, vec![]).is_err());
     }
 }
+
+#[test]
+fn retained_notes_equations_and_navigation_do_not_become_writing_content() {
+    let section = concat!(
+        r#"<w:sectPr><w:footnotePr><w:numFmt w:val="decimalEnclosedCircleChinese"/>"#,
+        r#"<w:numRestart w:val="eachPage"/></w:footnotePr>"#,
+        r#"<w:type w:val="continuous"/><w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:formProt w:val="0"/></w:sectPr>"#
+    );
+    let equation = concat!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText>EQ \o(\s\up 6(n),\s\do 4(-2))</w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+    );
+    let points = r#"<w:bookmarkStart w:id="42" w:name="_123"/><w:bookmarkEnd w:id="42"/>"#;
+    let prefix = format!("<w:p><w:pPr>{section}</w:pPr></w:p>");
+    let suffix = format!("{points}{equation}{TAIL}");
+    let xml = format!("{prefix}{BODY}{suffix}");
+    let (shell, _) = native_slot(&source(&xml), 1, 2).unwrap();
+    let reopened = open(&master(&writing(&shell))).unwrap();
+    assert_eq!(reopened.shell.prefix_xml, prefix);
+    assert_eq!(reopened.shell.suffix_xml, suffix);
+    assert_eq!(reopened.blocks, vec![paragraph("middle")]);
+    assert!(native_slot(&source(&xml), 4, 5).is_err());
+    for (from, to) in [
+        ("EQ ", "INCLUDETEXT "),
+        ("numRestart", "footnoteReference"),
+        ("eachPage", "forged"),
+        ("continuous", "arbitrary"),
+        ("formProt w:val=\"0\"", "formProt w:val=\"1\""),
+        (
+            "</w:footnotePr>",
+            "<w:numRestart w:val=\"eachPage\"/></w:footnotePr>",
+        ),
+        ("</w:instrText>", "<w:tab/></w:instrText>"),
+    ] {
+        assert!(
+            native_slot(&source(&xml.replace(from, to)), 1, 2).is_err(),
+            "{to}"
+        );
+    }
+}

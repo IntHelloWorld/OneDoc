@@ -2,7 +2,7 @@
 //! edges hold all fixed children once, in source order. Only a checked
 //! partition can place these children back between the independent writers.
 use super::{
-    bookmarks, extract, parse_raw_body_children, section_xml, CheckedNativeSpans,
+    bookmarks, equations, extract, parse_raw_body_children, section_xml, CheckedNativeSpans,
     SanitizedDotxShell,
 };
 use crate::common::crypto::sha256_hex;
@@ -15,12 +15,16 @@ const BAD: &str = "[OD_PROTECTED] 原生固定内容与写作区顺序或位置�
 
 pub(crate) struct Child {
     pub(crate) xml: String,
-    pub(crate) table: bool,
+    pub(crate) tag: String,
     pub(crate) closes_section: bool,
     text: String,
 }
 
 impl Child {
+    pub(crate) fn is_marker(&self) -> bool {
+        matches!(self.tag.as_str(), "bookmarkStart" | "bookmarkEnd")
+    }
+
     // A read-only search and editing projection. Never use its runs for
     // printing. A whole table owns one child regardless of its row count.
     fn view(&self, id: &str) -> DocBlock {
@@ -79,12 +83,12 @@ fn children(fragment: &str) -> Result<Vec<Child>, String> {
     let mut remaining = fragment;
     let mut result = Vec::with_capacity(raw.len());
     for (kind, xml) in raw {
-        if !matches!(kind.as_str(), "p" | "tbl") {
-            return Err("多写作区目前仅能保留完整的原生段落和表格".into());
+        if !matches!(kind.as_str(), "p" | "tbl" | "bookmarkStart" | "bookmarkEnd") {
+            return Err("多写作区目前仅能保留完整的原生段落、表格和书签".into());
         }
         remaining = remaining.strip_prefix(&xml).ok_or(BAD)?;
         result.push(Child {
-            table: kind == "tbl",
+            tag: kind,
             closes_section: !section_xml(&xml)?.is_empty(),
             text: visible_text(&xml)?,
             xml,
@@ -244,7 +248,7 @@ impl Regions {
             }
             // A saved suffix can contain several fixed runs. No bookmark
             // can enclose writing content even if both ends are in the suffix.
-            bookmarks::validate(&fragment, "")?;
+            bookmarks::validate(&equations::project(&fragment)?, "")?;
         }
         if source.next().is_some() || fixed.is_empty() {
             return Err(BAD.into());

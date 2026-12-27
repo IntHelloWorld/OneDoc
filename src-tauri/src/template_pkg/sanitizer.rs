@@ -477,21 +477,13 @@ fn extract(
         .map(|s| std::str::from_utf8(s))
         .transpose()
         .map_err(|_| "word/styles.xml 不是合法 UTF-8".to_string())?;
-    // Native fixed ranges validate the complete bookmark inventory on
-    // acquisition and reopen. Removing temporary names here would invalidate
-    // otherwise intact Word fragments before their references can be checked.
+    // Only checked direct slots can retain navigation and formatting history.
     let native_edges = (direct.is_some()
         && matches!(mode, SlotExtractionRequest::UserTopLevelRange { .. }))
         || (managed
-            && existing_meta.as_ref().is_some_and(|m| {
-                matches!(
-                    m.source_kind.as_str(),
-                    super::authoring::MASTER | super::authoring::WRITING
-                ) && m
-                    .slot_meta
-                    .as_ref()
-                    .is_some_and(|s| s.kind == crate::models::TemplateSlotKind::BodyTag)
-            }));
+            && existing_meta
+                .as_ref()
+                .is_some_and(super::authoring::native_slot::metadata));
     let mut regions = extract_with_styles(doc_xml, mode, &hf_stories, styles)?;
     if native_edges {
         regions.prunable_doc_bookmarks.clear();
@@ -712,7 +704,11 @@ fn extract(
             strip_wps_custom_data: false,
             strip_hidden_vanish: true,
         };
-        let clean_hf = sanitize_story_xml(xml, &hf_ctx, &mut warnings, &mut diagnostics)?;
+        let clean_hf = if native_edges && is_hdr && xml.contains("<w:pPrChange") {
+            super::authoring::native_slot::revised_header(xml)?
+        } else {
+            sanitize_story_xml(xml, &hf_ctx, &mut warnings, &mut diagnostics)?
+        };
         let part_referenced_rids = collect_referenced_rids_ns(&clean_hf, &[]);
         let kept_part_rels = filter_part_rels(
             parsed_part_rels.safe_rels,

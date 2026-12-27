@@ -96,7 +96,11 @@ pub(super) fn interleave(
             return Err(INVALID.into());
         };
         *element = BodyElement::RawXml(child.xml.as_bytes().to_vec());
-        if child.table {
+        if child.is_marker() {
+            // A body-level bookmark occupies a physical position but has
+            // no page area. Never inject a paragraph or a preview anchor.
+            span.anchor_elem = None;
+        } else if child.tag == "tbl" {
             span.kind = "table".into();
         }
     }
@@ -204,8 +208,9 @@ fn map_body(
             let [(tag, raw)] = emitted else {
                 return Err(INVALID.into());
             };
-            if tag != if child.table { "tbl" } else { "p" }
-                || (mode == BookmarkInjectionMode::Disabled && raw != &child.xml)
+            if tag != &child.tag
+                || ((mode == BookmarkInjectionMode::Disabled || child.is_marker())
+                    && raw != &child.xml)
                 || child.closes_section != raw.contains("<w:sectPr")
             {
                 return Err(INVALID.into());
@@ -229,6 +234,12 @@ fn map_body(
             }
         } else {
             if emitted.is_empty() || emitted.iter().any(|(_, xml)| xml.contains("<w:sectPr")) {
+                return Err(INVALID.into());
+            }
+            if emitted
+                .iter()
+                .any(|(tag, _)| !matches!(tag.as_str(), "p" | "tbl"))
+            {
                 return Err(INVALID.into());
             }
             let tables = emitted.iter().filter(|(name, _)| name == "tbl").count();
@@ -308,7 +319,7 @@ fn destinations(children: &[(String, String)]) -> Result<HashMap<String, usize>,
     let mut ids = HashSet::new();
     let mut references = HashSet::new();
     for (i, (kind, xml)) in children.iter().enumerate() {
-        if kind != "p" && kind != "tbl" {
+        if !matches!(kind.as_str(), "p" | "tbl" | "bookmarkStart" | "bookmarkEnd") {
             return Err(INVALID.into());
         }
         let mut reader = Reader::from_str(xml);

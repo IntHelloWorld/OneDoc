@@ -146,3 +146,94 @@ fn a_reference_from_either_edge_excludes_a_navigation_mark() {
         );
     }
 }
+
+fn start(id: usize, name: &str) -> String {
+    format!(r#"<w:bookmarkStart w:id="{id}" w:name="{name}"/>"#)
+}
+
+fn end(id: usize) -> String {
+    format!(r#"<w:bookmarkEnd w:id="{id}"/>"#)
+}
+
+#[test]
+fn shared_destinations_can_close_out_of_order_only_at_the_same_insertion_point() {
+    let a = start(41, "_Toc12345678");
+    let b = start(42, "_Hlt87654321");
+    let c = start(43, "_Toc87654321");
+    let (end_a, end_b, end_c) = (end(41), end(42), end(43));
+    let group = format!("<w:p>{b}{a}{c}{end_b}{TEXT}{end_a}{end_c}</w:p>");
+    validate(&group, "").unwrap();
+    validate("", &format!("<w:p>{a}{c}{TEXT}</w:p>{end_a}{end_c}")).unwrap();
+    for bad in [
+        format!("<w:p>{a}{TEXT}{c}{end_a}{end_c}</w:p>"),
+        format!("<w:p>{a}</w:p><w:p>{c}{end_a}{end_c}</w:p>"),
+        format!("<w:p>{b}{a}{TEXT}{end_b}{end_a}</w:p>"),
+        format!("<w:p>{a}{CURSOR}{end_a}{CLOSE}</w:p>"),
+        format!("<w:p>{a}{c}{end_a}{end_a}</w:p>"),
+        group.replace("_Toc87654321", "_Toc12345678"),
+        group.replace("_Toc87654321", "_Ref87654321"),
+    ] {
+        assert!(validate(&bad, "").is_err());
+    }
+    assert!(validate(&format!("<w:p>{a}{c}</w:p>"), &format!("{end_a}{end_c}")).is_err());
+}
+
+#[test]
+fn body_points_have_no_text_or_structure_and_cannot_cross_an_edge() {
+    let a = start(45, "_123");
+    let b = start(46, "_456");
+    let (ea, eb) = (end(45), end(46));
+    validate("", &format!("<w:p/>{a}{b}{ea}{eb}<w:p/>")).unwrap();
+    assert!(validate(&a, &ea).is_err());
+    for bad in [
+        format!("{a}{TEXT}{ea}"),
+        format!("{a}<w:p/>{ea}"),
+        format!("{a}x{ea}"),
+        format!("<w:p>{a}{ea}</w:p>"),
+        format!("{a}{b}{ea}"),
+        format!("{a}{ea}{ea}"),
+        format!("{a}{b}{ea}{eb}").replace("_456", "_123"),
+    ] {
+        assert!(validate(&bad, "").is_err());
+    }
+}
+
+#[test]
+fn named_marks_are_bounded_unreferenced_points_or_local_cell_labels() {
+    let inside = |p: &str| format!("<w:tbl><w:tr><w:tc>{p}</w:tc></w:tr></w:tbl>");
+    let cell = start(50, "\u{5355}\u{5143}7");
+    let user = start(51, "reportDestination");
+    let link = start(52, "OLE_LINK17");
+    let (a, b, c) = (end(50), end(51), end(52));
+    let edge = inside(&format!("<w:p>{cell}{TEXT}{a}</w:p>"));
+    let other = format!("<w:p>{user}{b}{link}{TEXT}{c}</w:p>");
+    validate(&edge, &other).unwrap();
+    let duplicate = format!("<w:p>{}{}</w:p>", start(61, "reportDESTINATION"), end(61));
+    assert!(validate(&other, &duplicate).is_err());
+    for bad in [
+        inside(&format!("<w:p>{cell}</w:p><w:p>{a}</w:p>")),
+        inside(&format!("<w:p>{cell}{TEXT}</w:p>")) + &inside(&format!("<w:p>{a}</w:p>")),
+        inside(&format!("<w:p>{link}{TEXT}{c}</w:p>")),
+        edge.replace("<w:tc>", "<w:tc xmlns:w=\"wrong\">"),
+        format!("<w:p>{user}{TEXT}{b}</w:p>"),
+        format!("<w:p>{link}{TEXT}</w:p><w:p>{c}</w:p>"),
+        format!(r#"{other}<w:p><w:hyperlink w:anchor="reportDestination"/></w:p>"#),
+    ] {
+        assert!(validate("", &bad).is_err());
+    }
+    for name in [
+        "bad name8",
+        "0Label",
+        "wrong-id2",
+        "odPreview23",
+        "odtoc123",
+        "OLE_LINKinvalid",
+        "alpha&#52;",
+        "_123name",
+        "_Ref12345678",
+        "_Toc4294967296",
+        &"A1".repeat(21),
+    ] {
+        assert!(tag(&start(59, name)).is_err(), "{name}");
+    }
+}

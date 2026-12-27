@@ -14,6 +14,12 @@ use std::io::{Cursor, Read, Write};
 
 const BODY: &str = "<w:p><w:r><w:t>same</w:t></w:r></w:p>";
 const FIXED: &str = "<w:p><w:r><w:rPr><w:strike/></w:rPr><w:t>Instruction</w:t></w:r></w:p>";
+const MARKERS: &str = r#"<w:bookmarkStart w:id="42" w:name="_123"/><w:bookmarkEnd w:id="42"/>"#;
+const EQUATION: &str = concat!(
+    r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+    r#"<w:r><w:instrText>EQ \o(\s\up 6(n),\s\do 4(-2))</w:instrText></w:r>"#,
+    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+);
 const TABLE: &str = concat!(
     r#"<w:tbl><w:tblPr><w:tblBorders><w:top w:val="double" w:sz="8"/></w:tblBorders></w:tblPr>"#,
     r#"<w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid>"#,
@@ -201,6 +207,7 @@ fn native_regions_keep_fixed_projections_immutable_during_replay() {
 fn native_regions_keep_a_single_original_between_identical_writers_in_every_output() {
     for (body, left, right) in [
         (format!("{BODY}{FIXED}{BODY}"), 0, 2),
+        (format!("{BODY}{MARKERS}{EQUATION}{FIXED}{BODY}"), 0, 5),
         (
             format!("{TABLE}{BODY}{FIXED}{CARRIER}{TABLE}{BODY}{TABLE}"),
             1,
@@ -284,6 +291,18 @@ fn native_regions_keep_a_single_original_between_identical_writers_in_every_outp
             .finish(BookmarkInjectionMode::Disabled)
             .unwrap();
         let xml = part(&output.docx, "word/document.xml");
+        if body.contains(MARKERS) {
+            assert!(xml.contains(&format!("{MARKERS}{EQUATION}{FIXED}")));
+            assert_eq!(xml.matches(MARKERS).count(), 1);
+            let preview = WordProjection::new(&revised, revised.doc(), revised.assets(), 2)
+                .unwrap()
+                .finish(BookmarkInjectionMode::Preview)
+                .unwrap();
+            assert!(part(&preview.docx, "word/document.xml").contains(MARKERS));
+            assert_eq!(preview.placement.blocks[1].anchor_child, None);
+            assert_eq!(preview.placement.blocks[2].anchor_child, None);
+            assert_eq!(preview.placement.blocks[3].anchor_child, Some(3));
+        }
         assert_eq!(xml.matches(FIXED).count(), 1);
         assert!(xml.find("Left ").unwrap() < xml.find(FIXED).unwrap());
         assert!(xml.find(FIXED).unwrap() < xml.find("Right").unwrap());

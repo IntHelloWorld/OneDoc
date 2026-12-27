@@ -20,6 +20,7 @@ use std::{collections::HashSet, fmt, io::Cursor, ops::Range};
 use zip::ZipArchive;
 
 mod bookmarks;
+mod equations;
 mod links;
 mod markup;
 mod numbering;
@@ -30,6 +31,23 @@ mod styles;
 #[cfg(test)]
 mod tests;
 mod vml;
+
+pub(in crate::template_pkg) fn metadata(m: &crate::models::DotxMetadata) -> bool {
+    matches!(
+        m.source_kind.as_str(),
+        super::MASTER | super::WRITING | super::multi_body::MASTER | super::multi_body::WRITING
+    ) && m
+        .slot_meta
+        .as_ref()
+        .is_some_and(|s| s.kind == TemplateSlotKind::BodyTag)
+}
+
+/// The legacy sanitizer removes change records. Native authoring can keep a
+/// formatting-only revision after checking the complete, relationship-free
+/// header against the same closed grammar used on every reopen.
+pub(in crate::template_pkg) fn revised_header(xml: &str) -> Result<String, String> {
+    stories::header(xml)
+}
 
 pub(super) const VERSION: u8 = 1;
 const INVALID: &str = "原生固定区需要一个连续正文区、至少一侧固定内容和一致的分节边界";
@@ -101,8 +119,8 @@ fn check_layout_links(shell: &SanitizedDotxShell, rels: &[SanitizedRel]) -> Resu
 }
 
 /// Called for both the original conversion and each reconstituted shell.
-/// Return the sole fixed image relationship and part for the shared inventory.
-pub(super) fn validate(shell: &SanitizedDotxShell) -> Result<Option<(String, String)>, String> {
+/// Return every checked fixed image and its part for the shared inventory.
+pub(super) fn validate(shell: &SanitizedDotxShell) -> Result<Vec<(String, String)>, String> {
     let prefix = !shell.prefix_xml.is_empty();
     let suffix = !shell.suffix_xml.is_empty();
     if !(prefix || suffix)
@@ -132,7 +150,10 @@ pub(super) fn validate(shell: &SanitizedDotxShell) -> Result<Option<(String, Str
     }
     markup::check(&shell.sect_pr_xml, true)?;
     let picture = markup::edges(shell)?;
-    bookmarks::validate(&shell.prefix_xml, &shell.suffix_xml)?;
+    bookmarks::validate(
+        &equations::project(&shell.prefix_xml)?,
+        &equations::project(&shell.suffix_xml)?,
+    )?;
     // Recompute the actual join and mirror from the canonical physical tag.
     // A stored flag cannot turn a page break into a synthetic section.
     let document = crate::template_pkg::package::shell_document_xml(shell);
@@ -188,7 +209,7 @@ fn check_source(
                         index += 1;
                         if !matches!(
                             e.name().as_ref(),
-                            b"w:p" | b"w:tbl" | b"w:sectPr" | b"w:bookmarkEnd"
+                            b"w:p" | b"w:tbl" | b"w:sectPr" | b"w:bookmarkStart" | b"w:bookmarkEnd"
                         ) {
                             return Err(format!("原稿正文第 {index} 项的顶层结构不受支持"));
                         }
@@ -203,17 +224,18 @@ fn check_source(
                 {
                     return Err("写作区含有无法转为正文的书签".into());
                 }
-                if matches!(
-                    e.local_name().as_ref(),
-                    b"hyperlink"
-                        | b"fldChar"
-                        | b"fldSimple"
-                        | b"instrText"
-                        | b"delInstrText"
-                        | b"altChunk"
-                        | b"sdt"
-                        | b"subDoc"
-                ) {
+                if (matches!(e.local_name().as_ref(), b"fldChar" | b"instrText")
+                    && (depth < 2 || selected.iter().any(|span| span.contains(&(index - 1)))))
+                    || matches!(
+                        e.local_name().as_ref(),
+                        b"hyperlink"
+                            | b"fldSimple"
+                            | b"delInstrText"
+                            | b"altChunk"
+                            | b"sdt"
+                            | b"subDoc"
+                    )
+                {
                     return Err(format!(
                         "原稿正文第 {index} 项：暂不支持域、链接、控件或嵌入对象"
                     ));
@@ -364,6 +386,7 @@ fn check_extraction(
     // blank must fail even if a later read would accept the resulting XML.
     let mut fixed_tail = String::new();
     let mut remaining = later.iter().peekable();
+    let mut shapes = vml::Inventory::default();
     for (range, mut saved) in [
         (0..start, shell.prefix_xml.as_str()),
         (end..children.len(), shell.suffix_xml.as_str()),
@@ -374,7 +397,7 @@ fn check_extraction(
                 remaining.next();
             }
             if !remaining.peek().is_some_and(|span| span.contains(&index)) {
-                markup::check(raw, false)
+                markup::check_child(raw, &mut shapes)
                     .map_err(|e| format!("原稿正文第 {} 项：{e}", index + 1))?;
                 if !later.is_empty() && index >= end {
                     fixed_tail.push_str(raw);
@@ -388,6 +411,7 @@ fn check_extraction(
             return Err(INVALID.into());
         }
     }
+    shapes.finish()?;
     if !later.is_empty() {
         // A v5 layout keeps the fixed children once. Later writing spans
         // come only from the ordered converter, never the carrier shell.
@@ -533,6 +557,10 @@ fn extract(selection: &CheckedNativeSpans<'_>) -> Result<SanitizedDotxShell, Str
         return Err(INVALID.into());
     }
     // The direct source still owns the audited styles and story relationships.
+    // The provisional style-only pass can prune formatting changes.
+    // Only use the checked stories after comparing them with the original.
+    shell.headers = checked.headers;
+    shell.footers = checked.footers;
     shell.slot_sect_pr_xml = checked.slot_sect_pr_xml;
     shell.prefix_xml = checked.prefix_xml;
     shell.suffix_xml = checked.suffix_xml;

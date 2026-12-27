@@ -1,4 +1,4 @@
-//! Closed inventory for one passive picture. Only the image referenced by
+//! Closed inventory of passive PNG images. Only images referenced by
 //! the retained Word run can enter the writing package.
 use super::{SafeZipEntry, SanitizedDotxShell, SanitizedRel, REL_NS};
 use crate::common::image::sniff_image_format;
@@ -74,17 +74,7 @@ pub(super) fn transfer(
     Ok(())
 }
 
-pub(super) fn validate(
-    shell: &SanitizedDotxShell,
-    owner: Option<String>,
-) -> Result<Option<(String, String)>, String> {
-    let mut links = shell.doc_rels.iter().filter(|r| image(r));
-    let Some(id) = owner else {
-        if links.next().is_some() || !shell.media.is_empty() || !shell.media_exts.is_empty() {
-            return Err(BAD.into());
-        }
-        return Ok(None);
-    };
+pub(super) fn bindings(shell: &SanitizedDotxShell) -> Result<(), String> {
     for (name, ns) in [
         ("xmlns:v", "urn:schemas-microsoft-com:vml"),
         ("xmlns:o", "urn:schemas-microsoft-com:office:office"),
@@ -100,22 +90,54 @@ pub(super) fn validate(
             return Err(BAD.into());
         }
     }
-    let link = links.next().ok_or(BAD)?;
-    let path = target(link)?;
-    if id != link.id
-        || links.next().is_some()
-        || shell.media.len() != 1
-        || shell.media_exts.len() != 1
-        || shell.media_exts.get("png").map(String::as_str) != Some("image/png")
+    if [&shell.prefix_xml, &shell.suffix_xml]
+        .iter()
+        .any(|xml| xml.contains("w14:anchorId"))
+        && !shell
+            .doc_root_attrs
+            .iter()
+            .chain(&shell.body_attrs)
+            .any(|(name, ns)| {
+                name == "xmlns:w14" && ns == "http://schemas.microsoft.com/office/word/2010/wordml"
+            })
     {
         return Err(BAD.into());
     }
-    let bytes = shell.media.get(&path).ok_or(BAD)?;
-    if sniff_image_format(bytes) != Some(("png", "image/png"))
-        || bytes.get(8..16) != Some(&b"\0\0\0\rIHDR"[..])
-        || !bytes.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
+    Ok(())
+}
+
+pub(super) fn validate(
+    shell: &SanitizedDotxShell,
+    owners: Vec<String>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut links = std::collections::HashMap::new();
+    let mut seen = std::collections::HashSet::new();
+    for link in shell.doc_rels.iter().filter(|r| image(r)) {
+        let path = target(link)?;
+        if !seen.insert(path.clone()) || links.insert(link.id.as_str(), path).is_some() {
+            return Err(BAD.into());
+        }
+    }
+    if owners.len() != links.len()
+        || owners.len() != shell.media.len()
+        || shell.media_exts.len() != usize::from(!owners.is_empty())
+        || (!owners.is_empty()
+            && shell.media_exts.get("png").map(String::as_str) != Some("image/png"))
     {
         return Err(BAD.into());
     }
-    Ok(Some((id, path)))
+    owners
+        .into_iter()
+        .map(|id| {
+            let path = links.remove(id.as_str()).ok_or(BAD)?;
+            let bytes = shell.media.get(&path).ok_or(BAD)?;
+            if sniff_image_format(bytes) != Some(("png", "image/png"))
+                || bytes.get(8..16) != Some(&b"\0\0\0\rIHDR"[..])
+                || !bytes.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
+            {
+                return Err(BAD.into());
+            }
+            Ok((id, path))
+        })
+        .collect()
 }

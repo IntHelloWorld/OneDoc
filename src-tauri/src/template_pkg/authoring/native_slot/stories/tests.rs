@@ -223,3 +223,169 @@ fn inline_story_ownership_includes_shared_and_dormant_references_but_no_slot_mir
     shell.headers.remove("word/header3.xml");
     assert!(validate(&shell).is_err());
 }
+
+const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+const FRAME: &str =
+    r#"<w:framePr w:wrap="around" w:vAnchor="text" w:hAnchor="margin" w:xAlign="center" w:y="7"/>"#;
+
+#[test]
+fn framed_page_without_cache_preserves_styles_indents_tabs_and_empty_paragraphs() {
+    let xml = format!(
+        r#"<w:ftr xmlns:w="{W_NS}" xmlns:w14="{W14}">
+<w:p w14:paraId="000000AF" w14:textId="77777777"><w:pPr><w:pStyle w:val="Footer"/>{FRAME}
+<w:ind w:firstLineChars="530" w:firstLine="900"/><w:rPr><w:rStyle w:val="Digits"/></w:rPr></w:pPr>
+<w:r><w:fldChar w:fldCharType="begin"/></w:r>
+<w:r><w:rPr><w:rStyle w:val="Digits"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr><w:instrText> PAGE </w:instrText></w:r>
+<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+<w:p><w:pPr><w:tabs><w:tab w:val="clear" w:pos="240"/><w:tab w:val="center" w:pos="410"/></w:tabs>
+<w:ind w:left="12" w:right="32"/></w:pPr><w:r><w:tab/></w:r></w:p><w:p/></w:ftr>"#
+    );
+    grammar::check(&xml, "ftr").unwrap();
+    for bad in [
+        xml.replace(W14, "urn:other"),
+        xml.replace("000000AF", "80000000"),
+        xml.replace("<w:p/>", r#"<w:p w14:paraId="000000af"/>"#),
+        xml.replace("w:rStyle w:val", "w:rStyle w:other"),
+        xml.replace("Digits", "a/b"),
+        xml.replace("w:firstLineChars=", "w:hanging="),
+        xml.replace("900", "31681"),
+        xml.replace("410", "0240"),
+        xml.replace("clear", "bar"),
+        xml.replace("<w:tab/>", r#"<w:tab w:pos="10"/>"#),
+        xml.replace("w:wrap=", r#"w:hRule="exact" w:wrap="#),
+        xml.replace("around", "none"),
+        xml.replace(FRAME, ""),
+        xml.replace(" PAGE ", " TIME "),
+        xml.replace("</w:instrText>", "</w:instrText><w:t>1</w:t>"),
+        xml.replace(r#"<w:fldChar w:fldCharType="end"/>"#, ""),
+    ] {
+        assert!(grammar::check(&bad, "ftr").is_err(), "{bad}");
+    }
+}
+
+const SNAPSHOT: &str = r#"<w:pPrChange w:id="27" w:author="Editor" w:date="2024-02-29T01:23:45Z"><w:pPr><w:pStyle w:val="Header"/></w:pPr></w:pPrChange>"#;
+
+#[test]
+fn only_matching_passive_header_revision_survives_the_original_story_check() {
+    let xml = format!(
+        r#"<w:hdr xmlns:w="{W_NS}" xmlns:w14="{W14}">
+<w:p w14:paraId="000000B7" w14:textId="11111111"><w:pPr><w:pStyle w:val="Header"/>
+<w:pBdr><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:pBdr>{SNAPSHOT}</w:pPr></w:p></w:hdr>"#
+    );
+    assert_eq!(header(&xml).unwrap(), xml);
+    let declaration = format!(r#"<?xml version="1.0" encoding="UTF-8"?>{xml}"#);
+    assert!(header(&declaration).unwrap().ends_with(&xml));
+    assert!(header(&xml.replace("pPrChange", "sectPrChange")).is_err());
+    let (mut entries, mut shell) = fixture();
+    let path = "word/header1.xml";
+    let rels = entries.iter_mut().find(|e| e.name == RELS).unwrap();
+    rels.bytes = std::str::from_utf8(&rels.bytes)
+        .unwrap()
+        .replace("footer", "header")
+        .into_bytes();
+    let part = entries.iter_mut().find(|e| e.name == FOOTER).unwrap();
+    part.name = path.into();
+    part.bytes = xml.as_bytes().to_vec();
+    shell.doc_rels[0].rel_type = format!("{REL_NS}/header");
+    shell.doc_rels[0].target = "header1.xml".into();
+    shell.sect_pr_xml = shell.sect_pr_xml.replace("footer", "header");
+    shell.footers.clear();
+    shell.headers.insert(path.into(), xml.clone());
+    validate(&shell).unwrap();
+    check_original(&entries, &shell).unwrap();
+    shell.headers.insert(path.into(), xml.replace(SNAPSHOT, ""));
+    assert!(check_original(&entries, &shell).is_err());
+    for bad in [
+        xml.replace("2024-", "2023-"),
+        xml.replace("01:23", "24:23"),
+        xml.replace("Editor", " "),
+        xml.replace("w:id=", r#"r:id="x" w:id="#),
+        xml.replace("27", "-1"),
+        xml.replace("none", "single"),
+        xml.replace("w:bottom", "w:top"),
+        xml.replace(SNAPSHOT, &SNAPSHOT.replace("Header", "Different")),
+        xml.replace(
+            SNAPSHOT,
+            &SNAPSHOT.replace("<w:pPr>", r#"<w:pPr xmlns:w="urn:foreign">"#),
+        ),
+        xml.replace(
+            SNAPSHOT,
+            &SNAPSHOT.replace("</w:pPr>", "<w:r><w:t>x</w:t></w:r></w:pPr>"),
+        ),
+        xml.replace(
+            SNAPSHOT,
+            &SNAPSHOT.replace("</w:pPr>", "<w:sectPr/></w:pPr>"),
+        ),
+        xml.replace(
+            SNAPSHOT,
+            &SNAPSHOT.replace("</w:pPr>", "<w:pPrChange/></w:pPr>"),
+        ),
+        xml.replace(SNAPSHOT, &format!("{SNAPSHOT}<w:jc w:val=\"left\"/>")),
+        xml.replace(SNAPSHOT, &format!("{SNAPSHOT}{SNAPSHOT}")),
+    ] {
+        shell.headers.insert(path.into(), bad.clone());
+        assert!(validate(&shell).is_err(), "{bad}");
+    }
+    assert!(grammar::check(&xml.replace("w:hdr", "w:ftr"), "ftr").is_err());
+}
+
+fn boxed_footer() -> String {
+    format!(
+        r##"<w:ftr xmlns:w="{W_NS}" xmlns:w14="{W14}" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w10="urn:schemas-microsoft-com:office:word">
+<w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr><w:r><w:pict w14:anchorId="A000002B">
+<v:rect id="Number3" o:spid="_x0000_s1099" style="position:absolute;left:0;text-align:left;margin-top:0;margin-left:0;width:2in;height:1in;z-index:2048;mso-wrap-style:none;mso-position-horizontal:center;mso-position-horizontal-relative:margin" filled="f" fillcolor="#AABBCC" stroked="f">
+<v:fill color2="#887766"/><v:textbox style="mso-fit-shape-to-text:t" inset="0,0,0,0">
+<w:txbxContent><w:p w14:paraId="0000010F"><w:pPr><w:snapToGrid w:val="0"/><w:rPr><w:rFonts w:hint="eastAsia"/><w:sz w:val="21"/></w:rPr></w:pPr>
+{COMPLEX}</w:p></w:txbxContent></v:textbox><w10:wrap anchorx="margin"/></v:rect>
+</w:pict></w:r></w:p></w:ftr>"##
+    )
+}
+
+#[test]
+fn passive_page_rectangle_rejects_other_shapes_external_sources_and_mixed_content() {
+    let xml = boxed_footer();
+    let (_, mut shell) = fixture();
+    for valid in [xml.clone(), xml.replace("left:0;text-align:left;", "")] {
+        shell.footers.insert(FOOTER.into(), valid);
+        validate(&shell).unwrap();
+    }
+    for bad in [
+        xml.replace("urn:schemas-microsoft-com:vml", "urn:other"),
+        xml.replace("xmlns:w10=", "xmlns:other="),
+        xml.replace("xmlns:o=", "xmlns:other="),
+        xml.replace("w14:anchorId", "anchorId"),
+        xml.replace("A000002B", "nothex"),
+        xml.replace("v:rect", "v:shape"),
+        xml.replace("v:rect", "w:v:rect"),
+        xml.replace("<v:rect ", r#"<v:rect href="file:///blocked" "#),
+        xml.replace("o:spid=", "o:relid="),
+        xml.replace("2048", "2048;left:0"),
+        xml.replace("2in", "url(file:///blocked)"),
+        xml.replace("2in", "0in"),
+        xml.replace("margin-top:0", r"margin-top:0;mso-next-textbox:#shape"),
+        xml.replace(
+            "fit-shape-to-text:t",
+            "fit-shape-to-text:t;visibility:hidden",
+        ),
+        xml.replace("<v:fill ", r#"<v:fill src="file:///blocked" "#),
+        xml.replace("<v:textbox ", "<v:imagedata/><v:textbox "),
+        xml.replace("<w:txbxContent>", r#"<w:txbxContent xmlns:w="urn:other">"#),
+        xml.replace("</v:textbox>", "</v:textbox><o:OLEObject/>"),
+        xml.replace("</w:txbxContent>", "<w:p/></w:txbxContent>"),
+        xml.replace(r#"<w10:wrap anchorx="margin"/>"#, ""),
+        xml.replace("</w:pict>", "</w:pict><w:t>x</w:t>"),
+        xml.replace("</w:pict></w:r>", "</w:pict></w:r><w:r><w:t>x</w:t></w:r>"),
+        xml.replace(COMPLEX, &format!("<w:r><w:t>x</w:t></w:r>{COMPLEX}")),
+        xml.replace(COMPLEX, ""),
+        xml.replace(COMPLEX, PAGE),
+        xml.replace(COMPLEX, &format!("{COMPLEX}{COMPLEX}")),
+        xml.replace("MERGEFORMAT", "MERGEFORMAT INCLUDEPICTURE"),
+        xml.replace(">1<", "><"),
+        xml.replace(">1<", ">12345678901<"),
+        xml.replace(">1<", ">three<"),
+    ] {
+        shell.footers.insert(FOOTER.into(), bad.clone());
+        assert!(validate(&shell).is_err(), "{bad}");
+    }
+    assert!(grammar::check(&xml.replace("w:ftr", "w:hdr"), "hdr").is_err());
+}

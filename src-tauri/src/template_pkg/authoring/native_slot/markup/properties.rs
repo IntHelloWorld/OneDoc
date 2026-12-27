@@ -68,6 +68,33 @@ pub(super) fn indent(tag: &BytesStart<'_>) -> Result<(), String> {
     Ok(())
 }
 
+// Both axes, offsets and wrap distances must be explicit. Never guess the
+// precedence between a relative alignment and an absolute position.
+pub(super) fn floating_table(tag: &BytesStart<'_>) -> Result<(), String> {
+    let mut keys = std::collections::HashSet::new();
+    for attribute in tag.attributes() {
+        let attr = attribute.map_err(|_| BAD)?;
+        let value = attr.unescape_value().map_err(|_| BAD)?;
+        let key = match attr.key.as_ref() {
+            b"w:horzAnchor" if matches!(value.as_ref(), "margin" | "page") => "horizontal",
+            b"w:vertAnchor" if matches!(value.as_ref(), "text" | "page") => "vertical",
+            b"w:tblpXSpec" if value == "center" => "x",
+            b"w:tblpX" if number(&value, 0, 31680) => "x",
+            b"w:tblpY" if number(&value, 0, 31680) => "y",
+            b"w:leftFromText" if number(&value, 0, 31680) => "left",
+            b"w:rightFromText" if number(&value, 0, 31680) => "right",
+            _ => return Err(BAD.into()),
+        };
+        if !keys.insert(key) {
+            return Err(BAD.into());
+        }
+    }
+    if keys.len() != 6 {
+        return Err(BAD.into());
+    }
+    Ok(())
+}
+
 pub(super) fn table_look(tag: &BytesStart<'_>) -> Result<(), String> {
     let mut mask = None;
     let mut explicit = 0;

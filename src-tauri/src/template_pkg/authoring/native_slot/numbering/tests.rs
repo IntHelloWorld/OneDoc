@@ -154,3 +154,96 @@ fn reject_missing_duplicate_or_ambiguous_numbering_targets() {
         );
     }
 }
+
+const PROPERTIES: &str = concat!(
+    r#"<w:pPr><w:tabs><w:tab w:val="num" w:pos="960"/></w:tabs>"#,
+    r#"<w:ind w:left="960" w:hanging="480"/></w:pPr>"#,
+    r#"<w:rPr><w:rFonts w:hint="default"/></w:rPr>"#,
+);
+
+fn word_definitions() -> String {
+    let levels=[
+        ("japaneseCounting","%1\u{3001}"),("lowerLetter","%2)"),("lowerRoman","%3."),("decimal","%4.")
+    ].into_iter().enumerate().map(|(index,(kind,label))|format!(
+        r#"<w:lvl w:ilvl="{index}"><w:start w:val="1"/><w:numFmt w:val="{kind}"/><w:lvlText w:val="{label}"/><w:lvlJc w:val="left"/>{PROPERTIES}</w:lvl>"#
+    )).collect::<String>();
+    let label = "\u{ff08}%1\u{ff09}";
+    format!(
+        r#"<w:numbering xmlns:w="{W_NS}" xmlns:mc="{MC}" xmlns:w15="{W15}" xmlns:w16cid="{W16CID}" mc:Ignorable="w15 w16cid">
+        <w:abstractNum w:abstractNumId="5" w15:restartNumberingAfterBreak="0"><w:multiLevelType w:val="multilevel"/>{levels}</w:abstractNum>
+        <w:abstractNum w:abstractNumId="6" w15:restartNumberingAfterBreak="0"><w:multiLevelType w:val="singleLevel"/>
+        <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="chineseCounting"/><w:suff w:val="nothing"/><w:lvlText w:val="{label}"/><w:lvlJc w:val="left"/></w:lvl></w:abstractNum>
+        <w:num w:numId="9" w16cid:durableId="42"><w:abstractNumId w:val="5"/></w:num>
+        <w:num w:numId="10" w16cid:durableId="43"><w:abstractNumId w:val="6"/></w:num>
+        </w:numbering>"#
+    )
+}
+
+#[test]
+fn word_list_definitions_resolve_distinct_counters_and_checked_indentation() {
+    let xml = word_definitions();
+    check_references(&HashSet::from([(10, 0)]), Some(&xml)).unwrap();
+    check_references(
+        &HashSet::from([(9, 0), (9, 1), (9, 2), (9, 3), (10, 0)]),
+        Some(&xml),
+    )
+    .unwrap();
+    assert!(check_references(&HashSet::from([(10, 1)]), Some(&xml)).is_err());
+    for bad in [
+        xml.replace("chineseCounting", "chineseCountingThousand"),
+        xml.replace("%1", "prefix%1"),
+        xml.replace("%2)", "%2%2"),
+        xml.replace("%3.", "%1.%3."),
+        xml.replace("w:hint=\"default\"", "w:hint=\"eastAsia\""),
+        xml.replace(
+            "w:hint=\"default\"",
+            "w:hint=\"default\" w:ascii=\"Unknown\"",
+        ),
+        xml.replace("w:rFonts", "w:font"),
+        xml.replace("w:val=\"num\"", "w:val=\"left\""),
+        xml.replace("w:pos=\"960\"", "w:pos=\"961\""),
+        xml.replace("w:hanging=\"480\"", "w:hanging=\"961\""),
+        xml.replace("w:hanging=\"480\"", "w:hanging=\"0\""),
+        xml.replace("960", "31681"),
+        xml.replace("</w:tabs>", r#"<w:tab w:val="num" w:pos="600"/></w:tabs>"#),
+        xml.replace("<w:tabs>", "<w:tabs xmlns:w=\"urn:other\">"),
+        xml.replace("</w:rPr>", "<w:b/></w:rPr>"),
+        xml.replace("</w:pPr>", "<w:pStyle w:val=\"Link\"/></w:pPr>"),
+        xml.replace(PROPERTIES, &PROPERTIES.repeat(2)),
+    ] {
+        assert!(check_references(&HashSet::from([(10, 0)]), Some(&bad)).is_err());
+    }
+}
+
+#[test]
+fn word_list_extensions_require_bound_namespaces_and_literal_unique_identifiers() {
+    let xml = word_definitions();
+    for bad in [
+        xml.replace(W15, "urn:foreign"),
+        xml.replace(W16CID, "urn:foreign"),
+        xml.replace(MC, "urn:foreign"),
+        xml.replace("w15 w16cid", "w15"),
+        xml.replace("w15 w16cid", "w16cid"),
+        xml.replace(
+            "w15:restartNumberingAfterBreak=\"0\"",
+            "w15:restartNumberingAfterBreak=\"1\"",
+        ),
+        xml.replace(
+            "w15:restartNumberingAfterBreak",
+            "w16cid:restartNumberingAfterBreak",
+        ),
+        xml.replace("w16cid:durableId", "xmlns:durableId"),
+        xml.replace("w16cid:durableId", "w:numId"),
+        xml.replace(
+            "w16cid:durableId",
+            "xmlns:w16cid=\"urn:spoof\" w16cid:durableId",
+        ),
+        xml.replace("43", "42"),
+        xml.replace("43", "0"),
+        xml.replace("43", "043"),
+        xml.replace("43", "&#52;3"),
+        xml.replace("43", "2147483648"),
+    ] {
+        assert!(check_references(&HashSet::from([(10, 0)]), Some(&bad)).is_err());
+    }
+}

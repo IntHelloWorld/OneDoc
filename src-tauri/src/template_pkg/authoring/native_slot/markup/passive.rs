@@ -28,9 +28,11 @@ fn allowed(parent: &str, name: &str, key: &str, value: &str) -> bool {
     if parent == "tblPrEx" && name == "tblLayout" {
         return key == "w:type" && value == "fixed";
     }
-    if parent == "tblCellMar" || name == "tblInd" {
+    if matches!(parent, "tblCellMar" | "tcMar") || matches!(name, "tblInd" | "wBefore" | "wAfter") {
         return match key {
             "w:type" => value == "dxa",
+            "w:w" if name == "tblInd" => number(value.strip_prefix('-').unwrap_or(value), 0, 31680),
+            "w:w" if matches!(name, "wBefore" | "wAfter") => number(value, 1, 31680),
             "w:w" => number(value, 0, 31680),
             _ => false,
         };
@@ -39,14 +41,14 @@ fn allowed(parent: &str, name: &str, key: &str, value: &str) -> bool {
         return key == "w:val" && number(value.strip_prefix('-').unwrap_or(value), 0, 31680);
     }
     match (name, key) {
-        ("p" | "tr", "w14:paraId") => {
+        ("p" | "tr", "w14:paraId" | "w14:textId") => {
             value.len() == 8
                 && value.bytes().all(|b| b.is_ascii_hexdigit())
                 && u32::from_str_radix(value, 16).is_ok_and(|id| (1..=0x7fff_ffff).contains(&id))
         }
         ("p" | "r", "w:rsidRPr" | "w:rsidR")
         | ("p", "w:rsidRDefault" | "w:rsidP")
-        | ("tr", "w:rsidR" | "w:rsidTr") => {
+        | ("tr", "w:rsidR" | "w:rsidRPr" | "w:rsidTr") => {
             value.len() == 8 && value.bytes().all(|b| b.is_ascii_hexdigit())
         }
         ("pgSz", "w:code") => number(value, 1, 65535),
@@ -67,7 +69,9 @@ fn allowed(parent: &str, name: &str, key: &str, value: &str) -> bool {
             | "caps" | "noProof",
             "w:val",
         ) => flag(value),
-        ("highlight", "w:val") => value == "none",
+        ("highlight", "w:val") => matches!(value, "none" | "yellow"),
+        ("jc", "w:val") if value == "distribute" => parent == "pPr",
+        ("position", "w:val") => number(value.strip_prefix('-').unwrap_or(value), 0, 31680),
         ("rFonts", "w:hint") => matches!(value, "default" | "eastAsia"),
         ("rFonts", "w:asciiTheme" | "w:eastAsiaTheme" | "w:hAnsiTheme" | "w:cstheme") => {
             matches!(value, "minorHAnsi" | "minorEastAsia" | "minorBidi")
@@ -76,11 +80,13 @@ fn allowed(parent: &str, name: &str, key: &str, value: &str) -> bool {
         ("kern", "w:val") => number(value, 0, 1638),
         ("w", "w:val") => number(value, 1, 600),
         ("u", "w:val") => matches!(value, "single" | "none" | "dotted"),
-        ("vertAlign", "w:val") => value == "baseline",
+        ("vertAlign", "w:val") => matches!(value, "baseline" | "superscript" | "subscript"),
         ("br", "w:type") => matches!(value, "page" | "textWrapping"),
         ("sym", "w:font") => value == "Wingdings",
         ("sym", "w:char") => matches!(value, "00A8" | "F0FE"),
         ("vMerge", "w:val") => matches!(value, "restart" | "continue"),
+        ("gridBefore" | "gridAfter", "w:val") => number(value, 1, 62),
+        ("tblOverlap", "w:val") => value == "never",
         _ => attribute(name, key, value),
     }
 }
@@ -91,6 +97,8 @@ pub(super) struct Attributes {
     value: bool,
     line: bool,
     line_rule: bool,
+    para_id: bool,
+    text_id: bool,
 }
 
 impl Attributes {
@@ -99,22 +107,30 @@ impl Attributes {
         self.value |= key == "w:val";
         self.line |= key == "w:line";
         self.line_rule |= key == "w:lineRule";
+        self.para_id |= key == "w14:paraId";
+        self.text_id |= key == "w14:textId";
         allowed(parent, name, key, value)
     }
 
     pub(super) fn complete(&self, parent: &str, name: &str) -> bool {
         match (parent, name) {
+            // A text revision ID may repeat. Require its owning paragraph
+            // ID so the caller always checks w14 and paragraph uniqueness.
+            (_, "p" | "tr") => !self.text_id || self.para_id,
             ("tblPrEx", "tblLayout") => self.count == 1,
-            ("tblCellMar", _) | (_, "tblInd" | "sym") => self.count == 2,
+            ("tblCellMar" | "tcMar", _) | (_, "tblInd" | "sym" | "wBefore" | "wAfter") => {
+                self.count == 2
+            }
             ("rPr", "spacing") => self.value,
             ("pPr", "spacing") => self.count > 0 && (!self.line_rule || self.line),
             (_, "pgNumType") => self.count > 0,
             (
                 _,
-                "gridSpan" | "sz" | "szCs" | "jc" | "vAlign" | "color" | "top" | "bottom" | "left"
-                | "right" | "insideH" | "insideV" | "vMerge" | "pStyle" | "rStyle" | "tblStyle"
-                | "ilvl" | "numId" | "outlineLvl" | "textAlignment" | "highlight" | "u" | "w"
-                | "vertAlign" | "kern",
+                "numFmt" | "numRestart" | "type" | "formProt" | "gridSpan" | "sz" | "szCs" | "jc"
+                | "vAlign" | "color" | "top" | "bottom" | "left" | "right" | "insideH" | "insideV"
+                | "gridBefore" | "gridAfter" | "pStyle" | "rStyle" | "tblStyle" | "ilvl" | "numId"
+                | "outlineLvl" | "textAlignment" | "highlight" | "u" | "w" | "vertAlign" | "kern"
+                | "position" | "tblOverlap",
             ) => self.value,
             _ => true,
         }

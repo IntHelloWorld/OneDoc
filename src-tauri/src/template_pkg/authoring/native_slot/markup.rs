@@ -27,7 +27,7 @@ pub(super) fn has_placeholder(brace: &mut bool, text: &str) -> bool {
 
 fn child(parent: &str, name: &str) -> bool {
     match parent {
-        "body" => matches!(name, "p" | "tbl" | "bookmarkEnd"),
+        "body" => matches!(name, "p" | "tbl" | "bookmarkStart" | "bookmarkEnd"),
         "section" => name == "sectPr",
         "sectPr" => matches!(
             name,
@@ -37,16 +37,23 @@ fn child(parent: &str, name: &str) -> bool {
                 | "pgMar"
                 | "pgBorders"
                 | "pgNumType"
+                | "footnotePr"
+                | "formProt"
+                | "type"
                 | "cols"
                 | "titlePg"
                 | "docGrid"
         ),
+        "footnotePr" => matches!(name, "numFmt" | "numRestart"),
         "tbl" => matches!(name, "tblPr" | "tblGrid" | "tr"),
         "tblPr" => matches!(
             name,
             "tblStyle"
+                | "tblpPr"
+                | "tblOverlap"
                 | "tblW"
                 | "tblBorders"
+                | "shd"
                 | "tblLayout"
                 | "tblLook"
                 | "jc"
@@ -62,11 +69,21 @@ fn child(parent: &str, name: &str) -> bool {
         }
         "tblGrid" => name == "gridCol",
         "tr" => matches!(name, "tblPrEx" | "trPr" | "tc"),
-        "trPr" => matches!(name, "trHeight" | "cantSplit" | "tblHeader" | "jc"),
-        "tc" => matches!(name, "tcPr" | "p"),
+        "trPr" => matches!(
+            name,
+            "gridBefore"
+                | "gridAfter"
+                | "wBefore"
+                | "wAfter"
+                | "trHeight"
+                | "cantSplit"
+                | "tblHeader"
+                | "jc"
+        ),
+        "tc" => matches!(name, "tcPr" | "p" | "tbl"),
         "tcPr" => matches!(
             name,
-            "tcW" | "gridSpan" | "shd" | "tcBorders" | "vAlign" | "vMerge"
+            "tcW" | "gridSpan" | "shd" | "tcBorders" | "tcMar" | "vAlign" | "vMerge"
         ),
         "p" => matches!(name, "pPr" | "r" | "bookmarkStart" | "bookmarkEnd"),
         "pPr" => matches!(
@@ -97,7 +114,9 @@ fn child(parent: &str, name: &str) -> bool {
                 | "widowControl"
                 | "wordWrap"
         ),
-        "pBdr" | "pgBorders" | "tblCellMar" => matches!(name, "top" | "bottom" | "left" | "right"),
+        "pBdr" | "pgBorders" | "tblCellMar" | "tcMar" => {
+            matches!(name, "top" | "bottom" | "left" | "right")
+        }
         "numPr" => matches!(name, "ilvl" | "numId"),
         "tabs" => name == "tab",
         "r" => matches!(
@@ -119,6 +138,7 @@ fn child(parent: &str, name: &str) -> bool {
                 | "highlight"
                 | "lang"
                 | "kern"
+                | "position"
                 | "noProof"
                 | "shd"
                 | "snapToGrid"
@@ -151,6 +171,10 @@ pub(super) fn attribute(name: &str, key: &str, value: &str) -> bool {
         ("sectPr", "rsidR" | "rsidRPr" | "rsidSect") => {
             value.len() == 8 && value.bytes().all(|b| b.is_ascii_hexdigit())
         }
+        ("numFmt", "val") => value == "decimalEnclosedCircleChinese",
+        ("numRestart", "val") => value == "eachPage",
+        ("formProt", "val") => value == "0",
+        ("type", "val") => value == "continuous",
         ("pgSz", "w" | "h") | ("gridCol", "w") | ("docGrid", "linePitch") => {
             number(value, 1, 31680)
         }
@@ -194,6 +218,7 @@ pub(super) fn attribute(name: &str, key: &str, value: &str) -> bool {
 struct Frame {
     name: String,
     seen: HashSet<String>,
+    inline_properties: bool,
 }
 
 impl Frame {
@@ -201,6 +226,7 @@ impl Frame {
         Self {
             name: name.into(),
             seen: HashSet::new(),
+            inline_properties: false,
         }
     }
 
@@ -210,11 +236,27 @@ impl Frame {
             // paragraph may contain the same formatting, never a section.
             ("pPr", "sectPr") => depth == 3,
             ("pPr", _) if self.seen.contains("sectPr") || self.seen.contains("rPr") => false,
+            ("tblPr", "tblpPr") => depth == 3 && self.seen.iter().all(|s| s == "tblStyle"),
+            ("tblPr", "tblOverlap") => {
+                self.seen.contains("tblpPr")
+                    && self
+                        .seen
+                        .iter()
+                        .all(|s| matches!(s.as_str(), "tblStyle" | "tblpPr"))
+            }
+            // Only one nested table, followed by a mandatory paragraph.
+            ("tc", "tbl") => !self.seen.contains("tbl") && !self.seen.contains("p"),
             ("tblPrEx", "tblLayout") => !self.seen.contains("tblCellMar"),
             ("tblPrEx", "tblBorders") => {
                 !self.seen.contains("tblLayout") && !self.seen.contains("tblCellMar")
             }
             ("tr", "trPr") => !self.seen.contains("tc"),
+            ("trPr", "gridBefore") => self.seen.is_empty(),
+            ("trPr", "gridAfter") => self.seen.iter().all(|s| s == "gridBefore"),
+            ("trPr", "wBefore" | "wAfter") => self.seen.iter().all(|s| {
+                matches!(s.as_str(), "gridBefore" | "gridAfter")
+                    || (s == "wBefore" && name == "wAfter")
+            }),
             ("numPr", "ilvl") => !self.seen.contains("numId"),
             ("r", "rPr")
             | (_, "tblPr" | "tblPrEx" | "pPr" | "tcPr" | "pStyle" | "rStyle" | "tblStyle") => {
@@ -239,6 +281,7 @@ impl Frame {
         if !child(&self.name, name) || !self.ordered(name, depth) {
             return Err(format!("{BAD}（{} / {name}）", self.name));
         }
+        grid.start(name)?;
         if matches!(name, "bookmarkStart" | "bookmarkEnd") {
             super::bookmarks::attributes(tag)?;
             self.seen.insert(name.to_owned());
@@ -275,13 +318,17 @@ impl Frame {
                 properties::table_look(tag)?;
                 return Ok(Self::new(name));
             }
-            _ => grid.start(name)?,
+            "tblpPr" => {
+                properties::floating_table(tag)?;
+                return Ok(Self::new(name));
+            }
+            _ => {}
         }
         let mut attrs = passive::Attributes::default();
         for attr in tag.attributes() {
             let attr = attr.map_err(|e| e.to_string())?;
             let key = std::str::from_utf8(attr.key.as_ref()).map_err(|_| BAD)?;
-            if (key == "w14:paraId"
+            if (matches!(key, "w14:paraId" | "w14:textId")
                 || matches!(name, "pStyle" | "rStyle" | "tblStyle" | "numId" | "ilvl"))
                 && attr.value.contains(&b'&')
             {
@@ -291,14 +338,16 @@ impl Frame {
             if !attrs.accept(&self.name, name, key, &value) {
                 return Err(format!("{BAD}（{name} / {key}）"));
             }
+            if name == "highlight" && value != "none" && !self.inline_properties {
+                return Err(BAD.into());
+            }
+            grid.attribute(name, key, &value)?;
             if key == "w14:paraId" && !ids.insert(u32::from_str_radix(&value, 16).map_err(|_| BAD)?)
             {
                 return Err(BAD.into());
             }
             if key == "w:val" {
                 match name {
-                    "gridSpan" => grid.span = value.parse().map_err(|_| BAD)?,
-                    "vMerge" => grid.merge(&value),
                     // Some writers pair ilvl=-1 with numId=0 to remove
                     // numbering. Never treat it as a real outline level.
                     "ilvl" if value == "-1" => {
@@ -314,18 +363,30 @@ impl Frame {
         if !attrs.complete(&self.name, name) {
             return Err(format!("{BAD}（{} / {name}）", self.name));
         }
-        Ok(Self::new(name))
+        let mut next = Self::new(name);
+        next.inline_properties = name == "rPr" && self.name == "r";
+        Ok(next)
     }
 
     fn finish(self, grid: &mut grid::Grid) -> Result<(), String> {
         match self.name.as_str() {
-            "pBdr" | "pgBorders" | "tblCellMar" | "tabs" | "tblPrEx" if self.seen.is_empty() => {
+            "footnotePr" if self.seen.len() != 2 => return Err(BAD.into()),
+            "pBdr" | "pgBorders" | "tblCellMar" | "tcMar" | "tabs" | "tblPrEx"
+                if self.seen.is_empty() =>
+            {
                 return Err(BAD.into())
             }
             "numPr" if !self.seen.contains("numId") || !self.seen.contains("ilvl") => {
                 return Err(BAD.into())
             }
             "tbl" if !self.seen.contains("tr") => return Err(BAD.into()),
+            "tr" if !self.seen.contains("tc") => return Err(BAD.into()),
+            "trPr"
+                if self.seen.contains("gridBefore") != self.seen.contains("wBefore")
+                    || self.seen.contains("gridAfter") != self.seen.contains("wAfter") =>
+            {
+                return Err(BAD.into())
+            }
             "tc" if !self.seen.contains("p") => return Err(BAD.into()),
             _ => grid.finish(&self.name)?,
         }
@@ -333,9 +394,9 @@ impl Frame {
     }
 }
 
-pub(super) fn edges(shell: &super::SanitizedDotxShell) -> Result<Option<String>, String> {
+pub(super) fn edges(shell: &super::SanitizedDotxShell) -> Result<Vec<String>, String> {
     let mut ids = HashSet::new();
-    let mut picture = None;
+    let mut picture = super::vml::Inventory::default();
     for xml in [&shell.prefix_xml, &shell.suffix_xml] {
         scan(xml, false, &mut ids, &mut picture)?;
     }
@@ -348,20 +409,33 @@ pub(super) fn edges(shell: &super::SanitizedDotxShell) -> Result<Option<String>,
     {
         return Err(BAD.into());
     }
-    Ok(picture)
+    if [&shell.prefix_xml, &shell.suffix_xml]
+        .iter()
+        .any(|xml| xml.contains("<w:pict"))
+    {
+        super::pictures::bindings(shell)?;
+    }
+    picture.finish()
 }
 
 pub(super) fn check(xml: &str, section: bool) -> Result<(), String> {
-    scan(xml, section, &mut HashSet::new(), &mut None)
+    let mut shapes = super::vml::Inventory::default();
+    scan(xml, section, &mut HashSet::new(), &mut shapes)?;
+    shapes.finish().map(|_| ())
+}
+
+pub(super) fn check_child(xml: &str, shapes: &mut super::vml::Inventory) -> Result<(), String> {
+    scan(xml, false, &mut HashSet::new(), shapes)
 }
 
 fn scan(
     xml: &str,
     section: bool,
     ids: &mut HashSet<u32>,
-    picture: &mut Option<String>,
+    picture: &mut super::vml::Inventory,
 ) -> Result<(), String> {
-    let mut reader = Reader::from_str(xml);
+    let xml = super::equations::project(xml)?;
+    let mut reader = Reader::from_str(&xml);
     reader.config_mut().expand_empty_elements = true;
     let mut stack = vec![Frame::new(if section { "section" } else { "body" })];
     let mut grid = grid::Grid::default();
@@ -371,13 +445,11 @@ fn scan(
         match reader.read_event().map_err(|e| e.to_string())? {
             Event::Start(tag) if tag.name().as_ref() == b"w:pict" => {
                 let parent = stack.last_mut().ok_or(BAD)?;
-                if parent.name != "r" || picture.is_some() {
+                if parent.name != "r" || parent.seen.contains("pict") {
                     return Err(BAD.into());
                 }
                 reader.read_to_end(tag.name()).map_err(|e| e.to_string())?;
-                *picture = Some(super::vml::picture(
-                    &xml[start..reader.buffer_position() as usize],
-                )?);
+                picture.accept(&xml[start..reader.buffer_position() as usize])?;
                 parent.seen.insert("pict".to_string());
             }
             Event::Start(tag) => {

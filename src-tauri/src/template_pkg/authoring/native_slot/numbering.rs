@@ -166,13 +166,97 @@ fn pattern(value: &str, index: u16) -> Result<u16, String> {
     Ok(used)
 }
 
+// The retained numbering may specify a single numeric tab and its
+// matching hanging indent. No other paragraph settings, style references
+// or run formatting can enter through these declarations.
+fn container(reader: &mut Reader<&[u8]>, name: &[u8]) -> Result<(), String> {
+    let tag = next_child(reader)?.ok_or(INVALID)?;
+    if tag.name().as_ref() != name || tag.attributes().next().is_some() {
+        return Err(UNSUPPORTED.into());
+    }
+    Ok(())
+}
+
+fn pair(
+    reader: &mut Reader<&[u8]>,
+    name: &[u8],
+    first: &[u8],
+    second: &[u8],
+) -> Result<(String, String), String> {
+    let tag = next_child(reader)?.ok_or(INVALID)?;
+    if tag.name().as_ref() != name || next_child(reader)?.is_some() {
+        return Err(INVALID.into());
+    }
+    let (mut a, mut b) = (None, None);
+    for item in tag.attributes() {
+        let attr = item.map_err(|_| INVALID)?;
+        let value = std::str::from_utf8(&attr.value)
+            .map_err(|_| INVALID)?
+            .to_owned();
+        match attr.key.as_ref() {
+            key if key == first => a = Some(value),
+            key if key == second => b = Some(value),
+            _ => return Err(UNSUPPORTED.into()),
+        }
+    }
+    Ok((a.ok_or(INVALID)?, b.ok_or(INVALID)?))
+}
+
+fn level_properties(reader: &mut Reader<&[u8]>, tag: &BytesStart<'_>) -> Result<(), String> {
+    if tag.attributes().next().is_some() {
+        return Err(INVALID.into());
+    }
+    if tag.name().as_ref() == b"w:pPr" {
+        container(reader, b"w:tabs")?;
+        let (kind, pos) = pair(reader, b"w:tab", b"w:val", b"w:pos")?;
+        if kind != "num" || next_child(reader)?.is_some() {
+            return Err(INVALID.into());
+        }
+        let (left, hanging) = pair(reader, b"w:ind", b"w:left", b"w:hanging")?;
+        let left = integer(&left, 31680)?;
+        if integer(&pos, 31680)? != left || integer(&hanging, left)? == 0 {
+            return Err(INVALID.into());
+        }
+    } else {
+        let fonts = next_child(reader)?.ok_or(INVALID)?;
+        if fonts.name().as_ref() != b"w:rFonts"
+            || attribute(&fonts, b"w:hint")? != "default"
+            || next_child(reader)?.is_some()
+        {
+            return Err(UNSUPPORTED.into());
+        }
+    }
+    if next_child(reader)?.is_some() {
+        return Err(UNSUPPORTED.into());
+    }
+    Ok(())
+}
+
 fn level(reader: &mut Reader<&[u8]>, index: u16) -> Result<u16, String> {
     let mut used = None;
-    let mut decimal = false;
-    let mut names = HashSet::new();
+    let mut format = None;
+    let mut previous = 0;
     while let Some(tag) = next_child(reader)? {
         let name = tag.name();
-        if !names.insert(name.as_ref().to_vec()) || next_child(reader)?.is_some() {
+        let rank = match name.as_ref() {
+            b"w:start" => 1,
+            b"w:numFmt" => 2,
+            b"w:suff" => 3,
+            b"w:lvlText" => 4,
+            b"w:lvlJc" => 5,
+            b"w:pPr" => 6,
+            b"w:rPr" => 7,
+            _ => return Err(UNSUPPORTED.into()),
+        };
+        if rank <= previous {
+            return Err(INVALID.into());
+        }
+        previous = rank;
+        if matches!(name.as_ref(), b"w:pPr" | b"w:rPr") {
+            level_properties(reader, &tag)?;
+            continue;
+        }
+        if next_child(reader)?.is_some() {
             return Err(INVALID.into());
         }
         let value = attribute(&tag, b"w:val")?;
@@ -180,14 +264,43 @@ fn level(reader: &mut Reader<&[u8]>, index: u16) -> Result<u16, String> {
             b"w:start" => {
                 integer(&value, 32767)?;
             }
-            b"w:numFmt" if value == "decimal" => decimal = true,
+            b"w:numFmt"
+                if matches!(
+                    value.as_str(),
+                    "decimal"
+                        | "chineseCounting"
+                        | "japaneseCounting"
+                        | "lowerLetter"
+                        | "lowerRoman"
+                ) =>
+            {
+                format = Some(value)
+            }
             b"w:suff" if matches!(value.as_str(), "tab" | "space" | "nothing") => {}
-            b"w:lvlText" => used = Some(pattern(&value, index)?),
+            b"w:lvlText" => {
+                let format = format.as_deref().ok_or(INVALID)?;
+                if format != "decimal" {
+                    // Additional formats support one counter decorated with
+                    // list punctuation. Do not admit arbitrary label text.
+                    let counter = format!("%{}", index + 1);
+                    if !matches!(
+                        value.split_once(&counter),
+                        Some(
+                            ("", "" | "." | ")" | "\u{3001}")
+                                | ("(", ")")
+                                | ("\u{ff08}", "\u{ff09}")
+                        )
+                    ) {
+                        return Err(UNSUPPORTED.into());
+                    }
+                }
+                used = Some(pattern(&value, index)?);
+            }
             b"w:lvlJc" if matches!(value.as_str(), "left" | "center" | "right") => {}
             _ => return Err(UNSUPPORTED.into()),
         }
     }
-    used.filter(|_| decimal).ok_or_else(|| INVALID.into())
+    used.ok_or_else(|| INVALID.into())
 }
 
 fn model(reader: &mut Reader<&[u8]>) -> Result<u16, String> {
@@ -224,22 +337,74 @@ fn model(reader: &mut Reader<&[u8]>) -> Result<u16, String> {
     Ok(defined)
 }
 
-fn root(reader: &mut Reader<&[u8]>) -> Result<(), String> {
-    loop {
-        match reader.read_event().map_err(|_| INVALID)? {
-            Event::Start(tag) if tag.name().as_ref() == b"w:numbering" => {
-                let mut word = false;
-                for attr in tag.attributes() {
-                    let attr = attr.map_err(|_| INVALID)?;
-                    if attr.key.as_ref() == b"xmlns:w" {
-                        word = attr.value.as_ref() == W_NS.as_bytes();
-                    } else if attr.key.as_namespace_binding().is_none()
-                        && attr.key.as_ref() != b"mc:Ignorable"
+const W15: &str = "http://schemas.microsoft.com/office/word/2012/wordml";
+const W16CID: &str = "http://schemas.microsoft.com/office/word/2016/wordml/cid";
+const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+#[derive(Default)]
+struct Extensions {
+    restart: bool,
+    durable: bool,
+    ids: HashSet<u32>,
+}
+
+impl Extensions {
+    fn id(&mut self, tag: &BytesStart<'_>, key: &[u8]) -> Result<u16, String> {
+        let mut id = None;
+        for item in tag.attributes() {
+            let attr = item.map_err(|_| INVALID)?;
+            let value = std::str::from_utf8(&attr.value).map_err(|_| INVALID)?;
+            match attr.key.as_ref() {
+                k if k == key => id = Some(integer(value, 32767)?),
+                b"w15:restartNumberingAfterBreak"
+                    if self.restart && key == b"w:abstractNumId" && value == "0" => {}
+                b"w16cid:durableId" if self.durable && key == b"w:numId" => {
+                    let number = value.parse::<u32>().map_err(|_| INVALID)?;
+                    if !(1..=i32::MAX as u32).contains(&number)
+                        || number.to_string() != value
+                        || !self.ids.insert(number)
                     {
                         return Err(INVALID.into());
                     }
                 }
-                return word.then_some(()).ok_or_else(|| INVALID.into());
+                _ => return Err(UNSUPPORTED.into()),
+            }
+        }
+        id.ok_or_else(|| INVALID.into())
+    }
+}
+
+fn root(reader: &mut Reader<&[u8]>) -> Result<Extensions, String> {
+    loop {
+        match reader.read_event().map_err(|_| INVALID)? {
+            Event::Start(tag) if tag.name().as_ref() == b"w:numbering" => {
+                let (mut word, mut mc, mut restart, mut durable) = (false, false, false, false);
+                let mut ignorable = String::new();
+                for attr in tag.attributes() {
+                    let attr = attr.map_err(|_| INVALID)?;
+                    match attr.key.as_ref() {
+                        b"xmlns:w" => word = attr.value.as_ref() == W_NS.as_bytes(),
+                        b"xmlns:mc" => mc = attr.value.as_ref() == MC.as_bytes(),
+                        b"xmlns:w15" => restart = attr.value.as_ref() == W15.as_bytes(),
+                        b"xmlns:w16cid" => durable = attr.value.as_ref() == W16CID.as_bytes(),
+                        b"mc:Ignorable" => {
+                            ignorable = std::str::from_utf8(&attr.value)
+                                .map_err(|_| INVALID)?
+                                .to_owned()
+                        }
+                        _ if attr.key.as_namespace_binding().is_some() => {}
+                        _ => return Err(INVALID.into()),
+                    }
+                }
+                if !word || (!ignorable.is_empty() && !mc) {
+                    return Err(INVALID.into());
+                }
+                let listed = |name| ignorable.split_ascii_whitespace().any(|v| v == name);
+                return Ok(Extensions {
+                    restart: restart && listed("w15"),
+                    durable: durable && listed("w16cid"),
+                    ids: HashSet::new(),
+                });
             }
             Event::Text(t) if t.iter().all(u8::is_ascii_whitespace) => {}
             Event::Decl(_) | Event::Comment(_) => {}
@@ -301,19 +466,19 @@ fn check_references(required: &HashSet<(u16, u8)>, numbering: Option<&str>) -> R
     }
     let mut reader = Reader::from_str(numbering.ok_or(MISSING)?);
     reader.config_mut().expand_empty_elements = true;
-    root(&mut reader)?;
+    let mut extensions = root(&mut reader)?;
     let mut models = HashMap::new();
     let mut instances = HashMap::new();
     while let Some(tag) = next_child(&mut reader)? {
         match tag.name().as_ref() {
             b"w:abstractNum" if instances.is_empty() => {
-                let id = integer(&attribute(&tag, b"w:abstractNumId")?, 32767)?;
+                let id = extensions.id(&tag, b"w:abstractNumId")?;
                 if models.insert(id, model(&mut reader)?).is_some() {
                     return Err(INVALID.into());
                 }
             }
             b"w:num" => {
-                let id = integer(&attribute(&tag, b"w:numId")?, 32767)?;
+                let id = extensions.id(&tag, b"w:numId")?;
                 let abstract_id = integer(&leaf(&mut reader, b"w:abstractNumId")?, 32767)?;
                 if next_child(&mut reader)?.is_some() {
                     return Err(UNSUPPORTED.into());
