@@ -26,6 +26,7 @@ import { useStudioConfirmationFocus } from "./StudioUnsavedExitDialog";
 export interface TemplateLibraryManagerModalProps {
   open: boolean;
   onClose: () => void;
+  stylesLoaded: boolean;
   customTemplates: readonly DotxTemplateEntry[];
   builtinProfiles?: readonly StyleProfile[];
   activeTemplateId: string;
@@ -58,6 +59,7 @@ export function TemplateLibraryManagerModal(props: TemplateLibraryManagerModalPr
 function LibraryManagerBody({
   open,
   onClose,
+  stylesLoaded,
   customTemplates,
   builtinProfiles = BUILTIN_STYLE_PRESETS,
   activeTemplateId,
@@ -268,12 +270,17 @@ function LibraryManagerBody({
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
           <section className="space-y-2">
             <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              本机模板库 ({filteredCustom.length})
+              本机模板库{stylesLoaded && ` (${filteredCustom.length})`}
             </h3>
 
-            {filteredCustom.length === 0 ? (
+            {!stylesLoaded && (
+              <p role="status" className="rounded-lg bg-blue-50 py-5 text-center text-[12px] text-blue-800">
+                正在读取本机模板库…
+              </p>
+            )}
+            {stylesLoaded && filteredCustom.length === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-200 py-5 text-center text-[12px] text-slate-400">
-                暂无匹配的本机自定义模板
+                {normalizedQuery ? "暂无匹配的本机自定义模板" : "暂无本机自定义模板"}
               </div>
             ) : (
               <div className="space-y-2">

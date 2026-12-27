@@ -62,6 +62,7 @@ export function StudioOverlayModals({
       <TemplateLibraryManagerModal
         open={studio.libraryManagerOpen}
         onClose={() => studio.setLibraryManagerOpen(false)}
+        stylesLoaded={studio.stylesLoaded}
         customTemplates={studio.dotxTemplates}
         activeTemplateId={studio.draft.id}
         entryIntent={studio.entryIntent}

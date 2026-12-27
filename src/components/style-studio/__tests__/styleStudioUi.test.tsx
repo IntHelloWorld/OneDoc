@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 
 vi.mock("../../../lib/tauri/runtime", async (importOriginal) => {
@@ -16,6 +17,7 @@ vi.mock("../../../lib/tauri/runtime", async (importOriginal) => {
   };
 });
 
+import * as tauriApi from "../../../lib/tauri";
 import { BUILTIN_STYLE_PRESETS, cloneStyleProfile } from "../../../presets/stylePresets";
 import { useAppStore } from "../../../store/useAppStore";
 import type { PendingStyleAnalysis } from "../../../store/useAppStore";
@@ -26,6 +28,7 @@ import { DocxPreviewChrome } from "../../docx/DocxPreviewChrome";
 import { StyleRoleMappingModal } from "../../docx/StyleRoleMappingModal";
 import { UnsavedChangesModal } from "../../UnsavedChangesModal";
 import { TemplateStudioOverlay } from "../TemplateStudioOverlay";
+import { makeSavedEntry } from "./helpers/studioZoningFixtures";
 
 const INITIAL_STORE_STATE = useAppStore.getState();
 
@@ -48,6 +51,58 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetModalStackForTests();
+});
+
+describe("Studio library on startup", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function openDuringRead() {
+    let resolveList!: (entries: DotxTemplateEntry[]) => void;
+    const list = new Promise<DotxTemplateEntry[]>(resolve => { resolveList = resolve; });
+    vi.spyOn(tauriApi, "isTauriRuntime").mockReturnValueOnce(true);
+    vi.spyOn(tauriApi, "listDotxTemplates").mockReturnValueOnce(list);
+    const reading = useAppStore.getState().initInstalledStyles();
+    useAppStore.getState().openTemplateStudio({ mode: "create_from_word" });
+    render(<TemplateStudioOverlay />);
+    fireEvent.click(screen.getByTestId("studio-direct-library"));
+    const dialog = within(screen.getByTestId("template-library-manager-modal"));
+    expect(dialog.getByRole("status").textContent).toContain("正在读取本机模板库");
+    expect(dialog.getByRole("heading", { name: "本机模板库" })).toBeTruthy();
+    expect(dialog.queryByText(/暂无.*本机自定义模板/)).toBeNull();
+    return {
+      dialog,
+      finish: (entries: DotxTemplateEntry[]) => act(async () => {
+        resolveList(entries);
+        await reading;
+      }),
+    };
+  }
+
+  it("keeps built-ins usable and applies an in-progress search when the local list arrives", async () => {
+    const { dialog, finish } = openDuringRead();
+    const builtin = BUILTIN_STYLE_PRESETS[0];
+    expect(dialog.getByTestId<HTMLButtonElement>(`studio-library-edit-${builtin.id}`).disabled).toBe(false);
+    const search = dialog.getByLabelText("搜索模板库");
+    fireEvent.change(search, { target: { value: "报告" } });
+    expect(dialog.queryByText(/暂无.*本机自定义模板/)).toBeNull();
+    await finish([makeSavedEntry("report", "月度报告"), makeSavedEntry("other", "会议纪要")]);
+    expect(dialog.queryByRole("status")).toBeNull();
+    expect(dialog.getByText("本机模板库 (1)")).toBeTruthy();
+    expect(dialog.getByTestId("studio-library-row-report")).toBeTruthy();
+    expect(dialog.queryByTestId("studio-library-row-other")).toBeNull();
+    fireEvent.change(search, { target: { value: "不存在" } });
+    expect(dialog.getByText("暂无匹配的本机自定义模板")).toBeTruthy();
+  });
+
+  it("reports an empty library only after the read completes", async () => {
+    const { dialog, finish } = openDuringRead();
+    await finish([]);
+    expect(dialog.queryByRole("status")).toBeNull();
+    expect(dialog.getByText("本机模板库 (0)")).toBeTruthy();
+    expect(dialog.getByText("暂无本机自定义模板")).toBeTruthy();
+    fireEvent.click(dialog.getByLabelText("关闭模板库管理"));
+    expect(screen.queryByTestId("template-library-manager-modal")).toBeNull();
+  });
 });
 
 describe("StyleStudio & Docx Chrome Porcelain Azure v2 UI (E06-T04)", () => {

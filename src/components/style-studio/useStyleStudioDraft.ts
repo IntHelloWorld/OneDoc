@@ -79,6 +79,7 @@ export type SelectProfileOptions = ProfileSelectionOptionsLike;
 export function useStyleStudioDraft() {
   const closeTemplateStudio = useAppStore((s) => s.closeTemplateStudio);
   const templateSnapshot = useAppStore((s) => s.templateSnapshot);
+  const stylesLoaded = useAppStore((s) => s.stylesLoaded);
   const dotxTemplates = useAppStore((s) => s.dotxTemplates);
   const activeNativeTemplate = useAppStore((s) => s.activeNativeTemplate);
   const activeFileKind = useAppStore((s) => s.activeFileKind);
@@ -767,7 +768,7 @@ export function useStyleStudioDraft() {
     pendingTemplateReloadDiff, reloadDotxEditCopySession,
     handleConfirmStudioReloadDiff, handleCancelStudioReloadDiff,
     handleCancelEditCopySession, locatedReloadTarget, setLocatedReloadTarget,
-    templateSnapshot, dotxTemplates, activeFileKind, activeFilePath,
+    templateSnapshot, stylesLoaded, dotxTemplates, activeFileKind, activeFilePath,
     pendingDoubleNumbering, clearPendingDoubleNumbering,
     baseTemplate, draft, setDraft: setDraftFromUser, isNewDraft, switchedTemplateId, draftResetSeq,
     tab, setTab, role, setRole,
