@@ -7,6 +7,7 @@ import type {
   HfSectionScope,
   StudioZoneSelection,
   StyleProfile,
+  TextStyleSpec,
   TemplateFieldDef,
   TemplateSlotMeta,
 } from "./style";
@@ -58,6 +59,7 @@ export interface StudioLibrarySessionInfo {
 }
 
 export interface StudioDraftSessionInfo {
+  sourceBody?: TextStyleSpec;
   fieldRevision: number;
   sessionId: string;
   sourceFilePath: string;

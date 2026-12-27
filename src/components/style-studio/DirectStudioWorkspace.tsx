@@ -40,8 +40,6 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
   const settingsButton = useRef<HTMLButtonElement>(null);
   const empty = !master && !path;
   const changed = !!master && !isReviewedTemplate(studio.dotxTemplates, master);
-  const profile = useMemo(() => master ? studio.draft : directDraftProfile(studio.draft, studio.baseTemplate),
-    [studio.draft, studio.baseTemplate, master]);
   const { session, error, retry } = useDirectStudioSession({
     sourceFilePath: path, libraryEntry: master, baseProfile: studio.baseTemplate,
     resetKey: String(studio.draftResetSeq),
@@ -54,11 +52,15 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
   }, [source, register]);
 
   const invalid = session && session.fieldRevision !== 0 ? "模板填写项已更改，请重新打开模板。" : undefined;
-  const controls = useDirectStudioControls(studio, master, Boolean(session && !invalid && !changed));
+  const sourceBody = source?.sourceBody;
+  const controls = useDirectStudioControls(studio, master, Boolean(session && !invalid && !changed), !!sourceBody);
   const {
     busy, dirty, view, setView, history, properties, setProperties, closeProperties,
     resetting, setResetting, save, saveBlocked, pick, create,
   } = controls;
+  const profile = useMemo(() => master ? studio.draft : directDraftProfile(
+    studio.draft, studio.baseTemplate, history.bodyEdited ? undefined : sourceBody,
+  ), [studio.draft, studio.baseTemplate, master, history.bodyEdited, sourceBody]);
   const saveCopy = master?.sourceKind === "multibody_master" || !!history.changes?.operations.some(o => o.type === "applyRange");
   const closeReset = useStudioConfirmationFocus(resetting);
   const closeSettings = () => {

@@ -1,8 +1,8 @@
 use super::super::numbering_parse::parse_numbering_xml;
-use super::super::styles_xml::style_identity;
 use super::super::theme::ThemeInfo;
-use super::properties::{known, missing, Layer, Values, PARAGRAPH_KEYS, RUN_KEYS};
+use super::properties::{known, missing, on_off, Layer, Values, PARAGRAPH_KEYS, RUN_KEYS};
 use super::xml::{attr, scan};
+use quick_xml::events::BytesStart;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
@@ -26,6 +26,80 @@ fn warn_once(warnings: &mut Vec<String>, reason: &str) {
     }
 }
 
+// ParagraphLayout carries a solid background or an explicit cancellation.
+// A theme reference takes precedence over the cached RGB, even on failure.
+fn shading(e: &BytesStart<'_>, theme: &ThemeInfo) -> Option<String> {
+    match attr(e, "val").as_deref() {
+        Some("nil") => return Some("none".into()),
+        None | Some("clear") => {}
+        _ => return None,
+    }
+    let shade = attr(e, "themeFillShade");
+    let tint = attr(e, "themeFillTint");
+    if let Some(reference) = attr(e, "themeFill") {
+        if [&shade, &tint]
+            .into_iter()
+            .flatten()
+            .any(|s| s.len() != 2 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return None;
+        }
+        return theme.resolve_theme_color_with_mod(&reference, shade.as_deref(), tint.as_deref());
+    }
+    if shade.is_some() || tint.is_some() {
+        return None;
+    }
+    match attr(e, "fill").as_deref() {
+        None | Some("auto") => Some("none".into()),
+        Some(rgb) if rgb.len() == 6 && rgb.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            Some(format!("#{}", rgb.to_ascii_uppercase()))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn paragraph_property(
+    layer: &mut Layer,
+    name: &str,
+    e: &BytesStart<'_>,
+    theme: &ThemeInfo,
+) {
+    match name {
+        "shd" => {
+            let fill = if layer.values.contains_key("backgroundColor") {
+                None
+            } else {
+                shading(e, theme)
+            };
+            layer.set("backgroundColor", fill, None);
+        }
+        _ => layer.paragraph(name, e),
+    }
+}
+
+fn paragraph_border(layer: &mut Layer, name: &str, e: &BytesStart<'_>) {
+    let key = match name {
+        "bottom" => "inheritedBottom",
+        "left" => "inheritedLeft",
+        _ => "unsupportedBorders",
+    };
+    // Keep the generic refusal for an empty group, unsupported sides,
+    // malformed edges and table styles. Only a known edge can be cancelled.
+    let Some(rule) = attr(e, "val").filter(|s| !s.is_empty()) else {
+        layer.set("unsupportedBorders", Some("true".into()), Some("boolean"));
+        return;
+    };
+    if layer.values.contains_key(key) || key == "unsupportedBorders" {
+        layer.set("unsupportedBorders", Some("true".into()), Some("boolean"));
+        return;
+    }
+    if matches!(layer.origin, "paragraphStyle" | "docDefaults") {
+        layer.values.remove("inheritedBorders");
+    }
+    let visible = !matches!(rule.as_str(), "nil" | "none");
+    layer.set(key, Some(visible.to_string()), Some("boolean"));
+}
+
 impl Styles {
     pub fn parse(xml: Option<&str>, theme: &ThemeInfo) -> Result<Self, String> {
         let mut styles = Styles {
@@ -35,12 +109,18 @@ impl Styles {
         let Some(xml) = xml else { return Ok(styles) };
         let mut current = None;
         let mut whole_table = false;
+        let mut invalid_default = false;
         scan(xml, "styles", |parent, name, e| match parent {
             "/styles/docDefaults/rPrDefault/rPr" => styles.defaults.run(name, e, theme),
-            "/styles/docDefaults/pPrDefault/pPr" => styles.defaults.paragraph(name, e),
+            "/styles/docDefaults/pPrDefault/pPr" => {
+                paragraph_property(&mut styles.defaults, name, e, theme)
+            }
+            "/styles/docDefaults/pPrDefault/pPr/pBdr" => {
+                paragraph_border(&mut styles.defaults, name, e)
+            }
             "/styles/docDefaults/pPrDefault/pPr/numPr" => styles.defaults.num_pr(name, e),
             "/styles" if name == "style" => {
-                let (kind, id, default) = style_identity(e);
+                let kind = attr(e, "type").unwrap_or_default();
                 let origin = match kind.as_str() {
                     "paragraph" | "" => "paragraphStyle",
                     "character" => "characterStyle",
@@ -50,11 +130,15 @@ impl Styles {
                         return;
                     }
                 };
-                let id = quick_xml::escape::unescape(&id)
-                    .expect("validated style ID")
-                    .into_owned();
-                if default {
-                    styles.default_ids.insert(origin, id.clone());
+                let id = attr(e, "styleId").unwrap_or_default();
+                if let Some(raw) = attr(e, "default") {
+                    match on_off(&raw.to_ascii_lowercase()) {
+                        Some(true) if !id.is_empty() => {
+                            styles.default_ids.insert(origin, id.clone());
+                        }
+                        Some(false) => {}
+                        _ => invalid_default = true,
+                    }
                 }
                 styles.named.insert(
                     id.clone(),
@@ -76,7 +160,8 @@ impl Styles {
                         whole_table = attr(e, "type").as_deref() == Some("wholeTable")
                     }
                     "/styles/style/rPr" => style.layer.run(name, e, theme),
-                    "/styles/style/pPr" => style.layer.paragraph(name, e),
+                    "/styles/style/pPr" => paragraph_property(&mut style.layer, name, e, theme),
+                    "/styles/style/pPr/pBdr" => paragraph_border(&mut style.layer, name, e),
                     "/styles/style/pPr/numPr" => style.layer.num_pr(name, e),
                     "/styles/style/tblStylePr/pPr" | "/styles/style/tblStylePr/rPr" => {
                         let layer = if whole_table {
@@ -94,6 +179,9 @@ impl Styles {
                 }
             }
         })?;
+        if invalid_default {
+            return Err("样式的默认标记或标识无效".into());
+        }
         Ok(styles)
     }
 

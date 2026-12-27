@@ -99,6 +99,8 @@ pub struct OpenStudioDraftSessionRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StudioDraftSessionInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_body: Option<super::TextStyleSpec>,
     pub field_revision: u64,
     pub session_id: String,
     pub source_file_path: String,

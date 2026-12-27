@@ -310,6 +310,20 @@ impl TemplateStudioSessionManager {
 
         let source_doc_key = studio_source_doc_key(&session_id);
         let draft_doc_key = studio_draft_doc_key(&session_id);
+        let mut fields = StudioFields::new(
+            &session_id,
+            normalized_bytes,
+            None,
+            request.zone_selection.as_ref(),
+        );
+        let source_body = if source_kind == "docx"
+            && !dotx_normalized_in_memory
+            && request.zone_selection.is_none()
+        {
+            fields.source_body(&effective_profile)
+        } else {
+            None
+        };
 
         {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -322,12 +336,7 @@ impl TemplateStudioSessionManager {
                 session_id.clone(),
                 StudioSessionEntry {
                     session_dir: Some(session_dir),
-                    fields: StudioFields::new(
-                        &session_id,
-                        normalized_bytes,
-                        None,
-                        request.zone_selection.as_ref(),
-                    ),
+                    fields,
                     base_profile: effective_profile.clone(),
                     base_role_map: role_map.clone(),
                     double_numbering: double_numbering.clone(),
@@ -341,6 +350,7 @@ impl TemplateStudioSessionManager {
         }
 
         Ok(StudioDraftSessionInfo {
+            source_body,
             field_revision: 0,
             session_id,
             source_file_path: src_trimmed,

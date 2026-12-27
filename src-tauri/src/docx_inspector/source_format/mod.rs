@@ -13,6 +13,7 @@ use self::styles::{numbering, Styles};
 use self::xml::{attr, scan, scan_with_run_text, Parts};
 use super::theme::ThemeInfo;
 use crate::models::{SourceFormatProperty, SourceFormatReport};
+pub(crate) use ordinary_layout::direct_body_style;
 
 #[derive(Default)]
 struct Paragraph {
@@ -30,7 +31,19 @@ impl Paragraph {
         };
         scan(xml, "p", |parent, tag, e| match parent {
             "/p/pPr" if tag == "pStyle" => paragraph.style = attr(e, "val"),
-            "/p/pPr" => paragraph.direct.paragraph(tag, e),
+            "/p/pPr" => styles::paragraph_property(&mut paragraph.direct, tag, e, theme),
+            // A direct edge supersedes the corresponding inherited edge.
+            // Ordinary conversion validates its own physical settings.
+            "/p/pPr/pBdr" if matches!(tag, "bottom" | "left") => {
+                let key = if tag == "bottom" {
+                    "inheritedBottom"
+                } else {
+                    "inheritedLeft"
+                };
+                paragraph
+                    .direct
+                    .set(key, Some("false".into()), Some("boolean"));
+            }
             "/p/pPr/numPr" => paragraph.direct.num_pr(tag, e),
             "/p/pPr/rPr" => paragraph.mark.run(tag, e, theme),
             _ => {}

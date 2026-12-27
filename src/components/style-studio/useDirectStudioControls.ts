@@ -19,6 +19,7 @@ export interface RangeRestore {
 
 interface EditState {
   profile: StyleProfile;
+  bodyEdited?: boolean;
   changes?: StudioDirectChanges;
   restoreId?: string;
   restoreRange?: RangeRestore;
@@ -70,8 +71,9 @@ function useDirectHistory(studio: Studio) {
   const finish = () => { group.current = undefined; };
 
   function apply(next: EditState) {
-    setContent({ changes: next.changes, restoreId: next.restoreId, restoreRange: next.restoreRange });
-    if (next.profile !== draft) setDraft(next.profile);
+    const { profile, ...rest } = next;
+    setContent(rest);
+    if (profile !== draft) setDraft(profile);
   }
 
   function record(next: EditState, field?: Metadata, prior = current) {
@@ -84,7 +86,7 @@ function useDirectHistory(studio: Studio) {
       future: [],
     });
     group.current = reverted ? undefined : field;
-    apply(next);
+    apply({ bodyEdited: current.bodyEdited, ...next });
   }
 
   function commit(
@@ -124,7 +126,10 @@ function useDirectHistory(studio: Studio) {
   function applyStyle(id: string, change: DirectStyleChange, inspected: StyleProfile) {
     const prior = { ...current, restoreId: id, restoreRange: undefined };
     const profile = applyStyleChange(draft, change, inspected);
-    record({ ...prior, profile }, undefined, prior);
+    // Capturing a role equal to the preset is still an explicit replacement
+    // of the source default. Carry that choice through every history step.
+    const bodyEdited = prior.bodyEdited || ("role" in change && change.role === "body");
+    record({ ...prior, profile, bodyEdited }, undefined, prior);
   }
 
   function change(field: Metadata, value: string) {
@@ -147,14 +152,18 @@ function useDirectHistory(studio: Studio) {
     change, finish, opened, commit, commitCells, applyStyle, applyPage, changes: content.changes, restoreId: content.restoreId, restoreRange: content.restoreRange,
     canUndo: Boolean(history.past.length), canRedo: Boolean(history.future.length),
     undo: () => restore(true), redo: () => restore(false),
-    reset: () => record({ profile: opened }),
+    bodyEdited: content.bodyEdited,
+    reset: () => record({ profile: opened, bodyEdited: false }),
   };
 }
 
-export function useDirectStudioControls(studio: Studio, master: DotxTemplateEntry | undefined, ready: boolean) {
+export function useDirectStudioControls(
+  studio: Studio, master: DotxTemplateEntry | undefined, ready: boolean, hasSourceBody = false,
+) {
   const history = useDirectHistory(studio);
-  const dirty = studio.isDirtyDraft || !!history.changes;
-  studio.externalDirtyRef.current = !!history.changes;
+  const externalDirty = !!history.changes || (hasSourceBody && !!history.bodyEdited);
+  const dirty = studio.isDirtyDraft || externalDirty;
+  studio.externalDirtyRef.current = externalDirty;
   const [view, setView] = useState<StudioPageMode>("authoring");
   const [properties, setProperties] = useState(false);
   const [resetting, setResetting] = useState(false);

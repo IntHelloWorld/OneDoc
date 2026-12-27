@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
 import type { SourceFormatProperty, SourceFormatReport } from "../../../types/sourceFormat";
 import { applyStyleChange, captureTextStyle } from "../directStyleCapture";
+import { directDraftProfile } from "../studioDraftDerived";
 import { type Studio, useDirectStudioControls } from "../useDirectStudioControls";
 
 vi.mock("../useStudioHistory", () => ({ useStudioWindowClose: () => "" }));
@@ -97,6 +98,39 @@ describe("capture from reviewed Word properties", () => {
       ...profile, paragraphLayouts, picturePlacement: placement,
     });
     expect(() => applyStyleChange(profile, { placement }, profile)).toThrow();
+  });
+
+  it("tracks explicit preset-valued body edits through page changes, undo and reset", () => {
+    const source = { ...profile.typography.body, sizePt: 33, color: "#123456" };
+    const { result } = renderHook(() => {
+      const [draft, setDraft] = useState(() => structuredClone(profile));
+      const studio = { draft, setDraft, isDirtyDraft: false, externalDirtyRef: { current: false } } as Studio;
+      const { history, dirty } = useDirectStudioControls(studio, undefined, true, true);
+      const effective = directDraftProfile(draft, profile, history.bodyEdited ? undefined : source);
+      return { history, dirty, body: effective.typography.body };
+    });
+    const preset = profile.typography.body;
+    const content = { baseHash: "a".repeat(64), blocks: [] };
+    expect(result.current.dirty).toBe(false);
+    expect(result.current.body).toEqual(source);
+    act(() => result.current.history.change("name", "Renamed"));
+    act(() => result.current.history.applyStyle("a", { role: "h1", spec: preset }, profile));
+    act(() => result.current.history.applyPage(content, structuredClone(profile), []));
+    expect(result.current.body).toEqual(source);
+    act(() => result.current.history.applyStyle("a", { role: "body", spec: structuredClone(preset) }, profile));
+    expect(result.current.body).toEqual(preset);
+    expect(result.current.dirty).toBe(true);
+    act(() => result.current.history.applyPage(content, structuredClone(profile), []));
+    expect(result.current.body).toEqual(preset);
+    act(() => result.current.history.undo());
+    act(() => result.current.history.undo());
+    expect(result.current.body).toEqual(source);
+    act(() => result.current.history.redo());
+    expect(result.current.body).toEqual(preset);
+    act(() => result.current.history.reset());
+    expect(result.current.body).toEqual(source);
+    act(() => result.current.history.undo());
+    expect(result.current.body).toEqual(preset);
   });
 
   it("undoes a reusable change independently from the occurrence edit, including reset", () => {

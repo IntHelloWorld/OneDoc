@@ -56,7 +56,7 @@ vi.mock("../../pdf/PdfJsSurface", () => ({
 vi.mock("../DirectStudioCanvas", () => ({
   DirectStudioCanvas: ({ session, view, profile, changes, restoreId, onCommit, onCommitCells, onOpenChange }: Parameters<typeof import("../DirectStudioCanvas").DirectStudioCanvas>[0]) =>
     session ? <div data-testid="direct-sheet" data-view={view} data-session={session.sessionId}
-      data-restore={restoreId} data-plan={JSON.stringify(changes)}>
+      data-restore={restoreId} data-plan={JSON.stringify(changes)} data-body-size={profile.typography.body.sizePt}>
       <button type="button" aria-label="Open editor" onClick={() => onOpenChange?.(true)} />
       <button type="button" aria-label="Cancel editor" onClick={() => onOpenChange?.(false)} />
       <button type="button" aria-label="Allow two cells" onClick={() => {
@@ -91,6 +91,7 @@ function sourceSession() {
   const session = makeSessionInfo();
   session.sourceFilePath = source;
   session.profile.typography.body.sizePt = 29;
+  session.sourceBody = { ...session.profile.typography.body, sizePt: 31 };
   session.roleMap = { body: "SourceOnly" };
   session.anchorMappings = [];
   session.importedDoc.blocks = [{ type: "paragraph", id: "source-example", runs: [{ text: rows[3] }] }];
@@ -358,6 +359,7 @@ describe("manual studio workflow across the overlay and application store", () =
     native.exportOdtplTemplate.mockResolvedValue("C:/out/letter.odtpl");
     start();
     expect((await screen.findByTestId("direct-sheet")).textContent).toBe("");
+    expect(screen.getByTestId("direct-sheet").dataset.bodySize).toBe("31");
     expect(screen.queryByTestId("studio-range-picker")).toBeNull();
     expect(screen.queryByDisplayValue("内部技术资料 · 请注意保密")).toBeNull();
     fireEvent.click(screen.getByTestId("studio-primary-save-btn"));
@@ -374,7 +376,7 @@ describe("manual studio workflow across the overlay and application store", () =
     expect(request).toMatchObject({
       directAuthoring: true, sessionId: sourceSession().sessionId, expectedFieldRevision: 0,
       applyToLibrary: true, upgradeCurrentDocument: false,
-      effectiveProfile: { description: "", headerFooter: {
+      effectiveProfile: { description: "", typography: { body: sourceSession().sourceBody }, headerFooter: {
         showHeader: false, headerText: "", showFooter: false, footerText: "", showPageNumber: false,
       } },
     });
@@ -393,6 +395,7 @@ describe("manual studio workflow across the overlay and application store", () =
     expect(JSON.parse((await screen.findByTestId("direct-sheet")).textContent!)).toEqual(ordinaryBlocks);
     expect(screen.queryByTestId("studio-direct-reference")).toBeNull();
     const reopened = screen.getByTestId("direct-sheet");
+    expect(reopened.dataset.bodySize).toBe(String(master.profile.typography.body.sizePt));
     for (const mode of ["complete","starting","authoring"]) {
       const button = screen.getByTestId("studio-direct-" + mode);
       fireEvent.click(button);

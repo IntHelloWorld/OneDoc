@@ -50,7 +50,9 @@ export interface ProfileSelectionOptionsLike {
 // A base provides formatting. Its sample stories and description are not
 // part of the Word source. Preserve explicitly authored text and leave the
 // underlying legacy draft intact if the author later chooses a range.
-export function directDraftProfile(draft: StyleProfile, base: StyleProfile): StyleProfile {
+export function directDraftProfile(
+  draft: StyleProfile, base: StyleProfile, sourceBody?: StyleProfile["typography"]["body"],
+): StyleProfile {
   const hf = draft.headerFooter;
   const inherited = base.headerFooter;
   const headerFooter = { ...hf };
@@ -67,7 +69,8 @@ export function directDraftProfile(draft: StyleProfile, base: StyleProfile): Sty
   if (hf.evenHeaderText === inherited.evenHeaderText) delete headerFooter.evenHeaderText;
   if (hf.firstPageHeaderText === inherited.firstPageHeaderText) delete headerFooter.firstPageHeaderText;
   if (hf.firstPageFooterText === inherited.firstPageFooterText) delete headerFooter.firstPageFooterText;
-  return { ...draft, headerFooter };
+  const typography = sourceBody ? { ...draft.typography, body: sourceBody } : draft.typography;
+  return { ...draft, headerFooter, typography };
 }
 
 /** An unfinished legacy selection must never be interpreted as a choice to keep all content. */

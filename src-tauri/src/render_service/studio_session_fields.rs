@@ -42,6 +42,7 @@ pub(crate) struct StudioFields {
     pub(crate) receipts: Arc<crate::render_service::studio_authoring::ownership::Receipts>,
     // Pinned once per unassigned source, independently of a caller-supplied session ID.
     fresh_authoring_seed: Option<Uuid>,
+    direct_style_error: Option<String>,
     transaction: Arc<Mutex<()>>,
     projection: Option<Arc<FieldProjection>>,
 }
@@ -58,6 +59,7 @@ impl StudioFields {
             revision: 0,
             bytes: Arc::new(bytes),
             fresh_authoring_seed: (library.is_none() && zone.is_none()).then(Uuid::new_v4),
+            direct_style_error: None,
             library: library.map(Arc::new),
             receipts: Arc::default(),
             transaction: Arc::new(Mutex::new(())),
@@ -65,9 +67,33 @@ impl StudioFields {
         }
     }
 
+    /// Keep the reference available even when the defaults cannot safely
+    /// initialize a writable master. Never publish an invalid numeric value.
+    pub(super) fn source_body(
+        &mut self,
+        base: &crate::models::StyleProfile,
+    ) -> Option<crate::models::TextStyleSpec> {
+        let result = crate::docx_inspector::direct_body_style(&self.bytes).and_then(|body| {
+            let mut profile = base.clone();
+            profile.typography.body = body;
+            crate::style_store::validate_style_profile(&profile)?;
+            Ok(profile.typography.body)
+        });
+        match result {
+            Ok(body) => Some(body),
+            Err(error) => {
+                self.direct_style_error = Some(format!("无法保留原稿的正文默认样式：{error}"));
+                None
+            }
+        }
+    }
+
     /// Both direct save and print require an unassigned Word source or a
     /// verified editable master, with no pending legacy field projection.
     pub(crate) fn direct_draft_id(&self) -> Result<String, String> {
+        if let Some(error) = &self.direct_style_error {
+            return Err(error.clone());
+        }
         if self.revision != 0 {
             return Err("直接制模不能混用旧版填写项修改".into());
         }

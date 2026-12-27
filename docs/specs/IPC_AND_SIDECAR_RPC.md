@@ -198,6 +198,8 @@ Creation binds a protected master's fixed edges to fresh instance IDs. Existing-
 
 #### Studio Word pages
 
+For unassigned DOCX input, `open_studio_draft_session` returns an optional `sourceBody: TextStyleSpec` in `StudioDraftSessionInfo`. The session reads it once from the normalized bytes. The caller's `profile` and explicit bindings remain unchanged. Assigned zones, Word templates, converted legacy files and library sessions omit the field. If the default style fails extraction or validation, the session retains the error for direct page requests and direct save. The original reference remains available. The direct workspace supplies its chosen body style through the same `effectiveProfile` on page and save requests.
+
 `render_studio_pages` requires `sessionId`, `documentId`, `revision`, `expectedFieldRevision`, `engine: "word"` and `mode`. Each request selects exactly one source.
 
 | Source | Mode and identity | Content |

@@ -12,6 +12,7 @@ mod border;
 pub(in super::super) struct OrdinaryFormats {
     styles: Styles,
     parts: Parts,
+    defaults: Values,
 }
 
 fn value<T: FromStr>(v: &Values, key: &str) -> Result<Option<T>, String> {
@@ -52,9 +53,16 @@ fn typography(values: &Values, mut t: RunTypography) -> Result<Option<RunTypogra
     Ok(Some(t))
 }
 
+fn inherited_border(v: &Values) -> bool {
+    v.contains_key("inheritedBorders")
+        || v.contains_key("unsupportedBorders")
+        || known(v, "inheritedBottom") == Some("true")
+        || known(v, "inheritedLeft") == Some("true")
+}
+
 fn layout(v: &Values, marked: &Values) -> Result<ParagraphLayout, String> {
-    if v.contains_key("inheritedBorders") {
-        return Err("无法保留样式中继承的段落边框".into());
+    if v.contains_key("backgroundColor") && known(v, "backgroundColor").is_none() {
+        return Err("无法保留段落底纹，请检查填充色和主题".into());
     }
     if v.contains_key("inheritedTabs") {
         return Err("无法保留样式中继承的制表位".into());
@@ -84,6 +92,7 @@ fn layout(v: &Values, marked: &Values) -> Result<ParagraphLayout, String> {
         Some(other) => return Err(format!("无法保留行距规则 {other}")),
     };
     Ok(ParagraphLayout {
+        fill: known(v, "backgroundColor").map(String::from),
         before_twips: value(v, "spaceBeforePt")?,
         after_twips: value(v, "spaceAfterPt")?,
         line: value(v, "lineSpacingValue")?.map(|value| ParagraphLine { rule, value }),
@@ -161,11 +170,88 @@ fn assign_layout(
     Ok(Some(heading))
 }
 
+/// Read the same inherited values as an ordinary unstyled paragraph.
+/// Only the reusable body role crosses the session boundary. Physical
+/// overrides on individual runs and paragraphs stay with those objects.
+pub(crate) fn direct_body_style(bytes: &[u8]) -> Result<crate::models::TextStyleSpec, String> {
+    let values = OrdinaryFormats::load(bytes)?.defaults;
+    for key in [
+        "fontEn",
+        "hAnsi",
+        "fontZh",
+        "color",
+        "align",
+        "lineSpacingRule",
+    ] {
+        if values.contains_key(key) && known(&values, key).is_none() {
+            return Err(format!("无法解析默认正文格式 {key}"));
+        }
+    }
+    let props = layout(&values, &values)?;
+    let mut body = super::super::outline::default_fallback_spec();
+    if let Some(mark) = props.mark {
+        if let Some(name) = mark.ascii.or(mark.h_ansi) {
+            body.font_en = name;
+        }
+        if let Some(name) = mark.east_asia {
+            body.font_zh = name;
+        }
+        if let Some(size) = mark.size_half_pt {
+            body.size_pt = f64::from(size) / 2.;
+        }
+    }
+    body.bold = props.end_mark_bold.unwrap_or(false);
+    body.italic = value(&values, "italic")?.unwrap_or(false);
+    body.background_color = props.fill.filter(|c| c != "none");
+    body.color = match known(&values, "color") {
+        Some("auto") | None => {
+            crate::ooxml::color::resolve_auto_color_for_bg(body.background_color.as_deref())
+        }
+        Some(color) => color.into(),
+    };
+    if let Some(align) = props.align {
+        body.align = align.as_str().into();
+    }
+    if let Some(line) = props.line {
+        let (keyword, units) = match line.rule {
+            ParagraphLineRule::Auto => ("multiple", 240.),
+            other => (other.as_str(), 20.),
+        };
+        body.line_spacing_rule = keyword.into();
+        body.line_spacing_value = f64::from(line.value) / units;
+    }
+    body.space_before_pt = f64::from(props.before_twips.unwrap_or(0)) / 20.;
+    body.space_after_pt = f64::from(props.after_twips.unwrap_or(0)) / 20.;
+    body.keep_with_next = props.keep_next;
+    if props.hanging_twips.is_none() && props.hanging_chars.is_none() {
+        body.first_line_indent_chars = match props.first_line_chars {
+            Some(chars) => f64::from(chars) / 100.,
+            None => f64::from(props.first_line_twips.unwrap_or(0)) / (20. * body.size_pt),
+        };
+    }
+    Ok(body)
+}
+
 impl OrdinaryFormats {
     pub(in super::super) fn load(bytes: &[u8]) -> Result<Self, String> {
         let parts = Parts::load(bytes)?;
         let styles = Styles::parse(parts.styles.as_deref(), &parts.theme)?;
-        Ok(Self { styles, parts })
+        let mut warnings = Vec::new();
+        let defaults = Paragraph::default().resolve(
+            &styles,
+            None,
+            false,
+            parts.numbering.as_deref(),
+            &mut warnings,
+        )?;
+        if let Some(reason) = warnings.into_iter().next() {
+            return Err(reason);
+        }
+        Ok(Self {
+            styles,
+            parts,
+            defaults,
+        })
     }
 
     pub(in super::super) fn apply(
@@ -185,9 +271,19 @@ impl OrdinaryFormats {
             self.parts.numbering.as_deref(),
             &mut warnings,
         )?;
+        if inherited_border(&base) {
+            return Err("无法保留样式中继承的段落边框".into());
+        }
         let mut marked = base.clone();
         paragraph.mark.apply(&mut marked);
         let mut props = layout(&base, &marked)?;
+        // An unrelated paragraph style need not inherit the default style.
+        // Preserve an unshaded paragraph above a shaded reusable body role.
+        if props.fill.is_none()
+            && known(&self.defaults, "backgroundColor").is_some_and(|c| c != "none")
+        {
+            props.fill = Some("none".into());
+        }
         let mut tabs = Vec::new();
         let mut border = border::DirectBorder::default();
         let mut border_check = Ok(());
@@ -216,6 +312,7 @@ impl OrdinaryFormats {
             fragments,
             runs.iter_mut().filter(|run| run.math.is_none()),
             base,
+            props.fill.as_deref(),
             warnings,
         )?;
         assign_layout(props, profile, level)
@@ -237,10 +334,10 @@ impl OrdinaryFormats {
         if known(&base, "numId").is_some_and(|n| n != "0") {
             return Err("无法保留表内自动编号".into());
         }
-        if base.contains_key("inheritedBorders") {
+        if inherited_border(&base) {
             return Err("无法保留表格样式中继承的段落边框".into());
         }
-        self.apply_runs(fragments, runs, base, warnings)
+        self.apply_runs(fragments, runs, base, None, warnings)
     }
 
     fn apply_runs<'a>(
@@ -248,6 +345,7 @@ impl OrdinaryFormats {
         fragments: &[&str],
         mut ordinary: impl Iterator<Item = &'a mut TextRun>,
         base: Values,
+        paragraph_fill: Option<&str>,
         mut warnings: Vec<String>,
     ) -> Result<(), String> {
         for raw in fragments {
@@ -293,6 +391,13 @@ impl OrdinaryFormats {
             run.italic = value(&values, "italic")?;
             if let Some(c) = known(&values, "color").filter(|c| *c != "auto") {
                 run.color = Some(c.into());
+            } else if paragraph_fill.is_some() {
+                if values.contains_key("color") && known(&values, "color").is_none() {
+                    return Err("无法确定底纹上的文字颜色".into());
+                }
+                run.color = Some(crate::ooxml::color::resolve_auto_color_for_bg(
+                    paragraph_fill,
+                ));
             }
         }
         if ordinary.next().is_some() {

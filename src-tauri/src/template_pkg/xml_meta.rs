@@ -436,6 +436,16 @@ fn parse_onedoc_custom_xml_strict(xml: &str) -> Result<Option<DotxMetadata>, Str
                 }
                 if local == "font" {
                     if let Some(name) = attr_val(e, "name") {
+                        // A direct writing shell is rebuilt and verified byte
+                        // for byte. Decode the escaped attribute exactly once
+                        // before the writer escapes it again.
+                        let name = if source_kind == super::authoring::WRITING {
+                            quick_xml::escape::unescape(&name)
+                                .map_err(|e| format!("正文样式字体名称无效：{e}"))?
+                                .into_owned()
+                        } else {
+                            name
+                        };
                         fonts.push(name);
                     }
                 } else if local == "role" {
