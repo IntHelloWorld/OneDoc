@@ -196,14 +196,14 @@ function bind(
     show({ dragging: true, hover: focus, pending });
   }
 
-  function scrollStep(travel = 0) {
-    if (!drag) return 0;
+  function scrollStep(from?: Point) {
+    if (!drag) return;
     const { top,left } = port.getBoundingClientRect();
     const height = port.clientHeight;
     const y = drag.client.y - top;
     const edge = Math.min(56, height / 5);
     const delta = y < edge ? y - edge : Math.max(0, y - height + edge);
-    if (!delta || !edge) return 0;
+    if (!delta || !edge) return;
     const direction = Math.sign(delta);
     const depth = Math.min(1, Math.abs(delta) / edge);
     const normal = 4 + 68 * depth ** 2;
@@ -212,25 +212,55 @@ function bind(
     // deliberate vertical pull into the outer fifth of the scrolling band.
     if (depth <= .8 || distance < height / 3 || distance < Math.abs(drag.client.x - drag.start.x)
         || drag.client.x < left || drag.client.x >= left + port.clientWidth) {
-      return direction * Math.ceil(normal);
+      return { pixels: direction * Math.ceil(normal) };
     }
-    // An abrupt entry can move up to a third of a viewport once. A held
-    // pointer uses smaller steps and carries no momentum on reversing.
-    const entry = Math.min(420, height / 3, direction * travel * .65);
+    const travel = from ? direction * (drag.client.y - from.y) : 0;
+    const entry = Math.min(420, height / 3, travel * .65);
     const held = Math.min(136, height / 9);
     const extra = Math.max(normal,entry,held) - normal;
-    return direction * Math.ceil(normal + extra * (depth - .8) * 5);
+    const pixels = direction * Math.ceil(normal + extra * (depth - .8) * 5);
+    // A single steep, fast crossing to the very edge can turn a page.
+    // Slow approaches and stationary frames never accumulate a turn.
+    const turn = from && depth >= .9 && travel >= height / 3 &&
+      travel >= 2 * Math.abs(drag.client.x - from.x) && from.y >= top && from.y < top + height
+      ? { y: from.y, top, height } : undefined;
+    return { pixels, turn };
   }
 
-  function tick(step: number) {
+  function tick(step: ReturnType<typeof scrollStep>) {
     frame = 0;
-    if (!drag || !step || !measure()) return;
+    if (!drag || !step) return;
+    const views = measure();
+    if (!views) return;
+    const { pixels, turn } = step;
+    const direction = Math.sign(pixels);
+    let stride = 0;
+    if (turn) {
+      const { top, height, y } = turn;
+      const index = views.findIndex(v => y >= v.top && y < v.top + v.height);
+      const next = index >= 0 && views[index + direction];
+      if (next && next.height >= height / 2) {
+        const boundary = direction > 0 ? next.top - top : top + height - next.top - next.height;
+        // Keep a tenth of the old view and at least that much context before
+        // the adjacent sheet, including when its first line is already visible.
+        if (boundary > height / 2) stride = Math.floor(Math.min(height,boundary) - height / 10);
+      }
+    }
     const before = port.scrollTop;
-    port.scrollTop += step;
+    port.scrollTop += stride ? direction * stride : pixels;
     if (port.scrollTop === before) return extend();
     // A stationary pointer changes its target when the viewport moves.
     extend();
-    if (drag) frame = requestAnimationFrame(() => tick(scrollStep()));
+    if (!drag) return;
+    // Give a page turn a brief landing pause. Moving away stops scrolling
+    // immediately and reversing never carries momentum across the viewport.
+    const resume = stride ? performance.now() + 80 : 0;
+    const nextFrame = (now: number) => {
+      const next = scrollStep();
+      if (next && now < resume && Math.sign(next.pixels) === direction) frame = requestAnimationFrame(nextFrame);
+      else tick(next);
+    };
+    frame = requestAnimationFrame(nextFrame);
   }
 
   function move(event: PointerEvent) {
@@ -238,12 +268,12 @@ function bind(
     const client = clientPoint(event);
     if (drag) {
       if (event.pointerId !== drag.id) return;
-      const travel = client.y - drag.client.y;
+      const from = drag.client;
       drag.client = client;
       // Start scrolling with this event. A stationary pointer continues
       // on subsequent frames. Validate the pre- and post-scroll geometry.
       const step = !frame && Math.hypot(client.x-drag.start.x,client.y-drag.start.y) > 2
-        ? scrollStep(travel) : 0;
+        ? scrollStep(from) : undefined;
       if (step) tick(step);
       else extend();
       return;
@@ -286,7 +316,11 @@ function bind(
     pointer = clientPoint(event);
     const point = inside(pointer) ? resolvePoint(sheet, views, pointer, mode, drag.kind) : undefined;
     if (!point) return cancel("miss");
-    commit(sheet.rail.range(drag.anchor,point));
+    const range = sheet.rail.range(drag.anchor,point);
+    // Recheck both endpoints on release. Keep the immutable highlight
+    // identity if this exact range was already painted during the drag.
+    const prior = current.pending;
+    commit(range && prior?.anchor === range.anchor && samePoint(prior.focus,range.focus) ? prior : range);
   }
 
   function key(event: KeyboardEvent) {

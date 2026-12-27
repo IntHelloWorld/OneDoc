@@ -47,7 +47,7 @@ function fixture(reference = false, partial = false, height = 340) {
     canvas.height = 480;
     const { pageNumber } = targets;
     canvas.getBoundingClientRect = () => new DOMRect(50,
-      20 + root.shift + (pageNumber-1)*260 - (port?.scrollTop ?? 0), 200 * root.scale, 240 * root.scale);
+      20 + root.shift + (pageNumber-1)*(240*root.scale+20) - (port?.scrollTop ?? 0), 200 * root.scale, 240 * root.scale);
     return {
       identity: {
         engine: "word", sessionId: "session", documentId: "letter", fieldRevision: 0,
@@ -222,6 +222,81 @@ describe("Word page strip gestures", () => {
     up((direction > 0 ? 618 : 210) - (position-1200));
     expect(port.dataset.members).toBe("1,2,3");
     expect(port.dataset.editable).toBe("false");
+  });
+
+  it.each([1,-1])("turns to the adjacent sheet on a steep pull with room for a split target, direction %d", direction => {
+    const { port, root, down, move, up, canUse } = fixture(false,false,1000);
+    root.scale = 4;
+    // Large sheets separated by 20px, with the adjacent sheet partially visible.
+    port.scrollTop = direction > 0 ? 280 : 580;
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame",(cb: FrameRequestCallback) => frames.push(cb));
+    const start = direction > 0 ? 780 : 1080;
+    const end = direction > 0 ? 1080 : 780;
+    down(start-port.scrollTop,170);
+    move(direction > 0 ? 999 : 1,170);
+    const landed = port.scrollTop;
+    expect(landed).toBe(direction > 0 ? 900 : 80);
+    expect(end-landed).toBeGreaterThan(100);
+    expect(end-landed).toBeLessThan(900);
+    act(() => frames.shift()!(16));
+    expect(port.scrollTop).toBe(landed);
+    move(end-landed,170);
+    act(() => frames.shift()!(performance.now()+100));
+    expect(frames).toHaveLength(0);
+    expect(port.scrollTop).toBe(landed);
+    up(end-landed,170);
+    expect(port.dataset.anchorCp).toBe(direction > 0 ? "2" : "7");
+    expect(port.dataset.focusCp).toBe(direction > 0 ? "7" : "2");
+    expect(port.dataset.members).toBe("1");
+    expect(canUse).toHaveBeenCalledOnce();
+  });
+
+  it("retains context on a full turn and resumes small steps only while held", () => {
+    const { port, root, down, move, up } = fixture(true,false,1000);
+    root.scale = 4;
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame",(cb: FrameRequestCallback) => frames.push(cb));
+    down(124);
+    move(999);
+    expect(port.scrollTop).toBe(900);
+    act(() => frames.shift()!(performance.now()+100));
+    expect(port.scrollTop).toBeGreaterThan(900);
+    expect(port.scrollTop).toBeLessThanOrEqual(1012);
+    const landed = port.scrollTop;
+    up(1360-landed);
+    expect(port.dataset.members).toBe("0,1,2");
+    expect(port.dataset.editable).toBe("false");
+    act(() => frames.shift()!(performance.now()+120));
+    expect(port.scrollTop).toBe(landed);
+  });
+
+  it("keeps a slow approach in the continuous band even at the deepest edge", () => {
+    const { port, root, down, move } = fixture(false,false,1000);
+    root.scale = 4;
+    down(124);
+    move(360);
+    move(600);
+    move(800);
+    move(999);
+    expect(port.scrollTop).toBeLessThanOrEqual(130);
+  });
+
+  it("cancels a page turn if the new scroll position changes a page transform", () => {
+    const { port, root, down, move, up, canUse } = fixture(false,false,1000);
+    root.scale = 4;
+    let position = 0;
+    Object.defineProperty(port,"scrollTop",{
+      get() { return position; },
+      set(value: number) { position = value; root.shift++; },
+    });
+    down(124);
+    move(999);
+    expect(position).toBe(900);
+    expect(port.dataset.cancelReason).toBe("scale");
+    up(1080-position);
+    expect(port.dataset.members).toBeUndefined();
+    expect(canUse).not.toHaveBeenCalled();
   });
 
   it.each([[300,339],[46,320]])("keeps the normal precision band from %d to %d", (from,to) => {
