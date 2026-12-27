@@ -13,6 +13,8 @@ import type {
   RenderStudioPagesRequest,
   StudioPagination,
   StudioRangeReply,
+  StudioSourceRangeRequest,
+  StudioSourceRangeReview,
   StudioRangeRequest,
 } from "../../types/studioCompare";
 import type {
@@ -90,6 +92,10 @@ export async function renderStudioPages(
   request: RenderStudioPagesRequest
 ): Promise<StudioPagination> {
   return invoke<StudioPagination>("render_studio_pages", { request });
+}
+
+export function reviewStudioSourceRange(request: StudioSourceRangeRequest): Promise<StudioSourceRangeReview> {
+  return invoke<StudioSourceRangeReview>("review_studio_source_range", { request });
 }
 
 export function reviewStudioRange(request: StudioRangeRequest): Promise<StudioRangeReply> {

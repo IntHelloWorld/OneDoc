@@ -164,7 +164,10 @@ export function useDirectStudioControls(
   const externalDirty = !!history.changes || (hasSourceBody && !!history.bodyEdited);
   const dirty = studio.isDirtyDraft || externalDirty;
   studio.externalDirtyRef.current = externalDirty;
-  const [view, setView] = useState<StudioPageMode>("authoring");
+  const [inspectSource, setInspectSource] = useState(false);
+  const reviewing = !master && (studio.sourceFirst || inspectSource);
+  const [chosenView, setView] = useState<StudioPageMode>("authoring");
+  const view = reviewing ? "reference" : chosenView;
   const [properties, setProperties] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [operation, setOperation] = useState<"pick" | "create">();
@@ -175,7 +178,7 @@ export function useDirectStudioControls(
   const busy = Boolean(operation || studio.savingTemplate || studio.importingDotx || studio.deletingId);
   const [editing, setEditing] = useState(false);
   const closeError = useStudioWindowClose(dirty, busy || editing, studio.requestSwitch);
-  const saveBlocked = busy || !ready || !studio.draft.name.trim() || Boolean(studio.validationError);
+  const saveBlocked = reviewing || busy || !ready || !studio.draft.name.trim() || Boolean(studio.validationError);
 
   useLayoutEffect(() => {
     live.current = true;
@@ -183,13 +186,22 @@ export function useDirectStudioControls(
     return () => { live.current = false; };
   }, []);
 
-  async function pick() {
+  function enterReview() {
+    setProperties(false);
+    setInspectSource(true);
+  }
+  function exitReview() {
+    if (studio.sourceFirst) studio.requestSwitch(() => studio.startWordDraft(""));
+    else setInspectSource(false);
+  }
+
+  async function pick(sourceFirst = false) {
     if (busy) return;
     setOperation("pick");
     setError("");
     try {
       const path = await pickStudioCompareSourceFile();
-      if (live.current && path) studio.requestSwitch(() => studio.startWordDraft(path));
+      if (live.current && path) studio.requestSwitch(() => studio.startWordDraft(path, sourceFirst));
     } catch (reason) {
       if (live.current) setError(String(reason));
     } finally {
@@ -221,6 +233,10 @@ export function useDirectStudioControls(
   useEffect(() => {
     function keys(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.altKey) return;
+      if (reviewing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        return;
+      }
       if (getModalStackDepth()) {
         if (event.key === "Tab") cycleDialogFocus(event);
         return;
@@ -229,10 +245,11 @@ export function useDirectStudioControls(
       if (event.key === "Escape") {
         event.preventDefault();
         if (properties) closeProperties();
+        else if (reviewing) exitReview();
         else if (view !== "authoring") setView("authoring");
         else studio.requestReturnToWorkspace();
       }
-      if (!(event.ctrlKey || event.metaKey)) return;
+      if (reviewing || !(event.ctrlKey || event.metaKey)) return;
       const key = event.key.toLowerCase();
       if (key === "s" && !event.shiftKey) {
         event.preventDefault();
@@ -248,7 +265,7 @@ export function useDirectStudioControls(
   });
 
   return {
-    first, trigger, dirty, view, setView, history, properties, setProperties, closeProperties,
+    first, trigger, dirty, view, setView, reviewing, enterReview, exitReview, history, properties, setProperties, closeProperties,
     resetting, setResetting, setEditing, busy, saveBlocked, save, create, pick, error: closeError || error,
   };
 }

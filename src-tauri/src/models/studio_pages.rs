@@ -81,6 +81,28 @@ pub struct RenderStudioPagesRequest {
     pub timeout_ms: Option<u64>,
 }
 
+/// Inspection only. The owner coordinates must match one live mapped source.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioSourceRangeRequest {
+    pub session_id: String,
+    pub revision: u64,
+    pub field_revision: u64,
+    pub generation: String,
+    pub input_sha256: String,
+    pub pdf_sha256: String,
+    pub children: Vec<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudioSourceRangeReview {
+    pub start_child_idx: usize,
+    pub end_child_idx_exclusive: usize,
+    pub total_children: usize,
+    pub tables: usize,
+}
+
 /// One immutable pagination. Page boxes and displayed pixels are taken from
 /// this exact output by PDF.js when each physical page is requested.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

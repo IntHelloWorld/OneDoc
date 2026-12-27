@@ -30,6 +30,7 @@ export interface RailFeedback {
   canEdit?(): boolean;
   canAssign?(): boolean;
   canReview?(): boolean;
+  sourceCurrent?(): boolean;
   dragging?: boolean;
   reason?: "escape" | "capture" | "scale" | "stale" | "miss" | "incomplete";
 }
@@ -251,7 +252,8 @@ function bind(
     const canAssign = () => assignable && unchanged() && viewer.canAssign(sheet,selection,content);
     const canReview = authoring && content && !assignable && viewer.canAssign(sheet,selection,content,true)
       ? () => unchanged() && viewer.canAssign(sheet,selection,content,true) : undefined;
-    show({ selection, editable, assignable, hover: selection.focus, canEdit, canAssign, canReview });
+    const sourceCurrent = sheet.pages.every(page => page.identity.mode === "reference") ? unchanged : undefined;
+    show({ selection, editable, assignable, hover: selection.focus, canEdit, canAssign, canReview, sourceCurrent });
   }
 
   function up(event: PointerEvent) {

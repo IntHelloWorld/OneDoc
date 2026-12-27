@@ -121,6 +121,24 @@ export type StudioRangeEdit =
   | { type:"fix"; ids:string[] }
   | { type:"resize" | "release"; ownerId:string; ids:string[] };
 
+/** All physical children in document order, from one mapped reference. */
+export interface StudioSourceRangeRequest {
+  sessionId: string;
+  revision: number;
+  fieldRevision: number;
+  generation: string;
+  inputSha256: string;
+  pdfSha256: string;
+  children: number[];
+}
+
+export interface StudioSourceRangeReview {
+  startChildIdx: number;
+  endChildIdxExclusive: number;
+  totalChildren: number;
+  tables: number;
+}
+
 export interface StudioRangeRequest {
   sessionId:string;
   revision:number;

@@ -22,6 +22,10 @@ pub(super) struct DirectPrint {
 #[path = "studio_range.rs"]
 mod range;
 
+#[path = "studio_source_range.rs"]
+mod source_range;
+pub(super) use source_range::SourcePrint;
+
 const STALE: &str = "[STUDIO_PAGE_STALE] 页面预览已关闭或被更新的请求替代";
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
@@ -58,6 +62,7 @@ impl TemplateStudioSessionManager {
                 if request_id.is_none_or(|id| id == *revision) {
                     *generation = Uuid::new_v4();
                     entry.direct_print = None;
+                    entry.source_print = None;
                 }
             }
         }
@@ -388,6 +393,7 @@ impl TemplateStudioSessionManager {
             }
             entry.page_request = Some((request.revision, generation));
             entry.direct_print = None;
+            entry.source_print = None;
             (
                 entry.fields.clone(),
                 entry.base_profile.clone(),
@@ -513,7 +519,7 @@ impl TemplateStudioSessionManager {
                 .unwrap_or_else(|| "Microsoft Word 页面排版已取消".into()));
         }
         let snapshot = fields.clone();
-        let pagination = tokio::task::spawn_blocking(move || {
+        let (pagination, source_print) = tokio::task::spawn_blocking(move || {
             let rendered = output.get().ok_or("未收到 Word 页面")?;
             if environment.is_some_and(|expected| rendered.environment_sha256 != expected) {
                 return Err("目录测量与最终页面的 Word 环境不一致，请重新排版".to_string());
@@ -526,7 +532,7 @@ impl TemplateStudioSessionManager {
             let pdf_sha256 = sha256_hex(&rendered.pdf);
             let pdf_base64 = STANDARD.encode(&rendered.pdf);
             snapshot.check_disk()?;
-            Ok::<_, String>(StudioPagination {
+            let pagination = StudioPagination {
                 session_id,
                 document_id: request.document_id,
                 revision: request.revision,
@@ -541,7 +547,9 @@ impl TemplateStudioSessionManager {
                 pdf_base64,
                 layout,
                 direct_content,
-            })
+            };
+            let source_print = SourcePrint::capture(&pagination).map(Arc::new);
+            Ok::<_, String>((pagination, source_print))
         })
         .await
         .map_err(|e| format!("提取页面输出失败: {e}"))??;
@@ -552,6 +560,7 @@ impl TemplateStudioSessionManager {
         {
             return Err(STALE.into());
         }
+        entry.source_print = source_print;
         entry.direct_print = direct_hash.map(|draft| DirectPrint {
             pending: None,
             input: pagination.input_sha256.clone(),

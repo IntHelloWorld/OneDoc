@@ -24,6 +24,8 @@ interface CanvasProps {
   profile: StyleProfile;
   headingNumberingMode?: string;
   view: StudioPageMode;
+  reviewSource?: boolean;
+  onReviewSource?(): void;
   onReadyChange?(ready: boolean): void;
   changes?: StudioDirectChanges;
   restoreId?: string;
@@ -49,6 +51,7 @@ export function DirectStudioCanvas(props: CanvasProps) {
 }
 
 function SessionCanvas({
+  reviewSource, onReviewSource,
   session, view, profile, headingNumberingMode, onReadyChange, onPageSource, onCommit, onCommitCells, onApplyStyle, onOpenChange, changes, restoreId, restoreRange, disabled,
 }: CanvasProps & { session: DirectSession }) {
   const [result, setState] = useState<StudioWordPageState>({ status: "empty", stale: false });
@@ -278,8 +281,12 @@ function SessionCanvas({
       className="flex max-h-40 items-start justify-center gap-2 overflow-auto border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
       <AlertCircle size={16} className="mt-0.5 shrink-0" aria-hidden />
       <span className="max-w-prose break-words">{state.error}</span>
+      {onReviewSource && view === "authoring" && <button type="button" data-testid="studio-source-range-open"
+        className="shrink-0 rounded-md border border-amber-300 bg-white px-2 py-1 text-xs font-medium"
+        disabled={disabled} onClick={onReviewSource}>从原稿划区</button>}
     </div>}
     <WordTargetInspector viewer={viewer} state={state} preview={preview}
+      reviewSource={reference && reviewSource && !disabled}
       placeholder={waiting && <Waiting message={"正在用 Word 排版" + label + "…"} />}
       location={location?.state === state ? location : undefined}
       editor={current && !preview && onCommit && content && (state.railWindow || !content.blocks.length)
@@ -312,6 +319,9 @@ function SessionCanvas({
             当前显示上次「{wordPageLabels[state.page.identity.mode]}」排版
           </span>}
         </span>
+        {reference && onReviewSource && <button type="button" data-testid="studio-source-range-open"
+          className="rounded-md px-2 py-1.5 font-medium text-blue-700 hover:bg-blue-50"
+          disabled={disabled} onClick={onReviewSource}>从原稿划区</button>}
         {state.page && <WordPageControls state={state} visible={state.railWindow && visible} show={n => {
           target.current = n;
           if (state.railWindow && !state.railWindow.pages.some(p => p.identity.pageNumber === n)) {

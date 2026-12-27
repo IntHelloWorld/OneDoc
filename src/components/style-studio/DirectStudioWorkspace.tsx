@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle, ArrowLeft, Check, ChevronRight, Download, FilePlus2,
-  FileText, Files, FolderOpen, Library, PanelRight, Redo2, RefreshCw,
+  FileText, Files, FolderOpen, Library, PanelRight, Redo2, RefreshCw, ScanLine,
   RotateCcw, Save, Settings2, Undo2, X,
 } from "lucide-react";
 import type { DotxTemplateEntry } from "../../types/style";
@@ -55,7 +55,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
   const sourceBody = source?.sourceBody;
   const controls = useDirectStudioControls(studio, master, Boolean(session && !invalid && !changed), !!sourceBody);
   const {
-    busy, dirty, view, setView, history, properties, setProperties, closeProperties,
+    busy, dirty, view, setView, reviewing, enterReview, exitReview, history, properties, setProperties, closeProperties,
     resetting, setResetting, save, saveBlocked, pick, create,
   } = controls;
   const profile = useMemo(() => master ? studio.draft : directDraftProfile(
@@ -90,7 +90,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
 
   return (
     <>
-      <section data-testid="studio-direct-workspace" aria-label="制作模板"
+      <section data-testid="studio-direct-workspace" aria-label="制作模板" data-source-range={reviewing}
         onClickCapture={event => {
           if (event.target instanceof Element) event.target.closest("button")?.focus();
         }}
@@ -106,20 +106,27 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <h1 className="shrink-0 text-sm font-semibold tracking-tight">制作模板</h1>
-                {!empty && <div role="status" data-testid={dirty ? "studio-dirty-badge" : "studio-direct-status"}
+                {reviewing ? <span className="rounded bg-blue-50 px-1.5 py-0.5 text-xs text-blue-800">原稿划区 · 只读</span>
+                  : !empty && <div role="status" data-testid={dirty ? "studio-dirty-badge" : "studio-direct-status"}
                   className="flex items-center gap-1 whitespace-nowrap text-[11px] text-slate-500">
                   {dirty ? <span className="size-1.5 rounded-full bg-amber-500" />
                     : master ? <Check size={12} className="text-emerald-600" /> : null}
                   {status}
                 </div>}
               </div>
-              {!empty && <input aria-label="模板名称" data-testid="studio-direct-name" value={studio.draft.name}
+              {reviewing ? <div className="truncate text-xs text-slate-600" title={label}>{label}</div>
+                : !empty && <input aria-label="模板名称" data-testid="studio-direct-name" value={studio.draft.name}
                 title={studio.draft.name} disabled={busy || changed} placeholder="输入模板名称"
                 onChange={e => history.change("name", e.target.value)} onBlur={history.finish}
                 className="-ml-1 block h-5 w-full max-w-72 truncate rounded border border-transparent px-1 text-xs text-slate-600 outline-none hover:bg-slate-50 focus:border-blue-400 focus:bg-white focus:text-slate-900" />}
             </div>
           </div>
-          {!empty && <div className="flex items-center gap-0.5">
+          {reviewing ? <div className="flex items-center gap-1">
+            <button type="button" data-testid="studio-source-range-pick" className={tool} disabled={busy}
+              onClick={() => void pick(true)}><FolderOpen size={15} />更换原稿</button>
+            <button type="button" data-testid="studio-source-range-exit" className={UI_BTN_SECONDARY_CLS}
+              disabled={busy} onClick={exitReview}>退出划区</button>
+          </div> : !empty && <div className="flex items-center gap-0.5">
             <button type="button" className={tool} onClick={history.undo} disabled={!history.canUndo || busy || changed}
               title="撤销 (Ctrl+Z)" aria-label="撤销"><Undo2 size={16} /></button>
             <button type="button" className={tool} onClick={history.redo} disabled={!history.canRedo || busy || changed}
@@ -144,7 +151,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
               data-testid="studio-direct-library" onClick={() => studio.setLibraryManagerOpen(true)}>
               <Library size={16} /><span className="hidden lg:inline">模板库</span>
             </button>
-            {!empty && <button type="button" ref={controls.trigger} className={tool} aria-pressed={properties}
+            {!empty && !reviewing && <button type="button" ref={controls.trigger} className={tool} aria-pressed={properties}
               disabled={busy} aria-label="模板属性" title="模板属性" data-testid="studio-direct-properties"
               onClick={() => setProperties(!properties)}>
               <PanelRight size={16} /><span className="hidden xl:inline">属性</span>
@@ -154,7 +161,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
             disabled={busy || !session || Boolean(invalid)} className={UI_BTN_SECONDARY_CLS}>
             <FilePlus2 size={15} />新建文档
           </button>}
-          {!empty && <button type="button" className={UI_BTN_COBALT_CLS} disabled={saveBlocked}
+          {!empty && !reviewing && <button type="button" className={UI_BTN_COBALT_CLS} disabled={saveBlocked}
             title={saveCopy ? "另存为新模板 (Ctrl+S)" : "保存模板 (Ctrl+S)"} onClick={save} data-testid="studio-primary-save-btn">
             <Save size={15} />{saveCopy ? "另存为新模板" : "保存模板"}
           </button>}
@@ -175,8 +182,13 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
                 </div>
                 <h2 className="text-xl font-semibold tracking-tight">从 Word 文档制作模板</h2>
                 <p className="mb-6 mt-2 text-sm leading-6 text-slate-500">保留原文、表格和图片。用模板新建的文档可以独立编辑，原稿保持不变。</p>
-                <button type="button" className={UI_BTN_COBALT_CLS} data-testid="studio-direct-pick"
-                  disabled={busy} onClick={() => void pick()}><FolderOpen size={16} />选择 Word 文档</button>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button type="button" className={UI_BTN_COBALT_CLS} data-testid="studio-direct-pick"
+                    disabled={busy} onClick={() => void pick()}><FolderOpen size={16} />选择 Word 文档</button>
+                  <button type="button" className={UI_BTN_SECONDARY_CLS} data-testid="studio-source-range-pick"
+                    disabled={busy} onClick={() => void pick(true)}><ScanLine size={16} />从原稿划区</button>
+                </div>
+                <p className="mt-3 text-xs leading-5 text-slate-500">只需部分内容可写？从原稿划区，先检查可写区及前后固定内容。</p>
                 <button type="button" className="mt-5 text-xs text-slate-500 hover:text-slate-900"
                   data-testid="studio-legacy-mode" disabled={busy} onClick={legacy}>传统划区制模</button>
               </div>
@@ -190,6 +202,8 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
               </div>
             ) : (
               <DirectStudioCanvas onPageSource={setPage} session={session} profile={profile} view={view} onReadyChange={setReady}
+                reviewSource={reviewing && !invalid}
+                onReviewSource={!reviewing && source && !invalid && !history.changes ? enterReview : undefined}
                 changes={history.changes} restoreId={history.restoreId} restoreRange={history.restoreRange}
                 onCommitCells={history.commitCells}
                 onCommit={history.commit} onApplyStyle={history.applyStyle} disabled={busy || changed}
@@ -265,7 +279,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
       </ModalDialog>
       <StudioOverlayModals
         exampleCount={retainedExamples(session && "exampleIds" in session ? session.exampleIds : undefined, history.changes)}
-        studio={studio} profile={profile} directAuthoring directChanges={history.changes} studioSessionId={changed ? undefined : session?.sessionId}
+        studio={studio} profile={profile} directAuthoring directChanges={history.changes} studioSessionId={changed || reviewing ? undefined : session?.sessionId}
         reviewedRevision={master?.templateRevision}
         fieldRevision={session?.fieldRevision ?? 0} fieldEdits={false} pendingDraft={dirty}
         previewStale={!ready || view === "reference"} extractionSourcePath={path ?? null} previewOdPath={null}

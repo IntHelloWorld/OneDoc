@@ -6,6 +6,7 @@ import { canvasTransform, useWordRailGesture, type RailFeedback } from "./useWor
 import { pageRectangle, WordPaper, WordRailPage } from "./WordRailPage";
 import type { FieldLocation } from "./directFieldLocation";
 import { DirectContentEditor, type DirectEditorContext } from "./DirectContentEditor";
+import { SourceRangeReview } from "./SourceRangeReview";
 
 const names: Record<TargetKind, string> = {
   text: "文字", paragraph: "段落", table: "整表", cell: "单元格", picture: "图片", mark: "空格",
@@ -60,6 +61,7 @@ interface Props {
   editor?: DirectEditorContext;
   location?: FieldLocation;
   preview?: boolean;
+  reviewSource?: boolean;
   viewer: StudioWordPages;
   state: StudioWordPageState;
   locate(): void;
@@ -98,7 +100,7 @@ function railStatus({ selection, pending, dragging, reason, hover, editable, ass
 
 const markLegend = "¶ 段落或空段，→ 制表符，↵ 换行，· 空格，¤ 单元格结束，§ 分节，↡ 分页符，↥ 段前分页";
 
-export function WordTargetInspector({ viewer, state, locate, controls, placeholder, preview, onVisible, editor, location }: Props) {
+export function WordTargetInspector({ viewer, state, locate, controls, placeholder, preview, onVisible, editor, location, reviewSource }: Props) {
   const raster = useRef<HTMLDivElement>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
   const position = useRef<ViewAnchor | undefined>(undefined);
@@ -207,6 +209,8 @@ export function WordTargetInspector({ viewer, state, locate, controls, placehold
         {controls ? "选择段落和文字" : "定位本页内容"}
       </button>)}
     </div>
+    {reviewSource && !preview && enabled && page?.identity.mode === "reference" &&
+      <SourceRangeReview sheet={sheet} feedback={feedback} />}
     {active && page && <DirectContentEditor editor={active} sheet={sheet} feedback={feedback} editTrigger={editTrigger}
       emptyCurrent={() => viewer.state === state && (!sheet || viewer.isLive(sheet)) && raster.current?.contains(page.canvas) === true} />}
     <div data-testid="studio-word-raster" ref={raster} aria-busy={status === "loading"}

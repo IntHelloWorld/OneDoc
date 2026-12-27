@@ -2,6 +2,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ParagraphRail } from "../../../lib/studioPageMap/selection";
+import * as api from "../../../lib/tauri";
+import type { StudioSourceRangeReview } from "../../../types/studioCompare";
 import type { PageFragment, TargetMap } from "../../../lib/studioPageMap/targets";
 import type { StudioWordOwner } from "../../../types/studioPageMap";
 import type { RailWindow, StudioWordPages, StudioWordPageState } from "../studioWordPages";
@@ -13,12 +15,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function fixture(reference = false, partial = false) {
+function fixture(reference = false, partial = false, reviewSource = false, variant?: "gap" | "picture") {
   const root = { scale: 1, live: true, shift: 0 };
   const makeOwner = (index: number, start: number, end: number, kind: "table" | "paragraph" | "boundary"): StudioWordOwner => ({
-    blockId: "private-id-" + index, childIndex: index, paragraphStart: start, paragraphEnd: end,
+    blockId: "private-id-" + index, childIndex: variant === "gap" && index > 1 ? index + 1 : index, paragraphStart: start, paragraphEnd: end,
     zone: reference ? "source" : "editable", marks: [],
-    unit: { ordinal: index, kind, pictureCount: index === 1 ? 1 : 0 },
+    unit: { ordinal: index, kind: variant === "picture" && index === 1 ? "picture" : kind, pictureCount: index === 1 ? 1 : 0 },
   });
   const blank = makeOwner(0,0,1,"paragraph");
   const split = makeOwner(1,1,9,"paragraph");
@@ -67,7 +69,7 @@ function fixture(reference = false, partial = false) {
   const state: StudioWordPageState = { status: "ready", stale: false, page: pages[0], railWindow: sheet };
   const display = (preview = false, page = 1) =>
     <WordTargetInspector viewer={viewer} state={{ ...state, page: pages[page-1] }}
-      controls={<span>Word</span>} preview={preview} onVisible={visible} locate={locate} />;
+      controls={<span>Word</span>} preview={preview} reviewSource={reviewSource} onVisible={visible} locate={locate} />;
   const ui = render(display());
   port = screen.getByTestId<HTMLDivElement>("studio-word-raster");
   port.getBoundingClientRect = () => new DOMRect(0,0,320,340);
@@ -85,6 +87,120 @@ function fixture(reference = false, partial = false) {
   const click = (y: number,x = 40,shift = false) => { down(y,x,shift); up(y,x); };
   return { root, state, visible, port, down, up, move, click, display, ui, canUse, locate };
 }
+
+describe("review of a proposed source writing range", () => {
+  const result = { startChildIdx: 1, endChildIdxExclusive: 3, totalChildren: 4, tables: 1 };
+  const check = () => screen.getByTestId<HTMLButtonElement>("studio-source-range-check");
+
+  it("orders reversed strip endpoints, includes the entire split paragraph, picture and table, and never grants edits", async () => {
+    const review = vi.spyOn(api,"reviewStudioSourceRange").mockResolvedValue(result);
+    const { port, down, up, canUse } = fixture(true,false,true);
+    expect(check().disabled).toBe(true);
+    port.scrollTop = 100;
+    down(270);
+    up(110);
+    expect(port.dataset.members).toBe("1,2");
+    expect(port.dataset.editable).toBe("false");
+    fireEvent.click(check());
+    expect(review).toHaveBeenCalledWith({
+      sessionId:"session", revision:1, fieldRevision:0, generation:"run", inputSha256:"s", pdfSha256:"p", children:[1,2],
+    });
+    const summary = await screen.findByTestId("studio-source-range-review");
+    expect(summary.textContent).toContain("第 2 至 3 项");
+    expect(summary.textContent).toContain("含 1 张整表");
+    expect(summary.textContent).toContain("选中内容将保留");
+    expect(screen.getAllByText("1 项拟固定")).toHaveLength(2);
+    expect(canUse).not.toHaveBeenCalled();
+    fireEvent.keyDown(window,{ key:"Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(check());
+    expect(port.dataset.members).toBe("1,2");
+  });
+
+  it("refuses partial tables, character offsets, nonconsecutive source children and section boundaries", () => {
+    const review = vi.spyOn(api,"reviewStudioSourceRange");
+    const partial = fixture(true,true,true);
+    partial.port.scrollTop = 100;
+    partial.click(270);
+    expect(partial.port.dataset.cancelReason).toBe("incomplete");
+    expect(check().disabled).toBe(true);
+    partial.click(110,80);
+    expect(partial.port.dataset.members).toBe("1");
+    expect(check().disabled).toBe(true);
+    partial.ui.unmount();
+    const { port, click } = fixture(true,false,true,"gap");
+    click(210);
+    fireEvent.keyDown(port,{ key:"ArrowDown",shiftKey:true });
+    expect(port.dataset.members).toBe("1,3");
+    expect(check().disabled).toBe(true);
+    fireEvent.keyDown(port,{ key:"ArrowDown" });
+    expect(port.dataset.members).toBe("4");
+    expect(check().disabled).toBe(true);
+    expect(review).not.toHaveBeenCalled();
+  });
+
+  it.each(["cancel","switch","unmount","scale","retire"])("discards late reviews after %s", async reason => {
+    let resolve!: (reply: StudioSourceRangeReview) => void;
+    vi.spyOn(api,"reviewStudioSourceRange").mockImplementation(() => new Promise(done => { resolve = done; }));
+    const { root, port, click, display, ui } = fixture(true,false,true);
+    click(210);
+    fireEvent.keyDown(port,{ key:"ArrowDown",shiftKey:true });
+    fireEvent.click(check());
+    expect(screen.getByText("正在核对原稿和选区边界…")).toBeTruthy();
+    if (reason === "cancel") fireEvent.click(screen.getByTestId("studio-source-range-cancel"));
+    if (reason === "switch") ui.rerender(display(true));
+    if (reason === "unmount") ui.unmount();
+    if (reason === "scale") root.shift = 15;
+    if (reason === "retire") root.live = false;
+    await act(async () => resolve(result));
+    expect(screen.queryByTestId("studio-source-range-review")).toBeNull();
+    if (reason === "cancel") expect(port.dataset.members).toBe("1,2");
+    if (reason === "scale" || reason === "retire") expect(screen.getByRole("alert").textContent).toContain("已更新");
+    else expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("rejects stale geometry before IPC, unsupported cuts and mismatched responses", async () => {
+    const review = vi.spyOn(api,"reviewStudioSourceRange")
+      .mockRejectedValueOnce("书签跨越边界").mockResolvedValueOnce({ ...result, startChildIdx: 0 });
+    const { port, click, root } = fixture(true,false,true);
+    click(210);
+    fireEvent.keyDown(port,{ key:"ArrowDown",shiftKey:true });
+    root.scale = 2;
+    fireEvent.click(check());
+    expect(review).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("已更新");
+    fireEvent.click(screen.getByTestId("studio-source-range-cancel"));
+    root.scale = 1;
+    for (const error of ["书签跨越边界","已更新"]) {
+      fireEvent.click(check());
+      expect((await screen.findByTestId("studio-source-range-error")).textContent).toContain(error);
+      fireEvent.click(screen.getByTestId("studio-source-range-cancel"));
+    }
+    expect(port.dataset.editable).toBe("false");
+  });
+
+  it("accepts a complete picture anchor, ignores an earlier cancelled check and rejects a whole-source reply", async () => {
+    let resolve!: (reply: StudioSourceRangeReview) => void;
+    const review = vi.spyOn(api, "reviewStudioSourceRange")
+      .mockImplementationOnce(() => new Promise(done => { resolve = done; }))
+      .mockResolvedValueOnce({ ...result, endChildIdxExclusive:2, tables:0 })
+      .mockResolvedValueOnce({ startChildIdx:0, endChildIdxExclusive:1, totalChildren:1, tables:0 });
+    const { click } = fixture(true,false,true,"picture");
+    click(46);
+    fireEvent.click(check());
+    fireEvent.click(screen.getByTestId("studio-source-range-cancel"));
+    click(210);
+    fireEvent.click(check());
+    expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ children: [1] }));
+    const summary = await screen.findByTestId("studio-source-range-review");
+    await act(async () => resolve({ ...result, startChildIdx:0, endChildIdxExclusive:1, tables:0 }));
+    expect(summary.textContent).toContain("第 2 项");
+    fireEvent.click(screen.getByTestId("studio-source-range-cancel"));
+    click(46);
+    fireEvent.click(check());
+    expect((await screen.findByTestId("studio-source-range-error")).textContent).toContain("全文可写");
+  });
+});
 
 describe("Word page strip gestures", () => {
   it("links hover, a complete split paragraph, its picture and an independent mark layer", () => {

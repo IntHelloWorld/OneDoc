@@ -41,9 +41,9 @@ A typical course paper illustrates the whole flow.
 
 These are independent actions. For example, an author who only needs a letterhead can stop after fixing it and saving. Editing a template always uses its own draft and undo history. Import, cancel and save leave the source DOCX, the open writing document and other templates untouched.
 
-### Planned option to choose writing regions on the original
+### Choose writing regions on the original
 
-[Hybrid authoring](../adr/0019-hybrid-template-authoring.md) is a design contract for a future Studio option. Today the original view supports inspection only. Supported unmarked documents still open for ordinary editing. Existing library templates retain their saved rules.
+[Hybrid authoring](../adr/0019-hybrid-template-authoring.md) defines the complete workflow below. Studio currently supports the source selection and structural check. Confirmation, conversion and publication of a native partition are planned. Supported unmarked documents still open for ordinary editing. Existing library templates retain their saved rules.
 
 Consider a proposal with a detailed cost table, an editable summary and a signed-off declaration. The author wants writers to change only the summary. The proposed flow keeps all three on one work surface.
 
@@ -56,6 +56,8 @@ Consider a proposal with a detailed cost table, an editable summary and a signed
 The first usable path requires one continuous writing span and a checked Word insertion point. Selection alone cannot enable save. Refuse any unsupported section or dependency before applying the change. As further capabilities become available, let the author also fix an interior statement or open several writing spans, approve individual linked values, cells or additional rows, and reserve material for examples. Review affected bindings on each change. Keep unavailable combinations blocked. A page break or a change of section never creates a writing permission.
 
 In a hybrid master, an author-only example can appear in the complete proof only after OneDoc can isolate it from the writing document. The starting proof must show exactly what creation retains, including any blank writing starts. If removing an example would break a live link or remove a required section boundary, explain the conflict without publishing a partial result. The option adds no general-purpose editor for retained Word content.
+
+In the desktop Studio, `从原稿划区` opens the source directly for structural review. Select complete items in the margin and use `检查可写区` to see the proposed boundaries and the amount of material on either side. The reference stays read-only. A positive check establishes the physical extent only. It cannot guarantee that the fixed dependencies are safe to retain or that the selected content will convert.
 
 ## 2. One work surface
 

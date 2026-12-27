@@ -88,6 +88,11 @@ impl StudioFields {
         }
     }
 
+    /// Structural review does not need an editable body style.
+    pub(super) fn unassigned_source(&self) -> bool {
+        self.library.is_none() && self.fresh_authoring_seed.is_some() && self.revision == 0
+    }
+
     /// Both direct save and print require an unassigned Word source or a
     /// verified editable master, with no pending legacy field projection.
     pub(crate) fn direct_draft_id(&self) -> Result<String, String> {
@@ -288,6 +293,7 @@ impl TemplateStudioSessionManager {
                 double_numbering: entry.double_numbering,
                 page_request: None,
                 direct_print: None,
+                source_print: None,
                 highest_revision: 0,
                 completed_revision: 0,
                 last_engine: None,

@@ -126,14 +126,11 @@ export function useStyleStudioDraft() {
   const [openedDraftSnapshot, setOpenedDraftSnapshot] = useState<StyleProfile>(
     () => cloneStyleProfile(initSnap.draft)
   );
-  const [baseTemplate, setBaseTemplate] = useState<StyleProfile>(
-    () => initSnap.base
-  );
+  const [baseTemplate, setBaseTemplate] = useState<StyleProfile>(() => initSnap.base);
   const [draft, setDraft] = useState<StyleProfile>(() => initSnap.draft);
   const [isNewDraft, setIsNewDraft] = useState(initSnap.isNew);
-  const [switchedTemplateId, setSwitchedTemplateId] = useState<string | null>(
-    initSnap.switchedId
-  );
+  const [switchedTemplateId, setSwitchedTemplateId] = useState<string | null>(initSnap.switchedId);
+  const [sourceFirst, setSourceFirst] = useState(false);
   const [draftResetSeq, setDraftResetSeq] = useState(0);
 
   const [tab, setTab] = useState<StudioTab>(initSnap.initialTab);
@@ -259,6 +256,7 @@ export function useStyleStudioDraft() {
       snippets?: TemplateSnippet[];
       roleMap?: DotxRoleMap;
       sourceDocxPath?: string;
+      sourceFirst?: boolean;
       intent?: StudioEntryIntent;
       afterSave?: boolean;
     }
@@ -290,6 +288,7 @@ export function useStyleStudioDraft() {
       draftRoleMap: bindings,
     });
     safety.setExemplarSession(null);
+    setSourceFirst(!!opts.sourceFirst);
     if (!opts.afterSave) safety.clearNumberingDecision();
     if (opts.sourceDocxPath !== undefined) setSourceDocxPath(opts.sourceDocxPath || undefined);
     if (opts.intent) setEntryIntent(opts.intent);
@@ -773,7 +772,7 @@ export function useStyleStudioDraft() {
     baseTemplate, draft, setDraft: setDraftFromUser, isNewDraft, switchedTemplateId, draftResetSeq,
     tab, setTab, role, setRole,
     draftSkeletonBlocks, setDraftSkeletonBlocks, draftSnippets, setDraftSnippets,
-    sourceDocxPath, setSourceDocxPath,
+    sourceDocxPath, setSourceDocxPath, sourceFirst,
     draftRoleMap: entryIntent === "browse_builtin" && isBuiltinDraft && !sourceDocxPath
       ? BUILTIN_EXAMPLE_ROLE_MAP : draftRoleMap,
     ...safety, externalDirtyRef, styleSnapshot, restoreStyleSnapshot,
@@ -785,11 +784,11 @@ export function useStyleStudioDraft() {
     updateSpec, updateNumbering, handleToggleNumberingEnabled, handleSelectNumberingScheme,
     handleToggleLevelParticipate, handleAddUnnumberedTitles, handleRemoveUnnumberedTitle, handleResetUnnumberedTitles,
     handleSelectProfile, handleCreateBlankCustom, handleResetToTemplateDefault,
-    startWordDraft: (path: string) => {
+    startWordDraft: (path: string, sourceFirst = false) => {
       setStudioMode("create_from_word");
       const base = isNewDraft && entryIntent === "from_exemplar" ? baseTemplate : implicitWordBase(baseTemplate);
       syncModalDraftSelection(base, buildWordDraft(base, path), {
-        isNew: true, switchedId: null, sourceDocxPath: path, intent: "from_exemplar",
+        isNew: true, switchedId: null, sourceDocxPath: path, sourceFirst, intent: "from_exemplar",
       });
     },
     handleLeakAuditProceed, requestSwitch, requestReturnToWorkspace, handleDiscardAndExit, handleEditFixedZonesInWord,
