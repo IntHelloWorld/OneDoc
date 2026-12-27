@@ -14,15 +14,16 @@ Keep the retained originals and desktop evidence local. Run targeted checks and 
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — Unclaimed
-- **Claimed At** — Pending
-- **Branch / Base SHA / Worktree** — Pending
-- **Modified / Uncommitted** — None
-- **Last Green Command** — Pending
-- **Blocker** — None
-- **Next First Action** — Reproduce the gap with a synthetic DOCX and check the retained case.
-- **Decisions** — Preserve all legacy golden fixtures and reject unsupported combinations explicitly.
+- **Claimant / Session** — Codex / E14 unblock
+- **Claimed At** — 2026-12-27T09:46:49+08:00
+- **Branch / Base SHA / Worktree** — `main` / `6c01b8e` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `6c01b8e`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Retain measured paragraph rules and reject malformed edges and unbound paragraph prefixes before slicing. Keep original role switches independent.
 
 ## 进度日志（追加写）
 
 - `2026-12-27` — Scoped from the E14-T22 direct authoring preflight.
+- `2026-12-27` — Landed `6c01b8e [feat] Preserve measured paragraph bottom borders in direct Word templates`. Tier 1 on the clean commit preserved the three bottom rules (12, 6 and 6 eighth-points), their gaps, colors and all 747 text characters through source removal, independent reopen and detached export. Both reference prints were stable. The desktop output still differed by 165,090 pixels with preset typography. Earlier native source-style comparison had 5,546 differences on page three. T05 and T06 track these independently.
