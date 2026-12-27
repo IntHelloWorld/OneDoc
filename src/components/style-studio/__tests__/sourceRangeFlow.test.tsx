@@ -224,6 +224,34 @@ describe("Studio source-first entry", () => {
     expect(control("studio-page-settings").disabled).toBe(true);
   });
 
+  it("publishes only a new native multi-body master for a multi-region receipt", async () => {
+    const entry = makeSavedEntry("native-pair", "Study");
+    entry.sourceKind = "multibody_master";
+    entry.slotMeta = { kind: "bodyTag", hasPrefix: true, hasSuffix: true, slotSectionIndex: 0 };
+    const request = {
+      category: entry.category, name: entry.name, effectiveProfile: entry.profile, directAuthoring: true as const,
+      sessionId: "one", applyToLibrary: true, upgradeCurrentDocument: false,
+      directChanges: { ...receipt, sourceRegionCount: 2 },
+    };
+    const result = {
+      entry, appliedToLibrary: true, upgradedCurrentDocument: false, splitRoles: [], warnings: [], headerFooterLocked: false,
+    };
+    const commit = useAppStore.getState().commitStudioTemplateSave;
+    for (const count of [0, 1, 2.5, 257]) {
+      expect((await commit({ ...request, directChanges: { ...receipt, sourceRegionCount: count } })).result).toBeNull();
+    }
+    expect(native.saveStudioTemplate).not.toHaveBeenCalled();
+    native.saveStudioTemplate.mockResolvedValueOnce({ ...result, entry: { ...entry, sourceKind: "direct_master" } })
+      .mockResolvedValueOnce({ ...result, entry: { ...entry, slotMeta: undefined } })
+      .mockResolvedValueOnce(result).mockResolvedValueOnce(result);
+    expect((await commit(request)).result).toBeNull();
+    expect((await commit(request)).result).toBeNull();
+    expect(useAppStore.getState().dotxTemplates).toEqual([]);
+    expect((await commit(request)).result?.entry).toEqual(entry);
+    expect(useAppStore.getState().dotxTemplates).toEqual([entry]);
+    expect((await commit(request)).result).toBeNull();
+  });
+
   it.each(["cancel","unmount","stale","geometry"])("discards an issued source receipt on %s", async reason => {
     let resolve!: (reply: StudioDirectChanges) => void;
     native.confirmStudioSourceRange.mockImplementationOnce(() => new Promise(done => { resolve = done; }));

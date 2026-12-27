@@ -40,6 +40,7 @@ pub(crate) struct StudioFields {
     pub(crate) bytes: Arc<Vec<u8>>,
     pub(crate) library: Option<Arc<LibrarySource>>,
     pub(crate) source_ranges: Arc<Mutex<std::collections::BTreeMap<String, ConfirmedSourceRange>>>,
+    pub(super) retained_ranges: Arc<Mutex<std::collections::BTreeMap<String, RetainedRange>>>,
     pub(crate) receipts: Arc<crate::render_service::studio_authoring::ownership::Receipts>,
     // Pinned once per unassigned source, independently of a caller-supplied session ID.
     fresh_authoring_seed: Option<Uuid>,
@@ -51,9 +52,16 @@ pub(crate) struct StudioFields {
 
 pub(crate) struct ConfirmedSourceRange {
     pub(crate) review_id: String,
-    pub(crate) span: std::ops::Range<usize>,
+    pub(crate) spans: Vec<std::ops::Range<usize>>,
     pub(crate) style: String,
     pub(crate) mode: Option<String>,
+}
+
+pub(super) struct RetainedRange {
+    pub revision: u64,
+    pub input: String,
+    pub environment: String,
+    pub region: crate::models::StudioSourceRegion,
 }
 
 impl StudioFields {
@@ -72,6 +80,7 @@ impl StudioFields {
             source_first: false,
             library: library.map(Arc::new),
             source_ranges: Arc::default(),
+            retained_ranges: Arc::default(),
             receipts: Arc::default(),
             transaction: Arc::new(Mutex::new(())),
             projection: None,

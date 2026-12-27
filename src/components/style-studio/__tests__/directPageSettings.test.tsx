@@ -160,6 +160,23 @@ describe("direct page settings", () => {
     expect((screen.getByRole("button", { name: "插入分页符" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("refuses native fixed instructions before appending a draft operation", () => {
+    const content: StudioDirectContent = {
+      baseHash: "a".repeat(64), nativeFixed: true,
+      blocks: ["before", "same", "after"].map(id => ({ type: "paragraph", id, runs: [{ text: "same" }] })),
+      owners: ["before", "same", "after"].map(id => ({ id, blockIds: [id], fixed: id === "same" })),
+    };
+    const { result } = renderHook(() => {
+      const [draft, setDraft] = useState(profile);
+      const studio = { draft, setDraft, externalDirtyRef: { current: false } } as Studio;
+      return useDirectStudioControls(studio, undefined, true).history;
+    });
+    expect(() => result.current.commit(content, {
+      type: "update", index: 1, id: "same", block: { type: "paragraph", id: "same", runs: [{ text: "Changed" }] },
+    })).toThrow("可写区");
+    expect(result.current.changes).toBeUndefined();
+  });
+
   it("groups profile and layout changes, restores the prior edit, and rejects a different base", () => {
     const content = example();
     const { result } = renderHook(() => {

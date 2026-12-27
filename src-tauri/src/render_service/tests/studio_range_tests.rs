@@ -70,6 +70,7 @@ fn replay(req: &mut RenderStudioPagesRequest, page: &StudioPagination, op: Value
     let draft = req.direct_draft.as_mut().unwrap();
     let changes = draft.changes.get_or_insert_with(|| StudioDirectChanges {
         source_range: None,
+        source_region_count: None,
         base_hash: page.direct_content.as_ref().unwrap().base_hash.clone(),
         operations: Vec::new(),
     });

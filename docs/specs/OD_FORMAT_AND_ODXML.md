@@ -119,13 +119,22 @@ Validate the entire proposed state before publishing a save, preview or export. 
 
 Create through the [verified library projection](./STYLE_AND_OOXML.md#creating-and-upgrading-independent-copies). Each new package has fresh document, owner, block and occurrence IDs, plus its own current field values and live media. An [Agent request](./AGENT_TOOLS_AND_LINTER.md#37-checked-multi-body-writing) can address only the open instance. Save As forks the current snapshot without consulting the library. A reviewed upgrade checks a new library revision before forking the written content under that layout. Neither path embeds authoring bytes or changes the source. Opening an older document never initiates an upgrade.
 
-[Studio interior lock review](./IPC_AND_SIDECAR_RPC.md#reviewing-an-interior-fixed-range) and its `applyRange` receipts belong to the authoring session. They never enter an `.od` package or authorize a writing edit. Independent writing targets come only from the verified v4 projection. Existing single-span documents retain their format and write routing.
+[Studio interior lock review](./IPC_AND_SIDECAR_RPC.md#reviewing-an-interior-fixed-range) and its `applyRange` receipts belong to the authoring session. They never enter an `.od` package or authorize a writing edit. Independent writing targets come only from the verified v4 or v5 projection. Source selection handles and review receipts stay in Studio. Existing single-span documents retain their format and write routing.
 
-**Container.** Require `format: "onedoc-multibody-document"`, `schemaVersion: 1` and exactly `requiredCapabilities: ["multi-body-v1"]`. Append `"inline-fields-v1"` exactly when the embedded form exists. Keep the document and template metadata from section 1.1. Require three additional manifest fields.
+**Container.** Require `format: "onedoc-multibody-document"`. Select the schema and exact ordered capabilities from the verified embedded snapshot. The reader rejects all other combinations before returning a writable session.
+
+| Snapshot | Manifest | Required capabilities |
+| --- | --- | --- |
+| v4 ordinary owners | `schemaVersion: 1` | `["multi-body-v1"]`, appending `"inline-fields-v1"` exactly when a form exists |
+| v5 native regions | `schemaVersion: 2` | `["multi-body-v1","native-regions-v1"]`, without forms |
+
+Both use the existing version 2 owner policy and ODXML elements. Each v5 fixed paragraph is an immutable text view of one original paragraph or table in the snapshot. Check it against the native binding on open, edit, recovery, save and export. No ODXML element accepts native XML. Forbid new writable section breaks and changes to the original physical section carriers. Save As remints the IDs and bindings. Upgrades to or from a native partition are unsupported.
+
+Keep the document and template metadata from section 1.1. Require three additional manifest fields.
 
 | Field | Verification |
 | --- | --- |
-| `writingRevision` | Full template revision of `template.dotx`, a [v4 writing snapshot](./STYLE_AND_OOXML.md#multi-body-masters-and-snapshots) with the same capabilities, document ID and exact style |
+| `writingRevision` | Full template revision of `template.dotx`, a [v4 or v5 writing snapshot](./STYLE_AND_OOXML.md#multi-body-masters-and-snapshots) with the same capabilities, document ID and exact style |
 | `documentHash` | SHA-256 of the canonical `doc.xml` bytes, including the final LF |
 | `assetHashes` | Sorted map of all live `assets/` member names to full SHA-256 digests, including shared assets once |
 

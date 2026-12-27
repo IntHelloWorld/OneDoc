@@ -41,8 +41,8 @@ const initial = state();
 const drain = () => enqueueRecoveryOp(async () => {});
 type Reply = OdPackagePayload & { multiBody: MultiBodySession };
 
-function reply({ fields = false, generation = 0, fork = false, dirty = false, changed = dirty }: {
-  fields?: boolean; generation?: number; fork?: boolean; dirty?: boolean; changed?: boolean;
+function reply({ fields = false, regions = false, generation = 0, fork = false, dirty = false, changed = dirty }: {
+  fields?: boolean; regions?: boolean; generation?: number; fork?: boolean; dirty?: boolean; changed?: boolean;
 } = {}): Reply {
   const instance = fork ? 5 : 0;
   const hex = (i: number) => String(i).padStart(32, "0");
@@ -86,12 +86,13 @@ function reply({ fields = false, generation = 0, fork = false, dirty = false, ch
     multiBody: { key, dirty, policy, canUndo: false, canRedo: false, selection: [] },
     diskRevision: key.diskRevision,
     manifest: {
-      format: MULTI_BODY_FORMAT, schemaVersion: 1, docId: id, updatedAt: doc.updatedAt, title: doc.title,
+      format: MULTI_BODY_FORMAT, schemaVersion: regions ? 2 : 1, docId: id, updatedAt: doc.updatedAt, title: doc.title,
       templateId: profile.id, templateName: profile.name, templateHash: "template-hash",
-      requiredCapabilities: fields ? ["multi-body-v1", "inline-fields-v1"] : ["multi-body-v1"],
+      requiredCapabilities: regions ? ["multi-body-v1", "native-regions-v1"] : fields ? ["multi-body-v1", "inline-fields-v1"] : ["multi-body-v1"],
     },
     nativeTemplate: {
       id: profile.id, profile, name: profile.name, sourceKind: "multibody_writing",
+      ...(regions && { slotMeta: { kind: "bodyTag" as const, hasPrefix: false, hasSuffix: true, slotSectionIndex: 0 } }),
       templateRevision: key.writingRevision, shellHash: "shell", category: "custom",
       description: "", roleMap: {}, warnings: [], fonts: [],
     },
@@ -131,8 +132,9 @@ afterEach(async () => {
 });
 
 describe("checked multi-body writing sessions", () => {
-  it.each([false, true])("restores checked XML and only offers targeted editors, fields=%s", async fields => {
-    const p = reply({ fields });
+  it.each(["plain", "fields", "regions"])("restores checked XML and only offers targeted editors for %s", async mode => {
+    const fields = mode === "fields";
+    const p = reply({ fields, regions: mode === "regions" });
     await open(p);
     expect(state().document).toEqual(p.document);
     expect(state().odDocXml).toEqual(p.docXml);
@@ -158,11 +160,29 @@ describe("checked multi-body writing sessions", () => {
     expect(container.querySelector("textarea,[contenteditable=true]")).toBeNull();
     expect(screen.getAllByLabelText("编辑段落")).toHaveLength(2);
     expect(sections[1].querySelector("button")).toBeNull();
+    if (mode === "regions") expect(screen.queryByLabelText("检查模板更新")).toBeNull();
     expect(screen.queryByRole("tablist")).toBeNull();
     fireEvent.click(screen.getByLabelText("更多导出格式"));
     expect(screen.getByText("导出 .docx")).toBeTruthy();
     expect(screen.getByText("导出 PDF")).toBeTruthy();
     expect(screen.getAllByRole("menuitem")).toHaveLength(2);
+  });
+
+  it("binds native regions to the exact capability list, version and slot", async () => {
+    const previous = state().document;
+    for (const mutate of [
+      (p: Reply) => { p.manifest.schemaVersion = 1; },
+      (p: Reply) => { p.manifest.requiredCapabilities = ["multi-body-v1"]; },
+      (p: Reply) => { p.manifest.requiredCapabilities!.reverse(); },
+      (p: Reply) => { delete p.nativeTemplate!.slotMeta; },
+    ]) {
+      const p = reply({ regions: true });
+      mutate(p);
+      await open(p);
+      expect(state().document).toBe(previous);
+    }
+    await open(reply({ regions: true, fields: true }));
+    expect(state().document).toBe(previous);
   });
 
   it("refuses missing, forged and contradictory evidence before publishing state", async () => {

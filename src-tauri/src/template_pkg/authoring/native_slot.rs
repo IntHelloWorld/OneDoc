@@ -24,6 +24,7 @@ mod links;
 mod markup;
 mod numbering;
 mod pictures;
+pub(crate) mod regions;
 mod stories;
 mod styles;
 #[cfg(test)]
@@ -155,7 +156,7 @@ pub(super) fn validate(shell: &SanitizedDotxShell) -> Result<Option<(String, Str
 fn check_source(
     xml: &str,
     has_solid_background: bool,
-    selected: std::ops::Range<usize>,
+    selected: &[Range<usize>],
 ) -> Result<(), String> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().expand_empty_elements = true;
@@ -198,7 +199,7 @@ fn check_source(
                     brace = false;
                 }
                 if matches!(e.local_name().as_ref(), b"bookmarkStart" | b"bookmarkEnd")
-                    && (depth < 2 || selected.contains(&(index - 1)))
+                    && (depth < 2 || selected.iter().any(|span| span.contains(&(index - 1))))
                 {
                     return Err("写作区含有无法转为正文的书签".into());
                 }
@@ -337,11 +338,12 @@ fn check_package(entries: &[SafeZipEntry], shell: &SanitizedDotxShell) -> Result
 }
 
 fn check_extraction(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-    shell: &SanitizedDotxShell,
+    selection: &CheckedNativeSpans<'_>,
+    shell: &mut SanitizedDotxShell,
 ) -> Result<(), String> {
+    let bytes = selection.bytes();
+    let (first, later) = selection.spans().split_first().ok_or(INVALID)?;
+    let (start, end) = (first.start, first.end);
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let parts = read_archive_ordered_entries_safely(&mut zip, ".docx", source_docx_zip_limits())?;
     check_package(&parts, shell)?;
@@ -350,20 +352,34 @@ fn check_extraction(
         .find(|entry| entry.name == DOC)
         .ok_or(INVALID)?;
     let xml = std::str::from_utf8(&doc.bytes).map_err(|e| e.to_string())?;
-    check_source(xml, shell.background.is_some(), start..end)?;
+    check_source(xml, shell.background.is_some(), selection.spans())?;
     let (_, _, children, section) = parse_raw_body_children(xml)?;
-    if end > children.len() || section.as_deref() != Some(&shell.sect_pr_xml) {
+    if children.len() != selection.report().total_top_level_children
+        || end > children.len()
+        || section.as_deref() != Some(&shell.sect_pr_xml)
+    {
         return Err("原生固定区需要可完整保留的末尾分节设置".into());
     }
     // A partial sanitization, rewritten TOC, inserted paragraph or removed
     // blank must fail even if a later read would accept the resulting XML.
+    let mut fixed_tail = String::new();
+    let mut remaining = later.iter().peekable();
     for (range, mut saved) in [
         (0..start, shell.prefix_xml.as_str()),
         (end..children.len(), shell.suffix_xml.as_str()),
     ] {
         for index in range {
             let raw = &children[index].1;
-            markup::check(raw, false).map_err(|e| format!("原稿正文第 {} 项：{e}", index + 1))?;
+            if remaining.peek().is_some_and(|span| span.end <= index) {
+                remaining.next();
+            }
+            if !remaining.peek().is_some_and(|span| span.contains(&index)) {
+                markup::check(raw, false)
+                    .map_err(|e| format!("原稿正文第 {} 项：{e}", index + 1))?;
+                if !later.is_empty() && index >= end {
+                    fixed_tail.push_str(raw);
+                }
+            }
             saved = saved
                 .strip_prefix(raw)
                 .ok_or_else(|| format!("无法原样保留正文第 {} 项", index + 1))?;
@@ -371,6 +387,11 @@ fn check_extraction(
         if !saved.is_empty() {
             return Err(INVALID.into());
         }
+    }
+    if !later.is_empty() {
+        // A v5 layout keeps the fixed children once. Later writing spans
+        // come only from the ordered converter, never the carrier shell.
+        shell.suffix_xml = fixed_tail;
     }
     Ok(())
 }
@@ -461,12 +482,25 @@ pub(crate) fn native_slot(
     start: usize,
     end: usize,
 ) -> Result<(SanitizedDotxShell, CheckedNativeSpans<'_>), String> {
+    let selection = CheckedNativeSpans::new(bytes, std::iter::once(start..end).collect())?;
+    let shell = extract(&selection)?;
+    Ok((shell, selection))
+}
+
+fn extract(selection: &CheckedNativeSpans<'_>) -> Result<SanitizedDotxShell, String> {
+    let bytes = selection.bytes();
+    let first = selection.spans().first().ok_or(INVALID)?;
+    let (start, end) = (first.start, first.end);
     let DirectSource {
         mut shell,
         sections,
     } = DirectSource::open(bytes)?;
-    let selection = CheckedNativeSpans::new(bytes, std::iter::once(start..end).collect())?;
-    if sections.inline.iter().any(|(i, _)| start < *i && *i <= end) {
+    if sections.inline.iter().any(|(i, _)| {
+        selection
+            .spans()
+            .iter()
+            .any(|r| r.start < *i && *i <= r.end)
+    }) {
         return Err("写作区包含分节符，请将分节段落保留在固定区".into());
     }
     let preceding = sections
@@ -480,7 +514,7 @@ pub(crate) fn native_slot(
     if retained.inline != sections.inline {
         return Err(INVALID.into());
     }
-    check_extraction(bytes, start, end, &checked)?;
+    check_extraction(selection, &mut checked)?;
     pictures::transfer(&mut shell, &mut checked)?;
     let mut physical = checked.slot_meta;
     physical.kind = TemplateSlotKind::BodyTag;
@@ -522,5 +556,5 @@ pub(crate) fn native_slot(
         }
     }
     direct_stories::validate(&shell)?;
-    Ok((shell, selection))
+    Ok(shell)
 }

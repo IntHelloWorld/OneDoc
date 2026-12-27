@@ -139,6 +139,10 @@ export interface StudioSourceRangeRequest {
   inputSha256: string;
   pdfSha256: string;
   children: number[];
+  /** Keep the current, verified selection for a later review in this session. */
+  retain?: true;
+  /** Native receipts for selections in this or previous print windows. */
+  retained?: string[];
 }
 
 export interface ConfirmStudioSourceRangeRequest {
@@ -148,12 +152,17 @@ export interface ConfirmStudioSourceRangeRequest {
   headingNumberingMode?: string;
 }
 
-export interface StudioSourceRangeReview {
-  reviewId: string;
+export interface StudioSourceRegion {
   startChildIdx: number;
   endChildIdxExclusive: number;
-  totalChildren: number;
   tables: number;
+}
+
+export interface StudioSourceRangeReview extends StudioSourceRegion {
+  reviewId: string;
+  totalChildren: number;
+  /** In document order when the review contains multiple regions. */
+  regions?: StudioSourceRegion[];
 }
 
 export interface StudioRangeRequest {

@@ -31,6 +31,7 @@ function ContinuousDocument({ instance, renderFields }: {
   renderFields: RenderMultiBodyFields;
 }) {
   const doc = useAppStore(s => s.document);
+  const nativeRegions = useAppStore(s => s.activeNativeTemplate?.slotMeta?.kind === "bodyTag");
   const [draft, setDraft] = useState<MultiBodyDraft>();
   function beginDraft(next: MultiBodyDraft) {
     useAppStore.getState().invalidatePendingFileSwitch();
@@ -73,7 +74,7 @@ function ContinuousDocument({ instance, renderFields }: {
           className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:text-slate-400">
           <Printer size={15} />打印
         </button>
-        <MultiBodyUpgrade disabled={!editable || !!draft || instance.dirty} />
+        {!nativeRegions && <MultiBodyUpgrade disabled={!editable || !!draft || instance.dirty} />}
         <button type="button" disabled={!editable} onClick={() => void save({ saveAs: true })}
           className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 disabled:text-slate-400">
           <FilePlus2 size={15} />另存为…

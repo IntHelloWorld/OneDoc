@@ -1,4 +1,4 @@
-//! Strict v4 master and writing packages. The v2 layout is an intermediate
+//! Strict v4 ordinary and v5 native multi-body packages. The v2 layout is an intermediate
 //! allowlist only. A writing package has no author graph or ordinary children.
 use super::{
     build_doc_props_custom_xml, compute_template_revision, escape_xml_text, pack_media, read_parts,
@@ -6,6 +6,7 @@ use super::{
     validate_custom_xml_extension_size, validate_managed_odtpl_bytes, xml, xml_part, Parts, CUSTOM,
     ITEM, MAX_DOTX_ARCHIVE_BYTES, ONEDOC_META_VERSION, ONEDOC_TEMPLATE_NS, PROPS,
 };
+use super::{regions::Regions, SanitizedDotxShell, TemplateSlotKind};
 use crate::models::{
     DocBlock, DocDocument, DotxMetadata, DotxTemplateEntry, MultiBodyPolicy, StudioFieldForm,
     StyleProfile,
@@ -22,7 +23,8 @@ pub(crate) use projection::{blank, embed, project};
 
 pub(crate) const MASTER: &str = "multibody_master";
 pub(crate) const WRITING: &str = "multibody_writing";
-const NS: &str = "urn:onedoc:template:v4";
+const TYPED: u32 = 4;
+const NATIVE: u32 = 5;
 const INVALID: &str = "[OD_PROTECTED] 多正文模板用途、版本或内容无效";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -131,6 +133,8 @@ impl MasterBody {
 struct Master {
     metadata: DotxMetadata,
     required_capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    native_regions_digest: Option<String>,
     body: MasterBody,
 }
 
@@ -140,12 +144,17 @@ struct Snapshot {
     metadata: DotxMetadata,
     layout_revision: String,
     required_capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    native_regions_digest: Option<String>,
     policy: MultiBodyPolicy,
     bindings: Bindings,
 }
 
-pub(crate) fn capabilities(fields: bool) -> Vec<String> {
+fn capabilities(fields: bool, native: bool) -> Vec<String> {
     let mut required = vec!["multi-body-v1".into()];
+    if native {
+        required.push("native-regions-v1".into());
+    }
     if fields {
         required.push("inline-fields-v1".into());
     }
@@ -166,14 +175,14 @@ impl Purpose {
         }
     }
 
-    fn envelope(self) -> (String, String) {
+    fn envelope(self, version: u32) -> (String, String) {
         let (purpose, tag) = match self {
             Self::Authoring => ("authoring", "masterJson"),
             Self::Writing => ("writing", "writingJson"),
         };
         (
             format!(
-                r#"<?xml version="1.0" encoding="UTF-8"?><onedocTemplate xmlns="{NS}" metaVersion="4" purpose="{purpose}"><{tag}>"#
+                r#"<?xml version="1.0" encoding="UTF-8"?><onedocTemplate xmlns="urn:onedoc:template:v{version}" metaVersion="{version}" purpose="{purpose}"><{tag}>"#
             ),
             format!("</{tag}></onedocTemplate>"),
         )
@@ -188,10 +197,12 @@ impl Purpose {
         let parts = read_parts(bytes)?;
         let item = xml(&parts, ITEM)?;
         validate_custom_xml_extension_size(item.as_bytes())?;
-        let (start, end) = self.envelope();
-        let raw = item
-            .strip_prefix(&start)
-            .and_then(|s| s.strip_suffix(&end))
+        let raw = [TYPED, NATIVE]
+            .into_iter()
+            .find_map(|version| {
+                let (start, end) = self.envelope(version);
+                item.strip_prefix(&start).and_then(|s| s.strip_suffix(&end))
+            })
             .ok_or(INVALID)?;
         let text = quick_xml::escape::unescape(raw).map_err(|_| INVALID)?;
         let parsed = serde_json::from_str(&text).map_err(|_| INVALID)?;
@@ -204,14 +215,18 @@ impl Purpose {
         metadata: &DotxMetadata,
         data: &impl Serialize,
     ) -> Result<Vec<u8>, String> {
-        let props = xml(&parts, PROPS)?.replace(ONEDOC_TEMPLATE_NS, NS);
+        let version = metadata.meta_version;
+        let props = xml(&parts, PROPS)?.replace(
+            ONEDOC_TEMPLATE_NS,
+            &format!("urn:onedoc:template:v{version}"),
+        );
         xml_part(&mut parts, PROPS, props.into_bytes());
         xml_part(
             &mut parts,
             CUSTOM,
-            build_doc_props_custom_xml(&[], &metadata.template_id, &metadata.shell_hash, 4)?,
+            build_doc_props_custom_xml(&[], &metadata.template_id, &metadata.shell_hash, version)?,
         );
-        let (start, end) = self.envelope();
+        let (start, end) = self.envelope(version);
         let json = serde_json::to_string(data).map_err(|_| INVALID)?;
         let item = format!("{start}{}{end}", escape_xml_text(&json)).into_bytes();
         validate_custom_xml_extension_size(&item)?;
@@ -220,9 +235,14 @@ impl Purpose {
     }
 
     // Discard every extra part before constructing the temporary style shell.
-    // The caller must then reconstruct and compare the entire v4 archive.
+    // The caller must then reconstruct and compare the entire archive.
     fn recover(self, parts: &Parts, meta: &DotxMetadata) -> Result<Vec<u8>, String> {
-        if meta.meta_version != 4 || meta.source_kind != self.kind() {
+        let kind = meta.slot_meta.as_ref().map(|s| &s.kind);
+        if !matches!(
+            (meta.meta_version, kind),
+            (TYPED, Some(TemplateSlotKind::StyleOnly)) | (NATIVE, Some(TemplateSlotKind::BodyTag))
+        ) || meta.source_kind != self.kind()
+        {
             return Err(INVALID.into());
         }
         let mut layout = meta.clone();
@@ -232,33 +252,50 @@ impl Purpose {
         write_sanitized_dotx_bytes(&shell, &layout)
     }
 
-    fn layout(self, bytes: &[u8]) -> Result<(Parts, DotxMetadata), String> {
+    fn layout(
+        self,
+        bytes: &[u8],
+    ) -> Result<(Parts, DotxMetadata, Option<SanitizedDotxShell>), String> {
         let (shell, entry) = validate_managed_odtpl_bytes(bytes)?;
         let mut meta = shell.existing_meta.clone().ok_or(INVALID)?;
         if entry.source_kind != super::WRITING
             || entry.shell_refreshed == Some(true)
             || meta.custom_xml_item_id.is_some()
-            || meta.slot_meta.as_ref().is_none_or(|slot| {
-                slot.kind != crate::models::TemplateSlotKind::StyleOnly
-                    || slot.source_selection.is_some()
-                    || slot.native_toc.is_some()
-                    || slot.prefix_flow.is_some()
-                    || slot.suffix_flow.is_some()
-                    || slot.has_prefix
-                    || slot.has_suffix
-                    || slot.slot_section_index != 0
-            })
         {
             return Err(INVALID.into());
         }
+        let slot = meta.slot_meta.as_ref().ok_or(INVALID)?;
+        let native = match slot.kind {
+            TemplateSlotKind::StyleOnly
+                if slot.source_selection.is_none()
+                    && slot.native_toc.is_none()
+                    && slot.prefix_flow.is_none()
+                    && slot.suffix_flow.is_none()
+                    && !slot.has_prefix
+                    && !slot.has_suffix
+                    && slot.slot_section_index == 0 =>
+            {
+                false
+            }
+            // The v2 reader has already checked every native child,
+            // section and relationship, including the physical slot.
+            TemplateSlotKind::BodyTag
+                if slot.has_suffix
+                    && slot.source_selection.is_none()
+                    && slot.native_toc.is_none() =>
+            {
+                true
+            }
+            _ => return Err(INVALID.into()),
+        };
         super::strip_author_reports(&mut meta)?;
         // Never carry a private input ZIP or a caller-selected compression method.
         let mut canonical = shell;
         canonical.existing_item_id = None;
         let parts = super::assemble_dotx_zip_entries(&canonical, &meta)?;
-        meta.meta_version = 4;
+        meta.meta_version = if native { NATIVE } else { TYPED };
         meta.source_kind = self.kind().into();
-        Ok((parts, meta))
+        Ok((parts, meta, native.then_some(canonical)))
     }
 }
 
@@ -271,18 +308,25 @@ pub(crate) struct OpenMaster {
 }
 
 pub(super) fn has_master_header(item: &[u8]) -> bool {
-    item.starts_with(Purpose::Authoring.envelope().0.as_bytes())
+    [TYPED, NATIVE]
+        .into_iter()
+        .any(|version| item.starts_with(Purpose::Authoring.envelope(version).0.as_bytes()))
 }
 
 pub(crate) fn encode_master(shell: &[u8], body: &MasterBody) -> Result<Vec<u8>, String> {
     body.validate()?;
-    let (mut parts, metadata) = Purpose::Authoring.layout(shell)?;
+    let (mut parts, metadata, native) = Purpose::Authoring.layout(shell)?;
+    let regions = native
+        .as_ref()
+        .map(|s| Regions::master(s, body))
+        .transpose()?;
     for owner in &body.owners {
         metadata.profile.validate_layout_references(&owner.blocks)?;
     }
     let mut master = Master {
         metadata,
-        required_capabilities: capabilities(body.form.is_some()),
+        required_capabilities: capabilities(body.form.is_some(), regions.is_some()),
+        native_regions_digest: regions.map(|r| r.digest().into()),
         body: body.clone(),
     };
     pack_media(&mut parts, master.body.blocks_mut())?;
@@ -322,11 +366,19 @@ fn encode_snapshot(
     initial: &Projection,
     bindings: Bindings,
 ) -> Result<Vec<u8>, String> {
-    let (parts, metadata) = Purpose::Writing.layout(shell)?;
+    let (parts, metadata, native) = Purpose::Writing.layout(shell)?;
+    let regions = native
+        .as_ref()
+        .map(|s| Regions::writing(s, &initial.policy))
+        .transpose()?;
+    if let Some(r) = &regions {
+        r.verify(initial.doc.blocks.iter())?;
+    }
     let snapshot = Snapshot {
         metadata,
         layout_revision: compute_template_revision(shell),
-        required_capabilities: capabilities(initial.policy.form.is_some()),
+        required_capabilities: capabilities(initial.policy.form.is_some(), regions.is_some()),
+        native_regions_digest: regions.map(|r| r.digest().into()),
         policy: initial.policy.clone(),
         bindings,
     };
@@ -334,6 +386,7 @@ fn encode_snapshot(
 }
 
 pub struct OpenWriting {
+    regions: Option<Regions>,
     policy: MultiBodyPolicy,
     profile: StyleProfile,
     shell_bytes: Vec<u8>,
@@ -341,6 +394,22 @@ pub struct OpenWriting {
 }
 
 impl OpenWriting {
+    pub(crate) fn regions(&self) -> Option<&Regions> {
+        self.regions.as_ref()
+    }
+
+    pub(crate) fn capabilities(&self) -> Vec<String> {
+        capabilities(self.policy.form.is_some(), self.regions.is_some())
+    }
+
+    pub(crate) fn document_version(&self) -> u32 {
+        if self.regions.is_some() {
+            2
+        } else {
+            1
+        }
+    }
+
     pub(crate) fn seal_copy(
         &self,
         shell: &[u8],
@@ -376,6 +445,9 @@ impl OpenWriting {
         }
         self.profile.validate_layout_references(&doc.blocks)?;
         self.bindings.verify(&self.policy, doc, assets)?;
+        if let Some(regions) = &self.regions {
+            regions.verify(doc.blocks.iter())?;
+        }
         for bytes in assets.values() {
             crate::template_pkg::raster::validate_bytes(bytes)?;
         }
@@ -386,10 +458,15 @@ impl OpenWriting {
 pub(crate) fn open_writing(bytes: &[u8], revision: &str) -> Result<OpenWriting, String> {
     let (parts, snapshot): (_, Snapshot) = Purpose::Writing.read(bytes, revision)?;
     let shell_bytes = Purpose::Writing.recover(&parts, &snapshot.metadata)?;
-    let (parts, metadata) = Purpose::Writing.layout(&shell_bytes)?;
+    let (parts, metadata, native) = Purpose::Writing.layout(&shell_bytes)?;
+    let regions = native
+        .as_ref()
+        .map(|s| Regions::writing(s, &snapshot.policy))
+        .transpose()?;
     snapshot.bindings.validate()?;
     let snapshot = Snapshot {
-        required_capabilities: capabilities(snapshot.policy.form.is_some()),
+        required_capabilities: capabilities(snapshot.policy.form.is_some(), regions.is_some()),
+        native_regions_digest: regions.as_ref().map(|r| r.digest().into()),
         layout_revision: compute_template_revision(&shell_bytes),
         metadata,
         ..snapshot
@@ -398,6 +475,7 @@ pub(crate) fn open_writing(bytes: &[u8], revision: &str) -> Result<OpenWriting, 
         return Err(INVALID.into());
     }
     Ok(OpenWriting {
+        regions,
         policy: snapshot.policy,
         bindings: snapshot.bindings,
         profile: snapshot.metadata.profile,

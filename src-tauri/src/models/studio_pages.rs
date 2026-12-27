@@ -92,6 +92,10 @@ pub struct StudioSourceRangeRequest {
     pub input_sha256: String,
     pub pdf_sha256: String,
     pub children: Vec<usize>,
+    #[serde(default)]
+    pub retain: bool,
+    #[serde(default)]
+    pub retained: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -110,6 +114,16 @@ pub struct StudioSourceRangeReview {
     pub start_child_idx: usize,
     pub end_child_idx_exclusive: usize,
     pub total_children: usize,
+    pub tables: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<StudioSourceRegion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudioSourceRegion {
+    pub start_child_idx: usize,
+    pub end_child_idx_exclusive: usize,
     pub tables: usize,
 }
 

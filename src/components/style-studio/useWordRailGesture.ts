@@ -242,7 +242,7 @@ function bind(
     if (!measure()) return;
     const authoring = sheet.pages.every(page => page.identity.mode === "authoring");
     const editable = authoring && selection.editable && (!content?.nativeFixed ||
-      (selection.units.length === 1 && isNativeText(content.blocks[selection.units[0].owner.unit!.ordinal])));
+      (selection.units.length === 1 && isNativeText(content, content.blocks[selection.units[0].owner.unit!.ordinal])));
     if (editable && !viewer.canUse(sheet,selection)) return cancel("stale");
     const assignable = authoring && !!content && !content.nativeFixed && viewer.canAssign(sheet,selection,content);
     release();

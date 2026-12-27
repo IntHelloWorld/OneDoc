@@ -97,7 +97,7 @@ function actions(content: StudioDirectContent, feedback: RailFeedback) {
   if (!feedback.editable) return { hint: "无法确认文字位置或结构，请从页边选择可编辑的段落。" };
   try {
     const target = resolveDirectTarget(content,range);
-    if (content.nativeFixed) return isNativeText(target.block) && target.text
+    if (content.nativeFixed) return isNativeText(content, target.block) && target.text
       ? { target, hint: "按 Enter 编辑文字，保留原有版式。" }
       : { hint: "原稿划区模板只支持编辑段落和标题文字。" };
     const policy = content.protection;

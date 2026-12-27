@@ -3,8 +3,9 @@
 use super::{StudioFields, StudioSessionEntry, TemplateStudioSessionManager, STALE};
 use crate::models::{
     DocxBodyChildKind, DocxBodyStructureReport, StudioPageMode, StudioPagination,
-    StudioSourceRangeRequest as Request, StudioSourceRangeReview as Review, StudioWordLayout,
-    StudioWordOwner, StudioWordUnit, StudioWordUnitKind as Kind, StudioWordZone,
+    StudioSourceRangeRequest as Request, StudioSourceRangeReview as Review,
+    StudioSourceRegion as Region, StudioWordLayout, StudioWordOwner, StudioWordUnit,
+    StudioWordUnitKind as Kind, StudioWordZone,
 };
 use crate::template_pkg::inspect_native_boundaries;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,8 +39,15 @@ impl Member {
 pub(in crate::render_service::studio_session) struct SourcePrint {
     input: String,
     pdf: String,
+    environment: String,
     members: BTreeMap<usize, Member>,
-    pending: std::sync::Mutex<Option<Review>>,
+    pending: std::sync::Mutex<Option<Pending>>,
+}
+
+struct Pending {
+    review: Review,
+    retained: Vec<String>,
+    only_retained: bool,
 }
 
 impl SourcePrint {
@@ -50,6 +58,7 @@ impl SourcePrint {
         Some(Self {
             input: page.input_sha256.clone(),
             pdf: page.pdf_sha256.clone(),
+            environment: page.environment_sha256.clone(),
             members: members(page.layout.as_ref()?),
             pending: Default::default(),
         })
@@ -114,7 +123,81 @@ impl SourcePrint {
             end_child_idx_exclusive: end,
             total_children: total,
             tables,
+            regions: Vec::new(),
         })
+    }
+
+    // A retained selection is a witnessed cut, not a pending approval. Only
+    // the latest mapped window can authorize the complete ordered partition.
+    fn partition(
+        &self,
+        fields: &StudioFields,
+        req: &Request,
+        current: Option<Review>,
+        total: usize,
+    ) -> Result<Review, String> {
+        if req.retained.len() > 256 - usize::from(current.is_some()) {
+            return Err("一次最多选择 256 个写作区".into());
+        }
+        let records = fields.retained_ranges.lock().map_err(|_| STALE)?;
+        let mut all = Vec::new();
+        if let Some(review) = &current {
+            all.push(Region {
+                start_child_idx: review.start_child_idx,
+                end_child_idx_exclusive: review.end_child_idx_exclusive,
+                tables: review.tables,
+            });
+        }
+        for id in &req.retained {
+            let record = records
+                .get(id)
+                .filter(|r| {
+                    r.revision == req.field_revision
+                        && r.input == self.input
+                        && r.environment == self.environment
+                })
+                .ok_or("已选的写作区已失效，请移除后重新选择")?;
+            all.push(record.region.clone());
+        }
+        all.sort_by_key(|r| r.start_child_idx);
+        if all
+            .windows(2)
+            .any(|p| p[0].end_child_idx_exclusive >= p[1].start_child_idx)
+        {
+            return Err(
+                "写作区不能重复、重叠或相邻，请合并相邻选区，或在两个写作区之间保留固定内容".into(),
+            );
+        }
+        let first = all.first().ok_or(INCOMPLETE)?;
+        let mut review = current.unwrap_or_else(|| Review {
+            review_id: uuid::Uuid::new_v4().to_string(),
+            start_child_idx: first.start_child_idx,
+            end_child_idx_exclusive: first.end_child_idx_exclusive,
+            tables: first.tables,
+            total_children: total,
+            regions: vec![],
+        });
+        if all.len() > 1 {
+            review.regions = all;
+        }
+        Ok(review)
+    }
+
+    fn agreed(&self, req: &Request, review: &Review) -> Result<bool, String> {
+        let pending = self.pending.lock().map_err(|_| STALE)?;
+        // Discarding any referenced handle also retires this pending review.
+        Ok(!req.retain
+            && pending.as_ref().is_some_and(|p| {
+                p.review == *review
+                    && p.retained == req.retained
+                    && p.only_retained == req.children.is_empty()
+                    && (p.only_retained
+                        || req
+                            .children
+                            .iter()
+                            .copied()
+                            .eq(review.start_child_idx..review.end_child_idx_exclusive))
+            }))
     }
 }
 
@@ -263,11 +346,53 @@ impl TemplateStudioSessionManager {
             let print = printed()?;
             crate::render_service::studio_page_input::check_range_source(&fields.bytes)?;
             let report = inspect_native_boundaries(&fields.bytes)?;
-            let review = print.check(&req, &report)?;
-            if !Arc::ptr_eq(&print, &printed()?) {
+            let current_region = if req.children.is_empty() && !req.retain {
+                None
+            } else {
+                Some(print.check(&req, &report)?)
+            };
+            let guard = self.inner.lock().map_err(|_| STALE)?;
+            let active = current(
+                guard.sessions.get(&req.session_id).ok_or(STALE)?,
+                fields,
+                &req,
+            )?;
+            if !Arc::ptr_eq(&print, &active) {
                 return Err(STALE.into());
             }
-            *print.pending.lock().map_err(|_| STALE)? = Some(review.clone());
+            let review = print.partition(
+                fields,
+                &req,
+                current_region,
+                report.total_top_level_children,
+            )?;
+            let mut pending = print.pending.lock().map_err(|_| STALE)?;
+            if req.retain {
+                let mut records = fields.retained_ranges.lock().map_err(|_| STALE)?;
+                if records.len() >= 256 {
+                    return Err("暂存写作区过多，请先移除不用的选区".into());
+                }
+                records.insert(
+                    review.review_id.clone(),
+                    super::super::fields::RetainedRange {
+                        revision: req.field_revision,
+                        input: print.input.clone(),
+                        environment: print.environment.clone(),
+                        region: Region {
+                            start_child_idx: review.start_child_idx,
+                            end_child_idx_exclusive: review.end_child_idx_exclusive,
+                            tables: review.tables,
+                        },
+                    },
+                );
+                *pending = None;
+            } else {
+                *pending = Some(Pending {
+                    review: review.clone(),
+                    retained: req.retained.clone(),
+                    only_retained: req.children.is_empty(),
+                });
+            }
             Ok(review)
         })
     }
@@ -289,13 +414,18 @@ impl TemplateStudioSessionManager {
         }
         if let Some(print) = &entry.source_print {
             let mut pending = print.pending.lock().map_err(|_| STALE)?;
-            if pending
-                .as_ref()
-                .is_some_and(|review| review.review_id == review_id)
-            {
+            if pending.as_ref().is_some_and(|p| {
+                p.review.review_id == review_id || p.retained.iter().any(|id| id == review_id)
+            }) {
                 *pending = None;
             }
         }
+        entry
+            .fields
+            .retained_ranges
+            .lock()
+            .map_err(|_| STALE)?
+            .remove(review_id);
         entry
             .fields
             .source_ranges
@@ -314,7 +444,6 @@ impl TemplateStudioSessionManager {
         let req = input.source;
         let review = input.review;
         self.with_fields(&req.session_id, req.field_revision, |fields| {
-            let span = review.start_child_idx..review.end_child_idx_exclusive;
             let print = {
                 let guard = self.inner.lock().map_err(|_| STALE)?;
                 current(
@@ -323,11 +452,18 @@ impl TemplateStudioSessionManager {
                     &req,
                 )?
             };
-            if print.pending.lock().map_err(|_| STALE)?.as_ref() != Some(&review)
-                || !req.children.iter().copied().eq(span.clone())
-            {
+            if !print.agreed(&req, &review)? {
                 return Err(STALE.into());
             }
+            let spans: Vec<_> = if review.regions.is_empty() {
+                std::iter::once(review.start_child_idx..review.end_child_idx_exclusive).collect()
+            } else {
+                review
+                    .regions
+                    .iter()
+                    .map(|r| r.start_child_idx..r.end_child_idx_exclusive)
+                    .collect()
+            };
             let style = crate::render_service::studio_authoring::native_layout_key(
                 &input.effective_profile,
             );
@@ -335,7 +471,7 @@ impl TemplateStudioSessionManager {
                 fields,
                 input.effective_profile,
                 input.heading_numbering_mode.as_deref(),
-                span.clone(),
+                spans.clone(),
             )?;
             let guard = self.inner.lock().map_err(|_| STALE)?;
             let active = current(
@@ -343,23 +479,21 @@ impl TemplateStudioSessionManager {
                 fields,
                 &req,
             )?;
-            if !Arc::ptr_eq(&print, &active) {
+            if !Arc::ptr_eq(&print, &active) || !print.agreed(&req, &review)? {
                 return Err(STALE.into());
             }
             let mut pending = print.pending.lock().map_err(|_| STALE)?;
             let mut receipts = fields.source_ranges.lock().map_err(|_| STALE)?;
-            if pending.as_ref() != Some(&review) {
-                return Err(STALE.into());
-            }
             if receipts.len() >= 256 {
                 return Err("本次会话选区记录已满，请保存模板后重新打开".into());
             }
             let token = uuid::Uuid::new_v4().to_string();
+            let source_region_count = (spans.len() > 1).then_some(spans.len());
             receipts.insert(
                 token.clone(),
                 super::super::fields::ConfirmedSourceRange {
                     review_id: review.review_id,
-                    span,
+                    spans,
                     style,
                     mode: input.heading_numbering_mode,
                 },
@@ -368,6 +502,7 @@ impl TemplateStudioSessionManager {
             Ok(crate::models::StudioDirectChanges {
                 base_hash,
                 source_range: Some(token),
+                source_region_count,
                 operations: vec![],
             })
         })

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::common::xml::attr_val;
 use crate::models::{DocBlock, DocDocument, FieldCacheHints, MultiBodyOwner, MultiBodyPolicy};
-use crate::template_pkg::authoring::multi_body::OpenWriting;
+use crate::template_pkg::authoring::{multi_body::OpenWriting, regions::Regions};
 use crate::template_pkg::validate_managed_odtpl_bytes;
 use quick_xml::{events::Event, Reader};
 use std::collections::{HashMap, HashSet};
@@ -51,6 +51,62 @@ pub struct BlockPlacement {
     pub anchor_child: Option<usize>,
 }
 
+/// Native children are length-preserving substitutions, never post-build
+/// patches. Numbering, bookmarks and relationship allocation see one body.
+pub(super) fn interleave(
+    policy: &NativeTocPolicy<'_>,
+    shell: &crate::template_pkg::SanitizedDotxShell,
+    transformed: &mut super::field_emitter::TransformedShellXml,
+    doc: &DocDocument,
+    body: &mut super::body_emitter::BodyFragment,
+    ledger: &mut EmissionLedger,
+) -> Result<(), String> {
+    use super::body_emitter::BodyElement;
+    let regions = match policy {
+        NativeTocPolicy::ReadOnly(_, regions) | NativeTocPolicy::MultiBody { regions, .. } => {
+            *regions
+        }
+        NativeTocPolicy::Normal(_) => None,
+    };
+    let Some(regions) = regions else {
+        return Ok(());
+    };
+    if super::slot_plan::native_slot_meta(shell).is_none() {
+        return Err("原生写作区缺少受检版式".into());
+    }
+    regions.verify(doc.blocks.iter())?;
+    let [section] = body.sections.as_mut_slice() else {
+        return Err(INVALID.into());
+    };
+    if ledger.spans.len() != doc.blocks.len() {
+        return Err(INVALID.into());
+    }
+    for (block, span) in doc.blocks.iter().zip(&mut ledger.spans) {
+        if block.id() != span.block_id {
+            return Err(INVALID.into());
+        }
+        let Some(child) = regions.child(block.id()) else {
+            continue;
+        };
+        let [element @ BodyElement::RawXml(_)] = section
+            .elements
+            .get_mut(span.elem_range.clone())
+            .ok_or(INVALID)?
+        else {
+            return Err(INVALID.into());
+        };
+        *element = BodyElement::RawXml(child.xml.as_bytes().to_vec());
+        if child.table {
+            span.kind = "table".into();
+        }
+    }
+    // Native children now occupy their ledger positions. Keep section
+    // joins and resources but never print a second copy.
+    transformed.prefix_xml.clear();
+    transformed.suffix_xml.clear();
+    Ok(())
+}
+
 pub(crate) fn compile_multi_body(
     writing: &OpenWriting,
     doc: &DocDocument,
@@ -78,7 +134,11 @@ pub(crate) fn compile_multi_body(
             field_cache_hints: hints,
             ..Default::default()
         },
-        NativeTocPolicy::MultiBody { probe, outline },
+        NativeTocPolicy::MultiBody {
+            probe,
+            outline,
+            regions: writing.regions(),
+        },
     )?;
     // Read the actual packaged XML including the final bookmark pass. The
     // pre-assembly ledger alone cannot prove the number or shape of children.
@@ -89,7 +149,15 @@ pub(crate) fn compile_multi_body(
         .read_to_string(&mut xml)
         .map_err(|e| e.to_string())?;
     let mut pictures = pictures::PictureLinks::new(assets);
-    let placement = map_body(policy, doc, &ledger, &xml, mode, &mut pictures)?;
+    let placement = map_body(
+        policy,
+        doc,
+        &ledger,
+        &xml,
+        mode,
+        &mut pictures,
+        writing.regions(),
+    )?;
     pictures.verify(zip)?;
     Ok((bytes, placement, ledger))
 }
@@ -101,6 +169,7 @@ fn map_body(
     xml: &str,
     mode: BookmarkInjectionMode,
     pictures: &mut pictures::PictureLinks<'_>,
+    regions: Option<&Regions>,
 ) -> Result<BodyPlacement, String> {
     let mut body = split_direct_children(xml)?
         .children
@@ -128,7 +197,23 @@ fn map_body(
         }
         let emitted = children.get(span.elem_range.clone()).ok_or(INVALID)?;
         let mut anchor = span.anchor_elem;
-        if matches!(block, DocBlock::SectionBreak { .. }) {
+        // Native text belongs to the section which its paragraph closes.
+        // An ordinary SectionBreak block identifies the following section.
+        let mut section = section_properties.len();
+        if let Some(child) = regions.and_then(|r| r.child(block.id())) {
+            let [(tag, raw)] = emitted else {
+                return Err(INVALID.into());
+            };
+            if tag != if child.table { "tbl" } else { "p" }
+                || (mode == BookmarkInjectionMode::Disabled && raw != &child.xml)
+                || child.closes_section != raw.contains("<w:sectPr")
+            {
+                return Err(INVALID.into());
+            }
+            if child.closes_section {
+                section_properties.push(offset);
+            }
+        } else if matches!(block, DocBlock::SectionBreak { .. }) {
             if i == 0 {
                 if !emitted.is_empty() {
                     return Err(INVALID.into());
@@ -138,6 +223,7 @@ fn map_body(
                     return Err(INVALID.into());
                 }
                 section_properties.push(offset);
+                section = section_properties.len();
             } else {
                 return Err(INVALID.into());
             }
@@ -189,7 +275,7 @@ fn map_body(
         blocks.push(BlockPlacement {
             block_id: span.block_id.clone(),
             children: span.elem_range.clone(),
-            section: section_properties.len(),
+            section,
             anchor_child: anchor,
         });
     }

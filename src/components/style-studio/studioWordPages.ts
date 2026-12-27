@@ -360,6 +360,11 @@ export class StudioWordPages {
           throw new Error("页面内容与模板草稿不一致");
         }
         validateStudioOwners(directContent);
+        const changes = snapshot.directDraft.changes;
+        if (changes?.sourceRange && changes.sourceRegionCount !==
+            directContent.owners?.filter(owner => !owner.fixed).length) {
+          throw new Error("页面的可写区数量与原稿选择不一致，请重新确认。");
+        }
         validateStudioFields(directContent);
         validateExamples(directContent);
         const issue = validateTableLayouts(directContent.tableLayouts)

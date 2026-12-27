@@ -549,7 +549,7 @@ fn direct_contents_use_live_word_counters_instead_of_cached_or_application_label
     let compile = |doc: &DocDocument| {
         let probe = OnceLock::new();
         let (bytes, _) =
-            compile_read_only_native_docx(doc, &style, &shell, Some("native"), None, &probe)
+            compile_read_only_native_docx(doc, &style, &shell, Some("native"), None, &probe, None)
                 .unwrap();
         let NativeTocOrigin::Linked(pages) = probe.into_inner().unwrap() else {
             panic!()

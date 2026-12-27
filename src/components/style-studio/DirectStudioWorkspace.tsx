@@ -61,10 +61,10 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
   const profile = useMemo(() => master ? studio.draft : directDraftProfile(
     studio.draft, studio.baseTemplate, history.bodyEdited ? undefined : sourceBody,
   ), [studio.draft, studio.baseTemplate, master, history.bodyEdited, sourceBody]);
-  const saveCopy = master?.sourceKind === "multibody_master" || !!history.changes?.operations.some(o => o.type === "applyRange");
+  const saveCopy = master?.sourceKind === "multibody_master" || history.changes?.sourceRegionCount !== undefined || !!history.changes?.operations.some(o => o.type === "applyRange");
   const nativeFixed = !!history.changes?.sourceRange || !!page?.content.nativeFixed ||
-    (master?.sourceKind === "direct_master" && master.slotMeta?.kind === "bodyTag" &&
-      (master.slotMeta.hasPrefix || master.slotMeta.hasSuffix));
+    (master?.slotMeta?.kind === "bodyTag" && (master.sourceKind === "multibody_master" ||
+      (master.sourceKind === "direct_master" && (master.slotMeta.hasPrefix || master.slotMeta.hasSuffix))));
   const closeReset = useStudioConfirmationFocus(resetting);
   const closeSettings = () => {
     setEditingPage(undefined);
@@ -199,7 +199,7 @@ export function DirectStudioWorkspace({ studio, master, onLegacy }: Props) {
                   <button type="button" className={UI_BTN_SECONDARY_CLS} data-testid="studio-source-range-pick"
                     disabled={busy} onClick={() => void pick(true)}><ScanLine size={16} />从原稿划区</button>
                 </div>
-                <p className="mt-3 text-xs leading-5 text-slate-500">只需部分内容可写？从原稿划区，先检查可写区及前后固定内容。</p>
+                <p className="mt-3 text-xs leading-5 text-slate-500">可在同页或不同页选多处正文，其余内容保留原稿版式。</p>
                 <button type="button" className="mt-5 text-xs text-slate-500 hover:text-slate-900"
                   data-testid="studio-legacy-mode" disabled={busy} onClick={legacy}>传统划区制模</button>
               </div>

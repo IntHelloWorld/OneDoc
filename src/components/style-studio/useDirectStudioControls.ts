@@ -53,7 +53,7 @@ function appendChanges(
     throw new Error("模板内容已更改，请重新选择。");
   }
   if ((changes?.sourceRange && !content.nativeFixed) || (content.nativeFixed && added.some(op =>
-    op.type !== "update" || !isNativeText(content.blocks[op.index]) || op.block.type !== content.blocks[op.index].type))) {
+    op.type !== "update" || !isNativeText(content, content.blocks[op.index]) || op.block.type !== content.blocks[op.index].type))) {
     throw new Error("当前草稿只支持修改可写区内的段落和标题文字。");
   }
   const operations = changes ? [...changes.operations, ...added] : added;

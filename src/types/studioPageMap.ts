@@ -180,6 +180,8 @@ export type StudioDirectOperation =
 
 export interface StudioDirectChanges {
   sourceRange?: string;
+  /** Supplied only for multiple native writing regions, checked against the receipt. */
+  sourceRegionCount?: number;
   baseHash: string;
   operations: StudioDirectOperation[];
 }

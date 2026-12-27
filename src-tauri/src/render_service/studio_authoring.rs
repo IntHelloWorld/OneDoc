@@ -122,11 +122,13 @@ pub(super) fn preflight_source_range(
     fields: &StudioFields,
     mut profile: StyleProfile,
     mode: Option<&str>,
-    range: std::ops::Range<usize>,
+    ranges: Vec<std::ops::Range<usize>>,
 ) -> Result<String, String> {
     profile.id = fields.direct_draft_id()?;
-    let prepared = build_master(fields, profile, mode, None, Some(range))?;
-    validate_master(&prepared.master)?;
+    let prepared = build_master(fields, profile, mode, None, Some(ranges))?;
+    if prepared.owners.is_none() {
+        validate_master(&prepared.master)?;
+    }
     Ok(prepared.base_hash)
 }
 
@@ -135,7 +137,7 @@ fn build_master(
     mut profile: StyleProfile,
     mode: Option<&str>,
     changes: Option<StudioDirectChanges>,
-    initial_range: Option<std::ops::Range<usize>>,
+    initial_range: Option<Vec<std::ops::Range<usize>>>,
 ) -> Result<PreparedMaster, String> {
     let draft_id = fields.direct_draft_id()?;
     let range = match changes.as_ref().and_then(|c| c.source_range.as_ref()) {
@@ -149,10 +151,16 @@ fn build_master(
                 .filter(|proof| {
                     proof.style == native_layout_key(&profile) && proof.mode.as_deref() == mode
                 })
-                .map(|proof| proof.span.clone())
+                .map(|proof| proof.spans.clone())
                 .ok_or("请重新确认原稿选区")?,
         ),
     };
+    if let Some(changes) = &changes {
+        let count = range.as_ref().filter(|spans| spans.len() > 1).map(Vec::len);
+        if changes.source_region_count != count {
+            return Err("原稿划区数量与确认结果不符，请重新选择".into());
+        }
+    }
     if range.is_none() && fields.source_first {
         return Err("请先确认原稿选区".into());
     }
@@ -163,6 +171,11 @@ fn build_master(
         return Err("标题编号策略无效".into());
     }
     style_store::validate_style_profile(&profile)?;
+    let (range, multiple) = match range {
+        Some(mut spans) if spans.len() == 1 => (spans.pop(), None),
+        Some(spans) => (None, Some(spans)),
+        None => (None, None),
+    };
     let mut caches = BTreeMap::new();
     let mut owners = None;
     let (shell, mut blocks, mut protection, mut form, mut example_ids) = match &fields.library {
@@ -182,6 +195,28 @@ fn build_master(
                 master.form,
                 master.example_ids,
             )
+        }
+        None if multiple.is_some() => {
+            super::check_print_source(&fields.bytes)?;
+            let spans = multiple.ok_or("原稿写作区已失效")?;
+            let checked = authoring::CheckedNativeSpans::new(&fields.bytes, spans)?;
+            let shell = authoring::regions::layout(&checked)?;
+            crate::docx_inspector::direct_page(&shell, &mut profile);
+            let groups = crate::docx_inspector::convert_for_review(
+                ReviewSource::Selected(&checked),
+                &mut profile,
+                &mut caches,
+                mode,
+            )?;
+            if !caches.is_empty() {
+                return Err("原生写作区不能包含自动目录".into());
+            }
+            let body = authoring::regions::partition(&checked, &shell, groups, &draft_id)?;
+            let partition = ownership::Ownership::from_body(&body);
+            let blocks: Vec<_> = body.owners.into_iter().flat_map(|o| o.blocks).collect();
+            let edges = partition.edges(&blocks);
+            owners = Some(partition);
+            (shell, blocks, edges, None, vec![])
         }
         None => {
             super::check_print_source(&fields.bytes)?;
@@ -257,6 +292,21 @@ fn build_master(
         .map(|(i, rows)| (blocks[i].id().to_owned(), rows))
         .collect();
     if let Some(changes) = changes {
+        if shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag {
+            if let Some(partition) = &owners {
+                let fixed: std::collections::HashSet<_> = partition
+                    .visible(&blocks)
+                    .into_iter()
+                    .filter(|o| o.fixed)
+                    .flat_map(|o| o.block_ids)
+                    .collect();
+                if changes.operations.iter().any(|op| matches!(op,
+                    crate::models::StudioDirectOperation::Update { id, .. } if fixed.contains(id)
+                )) {
+                    return Err("[OD_PROTECTED] 不能修改原生固定内容".into());
+                }
+            }
+        }
         if shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag
             && !changes.operations.iter().all(|op| {
                 matches!(op, crate::models::StudioDirectOperation::Update {block, ..}
@@ -428,6 +478,7 @@ fn representative_values(doc: &mut DocDocument, form: StudioFieldForm) -> Result
 
 pub(crate) struct CompiledMaster {
     starting: Option<StartingProof>,
+    regions: Option<authoring::regions::Regions>,
     pub owners: Option<Vec<crate::models::StudioRangeOwner>>,
     pub(super) shell: template_pkg::SanitizedDotxShell,
     numbering_mode: Option<String>,
@@ -450,6 +501,7 @@ struct StartingProof {
 
 fn print(
     starting: Option<&StartingProof>,
+    regions: Option<&authoring::regions::Regions>,
     doc: &DocDocument,
     profile: &StyleProfile,
     shell: &template_pkg::SanitizedDotxShell,
@@ -478,7 +530,7 @@ fn print(
         )?;
         (bytes, ledger)
     } else {
-        compile_read_only_native_docx(doc, profile, shell, mode, hints, &probe)?
+        compile_read_only_native_docx(doc, profile, shell, mode, hints, &probe, regions)?
     };
     Ok((
         bytes,
@@ -496,6 +548,7 @@ impl CompiledMaster {
     ) -> Result<(), String> {
         (self.bytes, self.ledger, self.origin) = print(
             self.starting.as_ref(),
+            self.regions.as_ref(),
             &self.doc,
             &self.effective_profile,
             &self.shell,
@@ -561,6 +614,16 @@ pub(crate) fn compile(
     };
     let authoring = view == StudioPageMode::Authoring;
     let mut starting = None;
+    let regions = match &owners {
+        Some(plan)
+            if view != StudioPageMode::Starting
+                && master.shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag =>
+        {
+            let body = plan.body(&master.blocks, &master.form, &master.example_ids)?;
+            Some(authoring::regions::Regions::master(&master.shell, &body)?)
+        }
+        _ => None,
+    };
     let visible = owners
         .as_ref()
         .filter(|_| authoring)
@@ -600,6 +663,7 @@ pub(crate) fn compile(
     }
     let (bytes, ledger, origin) = print(
         starting.as_ref(),
+        regions.as_ref(),
         &doc,
         &master.entry.profile,
         &master.shell,
@@ -609,6 +673,7 @@ pub(crate) fn compile(
     Ok(CompiledMaster {
         owners: visible,
         starting,
+        regions,
         shell: master.shell,
         numbering_mode: draft.heading_numbering_mode,
         origin,

@@ -209,8 +209,9 @@ export function WordTargetInspector({ viewer, state, locate, controls, placehold
         {controls ? "选择段落和文字" : "定位本页内容"}
       </button>)}
     </div>
-    {reviewSource && !preview && enabled && page?.identity.mode === "reference" &&
-      <SourceRangeReview sheet={sheet} feedback={feedback} draft={reviewSource} />}
+    {reviewSource && !preview &&
+      <SourceRangeReview available={enabled && page?.identity.mode === "reference"} sheet={sheet}
+        live={window => viewer.isLive(window)} feedback={feedback} draft={reviewSource} />}
     {active && page && <DirectContentEditor editor={active} sheet={sheet} feedback={feedback} editTrigger={editTrigger}
       emptyCurrent={() => viewer.state === state && (!sheet || viewer.isLive(sheet)) && raster.current?.contains(page.canvas) === true} />}
     <div data-testid="studio-word-raster" ref={raster} aria-busy={status === "loading"}

@@ -71,10 +71,14 @@ use zip::CompressionMethod;
 enum NativeTocPolicy<'a> {
     Normal(Option<&'a std::sync::OnceLock<NativeTocOrigin>>),
     MultiBody {
+        regions: Option<&'a crate::template_pkg::authoring::regions::Regions>,
         probe: Option<&'a std::sync::OnceLock<NativeTocOrigin>>,
         outline: &'a [crate::numbering::OwnedHeading],
     },
-    ReadOnly(&'a std::sync::OnceLock<NativeTocOrigin>),
+    ReadOnly(
+        &'a std::sync::OnceLock<NativeTocOrigin>,
+        Option<&'a crate::template_pkg::authoring::regions::Regions>,
+    ),
 }
 
 impl<'a> NativeTocPolicy<'a> {
@@ -85,7 +89,7 @@ impl<'a> NativeTocPolicy<'a> {
     fn probe(self) -> Option<&'a std::sync::OnceLock<NativeTocOrigin>> {
         match self {
             Self::Normal(probe) | Self::MultiBody { probe, .. } => probe,
-            Self::ReadOnly(probe) => Some(probe),
+            Self::ReadOnly(probe, _) => Some(probe),
         }
     }
 }
@@ -119,6 +123,7 @@ pub(crate) fn compile_read_only_native_docx(
     heading_numbering_override: Option<&str>,
     hints: Option<&FieldCacheHints>,
     probe: &std::sync::OnceLock<NativeTocOrigin>,
+    regions: Option<&crate::template_pkg::authoring::regions::Regions>,
 ) -> Result<(Vec<u8>, EmissionLedger), String> {
     native_shell::compile_with_toc_policy(
         doc,
@@ -132,7 +137,7 @@ pub(crate) fn compile_read_only_native_docx(
             bookmark_mode: BookmarkInjectionMode::Preview,
             ..Default::default()
         },
-        NativeTocPolicy::ReadOnly(probe),
+        NativeTocPolicy::ReadOnly(probe, regions),
     )
 }
 

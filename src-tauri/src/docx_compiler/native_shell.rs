@@ -390,7 +390,7 @@ pub(super) fn compile_with_toc_policy(
         ordered_list_count,
     )?;
 
-    let (has_toc, layout) = super::linked_toc::active_layout(shell, doc, toc.multi_body())?;
+    let (has_toc, layout) = super::linked_toc::active_layout(shell, doc, &toc)?;
     let toc_plan = plan_native_toc_styles(
         &working_styles,
         role_map.body.as_deref(),
@@ -437,7 +437,7 @@ pub(super) fn compile_with_toc_policy(
     };
     ctx.linked_toc = linked_toc.clone();
 
-    let (body, mut ledger) = emit_body_fragment_with_mode(
+    let (mut body, mut ledger) = emit_body_fragment_with_mode(
         doc,
         effective_style,
         base_dir,
@@ -445,7 +445,7 @@ pub(super) fn compile_with_toc_policy(
         &EmissionMode::StyleRef(Box::new(ctx)),
         options.field_cache_hints,
     )?;
-
+    super::multi_body::interleave(&toc, shell, &mut transformed, doc, &mut body, &mut ledger)?;
     let mut entries: BTreeMap<String, (Vec<u8>, CompressionMethod)> = BTreeMap::new();
     let mut overrides: BTreeMap<String, String> = BTreeMap::new();
     let mut exts = shell.media_exts.clone();
@@ -489,7 +489,7 @@ pub(super) fn compile_with_toc_policy(
             .as_deref()
             .is_some_and(|s| s.contains("evenAndOddHeaders"));
     let converged = options.field_cache_hints.is_some_and(|h| h.converged);
-    let settings_policy = if !has_toc || matches!(toc, super::NativeTocPolicy::ReadOnly(_)) {
+    let settings_policy = if !has_toc || matches!(toc, super::NativeTocPolicy::ReadOnly(..)) {
         UpdateFieldsPolicy::Preserve
     } else if converged || toc.multi_body() {
         UpdateFieldsPolicy::Strip

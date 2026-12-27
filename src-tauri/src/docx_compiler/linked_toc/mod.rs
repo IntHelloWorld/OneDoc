@@ -64,7 +64,7 @@ pub(super) struct LinkedToc {
 pub(super) fn active_layout<'a>(
     shell: &'a crate::template_pkg::SanitizedDotxShell,
     doc: &DocDocument,
-    multi_body: bool,
+    policy: &super::NativeTocPolicy<'_>,
 ) -> Result<(bool, Option<&'a NativeTocLayout>), String> {
     // A detached v4 shell has no retained TOC or authored row variants.
     // Use the compiler's own paragraph roles and link each row by instance ID.
@@ -75,8 +75,12 @@ pub(super) fn active_layout<'a>(
         levels: Vec::new(),
     };
     let layout = shell.managed_slot_meta().native_toc.as_ref();
-    if multi_body {
-        if layout.is_some() || !shell.prefix_xml.is_empty() || !shell.suffix_xml.is_empty() {
+    if let super::NativeTocPolicy::MultiBody { regions, .. } = policy {
+        // A v5 carrier consists exclusively of native children already
+        // bound to fixed block IDs. Neither version has a shell TOC.
+        if layout.is_some()
+            || (regions.is_none() && (!shell.prefix_xml.is_empty() || !shell.suffix_xml.is_empty()))
+        {
             return Err("多正文版式不能携带额外的固定内容或模板目录".into());
         }
         // Each field includes levels 1..=depth. A heading visible in the

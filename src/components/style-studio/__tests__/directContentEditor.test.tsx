@@ -97,7 +97,7 @@ function mappedSheet(seq: number, empty: boolean) {
 }
 
 function fixture(blocks: DocBlock[] = [paragraph,table,image], protection?: StudioDirectContent["protection"],
-  form?: StudioDirectContent["form"], nativeFixed?: boolean) {
+  form?: StudioDirectContent["form"], nativeFixed?: boolean, owners?: StudioDirectContent["owners"]) {
   const geometry = { top: 20, scale: 1, live: true, allowed: true };
   let port: HTMLDivElement;
   function refresh(seq: number, blocks: DocBlock[]): StudioWordPageState {
@@ -106,7 +106,7 @@ function fixture(blocks: DocBlock[] = [paragraph,table,image], protection?: Stud
     page.canvas.getBoundingClientRect = () => new DOMRect(50,geometry.top-(port?.scrollTop ?? 0),
       200*geometry.scale,240*geometry.scale);
     return { page, railWindow: blocks.length ? sheet : undefined, status: "ready", stale: false,
-      directContent: { baseHash: "fixture",blocks,protection,form,nativeFixed } };
+      directContent: { baseHash: "fixture",blocks,protection,form,nativeFixed,owners } };
   }
   let state = refresh(1,blocks);
   const viewer = {
@@ -161,6 +161,19 @@ const pair = {
 };
 
 describe("a writable slot within retained native material", () => {
+  it("keeps native fixed text out of the editor even when Word maps it as an editable line", () => {
+    const { click, port, commit } = fixture([paragraph,table,image],undefined,undefined,true,[
+      { id: "fixed", fixed: true, blockIds: [paragraph.id] },
+      { id: "body", fixed: false, blockIds: [table.id, image.id] },
+    ]);
+    click(40);
+    expect(port.dataset.editable).toBe("false");
+    expect(by("toolbar").querySelectorAll("button")).toHaveLength(0);
+    fireEvent.keyDown(port, { key: "Enter" });
+    expect(screen.queryByTestId("studio-edit-open")).toBeNull();
+    expect(commit).not.toHaveBeenCalled();
+  });
+
   it("allows heading text only and leaves tables, pictures and multi-block ranges read-only", () => {
     const heading: DocBlock = { id:"letter", type:"heading", level:2, text:"Item" };
     const { click,port,commit,viewer } = fixture([heading,table,image],undefined,undefined,true);

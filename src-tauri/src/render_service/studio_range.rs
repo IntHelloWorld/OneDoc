@@ -167,6 +167,11 @@ impl TemplateStudioSessionManager {
                 req.direct_draft.changes.clone(),
             )?;
             let master = &prepared.master;
+            if master.shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag {
+                return Err(
+                    "[OD_PROTECTED] 原生固定内容无法无损释放，请在原稿中重新选择写作区".into(),
+                );
+            }
             let body = ownership::current(
                 &prepared.base_hash,
                 prepared.owners.as_ref(),

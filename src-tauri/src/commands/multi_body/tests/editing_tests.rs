@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "native_regions_tests.rs"]
+mod native_regions;
+
 #[test]
 fn a_complete_new_drawing_is_reversible_across_save_and_recovery_but_not_detachable() {
     let temp = TempTestDir::new("edit-anchor");

@@ -27,9 +27,13 @@ export function check(payload: OdPackagePayload | null, path: string): asserts p
   if (!payload?.multiBody || !payload.nativeTemplate || !payload.diskRevision) throw new Error(INVALID);
   const { nativeTemplate: native, document: doc, manifest, templateSnapshot, assets } = payload;
   const { policy, key, dirty, recovery, recoveryIssue, canUndo, canRedo, selection, pending } = payload.multiBody;
+  const regions = native.slotMeta?.kind === "bodyTag";
   const capabilities = ["multi-body-v1"];
-  if (policy?.form) capabilities.push("inline-fields-v1");
-  if (manifest.format !== MULTI_BODY_FORMAT || manifest.schemaVersion !== 1 ||
+  if (regions) capabilities.push("native-regions-v1");
+  else if (policy?.form) capabilities.push("inline-fields-v1");
+  if (manifest.format !== MULTI_BODY_FORMAT || manifest.schemaVersion !== (regions ? 2 : 1) ||
+      (regions && (policy?.version !== 2 || policy.form !== undefined ||
+        policy.owners?.filter(o => o.kind === "writable").length < 2)) ||
       !deepEqual(manifest.requiredCapabilities, capabilities) ||
       !key?.sessionId || !Number.isSafeInteger(key.generation) || key.generation < 0 ||
       !pathsEqual(path, payload.path) || key.path !== payload.path ||

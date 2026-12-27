@@ -488,7 +488,13 @@ export function createTemplateEditActions(
       }
       const before = get();
       const existing = before.dotxTemplates.find(item => item.id === request.templateId);
-      const rangeChange = !!request.directChanges?.operations.some(o => o.type === "applyRange");
+      const count = request.directChanges?.sourceRegionCount;
+      const nativeRegions = count !== undefined;
+      if (nativeRegions && (!request.directChanges?.sourceRange || !Number.isSafeInteger(count) ||
+          count < 2 || count > 256)) {
+        return { result: null, error: "多处可写区尚未核对，请返回原稿重新选择。" };
+      }
+      const rangeChange = nativeRegions || !!request.directChanges?.operations.some(o => o.type === "applyRange");
       const fromMulti = before.dotxTemplates.some(item => item.sourceKind === "multibody_master" &&
         (item.id === request.effectiveProfile.id || item.id === request.sourceNativeTemplateId));
       if (existing?.sourceKind === "multibody_master" ||
@@ -547,6 +553,7 @@ export function createTemplateEditActions(
       // Only the library update can follow the caller into another session.
       const sameTarget = switchSeq === ctx.openSwitchSeq && sameStudioTarget(before, latest);
       if (Boolean(request.directAuthoring) !== isProjectionMaster(res.entry) ||
+          (nativeRegions && (res.entry.sourceKind !== "multibody_master" || res.entry.slotMeta?.kind !== "bodyTag")) ||
           (res.entry.sourceKind === "multibody_master" && !(fromMulti || rangeChange)) ||
           (fromMulti && !rangeChange && res.entry.sourceKind !== "multibody_master") ||
           ((rangeChange || fromMulti) && before.dotxTemplates.some(item => item.id === res.entry.id)) ||

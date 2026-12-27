@@ -6,6 +6,9 @@ use crate::models::{
 use crate::style_store::presets::preset_modern_report;
 use uuid::Uuid;
 
+#[path = "studio_source_regions_tests.rs"]
+mod native_regions;
+
 #[test]
 fn source_first_keeps_only_an_in_memory_snapshot_and_structural_metadata() {
     let tmp = crate::test_support::TempTestDir::new("source-open");
@@ -117,6 +120,8 @@ fn fixture() -> (Request, SourcePrint, Vec<u8>) {
         input_sha256: "1".repeat(64),
         pdf_sha256: "2".repeat(64),
         children: vec![1, 2],
+        retain: false,
+        retained: vec![],
     };
     let doc = DocDocument {
         id: "sample".into(),
@@ -138,6 +143,7 @@ fn fixture() -> (Request, SourcePrint, Vec<u8>) {
     let bytes = crate::docx_compiler::compile_docx_bytes(&doc, &preset_modern_report()).unwrap();
     let print = SourcePrint {
         pending: Default::default(),
+        environment: "3".repeat(64),
         input: request.input_sha256.clone(),
         pdf: request.pdf_sha256.clone(),
         members: members(&StudioWordLayout {
@@ -161,6 +167,7 @@ fn reviews_all_physical_members_and_rejects_split_or_displaced_content() {
             end_child_idx_exclusive: 3,
             total_children: 4,
             tables: 0,
+            regions: vec![],
         }
     );
     report.children[2].kind = DocxBodyChildKind::Table;

@@ -34,9 +34,11 @@ export function isFixed(content: StudioDirectContent, id: string): boolean {
 }
 
 /** Native material outside the writable slot is never an editable block. */
-export function isNativeText(block?: DocBlock) {
-  return block?.type === "heading" || block?.type === "title" || block?.type === "subtitle"
-    || (block?.type === "paragraph" && !block.artwork);
+export function isNativeText(content: StudioDirectContent, block?: DocBlock) {
+  if (!block || isFixed(content, block.id) || (content.owners &&
+      !content.owners.some(owner => !owner.fixed && owner.blockIds.includes(block.id)))) return false;
+  return block.type === "heading" || block.type === "title" || block.type === "subtitle"
+    || (block.type === "paragraph" && !block.artwork);
 }
 
 export function boundary(text: string, index: number) {

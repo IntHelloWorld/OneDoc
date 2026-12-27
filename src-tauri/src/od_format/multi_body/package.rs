@@ -91,8 +91,8 @@ fn encode(
     let xml = multi_body_to_xml(writing.policy(), doc)?.into_bytes();
     let manifest = Manifest {
         format: FORMAT.into(),
-        schema_version: 1,
-        required_capabilities: template::capabilities(writing.policy().form.is_some()),
+        schema_version: writing.document_version(),
+        required_capabilities: writing.capabilities(),
         doc_id: doc.id.clone(),
         title: doc.title.clone(),
         template_id: profile.id.clone(),
@@ -123,8 +123,8 @@ fn decode(mut entries: Assets, disk_revision: String) -> Result<CheckedDocument,
     let writing = template::open_writing(&snapshot, &manifest.writing_revision)?;
     let profile = writing.profile();
     if manifest.format != FORMAT
-        || manifest.schema_version != 1
-        || manifest.required_capabilities != template::capabilities(writing.policy().form.is_some())
+        || manifest.schema_version != writing.document_version()
+        || manifest.required_capabilities != writing.capabilities()
         || manifest.template_id != profile.id
         || manifest.template_name != profile.name
         || manifest.template_hash != compute_style_hash(profile)
@@ -304,6 +304,11 @@ impl CheckedDocument {
     ) -> Result<(), String> {
         self.with_current(|_| {
             let next = template::open_writing(snapshot, revision)?;
+            if self.writing.regions().is_some() || next.regions().is_some() {
+                return Err(
+                    "[OD_PROTECTED] 原生多写作区尚不支持升级模板，请从新模板另建文档".into(),
+                );
+            }
             if next.policy() != &initial.policy {
                 return Err(INVALID.into());
             }
@@ -388,8 +393,8 @@ impl CheckedDocument {
             disk_revision: self.disk_revision.clone(),
             manifest: OdManifest {
                 format: FORMAT.into(),
-                schema_version: 1,
-                required_capabilities: Some(template::capabilities(self.policy().form.is_some())),
+                schema_version: self.writing.document_version(),
+                required_capabilities: Some(self.writing.capabilities()),
                 doc_id: doc.id.clone(),
                 title: doc.title.clone(),
                 template_id: profile.id.clone(),

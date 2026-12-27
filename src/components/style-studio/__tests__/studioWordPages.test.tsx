@@ -352,6 +352,13 @@ describe("on-demand Studio Word pages", () => {
       expect(viewer.state.status).toBe(nativeFixed === true ? "ready" : "failed");
       expect(viewer.state.directContent?.nativeFixed).toBe(nativeFixed === true ? true : undefined);
     }
+    renderPages.mockResolvedValueOnce({ ...page, directContent:{ ...content, nativeFixed: true } });
+    const multi = {
+      ...direct, directDraft: { effectiveProfile: BUILTIN_STYLE_PRESETS[0],
+        changes: { baseHash, sourceRange: "issued", sourceRegionCount: 2, operations: [] } },
+    } as RenderStudioPagesRequest;
+    await viewer.refresh(multi);
+    expect(viewer.state.status).toBe("failed");
     viewer.close();
   });
 

@@ -59,6 +59,8 @@ pub struct StudioDirectProtection {
 pub struct StudioDirectChanges {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_range: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_region_count: Option<usize>,
     pub base_hash: String,
     pub operations: Vec<StudioDirectOperation>,
 }
