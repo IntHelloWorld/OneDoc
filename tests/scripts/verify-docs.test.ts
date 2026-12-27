@@ -274,6 +274,55 @@ describe("scripts/verify-docs.mjs", () => {
     });
   });
 
+  describe("INV-8 after archiving the last Epic", () => {
+    const header = "| ID | 任务名称与摘要 | 类型 | 状态 | 依赖 | 认领 / 分支 | 详情 |";
+    const separator = "| :--- | :--- | :---: | :---: | :--- | :--- | :--- |";
+    const board = [header, separator, ""].join("\n");
+    const archive = ".agent-tasks/archive/2026-12-E01-demo/EPIC.md";
+    const files = {
+      ".agent-tasks/README.md": "# Protocol\n",
+      ".agent-tasks/BOARD.md": board,
+      [archive]: "# E01 archived\n",
+    };
+
+    it("accepts a zero-row table with or without the empty active directory", () => {
+      withTempRepo(files, (root) => {
+        expect(checkInv8TaskWorkspace(root).errors).toEqual([]);
+        fs.mkdirSync(path.join(root, ".agent-tasks/active"));
+        expect(checkInv8TaskWorkspace(root).errors).toEqual([]);
+      });
+    });
+
+    it.each([
+      ["# Board\n", "missing master markdown table"],
+      ["| ID |\n" + separator, "header mismatch"],
+      [header, "invalid markdown table separator"],
+      [header + "\n\n", "invalid markdown table separator"],
+      [header + "\n| --- |", "invalid markdown table separator"],
+      [header + "\n" + separator + " --- |", "invalid markdown table separator"],
+      [board + "E02 | Next | Epic | PLANNING | - | - | -", "missing leading pipe"],
+      [
+        board + "| E02 | Next | Epic | PLANNING | - | - | [Next](./active/E02-next/EPIC.md) |",
+        "active/ directory is missing",
+      ],
+    ])("rejects an invalid or nonempty board without active/ (case %#)", (text, reason) => {
+      withTempRepo({ ...files, ".agent-tasks/BOARD.md": text }, (root) => {
+        expect(checkInv8TaskWorkspace(root).errors).toContainEqual(expect.stringContaining(reason));
+      });
+    });
+
+    it.each([
+      [".agent-tasks/active", "file", "active must be a directory"],
+      [".agent-tasks/active/.gitkeep", "", "loose file forbidden"],
+      [".agent-tasks/active/E02-next/EPIC.md", "# E02", "has no Epic row"],
+      [archive, "[Missing](./missing.md)", "broken link"],
+    ])("still checks %s on an empty board", (file, text, reason) => {
+      withTempRepo({ ...files, [file]: text }, (root) => {
+        expect(checkInv8TaskWorkspace(root).errors).toContainEqual(expect.stringContaining(reason));
+      });
+    });
+  });
+
   it("INV-8 validates board bijection, PLANNING stubs, archive deps, and [spike] DONE", () => {
     withTempRepo(
       {

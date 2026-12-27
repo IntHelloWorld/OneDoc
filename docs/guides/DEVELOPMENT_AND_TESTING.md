@@ -121,6 +121,8 @@ Per [ADR-0010](../adr/0010-security-boundaries-and-image-policy.md), this reposi
 | `npm run build` | Builds Sidecar, verifies frontend `tsc --noEmit`, and runs `vite build` |
 | `npm run tauri build` | Builds Windows desktop executables/installers (note Known Limitation on host `node` Sidecar runtime in [OVERVIEW.md](../architecture/OVERVIEW.md)) |
 
+Git omits empty directories. After the last Epic is archived, `INV-8` allows `.agent-tasks/active/` to be absent only when the board retains its required header and seven-column separator with no task rows. Archive links are still checked.
+
 ### 2.1 Selecting tests during development
 
 Run `npm run verify:changed` while iterating. [The planner](../../scripts/verify/changed.mjs) uses the merge base with local `main` on a task branch and the local `origin/main` ref on `main`. Without the remote ref, `main` uses `HEAD`. No fetch occurs. Use `npm run verify:changed -- --base HEAD --dry-run` to preview only local edits. All comparisons include staged, unstaged and non-ignored untracked paths. A missing base fails explicitly. An empty diff reports no work.

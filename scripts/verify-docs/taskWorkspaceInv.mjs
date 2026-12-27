@@ -52,7 +52,6 @@ function parseSingleBoardTable(boardText, errors) {
   let inFence = false;
   let tableCount = 0;
   let inTable = false;
-  let sawSeparator = false;
   const rows = [];
 
   for (let i = 0; i < lines.length; i += 1) {
@@ -66,16 +65,15 @@ function parseSingleBoardTable(boardText, errors) {
 
     const trimmed = raw.trim();
     if (!trimmed.startsWith("|")) {
-      if (inTable) {
-        inTable = false;
-        sawSeparator = false;
+      if (inTable && trimmed.includes("|")) {
+        errors.push(`INV-8: .agent-tasks/BOARD.md:${lineNum} table row missing leading pipe`);
       }
+      inTable = false;
       continue;
     }
 
     if (!inTable) {
       inTable = true;
-      sawSeparator = false;
       tableCount += 1;
       if (tableCount > 1) {
         errors.push(
@@ -87,16 +85,14 @@ function parseSingleBoardTable(boardText, errors) {
           `INV-8: .agent-tasks/BOARD.md:${lineNum} header mismatch (expected "${BOARD_EXPECTED_HEADER}")`
         );
       }
-      continue;
-    }
-
-    if (!sawSeparator) {
-      if (!/^\|(?:\s*:?-+:?\s*\|)+$/.test(trimmed)) {
+      const separator = lines[i + 1]?.trim();
+      if (!separator || !/^\|(?:\s*:?-+:?\s*\|){7}$/.test(separator)) {
         errors.push(
-          `INV-8: .agent-tasks/BOARD.md:${lineNum} invalid markdown table separator`
+          `INV-8: .agent-tasks/BOARD.md:${lineNum + 1} invalid markdown table separator (expected 7 columns)`
         );
+      } else {
+        i += 1;
       }
-      sawSeparator = true;
       continue;
     }
 
@@ -194,13 +190,14 @@ export function checkInv8TaskWorkspace(repoRoot) {
       errors.push(`INV-8: .agent-tasks/${label} is missing`);
     }
   }
-  if (!fs.existsSync(activeAbs) || !fs.statSync(activeAbs).isDirectory()) {
-    errors.push("INV-8: .agent-tasks/active/ directory is missing");
+  const activeEntry = rootEntries.find((entry) => entry.name === "active");
+  if (activeEntry && !activeEntry.isDirectory()) {
+    errors.push("INV-8: .agent-tasks/active must be a directory");
   }
 
   // 2. Scan active/ and archive/ directories
   const activeEpics = new Map();
-  if (fs.existsSync(activeAbs) && fs.statSync(activeAbs).isDirectory()) {
+  if (activeEntry?.isDirectory()) {
     for (const entry of fs.readdirSync(activeAbs, { withFileTypes: true })) {
       if (!entry.isDirectory()) {
         errors.push(
@@ -306,6 +303,10 @@ export function checkInv8TaskWorkspace(repoRoot) {
   const rows = fs.existsSync(boardAbs)
     ? parseSingleBoardTable(readUtf8Lf(boardAbs), errors)
     : [];
+  // Git omits the empty active/ directory after the last Epic is archived.
+  if (rows.length > 0 && !activeEntry) {
+    errors.push("INV-8: .agent-tasks/active/ directory is missing");
+  }
 
   const boardIds = new Set();
   const epicRows = new Map();
