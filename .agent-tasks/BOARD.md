@@ -37,7 +37,7 @@
 | `E14-T30` | `开放固定文字和表格中指定单元格的基础填写` | `[feat]` | `DONE` | `E14-T29` | `ce9d07a [feat] Bind independent text and cell fields in protected native Word regions` | [T30](./active/E14-direct-template-authoring/T30-feat-native-fields.md) |
 | `E14-T31` | `区分初始内容与仅供制模的示例，核对新建文档效果` | `[feat]` | `DONE` | `E14-T30` | `c3d8036 [feat] Keep author examples out of new documents from native Word templates` | [T31](./active/E14-direct-template-authoring/T31-feat-hybrid-proofs.md) |
 | `E14-T35` | `整合固定、填写和写作交互，完成四份模板的人工制模与复用` | `[feat]` | `DONE` | `E14-T28`, `E14-T31` | `317c1f8 [feat] Guide Word template authors through writing, field and fixed selections` | [T35](./active/E14-direct-template-authoring/T35-feat-studio-workflow.md) |
-| `E14-T37` | `解决 AI 读取整份固定区清单后无法填写和起草的问题` | `[fix]` | `TODO` | `E14-T35` | - | [T37](./active/E14-direct-template-authoring/T37-fix-agent-targets.md) |
+| `E14-T37` | `解决 AI 读取整份固定区清单后无法填写和起草的问题` | `[fix]` | `DONE` | `E14-T35` | `f97d064 [fix] Guide the writing Agent to editable targets in native Word forms` | [T37](./active/E14-direct-template-authoring/T37-fix-agent-targets.md) |
 | `E14-T36` | `用自然语言完成填写、分区写作、审阅和 Word 导出` | `[spike]` | `TODO` | `E14-T37` | - | [T36](./active/E14-direct-template-authoring/T36-spike-ai-writing.md) |
 | `E14-T23` | `回归模板复用、权限保护、示例隔离和独立导出` | `[test]` | `TODO` | `E14-T36` | - | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
 | `E14-T24` | `验收四份文档的制模、人工与 AI 写作及 Word 导出` | `[spike]` | `TODO` | `E14-T23` | - | [T24](./active/E14-direct-template-authoring/T24-spike-desktop-acceptance.md) |
