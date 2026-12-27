@@ -39,6 +39,30 @@ pub struct TableLayout {
         deserialize_with = "columns"
     )]
     pub column_twips: Option<Vec<u16>>,
+    /// Per-column Word tcW when every physical row has the same simple
+    /// cells and their preferred widths differ from the fixed grid.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "columns"
+    )]
+    pub preferred_cell_twips: Option<Vec<u16>>,
+    /// Resolve uncolored text against cell and paragraph shading, including
+    /// new text entered into a previously empty physical first row.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub auto_text_color: Option<bool>,
+    /// Preserve a source table's omitted justification instead of imposing
+    /// the centered placement used by authored layouts.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub inherit_alignment: Option<bool>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -235,6 +259,25 @@ pub struct CellStyle {
         deserialize_with = "present"
     )]
     pub paragraph_fill: Option<String>,
+    /// Physical spacing shared by every paragraph of this cell.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub before_twips: Option<u16>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub after_twips: Option<u16>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub line: Option<super::ParagraphLine>,
     /// Only the final paragraph mark of the physical cell, independent of its text.
     #[serde(
         default,
@@ -424,6 +467,9 @@ impl CellStyle {
         }
         apply(&mut self.fill, &delta.fill);
         apply(&mut self.paragraph_fill, &delta.paragraph_fill);
+        self.before_twips = delta.before_twips.or(self.before_twips);
+        self.after_twips = delta.after_twips.or(self.after_twips);
+        self.line = delta.line.or(self.line);
         self.end_mark_bold = delta.end_mark_bold.or(self.end_mark_bold);
         apply(&mut self.vertical_align, &delta.vertical_align);
         apply(&mut self.align, &delta.align);

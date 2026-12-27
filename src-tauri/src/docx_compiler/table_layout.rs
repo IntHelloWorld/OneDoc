@@ -148,9 +148,16 @@ pub(super) fn write_cell_paragraph(
     write_switch(w, "w:overflowPunct", cell.overflow_punct)?;
     write_switch(w, "w:autoSpaceDE", cell.auto_space_de)?;
     write_switch(w, "w:autoSpaceDN", cell.auto_space_dn)?;
+    Layout::write_spacing_values(
+        w,
+        spec,
+        cell.before_twips,
+        cell.after_twips,
+        cell.line,
+        None,
+    )?;
     if let Some(role) = spec {
         let layout = Layout::default();
-        layout.write_spacing(w, Some(role))?;
         layout.write_indent(w, Some(0.0), role.size_pt)?;
     }
     let align = cell

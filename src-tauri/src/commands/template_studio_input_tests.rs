@@ -129,6 +129,67 @@ fn explicit_resets_reject_unsupported_or_malformed_direct_flags() {
 }
 
 #[tokio::test]
+async fn cell_spacing_survives_direct_save_reopen_and_detached_export() {
+    let cell = |align, text| {
+        format!(
+            r#"<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="4422"/><w:tcBorders>
+        <w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/>
+        </w:tcBorders></w:tcPr><w:p><w:pPr>
+        <w:spacing w:lineRule="exact" w:line="560" w:before="0" w:after="0"/><w:jc w:val="{align}"/>
+        </w:pPr><w:r><w:rPr><w:b w:val="0"/><w:sz w:val="32"/></w:rPr>
+        <w:t>{text}</w:t></w:r></w:p></w:tc>"#
+        )
+    };
+    let table = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:type="auto" w:w="0"/><w:tblLayout w:type="fixed"/><w:tblLook w:val="04A0"/></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="5669"/><w:gridCol w:w="3175"/></w:tblGrid>
+        <w:tr>{}{}</w:tr></w:tbl>"#,
+        cell("left", "Start"),
+        cell("right", "End"),
+    );
+    let (_, bytes) = round_trip(&input(&table), false).await;
+    let doc = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
+    assert!(doc.contains(r#"<w:gridCol w:w="5669"/><w:gridCol w:w="3175"/>"#));
+    let table_props = doc
+        .split_once("<w:tblPr>")
+        .unwrap()
+        .1
+        .split_once("</w:tblPr>")
+        .unwrap()
+        .0;
+    assert!(!table_props.contains("<w:jc"));
+    let cells: Vec<_> = doc
+        .split("<w:tc>")
+        .skip(1)
+        .map(|s| s.split_once("</w:tc>").unwrap().0)
+        .collect();
+    assert_eq!(cells.len(), 2);
+    for (cell, align) in cells.iter().zip(["left", "right"]) {
+        assert!(cell.contains(r#"<w:tcW w:w="4422" w:type="dxa"/>"#));
+        assert!(cell.contains(&format!(r#"<w:jc w:val="{align}"/>"#)));
+        assert!(cell.contains(r#"<w:b w:val="0"/>"#));
+        assert!(cell.contains(r#"<w:color w:val="000000"/>"#));
+        assert_eq!(cell.matches("<w:spacing ").count(), 1);
+        assert!(cell
+            .contains(r#"<w:spacing w:before="0" w:after="0" w:line="560" w:lineRule="exact"/>"#));
+    }
+}
+
+#[tokio::test]
+async fn adjacent_plain_cell_runs_survive_direct_replay_with_automatic_color() {
+    let source=input("<w:tbl><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>");
+    let (_, bytes) = round_trip(&source, false).await;
+    let doc = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
+    let cell = doc.split_once("<w:tc>").unwrap().1;
+    assert!(cell.contains(">AB</w:t>"));
+    assert!(cell
+        .split_once("<w:r>")
+        .unwrap()
+        .1
+        .contains(r#"<w:color w:val="000000"/>"#));
+}
+
+#[tokio::test]
 async fn local_direct_replay() {
     let Some(path) = std::env::var_os("ONEDOC_DIRECT_INPUT") else {
         return;

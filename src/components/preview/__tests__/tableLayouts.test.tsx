@@ -17,12 +17,15 @@ const state = useAppStore.getState;
 const initial = state();
 const layout: TableLayout = {
   id: "compact", name: "紧凑表格", widthTwips: 1800, columnTwips: [600, 800, 400],
-  fixed: true, compactAfter: true, repeatHeader: false,
+  fixed: true, compactAfter: true, repeatHeader: false, autoTextColor: true, inheritAlignment: true,
   margins: { left: 120, top: 80 }, borders: { insideH: { size: 4 }, right: { size: 8 } },
   rowDefaults: { heightTwips: 480, heightRule: "exact", cell: { fill: "#ffeecc", align: "center" } },
   rows: [{ row: 1, style: { heightTwips: 0, cell: { fill: "none" } } }],
   cells: [
-    { row: 0, col: 0, style: { verticalAlign: "center", margins: { top: 0 }, paragraphFill: "#bbccdd" } },
+    { row: 0, col: 0, style: {
+      verticalAlign: "center", margins: { top: 0 }, paragraphFill: "#bbccdd",
+      beforeTwips: 0, afterTwips: 20, line: { rule: "exact", value: 560 },
+    } },
     { row: 1, col: 0, style: { borders: { bottom: { size: 16 } } } },
     { row: 1, col: 2, style: { fill: "#abcdef", paragraphFill: "#ffffff", align: "right" } },
   ],
@@ -174,6 +177,7 @@ describe("table layout selection in the editable preview", () => {
   it("shows narrow widths, the merged continuation edge, blank fills and inherited rows", () => {
     const card = openTable("compact");
     const grid = card.querySelector("table")!;
+    expect(grid.style.marginInline).not.toBe("auto");
     expect(grid.style.width).toBe("90pt");
     expect(grid.style.marginBottom).toBe("0.05pt");
     expect(Array.from(grid.querySelectorAll("col"), col => col.style.width)).toEqual(["30pt", "40pt", "20pt"]);
@@ -191,6 +195,12 @@ describe("table layout selection in the editable preview", () => {
     expect(head.querySelectorAll("p")).toHaveLength(2);
     expect(head.style.backgroundColor).toBe("#ffeecc");
     expect(head.querySelector("p")!.style.backgroundColor).toBe("#bbccdd");
+    expect(head.style.color).toBe("#000000");
+    head.querySelectorAll("p").forEach(p => {
+      expect(p.style.marginTop).toBe("0pt");
+      expect(p.style.marginBottom).toBe("1pt");
+      expect(p.style.lineHeight).toBe("28pt");
+    });
     const blank = rows[1].querySelector("td")!;
     expect(blank.querySelector("p > br")).toBeTruthy();
     expect(blank.style.textAlign).toBe("right");

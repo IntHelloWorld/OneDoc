@@ -3,8 +3,9 @@ import type {
   TableBorder, TableBorders, TableCellStyle, TableLayout, TableMargins, TableRowStyle, TableReuse, TableRunRule,
 } from "../../types/layouts";
 import { runTypographyError } from "../odxml/runTypography";
-import { isLayoutId, isLayoutName, MAX_LAYOUT_TWIPS } from "./headingLayouts";
+import { isLayoutId, isLayoutName, isParagraphLine, MAX_LAYOUT_TWIPS } from "./headingLayouts";
 import { isPlainObject } from "./pointer";
+import { parseHexRgb } from "./color";
 
 type Table = Extract<DocBlock, { type: "table" }>;
 export const MAX_TABLE_LAYOUTS = 32;
@@ -41,6 +42,9 @@ const cellStyle: Check = value => validFields<TableCellStyle>(value, {
   borders: edges => validFields(edges, outer),
   fill,
   paragraphFill: fill,
+  beforeTwips: twips,
+  afterTwips: twips,
+  line: isParagraphLine,
   verticalAlign: align => align === "top" || align === "center" || align === "bottom",
   align: align => align === "left" || align === "center" || align === "right" || align === "justify",
   endMarkBold: flag, wordWrap: flag, autoSpaceDE: flag, autoSpaceDN: flag, overflowPunct: flag,
@@ -101,6 +105,9 @@ const layoutChecks: Checks<Omit<TableLayout, "id" | "name">> = {
   reuse: validPattern,
   widthTwips: twips,
   columnTwips: validColumns,
+  preferredCellTwips: validColumns,
+  autoTextColor: flag,
+  inheritAlignment: flag,
   fixed: flag, repeatHeader: flag, compactAfter: flag,
   margins,
   borders: edges => validFields<TableBorders>(edges, { ...outer, insideH: border, insideV: border }),
@@ -134,8 +141,18 @@ export function validateTableLayouts(value: unknown): string | null {
         return `表格版式 “${name}” 的属性 “${key}” 无效`;
       }
     }
-    const pattern = settings.reuse as TableReuse | undefined;
-    if (pattern && !fitsColumns(pattern.columns, item as unknown as TableLayout)) {
+    const layout = item as unknown as TableLayout;
+    const { reuse: pattern, preferredCellTwips, columnTwips, fixed, widthTwips } = layout;
+    if (preferredCellTwips) {
+      const total = (widths: number[]) => widths.reduce((sum, n) => sum + n, 0);
+      if (!fixed || !columnTwips || preferredCellTwips.length !== columnTwips.length ||
+          preferredCellTwips.every((n, i) => n === columnTwips[i]) ||
+          total(preferredCellTwips) !== total(columnTwips) ||
+          (widthTwips && widthTwips !== total(columnTwips))) {
+        return "首选单元格宽度必须与固定网格列数、总宽相同，并具有独立的宽度分配";
+      }
+    }
+    if (pattern && !fitsColumns(pattern.columns, layout)) {
       return "可复用表格的行列数与版式不一致";
     }
   }
@@ -150,7 +167,21 @@ function fitsColumns(columns: number, layout: TableLayout) {
 export function fitsTableLayout(table: Table, layout: TableLayout): boolean {
   const columns = table.headers.length || table.rows[0]?.length;
   if (!columns) return false;
+  if (layout.preferredCellTwips && (table.grid?.rows?.length ||
+      table.grid?.cells?.some(c => c.colSpan !== undefined || c.rowSpan !== undefined))) return false;
   return fitsColumns(columns, layout);
+}
+
+/** Same relative luminance conversion and threshold as ooxml::color. */
+export function automaticCellTextColor(cell: TableCellStyle): string {
+  const fill = cell.paragraphFill && cell.paragraphFill !== "none" ? cell.paragraphFill : cell.fill;
+  const rgb = fill && parseHexRgb(fill);
+  if (!rgb) return "#000000";
+  const [r, g, b] = rgb.map(channel => {
+    const value = channel / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.4 ? "#FFFFFF" : "#000000";
 }
 
 export function resolveTableLayout(table: Table, layouts?: readonly TableLayout[]): TableLayout | undefined {

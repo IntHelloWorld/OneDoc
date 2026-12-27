@@ -19,6 +19,7 @@ import {
   isDefaultParagraphAlign,
   isRedundantRunColor,
   stripRedundantColorsFromRuns,
+  tableRoleColors,
 } from "./normalizer";
 import { escapeCdata, escapeXmlAttr, escapeXmlText } from "./xmlParser";
 
@@ -273,6 +274,7 @@ export function serializeBlock(
         block.headers.length,
         block.headerRuns?.length ?? 0
       );
+      const colors = tableRoleColors(block, profile);
       const serializeRow = (
         index: number,
         tag: "th" | "td",
@@ -285,8 +287,8 @@ export function serializeBlock(
           ["data-grid-after", row.after?.toString()],
         ]) : "";
         const defaultColor = tag === "th"
-          ? profile?.typography.tableHeader.color
-          : profile?.typography.tableCell.color;
+          ? colors?.tableHeader.color
+          : colors?.tableCell.color;
         const cols = Math.max(values.length, rich?.length ?? 0, headerCols);
         const parts: string[] = [];
         for (let col = 0; col < cols; col++) {

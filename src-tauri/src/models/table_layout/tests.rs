@@ -12,6 +12,75 @@ fn layout(body: Value) -> Value {
 }
 
 #[test]
+fn preferred_cell_widths_require_an_unmerged_rectangular_fixed_grid() {
+    let source = json!([layout(json!({
+        "columnTwips":[500,500],"preferredCellTwips":[400,600],"fixed":true
+    }))]);
+    let layouts = deserialize_layouts(&source).unwrap().unwrap();
+    assert_eq!(serde_json::to_value(&layouts).unwrap(), source);
+    for extra in [
+        json!({"columnTwips":null}),
+        json!({"inheritAlignment":null}),
+        json!({"autoTextColor":"true"}),
+        json!({"fixed":false}),
+        json!({"widthTwips":1100}),
+        json!({"preferredCellTwips":[500,500]}),
+        json!({"preferredCellTwips":[400,601]}),
+        json!({"preferredCellTwips":[1000]}),
+        json!({"preferredCellTwips":[0,1000]}),
+        json!({"preferredCellTwips":null}),
+        json!({"preferredCellTwips":[400,600.1]}),
+    ] {
+        let mut bad = source.clone();
+        bad[0]
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        assert!(deserialize_layouts(&bad).is_err());
+    }
+    for extra in [
+        json!({"rows":[{"row":1,"before":1}]}),
+        json!({"cells":[{"row":0,"col":0,"colSpan":2}]}),
+        json!({"cells":[{"row":0,"col":0,"rowSpan":2}]}),
+    ] {
+        let mut grid = extra;
+        grid["layoutRef"] = json!("rules-1");
+        let grid: TableGrid = serde_json::from_value(grid).unwrap();
+        assert!(resolve_table_layout(Some(&layouts), &grid, 2).is_err());
+    }
+}
+
+#[test]
+fn cell_spacing_inherits_each_property_and_rejects_bad_wire_values() {
+    let source = json!([layout(json!({
+        "rowDefaults":{"cell":{"beforeTwips":10,"afterTwips":31680,"line":{"rule":"auto","value":300}}},
+        "rows":[{"row":1,"style":{"cell":{"beforeTwips":0}}}],
+        "cells":[{"row":1,"col":0,"style":{"line":{"rule":"exact","value":560}}}]
+    }))]);
+    let layouts = deserialize_layouts(&source).unwrap().unwrap();
+    assert_eq!(serde_json::to_value(&layouts).unwrap(), source);
+    assert_eq!(
+        serde_json::to_value(layouts[0].cell_style(1, 0)).unwrap(),
+        json!({"beforeTwips":0,"afterTwips":31680,"line":{"rule":"exact","value":560}})
+    );
+    for bad in [
+        json!({"beforeTwips":null}),
+        json!({"afterTwips":-1}),
+        json!({"afterTwips":31681}),
+        json!({"line":null}),
+        json!({"line":["exact",560]}),
+        json!({"line":{"rule":"exact"}}),
+        json!({"line":{"rule":"auto","value":0}}),
+        json!({"line":{"rule":"exact","value":31681}}),
+        json!({"line":{"rule":"other","value":1}}),
+        json!({"line":{"rule":"auto","value":1,"raw":true}}),
+    ] {
+        let input = json!([layout(json!({"rowDefaults":{"cell":bad}}))]);
+        assert!(deserialize_layouts(&input).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn reusable_layout_round_trip_rejects_data_and_invalid_formatting() {
     let source = json!([layout(json!({
         "columnTwips":[200,400], "reuse":{"bodyRows":2,"columns":2,"runs":[

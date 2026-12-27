@@ -290,6 +290,13 @@ pub(crate) fn convert_for_review(
     let mut pkg = DocxPackage::from_snapshot(bytes)?;
     let xml = pkg.read_xml("word/document.xml")?.ok_or("缺少文档正文")?;
     let (doc, body, children, _) = parse_raw_body_children(&xml)?;
+    if doc
+        .iter()
+        .chain(&body)
+        .any(|(name, value)| name == "xmlns:w" && value != crate::ooxml::spec::W_NS)
+    {
+        return Err("无法核对正文的 Word 命名空间".into());
+    }
     if children.len() != report.total_top_level_children {
         return Err("无法核对原文全部内容".into());
     }

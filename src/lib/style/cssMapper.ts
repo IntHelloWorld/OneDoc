@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import type { DocBlock, RunTypography, TextRun } from "../../types/document";
-import type { HeadingLayout, ParagraphLayout } from "../../types/layouts";
+import type { HeadingLayout, ParagraphLayout, ParagraphSpacing } from "../../types/layouts";
 import type { HeadingNumbering, StyleProfile, TextStyleSpec } from "../../types/style";
 import type { ComputedHeadingDisplay } from "../numbering/planner";
 import { resolveParagraphLayout } from "./paragraphLayouts";
@@ -149,13 +149,23 @@ function indentCss(chars?: number, twips?: number, sign = 1) {
   if (twips !== undefined) return `${sign * twips / 20}pt`;
 }
 
-/** Approximate only. Word resolves grid fitting, script metrics and irregular tab stops. */
-export function paragraphLayoutCss(layout?: ParagraphLayout, blank = false): CSSProperties {
+export function paragraphSpacingCss(layout: ParagraphSpacing): CSSProperties {
   const css: CSSProperties = {};
-  if (blank) css.minHeight = "1lh";
-  if (!layout) return css;
   if (layout.beforeTwips !== undefined) css.marginTop = `${layout.beforeTwips / 20}pt`;
   if (layout.afterTwips !== undefined) css.marginBottom = `${layout.afterTwips / 20}pt`;
+  if (layout.line) {
+    const { rule, value } = layout.line;
+    css.lineHeight = rule === "auto" ? String(value / 240)
+      : rule === "exact" ? `${value / 20}pt` : `max(1em, ${value / 20}pt)`;
+  }
+  return css;
+}
+
+/** Approximate only. Word resolves grid fitting, script metrics and irregular tab stops. */
+export function paragraphLayoutCss(layout?: ParagraphLayout, blank = false): CSSProperties {
+  const css: CSSProperties = layout ? paragraphSpacingCss(layout) : {};
+  if (blank) css.minHeight = "1lh";
+  if (!layout) return css;
   const left = indentCss(layout.leftChars, layout.leftTwips);
   const right = indentCss(layout.rightChars, layout.rightTwips);
   const indent = indentCss(layout.firstLineChars, layout.firstLineTwips)
@@ -165,11 +175,6 @@ export function paragraphLayoutCss(layout?: ParagraphLayout, blank = false): CSS
   if (indent !== undefined) css.textIndent = indent;
   if (layout.align !== undefined) css.textAlign = layout.align;
   if (layout.fill !== undefined) css.backgroundColor = layout.fill === "none" ? "transparent" : layout.fill;
-  if (layout.line) {
-    const { rule, value } = layout.line;
-    css.lineHeight = rule === "auto" ? String(value / 240)
-      : rule === "exact" ? `${value / 20}pt` : `max(1em, ${value / 20}pt)`;
-  }
   if (layout.keepNext !== undefined) css.breakAfter = layout.keepNext ? "avoid" : "auto";
   if (layout.keepLines !== undefined) css.breakInside = layout.keepLines ? "avoid" : "auto";
   if (layout.widowControl !== undefined) css.widows = css.orphans = layout.widowControl ? 2 : 1;

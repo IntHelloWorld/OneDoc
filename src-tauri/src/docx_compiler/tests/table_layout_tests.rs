@@ -382,6 +382,24 @@ fn ordinary_separators_keep_their_spacing_before_text() {
 }
 
 #[test]
+fn named_cell_spacing_merges_role_defaults_once_and_respects_native_inheritance() {
+    use crate::docx_compiler::table_layout::write_cell_paragraph;
+    use crate::ooxml::xml_writer::{finish_writer, new_writer};
+    let style = style();
+    let cell = serde_json::from_value(json!({"beforeTwips":0})).unwrap();
+    for mapped in [true, false] {
+        let role = (!mapped).then_some(&style.typography.table_cell);
+        let mut w = new_writer();
+        write_cell_paragraph(&mut w, &cell, role, None, false).unwrap();
+        let xml = String::from_utf8(finish_writer(w).unwrap()).unwrap();
+        assert_eq!(xml.matches("<w:spacing ").count(), 1);
+        assert!(xml.contains(r#"w:before="0""#));
+        assert_eq!(xml.contains("w:after="), !mapped);
+        assert_eq!(xml.contains(r#"w:line="240" w:lineRule="auto""#), !mapped);
+    }
+}
+
+#[test]
 fn named_layout_keeps_native_table_bindings_and_manual_unbound_typography() {
     let source = wrap_document_xml("<w:p><w:r><w:t>{{body}}</w:t></w:r></w:p><w:sectPr/>");
     let styles = std::str::from_utf8(minimal_styles_xml()).unwrap().replace(

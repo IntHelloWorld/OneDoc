@@ -1,7 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import { parseLegacyCellRuns } from "../../lib/markdown/inlineRuns";
 import { buildFontFamily, specToCss } from "../../lib/style";
-import { resolveTableLayout, resolveTableStyles } from "../../lib/style/tableLayouts";
+import { paragraphSpacingCss } from "../../lib/style/cssMapper";
+import { automaticCellTextColor, resolveTableLayout, resolveTableStyles } from "../../lib/style/tableLayouts";
 import { resolveTableGrid, splitCellParagraphs } from "../../lib/tableGrid";
 import type { DocBlock, TableGridCell, TextRun } from "../../types/document";
 import type { TableBorder, TableBorders, TableCellStyle } from "../../types/layouts";
@@ -93,7 +94,7 @@ export function TableContent({ block, style, highlight, renderInput }: TableCont
     minWidth: renderInput ? colCount * 84 : undefined,
     borderCollapse: "collapse",
     tableLayout: named?.fixed === false ? "auto" : layout || weightSum > 0 ? "fixed" : undefined,
-    marginInline: named ? "auto" : undefined,
+    marginInline: named && !named.inheritAlignment ? "auto" : undefined,
     marginTop: "6pt",
     marginBottom: named?.compactAfter ? "0.05pt" : "10pt",
     borderTop: named ? "none" : outer,
@@ -142,12 +143,14 @@ export function TableContent({ block, style, highlight, renderInput }: TableCont
           const bottom = origin?.rowSpan
             ? styles?.cell(index + origin.rowSpan - 1, col).borders?.bottom : cell?.borders?.bottom;
           const cellStyle: CSSProperties = {
+            ...(named?.preferredCellTwips && { width: `${named.preferredCellTwips[col] / 20}pt` }),
             ...(layout && { whiteSpace: "pre-wrap", overflowWrap: "anywhere" }),
             fontFamily: buildFontFamily(typography),
             fontSize: `${typography.sizePt}pt`,
             fontWeight: header || named ? (typography.bold ? 700 : 400) : undefined,
             fontStyle: named && typography.italic ? "italic" : undefined,
-            color: header && !named ? headerColor : typography.color,
+            color: named?.autoTextColor && cell ? automaticCellTextColor(cell)
+              : header && !named ? headerColor : typography.color,
             textAlign: cell?.align ?? block.colAligns?.[col] ?? typography.align as CSSProperties["textAlign"],
             ...(origin && cell && layout
               ? cellBox(origin, cell, named?.borders, layout.rows.length, colCount, bottom)
@@ -170,7 +173,10 @@ export function TableContent({ block, style, highlight, renderInput }: TableCont
                 ? renderInput(origin, runs)
                 : paragraphs
                   ? paragraphs.map((paragraph, i) => (
-                      <p key={i} style={{ ...paragraphCss, backgroundColor: cell && fillCss(cell.paragraphFill) }}>
+                      <p key={i} style={{
+                        ...paragraphCss, ...(cell && paragraphSpacingCss(cell)),
+                        backgroundColor: cell && fillCss(cell.paragraphFill),
+                      }}>
                         {paragraph.some(run => run.text) ? renderRuns(paragraph, highlight) : <br />}
                       </p>
                     ))

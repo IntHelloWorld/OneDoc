@@ -9,7 +9,7 @@ use super::table_layout::{
 use crate::models::{
     resolve_table_layout, split_cell_paragraphs, StyleProfile, TableGrid, TableSlot, TextRun,
 };
-use crate::ooxml::color::{clean_hex, has_visible_color};
+use crate::ooxml::color::{clean_hex, has_visible_color, resolve_auto_color_for_bg};
 use crate::ooxml::spec::pt_to_twips;
 use crate::ooxml::xml_writer::{end_el, start_el, write_empty};
 fn parse_inline_markdown_runs(input: &str) -> Vec<TextRun> {
@@ -288,7 +288,9 @@ pub(super) fn emit_table_block(
             "w:tblW",
             &[("w:w", &total.to_string()), ("w:type", width_type)],
         )?;
-        write_empty(w, "w:jc", &[("w:val", "center")])?;
+        if layout.and_then(|l| l.inherit_alignment) != Some(true) {
+            write_empty(w, "w:jc", &[("w:val", "center")])?;
+        }
 
         if let Some(layout) = layout {
             write_table_options(w, layout)?;
@@ -491,7 +493,10 @@ pub(super) fn emit_table_block(
                     }
                     Some(TableSlot::Covered | TableSlot::Omitted) => continue,
                 };
-                let cw = col_twips[c..c + width].iter().sum::<i64>();
+                let cw = match layout.and_then(|l| l.preferred_cell_twips.as_deref()) {
+                    Some(preferred) => i64::from(preferred[c]),
+                    None => col_twips[c..c + width].iter().sum::<i64>(),
+                };
                 let col_align = col_aligns
                     .and_then(|a| a.get(c))
                     .map(String::as_str)
@@ -556,6 +561,17 @@ pub(super) fn emit_table_block(
                 } else {
                     vec![runs]
                 };
+                let auto_color = cell
+                    .as_ref()
+                    .filter(|_| layout.and_then(|l| l.auto_text_color) == Some(true))
+                    .map(|s| {
+                        resolve_auto_color_for_bg(
+                            s.paragraph_fill
+                                .as_deref()
+                                .filter(|&f| f != "none")
+                                .or(s.fill.as_deref()),
+                        )
+                    });
                 let paragraph_count = parts.len();
                 for (paragraph, part) in parts.into_iter().enumerate() {
                     start_el(w, "w:p", &[])?;
@@ -575,6 +591,9 @@ pub(super) fn emit_table_block(
                     for mut run in part {
                         if layout.is_some() && run.text.is_empty() {
                             continue;
+                        }
+                        if run.color.is_none() {
+                            run.color.clone_from(&auto_color);
                         }
                         if mapped_tbl_style.is_some() {
                             write_styleref_run(w, &run, (spec.size_pt - 1.0).max(8.5))?;

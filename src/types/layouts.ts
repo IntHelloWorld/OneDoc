@@ -1,13 +1,17 @@
 import type { RunTypography } from "./document";
 
-/** Omitted fields inherit. Chars use hundredths of a character, twips use 1/20 pt. */
-export interface ParagraphLayout {
-  id: string;
-  name: string;
+/** Independent overrides shared by ordinary paragraphs and table cells. */
+export interface ParagraphSpacing {
   beforeTwips?: number;
   afterTwips?: number;
   /** Use 240ths of a line for auto and twips for exact or minimum leading. */
   line?: { rule: "auto" | "atLeast" | "exact"; value: number };
+}
+
+/** Omitted fields inherit. Chars use hundredths of a character, twips use 1/20 pt. */
+export interface ParagraphLayout extends ParagraphSpacing {
+  id: string;
+  name: string;
   leftTwips?: number;
   rightTwips?: number;
   leftChars?: number;
@@ -55,7 +59,7 @@ export interface TableBorder {
 }
 export type TableBorders = Partial<Record<TableEdge | "insideH" | "insideV", TableBorder>>;
 
-export interface TableCellStyle {
+export interface TableCellStyle extends ParagraphSpacing {
   endMarkBold?: boolean;
   margins?: TableMargins;
   borders?: Pick<TableBorders, TableEdge>;
@@ -104,6 +108,10 @@ export interface TableLayout {
   reuse?: TableReuse;
   widthTwips?: number;
   columnTwips?: number[];
+  /** A uniform row of Word cell preferences for a fixed, unmerged grid. */
+  preferredCellTwips?: number[];
+  autoTextColor?: boolean;
+  inheritAlignment?: boolean;
   fixed?: boolean;
   repeatHeader?: boolean;
   compactAfter?: boolean;

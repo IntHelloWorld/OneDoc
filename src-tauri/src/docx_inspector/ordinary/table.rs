@@ -3,10 +3,11 @@
 //! separately so diagnostic defaults cannot authorize a lossy conversion.
 use super::super::outline::{ParsedTable, ParsedTableCell, ParsedTableRow};
 use super::super::table_import::import_structured_table;
-use crate::common::xml::{attr_val, local_name_str};
+use crate::common::xml::local_name_str;
 use crate::models::{
     validate_table_layouts, validate_table_references, Border, Borders, CellStyle, DocBlock,
-    Margins, RowStyle, StyleProfile, TableCellRule, TableLayout, TableRowRule,
+    Margins, ParagraphLine, ParagraphLineRule, RowStyle, StyleProfile, TableCellRule, TableLayout,
+    TableRowRule,
 };
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
@@ -20,7 +21,13 @@ struct Tag<'a> {
 
 impl Tag<'_> {
     fn attr(&self, key: &str) -> Option<String> {
-        attr_val(&self.start, key)
+        // walk checks every attribute first. Namespace declarations are
+        // never Word measurements, even if their local names match.
+        self.start
+            .attributes()
+            .flatten()
+            .find(|a| a.key.as_ref().strip_prefix(b"w:") == Some(key.as_bytes()))
+            .map(|a| String::from_utf8_lossy(&a.value).into_owned())
     }
 
     fn unsupported(&self) -> String {
@@ -77,6 +84,27 @@ impl Tag<'_> {
             Some("auto") if self.name == "tblW" && width == 0 => Ok(0),
             _ => Err(self.unsupported()),
         }
+    }
+
+    fn paragraph_spacing(&self, style: &mut CellStyle) -> Result<(), String> {
+        self.leaf(&["before", "after", "line", "lineRule"])?;
+        let optional = |key| self.attr(key).map(|_| self.number(key)).transpose();
+        style.before_twips = optional("before")?;
+        style.after_twips = optional("after")?;
+        if let Some(value) = optional("line")? {
+            let rule = match self.attr("lineRule").as_deref() {
+                None | Some("auto") => ParagraphLineRule::Auto,
+                Some("atLeast") => ParagraphLineRule::AtLeast,
+                Some("exact") => ParagraphLineRule::Exact,
+                _ => return Err(self.unsupported()),
+            };
+            style.line = Some(ParagraphLine { rule, value });
+        } else if self.attr("lineRule").is_some()
+            || (style.before_twips.is_none() && style.after_twips.is_none())
+        {
+            return Err(self.unsupported());
+        }
+        Ok(())
     }
 
     fn shading(&self) -> Result<String, String> {
@@ -185,6 +213,14 @@ fn walk(
         if !start.name().as_ref().starts_with(b"w:") {
             return Err(format!("无法识别表格元素 {name}"));
         }
+        for attribute in start.attributes() {
+            let attribute = attribute.map_err(|e| e.to_string())?;
+            if attribute.key.as_ref() == b"xmlns:w"
+                && attribute.value.as_ref() != crate::ooxml::spec::W_NS.as_bytes()
+            {
+                return Err("表格内重新定义了 Word 命名空间".into());
+            }
+        }
         if name != repeat && !seen.insert(name.clone()) {
             return Err(format!("重复的表格属性 {name}"));
         }
@@ -206,9 +242,8 @@ fn table_properties(tag: Tag<'_>, layout: &mut TableLayout) -> Result<(), String
             }
             "tblBorders" => layout.borders = Some(e.borders()?),
             "tblCellMar" => layout.margins = Some(e.margins()?),
-            // The current emitter centers tables, including tables with no
-            // explicit justification. Other explicit positions cannot round-trip.
-            "jc" if e.value()? == "center" => {}
+            // Preserve omitted placement independently of explicit centering.
+            "jc" if e.value()? == "center" => layout.inherit_alignment = None,
             "tblInd" if e.width()? == 0 => {}
             // Word's default look without a style has no conditional rules.
             // A named table style or a custom conditional look needs resolution.
@@ -254,6 +289,7 @@ fn paragraph(tag: Tag<'_>, last: bool) -> Result<CellStyle, String> {
                     });
                 }
                 "shd" => result.paragraph_fill = Some(e.shading()?),
+                "spacing" => e.paragraph_spacing(&mut result)?,
                 "wordWrap" => result.word_wrap = Some(e.switch()?),
                 "autoSpaceDE" => result.auto_space_de = Some(e.switch()?),
                 "autoSpaceDN" => result.auto_space_dn = Some(e.switch()?),
@@ -339,6 +375,9 @@ impl Builder {
         style.auto_space_de = base.auto_space_de;
         style.auto_space_dn = base.auto_space_dn;
         style.paragraph_fill = base.paragraph_fill;
+        style.before_twips = base.before_twips;
+        style.after_twips = base.after_twips;
+        style.line = base.line;
         if style != CellStyle::default() {
             self.layout
                 .cells
@@ -400,9 +439,8 @@ impl Builder {
         Ok(())
     }
 
-    // The emitter calculates every tcW as the sum of the represented grid
-    // columns. A conflicting preferred width cannot be reproduced this way.
-    fn finish(mut self) -> Result<TableLayout, String> {
+    fn finish(mut self, rows: usize) -> Result<TableLayout, String> {
+        let explicit_grid = self.layout.column_twips.is_some();
         if self.layout.column_twips.is_none() && !self.widths.is_empty() {
             let mut columns = vec![None; self.columns];
             for w in &self.widths {
@@ -418,12 +456,33 @@ impl Builder {
             );
         }
         if let Some(cols) = &self.layout.column_twips {
-            for w in self.widths {
+            for w in &self.widths {
                 let width: u32 = cols[w.col..w.col + w.span]
                     .iter()
                     .map(|n| u32::from(*n))
                     .sum();
                 if w.span == 0 || width != u32::from(w.value) {
+                    // Retain both Word measurements only for a complete,
+                    // uniform set of preferred widths. Layout and reference
+                    // validation check totals, fixed mode and grid geometry.
+                    if explicit_grid
+                        && self.widths.len() == rows * self.columns
+                        && self.widths.iter().enumerate().all(|(index, cell)| {
+                            let col = index % self.columns;
+                            cell.row == index / self.columns
+                                && cell.col == col
+                                && cell.span == 1
+                                && cell.value == self.widths[col].value
+                        })
+                    {
+                        self.layout.preferred_cell_twips = Some(
+                            self.widths[..self.columns]
+                                .iter()
+                                .map(|c| c.value)
+                                .collect(),
+                        );
+                        break;
+                    }
                     return Err(format!(
                         "表格第 {} 行第 {} 列的宽度与网格不一致",
                         w.row + 1,
@@ -441,6 +500,8 @@ fn layout_for(raw: &str, table: &ParsedTable, columns: usize) -> Result<TableLay
         layout: TableLayout {
             width_twips: Some(0),
             compact_after: Some(true),
+            auto_text_color: Some(true),
+            inherit_alignment: Some(true),
             ..Default::default()
         },
         columns,
@@ -481,7 +542,7 @@ fn layout_for(raw: &str, table: &ParsedTable, columns: usize) -> Result<TableLay
     if rows.next().is_some() {
         return Err("无法核对全部表格行".into());
     }
-    builder.finish()
+    builder.finish(table.rows.len())
 }
 
 pub(super) fn convert(

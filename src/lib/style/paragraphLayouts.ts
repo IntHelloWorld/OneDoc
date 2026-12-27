@@ -3,7 +3,7 @@ import type { ParagraphLayout } from "../../types/layouts";
 import type { StyleProfile } from "../../types/style";
 import type { FileKind } from "../../types/workspace";
 import { runTypographyError } from "../odxml/runTypography";
-import { headingLayoutIssue, isLayoutId, isLayoutName, MAX_LAYOUT_TWIPS } from "./headingLayouts";
+import { headingLayoutIssue, isLayoutId, isLayoutName, isParagraphLine, MAX_LAYOUT_TWIPS } from "./headingLayouts";
 import { isPlainObject } from "./pointer";
 import { picturePlacementIssue } from "./picturePlacement";
 import { tableLayoutIssue } from "./tableLayouts";
@@ -29,12 +29,7 @@ function propertyIssue(key: string, value: unknown): string | null {
     case "rightChars":
       return inRange(value, -MAX_LAYOUT_TWIPS) ? null : `${key} 需为 -${MAX_LAYOUT_TWIPS} 至 ${MAX_LAYOUT_TWIPS} 的整数`;
     case "line":
-      if (!isPlainObject(value) || Object.keys(value).some(k => k !== "rule" && k !== "value") ||
-          (value.rule !== "exact" && value.rule !== "atLeast" && value.rule !== "auto") ||
-          !inRange(value.value, 1)) {
-        return `行距需指定模式和 1 至 ${MAX_LAYOUT_TWIPS} 的整数值`;
-      }
-      return null;
+      return isParagraphLine(value) ? null : `行距需指定模式和 1 至 ${MAX_LAYOUT_TWIPS} 的整数值`;
     case "align":
       return typeof value === "string" && ["left", "center", "right", "justify"].includes(value)
         ? null : "段落对齐方式无效";

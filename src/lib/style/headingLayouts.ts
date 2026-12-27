@@ -1,9 +1,18 @@
 import type { DocBlock } from "../../types/document";
 import type { HeadingLayout } from "../../types/layouts";
+import { isPlainObject } from "./pointer";
 
 export type Heading = Extract<DocBlock, { type: "heading" }>;
 export const MAX_HEADING_LAYOUTS = 64;
 export const MAX_LAYOUT_TWIPS = 31680;
+
+export function isParagraphLine(value: unknown): boolean {
+  return isPlainObject(value) && Object.keys(value).length === 2 &&
+    Object.hasOwn(value, "rule") && Object.hasOwn(value, "value") &&
+    (value.rule === "exact" || value.rule === "atLeast" || value.rule === "auto") &&
+    typeof value.value === "number" && Number.isInteger(value.value) &&
+    value.value >= 1 && value.value <= MAX_LAYOUT_TWIPS;
+}
 
 export const LAYOUT_METRICS = {
   beforeTwips: "段前",

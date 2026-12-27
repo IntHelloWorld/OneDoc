@@ -73,6 +73,14 @@ export function isDefaultParagraphAlign(
   return Boolean(def && align.trim().toLowerCase() === def);
 }
 
+/** A direct import resolves omitted ink from the cell background, so even
+ * an explicit color equal to the preset text role is a meaningful override. */
+export function tableRoleColors(block: Extract<DocBlock, { type: "table" }>, profile?: StyleProfile) {
+  const ref = block.grid?.layoutRef;
+  if (ref && profile?.tableLayouts?.find(layout => layout.id === ref)?.autoTextColor) return undefined;
+  return profile?.typography;
+}
+
 export function isDefaultImageAlign(block: Extract<DocBlock, { type: "image" }>, profile: StyleProfile): boolean {
   // Explicit center is part of a reviewed placement, even without a named host.
   if (block.layout && profile.picturePlacement) return false;
@@ -220,11 +228,12 @@ export function normalizeBlocksAgainstProfile(
             return block;
           }
           let headerChanged = false;
+          const colors = tableRoleColors(block, profile);
           let nextHeaderRuns = block.headerRuns?.map((cellRuns) => {
             if (block.grid && !cellRuns.length) return cellRuns;
             const cleaned = stripRedundantColorsFromRuns(
               cellRuns,
-              profile.typography.tableHeader.color,
+              colors?.tableHeader.color,
               true
             );
             if (!runsListEqual(cellRuns, cleaned)) {
@@ -249,7 +258,7 @@ export function normalizeBlocksAgainstProfile(
               if (block.grid && !cellRuns.length) return cellRuns;
               const cleaned = stripRedundantColorsFromRuns(
                 cellRuns,
-                profile.typography.tableCell.color,
+                colors?.tableCell.color,
                 true
               );
               if (!runsListEqual(cellRuns, cleaned)) {

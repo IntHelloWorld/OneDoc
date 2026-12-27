@@ -60,6 +60,16 @@ fn validate_cell(style: &CellStyle) -> Result<(), String> {
         return Err("表格单元格样式不能为空".into());
     }
     validate_edges(style.margins.as_ref(), style.borders.as_ref(), true)?;
+    if style.before_twips.is_some_and(|n| n > MAX_TWIPS)
+        || style.after_twips.is_some_and(|n| n > MAX_TWIPS)
+    {
+        return Err(format!(
+            "表格单元格段前、段后间距需为 0 至 {MAX_TWIPS} 的整数"
+        ));
+    }
+    if let Some(line) = style.line {
+        line.validate()?;
+    }
     for fill in [&style.fill, &style.paragraph_fill].into_iter().flatten() {
         if fill != "none" && !is_rgb(fill) {
             return Err("单元格或段落底纹需为 #RRGGBB 或 none".into());
@@ -95,6 +105,28 @@ fn validate_row(style: &RowStyle) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_preferred_widths(layout: &TableLayout) -> Result<(), String> {
+    if let Some(preferred) = &layout.preferred_cell_twips {
+        let columns = layout
+            .column_twips
+            .as_deref()
+            .ok_or("首选单元格宽度需要固定列宽")?;
+        let total = |values: &[u16]| values.iter().map(|&w| u32::from(w)).sum::<u32>();
+        if layout.fixed != Some(true)
+            || preferred.len() != columns.len()
+            || preferred.contains(&0)
+            || preferred == columns
+            || total(preferred) != total(columns)
+            || layout
+                .width_twips
+                .is_some_and(|w| w != 0 && u32::from(w) != total(columns))
+        {
+            return Err("首选单元格宽度必须与固定网格列数、总宽相同，并具有独立的宽度分配".into());
+        }
+    }
+    Ok(())
+}
+
 fn validate_layout(layout: &TableLayout) -> Result<(), String> {
     let name = layout.name.as_str();
     if name != name.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
@@ -105,6 +137,8 @@ fn validate_layout(layout: &TableLayout) -> Result<(), String> {
     }
     if layout.width_twips.is_none()
         && layout.column_twips.is_none()
+        && layout.auto_text_color.is_none()
+        && layout.inherit_alignment.is_none()
         && layout.fixed.is_none()
         && layout.repeat_header.is_none()
         && layout.compact_after.is_none()
@@ -130,6 +164,7 @@ fn validate_layout(layout: &TableLayout) -> Result<(), String> {
             return Err("表格需有 1 至 64 列正数列宽，总宽不能超过 31680 缇".into());
         }
     }
+    validate_preferred_widths(layout)?;
     validate_edges(layout.margins.as_ref(), layout.borders.as_ref(), false)?;
     if let Some(style) = &layout.row_defaults {
         validate_row(style)?;
@@ -262,6 +297,16 @@ pub(crate) fn resolve_table_layout<'a>(
             "表格版式「{}」的宽度不足以分配给 {width} 列",
             layout.name
         ));
+    }
+    validate_preferred_widths(layout)?;
+    if layout.preferred_cell_twips.is_some()
+        && (!grid.rows.is_empty()
+            || grid
+                .cells
+                .iter()
+                .any(|c| c.col_span.is_some() || c.row_span.is_some()))
+    {
+        return Err("带独立首选宽度的版式不能用于跨行、跨列或错列表格".into());
     }
     Ok(Some(layout))
 }

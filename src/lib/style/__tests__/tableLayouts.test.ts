@@ -8,7 +8,7 @@ import { cloneBlocksWithFreshIds, validateBlocksForTemplatePayload } from "../..
 import { applyStyleOverrides, detectTemplateUpgradeConflicts, diffStyleToOverrides, validateStyleProfile } from "../overrides";
 import { documentLayoutIssue } from "../paragraphLayouts";
 import {
-  resolveTableLayout, resolveTableStyles, validateTableLayouts, withTableLayout,
+  automaticCellTextColor, resolveTableLayout, resolveTableStyles, validateTableLayouts, withTableLayout,
 } from "../tableLayouts";
 
 type Table = Extract<DocBlock, { type: "table" }>;
@@ -43,6 +43,60 @@ const table: Table = {
 };
 
 describe("reusable table layouts", () => {
+  it("keeps explicit role colors in layouts with automatic text contrast", () => {
+    const style = { ...base, tableLayouts: [{ ...layout, autoTextColor: true }] };
+    const color = style.typography.tableHeader.color;
+    const first: Table = {
+      ...table, headers: ["A", ""], headerRuns: [[{ text: "A", color }], []],
+    };
+    const { blocks } = normalizeBlocksAgainstProfile([first], style);
+    expect(blocks[0]).toMatchObject({ headerRuns: first.headerRuns });
+    expect(blocksToOdXml(blocks, { profile: style })).toContain(`color="${color}"`);
+    expect(automaticCellTextColor({})).toBe("#000000");
+    expect(automaticCellTextColor({ fill: "#123456" })).toBe("#FFFFFF");
+    expect(automaticCellTextColor({ fill: "#123456", paragraphFill: "#EEEEEE" })).toBe("#000000");
+    expect(automaticCellTextColor({ fill: "#123456", paragraphFill: "none" })).toBe("#FFFFFF");
+  });
+
+  it("only assigns independent width preferences to matching simple fixed grids", () => {
+    const fixed = { ...layout, fixed: true, inheritAlignment: true, columnTwips: [500, 500], preferredCellTwips: [400, 600] };
+    expect(validateTableLayouts([fixed])).toBeNull();
+    expect(resolveTableLayout(table, [fixed])).toBe(fixed);
+    for (const grid of [
+      { rows: [{ row: 0, before: 1 }] },
+      { cells: [{ row: 0, col: 0, colSpan: 2 }] },
+      { cells: [{ row: 0, col: 0, rowSpan: 2 }] },
+    ]) {
+      expect(resolveTableLayout({ ...table, grid: { ...table.grid, ...grid } }, [fixed])).toBeUndefined();
+    }
+    for (const change of [
+      { columnTwips: undefined }, { fixed: false }, { widthTwips: 1100 }, { autoTextColor: null },
+      { inheritAlignment: "true" },
+      ...[null, [500, 500], [400, 601], [1000], [0, 1000], [400, 600.1]].map(preferredCellTwips => ({ preferredCellTwips })),
+    ]) expect(validateTableLayouts([{ ...fixed, ...change }])).not.toBeNull();
+  });
+
+  it("inherits spacing independently and keeps it after a cell edit and ODXML replay", () => {
+    const spaced: TableLayout = {
+      ...layout,
+      rowDefaults: { cell: { beforeTwips: 10, afterTwips: 31680, line: { rule: "auto", value: 300 } } },
+      rows: [{ row: 0, style: { cell: { beforeTwips: 0 } } }],
+      cells: [{ row: 0, col: 1, style: { line: { rule: "exact", value: 560 } } }],
+    };
+    const style = { ...base, tableLayouts: [spaced] };
+    expect(validateStyleProfile(style)).toBeNull();
+    expect(applyStyleOverrides(base, diffStyleToOverrides(base, style)).effective).toEqual(style);
+    const edited = editTableGrid(table, cell => cell.col === 1 ? [{ text: "Edit" }] : undefined);
+    const replay = odXmlToBlocks(blocksToOdXml([edited], { profile: style })).blocks[0] as Table;
+    expect(replay.rows[0][1]).toEqual("Edit");
+    const named = resolveTableLayout(replay, style.tableLayouts);
+    expect(named).toEqual(spaced);
+    expect(resolveTableStyles(named!).cell(0, 1)).toMatchObject({
+      beforeTwips: 0, afterTwips: 31680, line: { rule: "exact", value: 560 },
+    });
+    expect(resolveTableStyles(layout).cell(0, 1).line).toBeUndefined();
+  });
+
   it("keeps whole-array overrides atomic and omits the last deleted definition from the profile", () => {
     expect(validateStyleProfile(profile)).toBeNull();
     expect(validateStyleProfile({ ...profile, tableLayouts: [] })).toContain("表格版式");
@@ -118,6 +172,10 @@ describe("reusable table layouts", () => {
         { rowDefaults: {} }, { rowDefaults: { heightRule: "exactly" } }, { rowDefaults: { cantSplit: 0 } },
         ...[
           { endMarkBold: null }, { endMarkBold: "true" }, { endMarkBold: 1 },
+          { beforeTwips: null }, { beforeTwips: -1 }, { afterTwips: 31681 }, { afterTwips: 1.5 },
+          { line: null }, { line: ["exact", 560] }, { line: { rule: "exact" } },
+          { line: { rule: "auto", value: 0 } }, { line: { rule: "exact", value: 31681 } },
+          { line: { rule: "other", value: 1 } }, { line: { rule: "auto", value: 1, raw: true } },
           {}, { borders: { insideV: { size: 2 } } }, { margins: null }, { wordWrap: 1 },
           { fill: "#fff" }, { fill: "auto" }, { paragraphFill: "red" }, { fill: "#zzzzzz" },
           { align: "top" }, { verticalAlign: "left" }, { overflowPunct: null }, { innerXml: "" },

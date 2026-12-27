@@ -135,14 +135,28 @@ impl<'a> Layout<'a> {
         let before = self
             .heading
             .and_then(|l| l.before_twips)
-            .or_else(|| self.paragraph.and_then(|l| l.before_twips))
-            .map(i64::from)
-            .or_else(|| spec.map(|s| pt_to_twips(s.space_before_pt)))
-            .map(|v| v.to_string());
+            .or_else(|| self.paragraph.and_then(|l| l.before_twips));
         let after = self
             .heading
             .and_then(|l| l.after_twips)
-            .or_else(|| self.paragraph.and_then(|l| l.after_twips))
+            .or_else(|| self.paragraph.and_then(|l| l.after_twips));
+        let line = self.paragraph.and_then(|l| l.line);
+        Self::write_spacing_values(w, spec, before, after, line, self.picture_minimum)
+    }
+
+    pub(super) fn write_spacing_values(
+        w: &mut XmlWriter,
+        spec: Option<&TextStyleSpec>,
+        before: Option<u16>,
+        after: Option<u16>,
+        line: Option<crate::models::ParagraphLine>,
+        picture_minimum: Option<i64>,
+    ) -> Result<(), String> {
+        let before = before
+            .map(i64::from)
+            .or_else(|| spec.map(|s| pt_to_twips(s.space_before_pt)))
+            .map(|v| v.to_string());
+        let after = after
             .map(i64::from)
             .or_else(|| spec.map(|s| pt_to_twips(s.space_after_pt)))
             .map(|v| v.to_string());
@@ -153,13 +167,11 @@ impl<'a> Layout<'a> {
         if let Some(value) = after.as_deref() {
             attrs.push(("w:after", value));
         }
-        let line = self
-            .paragraph
-            .and_then(|l| l.line.as_ref())
+        let line = line
             .map(|line| (i64::from(line.value), line.rule.as_str()))
             // A captured exact body line is a minimum for inline drawings.
             // Keep explicit host spacing even in a sparse Word style reference.
-            .or_else(|| self.picture_minimum.map(|height| (height, "atLeast")))
+            .or_else(|| picture_minimum.map(|height| (height, "atLeast")))
             .or_else(|| spec.map(line_spacing_attributes));
         let height;
         if let Some((value, rule)) = line {

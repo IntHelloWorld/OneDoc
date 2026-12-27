@@ -80,7 +80,7 @@ pub struct ParagraphLine {
 layout_object!(ParagraphLine);
 
 impl ParagraphLine {
-    fn validate(&self) -> Result<(), String> {
+    pub(super) fn validate(&self) -> Result<(), String> {
         if !(1..=MAX_TWIPS).contains(&self.value) {
             return Err(format!("段落行距需为 1 至 {MAX_TWIPS} 的整数"));
         }
