@@ -2,10 +2,12 @@
 //! before the shared sanitizer can prune links, and check every reopened shell.
 use super::{SafeZipEntry, SanitizedDotxShell, REL_NS, W_NS};
 use crate::ooxml::spec::{
-    A_NS, CT_FONT_TABLE, CT_NUMBERING, CT_SETTINGS, CT_STYLES, CT_THEME, PKG_CONTENT_TYPES_NS,
-    PKG_RELS_NS,
+    A_NS, CT_FONT_TABLE, CT_FOOTER, CT_HEADER, CT_NUMBERING, CT_SETTINGS, CT_STYLES, CT_THEME,
+    PKG_CONTENT_TYPES_NS, PKG_RELS_NS,
 };
-use crate::template_pkg::body_sanitize::VML_OFFICE_NS;
+use crate::template_pkg::{
+    body_sanitize::VML_OFFICE_NS, is_word_footer_part_path, is_word_header_part_path,
+};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::NsReader;
@@ -16,6 +18,8 @@ const BAD_TYPES: &str = "原生固定区的版式部件类型声明无效或重�
 
 fn layout(path: &str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match path {
+        p if is_word_footer_part_path(p) => (CT_FOOTER, W_NS, "ftr"),
+        p if is_word_header_part_path(p) => (CT_HEADER, W_NS, "hdr"),
         "word/styles.xml" => (CT_STYLES, W_NS, "styles"),
         "word/numbering.xml" => (CT_NUMBERING, W_NS, "numbering"),
         "word/settings.xml" => (CT_SETTINGS, W_NS, "settings"),
@@ -211,6 +215,9 @@ pub(super) fn check_shell(shell: &SanitizedDotxShell) -> Result<(), String> {
         if let Some(xml) = xml {
             check_part(path, xml.as_bytes())?;
         }
+    }
+    for (path, xml) in shell.headers.iter().chain(&shell.footers) {
+        check_part(path, xml.as_bytes())?;
     }
     for (path, xml) in &shell.theme_entries {
         check_part(path, xml)?;

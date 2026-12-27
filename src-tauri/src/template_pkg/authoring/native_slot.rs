@@ -1,6 +1,6 @@
 //! A direct master can own one native insertion point. The original range
 //! is session evidence only. The saved document has a physical body tag.
-use super::{stories, DirectSource, SanitizedDotxShell};
+use super::{stories as direct_stories, DirectSource, SanitizedDotxShell};
 use crate::common::zip_guard::{
     read_archive_ordered_entries_safely, resolve_ooxml_target, SafeZipEntry,
 };
@@ -23,6 +23,8 @@ use zip::ZipArchive;
 
 mod links;
 mod markup;
+mod stories;
+mod styles;
 #[cfg(test)]
 mod tests;
 
@@ -104,11 +106,13 @@ pub(super) fn validate(shell: &SanitizedDotxShell) -> Result<(), String> {
     {
         return Err(INVALID.into());
     }
-    if !shell.headers.is_empty() || !shell.footers.is_empty() || !shell.media.is_empty() {
-        return Err("原生固定区暂不支持页眉、页脚或媒体关系".into());
+    stories::validate(shell)?;
+    if !shell.media.is_empty() {
+        return Err("原生固定区暂不支持媒体关系".into());
     }
     check_layout_links(shell, &shell.doc_rels)?;
     links::check_shell(shell)?;
+    styles::validate(shell)?;
     for (key, value) in shell.doc_root_attrs.iter().chain(&shell.body_attrs) {
         let allowed = match key.as_str() {
             "xmlns:w" => value == W_NS,
@@ -296,6 +300,7 @@ fn check_package(entries: &[SafeZipEntry], shell: &SanitizedDotxShell) -> Result
             doc_rels = parse_doc_rels_xml(xml);
         }
     }
+    stories::check_original(entries, shell)?;
     check_layout_links(shell, &doc_rels)
 }
 
@@ -428,6 +433,6 @@ pub(crate) fn native_slot(
             );
         }
     }
-    stories::validate(&shell)?;
+    direct_stories::validate(&shell)?;
     Ok(shell)
 }

@@ -249,15 +249,10 @@ fn tiny_source() -> Vec<u8> {
     archive.finish().unwrap().into_inner()
 }
 
-#[test]
-fn confirmed_span_is_session_bound_replayable_and_keeps_native_ends() {
-    use crate::models::{
-        ConfirmStudioSourceRangeRequest, StudioDirectDraft, StudioDirectOperation,
-    };
-    use crate::render_service::studio_authoring::{compile, prepare};
+fn source_session(bytes: Vec<u8>) -> (TemplateStudioSessionManager, StudioFields, Request) {
     let (req, print, _) = fixture();
     let manager = TemplateStudioSessionManager::default();
-    let mut fields = StudioFields::new(&req.session_id, tiny_source(), None, None);
+    let mut fields = StudioFields::new(&req.session_id, bytes, None, None);
     fields.source_first = true;
     let entry = StudioSessionEntry {
         session_dir: None,
@@ -278,6 +273,116 @@ fn confirmed_span_is_session_bound_replayable_and_keeps_native_ends() {
         .unwrap()
         .sessions
         .insert(req.session_id.clone(), entry);
+    (manager, fields, req)
+}
+
+fn numbered_source(instruction: &str) -> Vec<u8> {
+    use std::io::{Cursor, Write};
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let mime = "application/vnd.openxmlformats-officedocument.wordprocessingml";
+    let footer = format!(
+        r#"<w:ftr xmlns:w="{w}"><w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr><w:r><w:t>NativeOnly</w:t></w:r><w:fldSimple w:instr="{instruction}"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p></w:ftr>"#
+    );
+    let doc = format!(
+        r#"<w:document xmlns:w="{w}" xmlns:r="{r}"><w:body>
+        <w:p><w:pPr><w:ind w:firstLineChars="200" w:firstLine="400"/></w:pPr><w:r><w:t>Cover</w:t></w:r></w:p>
+        <w:p><w:r><w:t>text</w:t></w:r></w:p><w:p><w:r><w:t>text</w:t></w:r></w:p>
+        <w:p><w:r><w:t>End</w:t></w:r></w:p>
+        <w:sectPr><w:footerReference w:type="default" r:id="f"/><w:footerReference w:type="first" r:id="first"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>"#
+    );
+    let types = format!(
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/>
+        <Override PartName="/word/document.xml" ContentType="{mime}.document.main+xml"/>
+        <Override PartName="/word/styles.xml" ContentType="{mime}.styles+xml"/>
+        <Override PartName="/word/footer1.xml" ContentType="{mime}.footer+xml"/>
+        <Override PartName="/word/footer2.xml" ContentType="{mime}.footer+xml"/></Types>"#
+    );
+    let rels = format!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="f" Type="{r}/footer" Target="footer1.xml"/><Relationship Id="first" Type="{r}/footer" Target="footer2.xml"/><Relationship Id="s" Type="{r}/styles" Target="styles.xml"/></Relationships>"#
+    );
+    let styles = format!(
+        r#"<w:styles xmlns:w="{w}"><w:style w:type="paragraph" w:styleId="Base"/><w:style w:type="paragraph" w:styleId="Footer"><w:basedOn w:val="Base"/></w:style></w:styles>"#
+    );
+    for (part, xml) in [
+        ("[Content_Types].xml", types),
+        ("word/document.xml", doc),
+        ("word/_rels/document.xml.rels", rels),
+        ("word/styles.xml", styles),
+        (
+            "word/footer2.xml",
+            footer.replace("NativeOnly", "DormantOnly"),
+        ),
+        ("word/footer1.xml", footer),
+    ] {
+        archive
+            .start_file(part, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(xml.as_bytes()).unwrap();
+    }
+    archive.finish().unwrap().into_inner()
+}
+
+#[test]
+fn live_and_dormant_footers_stay_native_across_publication_and_replay() {
+    use crate::models::{ConfirmStudioSourceRangeRequest, StudioDirectDraft};
+    use crate::render_service::studio_authoring::{compile, prepare};
+    use std::io::{Cursor, Read};
+    assert!(crate::template_pkg::authoring::native_slot(&numbered_source("DATE"), 1, 3).is_err());
+    let (manager, fields, req) = source_session(numbered_source("PAGE"));
+    let mut profile = preset_modern_report();
+    profile.id = "tpl-native-story".into();
+    let changes = manager
+        .confirm_studio_source_range(ConfirmStudioSourceRangeRequest {
+            review: manager.review_studio_source_range(req.clone()).unwrap(),
+            source: req,
+            effective_profile: profile.clone(),
+            heading_numbering_mode: None,
+        })
+        .unwrap();
+    let saved = prepare(&fields, profile.clone(), None, Some(changes.clone())).unwrap();
+    let master = crate::template_pkg::authoring::open(&saved.bytes).unwrap();
+    check_native_reopen(&manager, &master.entry, &saved.bytes);
+    let proof = compile(
+        &fields,
+        StudioDirectDraft {
+            effective_profile: profile,
+            changes: Some(changes),
+            heading_numbering_mode: None,
+        },
+        StudioPageMode::Starting,
+        None,
+    )
+    .unwrap();
+    assert_eq!(proof.doc.blocks.len(), 2);
+    assert!(proof.shell.prefix_xml.contains("w:firstLineChars"));
+    let mut zip = zip::ZipArchive::new(Cursor::new(proof.bytes)).unwrap();
+    for (part, secret) in [
+        ("word/footer1.xml", "NativeOnly"),
+        ("word/footer2.xml", "DormantOnly"),
+    ] {
+        assert!(!serde_json::to_string(&proof.settings)
+            .unwrap()
+            .contains(secret));
+        assert!(!serde_json::to_string(&master.entry.profile)
+            .unwrap()
+            .contains(secret));
+        let mut xml = String::new();
+        zip.by_name(part).unwrap().read_to_string(&mut xml).unwrap();
+        assert_eq!(xml, master.shell.footers[part]);
+        assert!(xml.contains(secret));
+        assert_eq!(xml.matches(r#"w:instr="PAGE""#).count(), 1);
+    }
+}
+
+#[test]
+fn confirmed_span_is_session_bound_replayable_and_keeps_native_ends() {
+    use crate::models::{
+        ConfirmStudioSourceRangeRequest, StudioDirectDraft, StudioDirectOperation,
+    };
+    use crate::render_service::studio_authoring::{compile, prepare};
+    let (manager, fields, req) = source_session(tiny_source());
     let check = || ConfirmStudioSourceRangeRequest {
         source: req.clone(),
         review: manager.review_studio_source_range(req.clone()).unwrap(),

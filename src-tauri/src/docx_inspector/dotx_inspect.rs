@@ -575,6 +575,12 @@ fn apply_page(
         profile.page.doc_grid_char_space_pt = sect.doc_grid_char_space_pt;
     }
 
+    // Native stories remain in the checked package, including dormant first
+    // and even stories. Never copy their text into editable profile fields.
+    if direct && shell.slot_meta.kind == crate::models::TemplateSlotKind::BodyTag {
+        return;
+    }
+
     let rid_to_target: HashMap<&str, String> = shell
         .doc_rels
         .iter()

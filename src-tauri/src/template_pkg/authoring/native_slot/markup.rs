@@ -1,11 +1,15 @@
-//! A closed grammar for the two native edges. No relationship, style
-//! reference, range marker, nested table or alternate branch can enter
-//! through a tag, an attribute or a local namespace declaration.
+//! A closed grammar for native edges and section properties. Only a section
+//! story reference can carry a relationship ID. The containing package
+//! resolves each reference separately against the original relationships.
 use quick_xml::{
     events::{BytesStart, Event},
     Reader,
 };
 use std::collections::HashSet;
+
+mod properties;
+#[cfg(test)]
+mod tests;
 
 const BAD: &str = "原生固定区的结构、属性或表格网格暂不能完整保留";
 
@@ -23,9 +27,12 @@ fn child(parent: &str, name: &str) -> bool {
     match parent {
         "body" => matches!(name, "p" | "tbl"),
         "section" => name == "sectPr",
-        "sectPr" => matches!(name, "pgSz" | "pgMar" | "cols" | "docGrid"),
+        "sectPr" => matches!(
+            name,
+            "headerReference" | "footerReference" | "pgSz" | "pgMar" | "cols" | "docGrid"
+        ),
         "tbl" => matches!(name, "tblPr" | "tblGrid" | "tr"),
-        "tblPr" => matches!(name, "tblW" | "tblBorders" | "tblLayout" | "jc"),
+        "tblPr" => matches!(name, "tblW" | "tblBorders" | "tblLayout" | "tblLook" | "jc"),
         "tblBorders" | "tcBorders" => {
             matches!(
                 name,
@@ -38,7 +45,8 @@ fn child(parent: &str, name: &str) -> bool {
         "tc" => matches!(name, "tcPr" | "p"),
         "tcPr" => matches!(name, "tcW" | "gridSpan" | "shd" | "tcBorders" | "vAlign"),
         "p" => matches!(name, "pPr" | "r"),
-        "pPr" => matches!(name, "jc" | "spacing"),
+        "pPr" => matches!(name, "jc" | "spacing" | "ind" | "pBdr"),
+        "pBdr" => matches!(name, "top" | "bottom" | "left" | "right"),
         "r" => matches!(name, "rPr" | "t" | "tab"),
         "rPr" => matches!(
             name,
@@ -57,7 +65,7 @@ fn valid_character(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | ' '..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
 }
 
-fn attribute(name: &str, key: &str, value: &str) -> bool {
+pub(super) fn attribute(name: &str, key: &str, value: &str) -> bool {
     if name == "t" {
         return key == "xml:space" && matches!(value, "preserve" | "default");
     }
@@ -65,6 +73,9 @@ fn attribute(name: &str, key: &str, value: &str) -> bool {
         return false;
     };
     match (name, key) {
+        ("sectPr", "rsidR" | "rsidRPr" | "rsidSect") => {
+            value.len() == 8 && value.bytes().all(|b| b.is_ascii_hexdigit())
+        }
         ("pgSz", "w" | "h") | ("gridCol", "w") | ("docGrid", "linePitch") => {
             number(value, 1, 31680)
         }
@@ -131,8 +142,17 @@ impl Frame {
             .map_err(|_| BAD)?
             .strip_prefix("w:")
             .ok_or(BAD)?;
-        if !child(&self.name, name)
-            || (name.ends_with("Pr") && name != "sectPr" && !self.seen.is_empty())
+        if !child(&self.name, name) {
+            return Err(format!("{BAD}（{} / {name}）", self.name));
+        }
+        if matches!(name, "headerReference" | "footerReference") {
+            let kind = properties::story_reference(tag)?;
+            if !self.seen.insert(format!("{name}:{kind}")) {
+                return Err(BAD.into());
+            }
+            return Ok(Self::new(name));
+        }
+        if (name.ends_with("Pr") && name != "sectPr" && !self.seen.is_empty())
             || (!self.seen.insert(name.to_owned())
                 && !matches!(
                     name,
@@ -142,6 +162,14 @@ impl Frame {
             return Err(format!("{BAD}（{} / {name}）", self.name));
         }
         match name {
+            "ind" => {
+                properties::indent(tag)?;
+                return Ok(Self::new(name));
+            }
+            "tblLook" => {
+                properties::table_look(tag)?;
+                return Ok(Self::new(name));
+            }
             "tbl" => *grid = Grid::default(),
             "gridCol" if grid.columns >= 63 => return Err(BAD.into()),
             "gridCol" => grid.columns += 1,
@@ -189,6 +217,7 @@ impl Frame {
 
     fn finish(self, grid: &mut Grid) -> Result<(), String> {
         match self.name.as_str() {
+            "pBdr" if self.seen.is_empty() => return Err(BAD.into()),
             "tbl" if !self.seen.contains("tr") => return Err(BAD.into()),
             "tr" if grid.width != grid.columns => return Err(BAD.into()),
             "tc" if !self.seen.contains("p") => return Err(BAD.into()),
