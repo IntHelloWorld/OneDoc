@@ -238,6 +238,49 @@ fn preserve_only_supported_image_effects() {
 }
 
 #[test]
+fn join_adjacent_text_after_style_resolution_without_crossing_equations_or_marks() {
+    let body = r#"
+    <w:p><w:pPr><w:pStyle w:val="Head"/></w:pPr>
+      <w:r><w:t>Part</w:t></w:r>
+      <w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve"> 1</w:t></w:r>
+      <w:r><w:rPr><w:sz w:val="26"/></w:rPr><w:t>.</w:t></w:r></w:p>
+    <w:p xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+      <w:r><w:t>A</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>B</w:t></w:r>
+      <m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>
+      <m:oMath><m:r><m:t>y</m:t></m:r></m:oMath>
+      <w:r><w:t>C</w:t></w:r>
+      <w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>
+      <w:r><w:rPr><w:b w:val="false"/></w:rPr><w:t>D</w:t></w:r></w:p>
+    <w:p><w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t>E</w:t></w:r></w:p>"#;
+    let blocks = convert_ordinary_content(&source(body), &mut preset_gov_gbt9704()).unwrap();
+    let DocBlock::Heading {
+        text,
+        runs: Some(heading),
+        ..
+    } = &blocks[0]
+    else {
+        panic!()
+    };
+    assert_eq!(text, "Part 1.");
+    assert_eq!(heading.len(), 2);
+    assert_eq!(heading[0].text, "Part 1");
+    assert_eq!(heading[1].text, ".");
+    let DocBlock::Paragraph { runs, .. } = &blocks[1] else {
+        panic!()
+    };
+    assert_eq!(
+        runs.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        ["A\tB", "x", "y", "C", " D"]
+    );
+    assert!(runs[1].math.is_some() && runs[2].math.is_some());
+    assert_eq!(runs[3].bold, None);
+    assert_eq!(runs[4].bold, Some(false));
+    assert!(
+        matches!(&blocks[2],DocBlock::Paragraph {runs,..} if runs.len() == 1 && runs[0].text == "E")
+    );
+}
+
+#[test]
 fn styled_heading_distinguishes_explicit_off_from_inheritance_and_invalid_values() {
     let raw = r#"<w:p><w:pPr><w:pStyle w:val="Head"/></w:pPr><w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t>Plain</w:t></w:r><w:r><w:t>Default</w:t></w:r></w:p>"#;
     let blocks = convert_ordinary_content(&source(raw), &mut preset_gov_gbt9704()).unwrap();

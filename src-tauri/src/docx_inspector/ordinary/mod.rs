@@ -12,7 +12,7 @@ use super::styles_xml::{parse_styles_xml, ParsedStylesSheet};
 use super::theme::{parse_theme_xml, ThemeInfo};
 use crate::common::image::{asset_bytes_to_data_uri, sniff_image_format};
 use crate::common::xml::escape_xml_attr;
-use crate::models::{DocBlock, PictureLayout, StyleProfile};
+use crate::models::{DocBlock, PictureLayout, StyleProfile, TextRun};
 use crate::ooxml::package::{parse_document_rels, DocumentRels, DocxPackage, ImageReadOutcome};
 use crate::template_pkg::{
     body_regions::parse_raw_body_children, inspect_docx_body_structure_bytes,
@@ -34,6 +34,18 @@ struct Source {
 
 fn id() -> String {
     format!("b-{}", Uuid::new_v4().simple())
+}
+
+// Resolve every original Word run first. ODXML joins adjacent text with
+// equal attributes on read, so publish the same grouping before projection.
+fn join_paragraph_text(runs: &mut Vec<TextRun>) {
+    runs.dedup_by(|next, previous| {
+        if !previous.can_join_text(next) {
+            return false;
+        }
+        previous.text.push_str(&next.text);
+        true
+    });
 }
 
 fn attrs(items: Vec<(String, String)>) -> String {
@@ -160,6 +172,14 @@ impl Source {
                         .flat_map(|r| &mut r.cells)
                         .flat_map(|c| c.paragraphs.iter_mut().flatten()),
                 )?;
+                for paragraph in t
+                    .rows
+                    .iter_mut()
+                    .flat_map(|r| &mut r.cells)
+                    .flat_map(|c| &mut c.paragraphs)
+                {
+                    join_paragraph_text(paragraph);
+                }
                 if let Some(weight) = mark_weight {
                     layout
                         .row_defaults
@@ -261,6 +281,7 @@ impl Source {
                 layout_ref,
             });
         }
+        join_paragraph_text(&mut p.runs);
         if let Some(level) = level {
             if facts.math != 0 {
                 return Err("标题含有公式，无法完整保留".into());
@@ -269,11 +290,7 @@ impl Source {
                 id: id(),
                 level,
                 text,
-                runs: p
-                    .runs
-                    .iter()
-                    .any(crate::models::TextRun::has_text_style)
-                    .then_some(p.runs),
+                runs: p.runs.iter().any(TextRun::has_text_style).then_some(p.runs),
                 num_prefix: None,
                 layout_ref,
                 numbered: Some(false),

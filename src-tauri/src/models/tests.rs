@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn adjacent_text_requires_matching_attributes_and_no_semantic_object() {
+    let plain = TextRun::plain("x");
+    assert!(plain.can_join_text(&TextRun::plain(" \t ")));
+    for property in [
+        r#""bold":false"#,
+        r#""italic":false"#,
+        r#""underline":true"#,
+        r#""superscript":true"#,
+        r#""code":true"#,
+        r#""color":"123456""#,
+        r#""typography":{"snapToGrid":false}"#,
+    ] {
+        let json = format!(r#"{{"text":"x",{property}}}"#);
+        let marked: TextRun = serde_json::from_str(&json).unwrap();
+        assert!(marked.can_join_text(&marked));
+        assert!(!plain.can_join_text(&marked));
+        assert!(!marked.can_join_text(&plain));
+    }
+    let reference = TextRun {
+        field_ref: Some("o_0123456789abcdef0123456789abcdef".into()),
+        ..TextRun::plain("\u{fffc}")
+    };
+    for object in [reference, TextRun::equation("x".into()).unwrap()] {
+        let literal = TextRun::plain(&object.text);
+        assert!(!object.can_join_text(&object));
+        assert!(!literal.can_join_text(&object));
+        assert!(!object.can_join_text(&literal));
+    }
+}
+
+#[test]
 fn test_docblock_serde_camel_case_and_snake_case_aliases() {
     // Deserialize camelCase (frontend -> Rust)
     let camel_json = r#"[

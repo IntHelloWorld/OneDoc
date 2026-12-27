@@ -17,6 +17,59 @@ fn edges(mode: &str, size: u16) -> String {
 }
 
 #[tokio::test]
+async fn adjacent_styled_text_preserves_whitespace_and_cell_boundaries_after_detach() {
+    let run = |text, hint| {
+        let property = if hint { r#" w:hint="eastAsia""# } else { "" };
+        format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Arial"{property}/><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#
+        )
+    };
+    let pair = |left, right| format!("{}{}", run(left, true), run(right, true));
+    let heading = pair("Heading", " 1");
+    let normal = pair("Body", " text");
+    let title = pair("Column", " A");
+    let label = pair("A", " ");
+    let spaces = run("   ", false);
+    let value = pair("B", "C");
+    let next = pair("Next", " paragraph");
+    let other = pair("Other", " cell");
+    let body = format!(
+        r#"
+        <w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr>{heading}</w:p>
+        <w:p>{normal}</w:p>
+        <w:tbl><w:tblPr><w:tblStyle w:val="Base"/></w:tblPr>
+        <w:tr><w:tc><w:p>{title}</w:p></w:tc><w:tc><w:p/></w:tc></w:tr>
+        <w:tr><w:tc><w:p>{label}{spaces}{value}</w:p><w:p>{next}</w:p></w:tc>
+        <w:tc><w:p>{other}</w:p></w:tc></w:tr></w:tbl>"#
+    );
+    let (xml, bytes) = round_trip(&styled_input(&body, BASE), InputProfile::Source).await;
+    let doc = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
+    for text in [
+        "Heading 1",
+        "Body text",
+        "Column A",
+        "A ",
+        "   ",
+        "BC",
+        "Next paragraph",
+        "Other cell",
+    ] {
+        assert_eq!(xml.matches(&format!(">{text}</span>")).count(), 1, "{xml}");
+        assert_eq!(
+            doc.matches(&format!(r#"<w:t xml:space="preserve">{text}</w:t>"#))
+                .count(),
+            1,
+            "{doc}"
+        );
+    }
+    let row = xml.split_once("<tbody>").unwrap().1;
+    assert!(row.contains("BC</span></p><p><span"));
+    assert!(row.contains("Next paragraph</span></p></td><td><span"));
+    assert_eq!(row.matches(r#"hint="eastAsia""#).count(), 4);
+    assert_eq!(doc.matches(r#"w:hint="eastAsia""#).count(), 7);
+}
+
+#[tokio::test]
 async fn six_row_form_resolves_styles_before_reopen_and_detached_export() {
     let styles = format!(
         r#"{BASE}<w:style w:type="table" w:styleId="Grid">

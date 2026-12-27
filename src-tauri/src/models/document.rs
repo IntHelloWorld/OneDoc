@@ -93,6 +93,41 @@ impl<'de> Deserialize<'de> for TextRun {
 }
 
 impl TextRun {
+    /// Direct Word import and ODXML readback must agree on text boundaries.
+    /// Keep this pattern exhaustive so new run properties require a decision.
+    fn text_attributes(&self) -> Option<impl PartialEq + '_> {
+        let Self {
+            text: _,
+            math: None,
+            field_ref: None,
+            bold,
+            italic,
+            underline,
+            superscript,
+            code,
+            color,
+            typography,
+        } = self
+        else {
+            return None;
+        };
+        Some((
+            bold,
+            italic,
+            underline,
+            superscript,
+            code,
+            color,
+            typography,
+        ))
+    }
+
+    pub(crate) fn can_join_text(&self, next: &Self) -> bool {
+        self.text_attributes()
+            .zip(next.text_attributes())
+            .is_some_and(|(a, b)| a == b)
+    }
+
     pub(crate) fn validate_field_ref(&self) -> Result<(), String> {
         if let Some(id) = &self.field_ref {
             if self.text != "\u{fffc}"

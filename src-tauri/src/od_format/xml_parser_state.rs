@@ -140,26 +140,10 @@ impl InlineRunBuilder {
         };
         let code = if self.code > 0 { Some(true) } else { None };
 
-        if let Some(last) = self.runs.last_mut() {
-            if last.math.is_none()
-                && last.field_ref.is_none()
-                && field_ref.is_none()
-                && last.bold == bold
-                && last.italic == italic
-                && last.underline == underline
-                && last.superscript == superscript
-                && last.code == code
-                && last.color == color
-                && last.typography == typography
-            {
-                last.text.push_str(text);
-                return;
-            }
-        }
-        self.runs.push(TextRun {
+        let mut run = TextRun {
             field_ref,
             math: None,
-            text: text.to_string(),
+            text: String::new(),
             bold,
             italic,
             underline,
@@ -167,7 +151,13 @@ impl InlineRunBuilder {
             code,
             color,
             typography,
-        });
+        };
+        if let Some(last) = self.runs.last_mut().filter(|last| last.can_join_text(&run)) {
+            last.text.push_str(text);
+        } else {
+            run.text = text.to_owned();
+            self.runs.push(run);
+        }
     }
 
     pub(super) fn enter_inline(
