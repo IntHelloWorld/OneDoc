@@ -14,6 +14,8 @@ Perform the unmarked save and course-paper walkthrough, proof comparison, forms,
 
 ## Acceptance
 
+[Source inventory](./T32-spike-native-safety.md) — Input four remains a No-Go until an independently vetted passive replacement can retain geometry and match both references. A standalone WMF relationship is insufficient.
+
 - Use fresh paired references for volatile fields. A previous-day image or a cache keyed solely by source bytes cannot establish equality. Repeat a drifted run under stable conditions without masking or editing the source.
 - Run the all-case comparison on independent same-content exports under the established Word procedure. Require stable double references, exact page geometry and zero pixel differences at 144 DPI across all pages. Record changed-content results separately. Verify Word and WPS behavior independently. Neither historic results nor approximate rendering qualify.
 - Complete Tier 2, all twelve smoke journeys and independent review on the verified candidate. Present highlights before archival. Any failure requires a scoped follow-up and rerun. Keep only sanitized conclusions here and all recordings, PNGs, reports, evidence and originals local.
@@ -39,3 +41,4 @@ Record the environment, observed results, evidence location, Go or No-Go decisio
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T24.
 - `2026-12-27` — Applied the hybrid authoring decision. Retained the existing acceptance evidence and original-file gates.
+- `2026-12-27` — Applied the T32 offline inventory to the acceptance cases.

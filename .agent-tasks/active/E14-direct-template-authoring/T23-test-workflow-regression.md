@@ -14,6 +14,8 @@ Use unique sample text and assets plus a shared live asset. Verify fixed ranges 
 
 ## Acceptance
 
+[Source inventory](./T32-spike-native-safety.md) — Include a dormant link, a URI inside a field instruction and separate image and embedding relationships. Verify no implicit activation or external retrieval.
+
 - Cover changed pagination, independent documents from one master, style reuse after sample removal, safe unknown-feature refusal, protected boundaries and existing single-body tracked-export compatibility. Use independent fixture expectations. Preserve all existing Golden files.
 - Run the full repository gate. Test failures require focused owning fixes and a rerun. Automated results alone cannot close the desktop and Word acceptance task.
 
@@ -34,3 +36,4 @@ Tier 0. Run `npm run verify` and record the results. Keep any private test input
 
 - `2026-12-20` — Planned the scope and acceptance criteria for E14-T23.
 - `2026-12-27` — Applied the hybrid authoring decision. Retained the existing acceptance evidence and original-file gates.
+- `2026-12-27` — Applied the T32 offline inventory to the acceptance cases.

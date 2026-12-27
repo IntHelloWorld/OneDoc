@@ -33,7 +33,7 @@
 | `E14-T29` | `在多个写作区之间保留原生固定内容` | `[feat]` | `TODO` | `E14-T27` | - | [T29](./active/E14-direct-template-authoring/T29-feat-hybrid-regions.md) |
 | `E14-T30` | `在原生固定区授权文字填写和表格单元格、样板行` | `[feat]` | `TODO` | `E14-T29` | - | [T30](./active/E14-direct-template-authoring/T30-feat-native-fields.md) |
 | `E14-T31` | `隔离原生示例和私有资源，核验完整与新建效果` | `[feat]` | `TODO` | `E14-T28`, `E14-T29` | - | [T31](./active/E14-direct-template-authoring/T31-feat-hybrid-proofs.md) |
-| `E14-T32` | `核查六份原稿原生保留范围及嵌入对象安全边界` | `[spike]` | `TODO` | `E14-T25` | - | [T32](./active/E14-direct-template-authoring/T32-spike-native-safety.md) |
+| `E14-T32` | `核查六份原稿原生保留范围及嵌入对象安全边界` | `[spike]` | `DONE` | `E14-T25` | `Spike / Go for passive spans, reject embedded objects` | [T32](./active/E14-direct-template-authoring/T32-spike-native-safety.md) |
 | `E14-T22` | `用两份原稿的实际写作区复测性能与重排` | `[perf]` | `BLOCKED` | `E14-T09`, `E14-T16`, `E14-T18`, `E14-T19`, `E14-T28`, `E14-T29` | `Codex / task/E14-T22-long-documents` | [T22](./active/E14-direct-template-authoring/T22-perf-long-documents.md) |
 | `E14-T23` | `锁定混合制模、旧模板兼容、示例隔离和权限回归` | `[test]` | `TODO` | `E14-T21`, `E14-T22`, `E14-T30`, `E14-T31`, `E14-T32` | - | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
 | `E14-T24` | `实机完成六份制模、脱离原稿复用和 Word 零像素验收` | `[spike]` | `TODO` | `E14-T23` | - | [T24](./active/E14-direct-template-authoring/T24-spike-desktop-acceptance.md) |

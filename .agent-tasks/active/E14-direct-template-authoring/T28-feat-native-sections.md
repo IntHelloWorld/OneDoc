@@ -8,6 +8,8 @@ Preserve checked native section carriers, margins, orientation, page borders, he
 
 ## Acceptance
 
+[Source inventory](./T32-spike-native-safety.md) — Check the live field and native contents across the two sides, dormant stories, external template attachments, links inside fields and long bookmark ranges.
+
 Use the two- and eight-section originals, adjacent boundaries, linked and unlinked stories, landscape pages, page number resets and a volatile field. Inspect detached XML and relationships and compare paired Word renders after unchanged replay and a paginating edit. Reject ambiguous or dangling references atomically. Never activate or silently drop embedded objects.
 
 Tier 1. Run targeted regression checks and a fresh `npm run verify`. Exercise the changed path in `npm run tauri dev` with an isolated profile, lossless screenshots, transition frames, console and IPC checks. Keep all original documents and evidence local.
@@ -26,3 +28,4 @@ Tier 1. Run targeted regression checks and a fresh `npm run verify`. Exercise th
 ## 进度日志（追加写）
 
 - `2026-12-27` — Planned native retention and selective conversion under E14.
+- `2026-12-27` — Applied the T32 offline inventory to the acceptance cases.
