@@ -41,6 +41,22 @@ A typical course paper illustrates the whole flow.
 
 These are independent actions. For example, an author who only needs a letterhead can stop after fixing it and saving. Editing a template always uses its own draft and undo history. Import, cancel and save leave the source DOCX, the open writing document and other templates untouched.
 
+### Planned option to choose writing regions on the original
+
+[Hybrid authoring](../adr/0019-hybrid-template-authoring.md) is a design contract for a future Studio option. Today the original view supports inspection only. Supported unmarked documents still open for ordinary editing. Existing library templates retain their saved rules.
+
+Consider a proposal with a detailed cost table, an editable summary and a signed-off declaration. The author wants writers to change only the summary. The proposed flow keeps all three on one work surface.
+
+1. Choose to select writing material on the original when opening the DOCX. Show the checked Word reference without first requiring conversion of the entire document. A conversion error must never assign a lock.
+2. Drag over the summary in the margin, in either direction. Show the whole range in reading order, including blank paragraphs and any continuation on the next page. Expand a partial table selection to the whole table only with consent. If a cut splits a field, bookmark or anchor group, explain why and offer a valid boundary where one exists.
+3. Review the exact result before applying it. The summary starts with its current text and is editable. The table and declaration stay fixed in Word and will appear in new documents. Explicitly confirm both fixed sides. Cancelling leaves the prior draft and its history intact. Switching sources or views invalidates a pending choice.
+4. Once native validation succeeds, open the draft on the same canvas. Only the summary enters the ordinary editor. Keep the fixed content visible and identify it in the margin. Change the summary, undo and redo, and inspect the newly printed page. Changing a boundary requires another review. Explain any content that cannot safely become editable.
+5. Review the complete and starting proofs. Save the template, close the source and reopen the saved copy. Create two documents. Lengthening the summary in one may push the declaration to another page. Its wording and order, the table and any linked footer must survive. The other document and the master stay unchanged.
+
+The first usable path requires one continuous writing span and a checked Word insertion point. Selection alone cannot enable save. Refuse any unsupported section or dependency before applying the change. As further capabilities become available, let the author also fix an interior statement or open several writing spans, approve individual linked values, cells or additional rows, and reserve material for examples. Review affected bindings on each change. Keep unavailable combinations blocked. A page break or a change of section never creates a writing permission.
+
+In a hybrid master, an author-only example can appear in the complete proof only after OneDoc can isolate it from the writing document. The starting proof must show exactly what creation retains, including any blank writing starts. If removing an example would break a live link or remove a required section boundary, explain the conflict without publishing a partial result. The option adds no general-purpose editor for retained Word content.
+
 ## 2. One work surface
 
 Use the main document workbench in a distinct template mode. Give the page most of the width. Keep navigation and detailed settings collapsed until requested. The top bar identifies the template draft, save state and rendering engine. Keep undo, redo, preview and save within reach. Show an original comparison on demand when the reference is available.
@@ -154,5 +170,6 @@ Evaluate these outcomes independently.
 2. **Selection and latency.** Test text, empty and split paragraphs, cells, graphics and formatting marks against independent targets at several zoom levels. Count correct, wrong and unresolved hits separately. A wrong accepted target fails. Track coverage so refusing everything cannot pass. Report cold display, first selectable page, warm interaction, scrolling and post-edit refresh separately on a long document.
 3. **Writing.** Exercise allowed and forbidden human and Agent operations, repeated fields, both table jobs, sample isolation and a real change in pagination. Confirm the source and master remain intact.
 4. **Fidelity.** Recreate the six agreed DOCX cases through the desktop flow. Compare independently exported documents with matching content against stable, twice-rendered originals under the [Word comparison procedure](../guides/DEVELOPMENT_AND_TESTING.md#15-local-word-comparisons). Require identical page geometry and zero changed pixels on every page. Test different content and detached reuse separately.
+5. **Hybrid authoring.** Test both fixing a selection and opening only selected writing material. Verify the native structures, assets, section links, numbering and permissions after reflow and recovery without the original. Measure real edits on the long document and the contrasting layout. Record every safety refusal separately. A read-only reference, an unsupported active object or an unchanged source replay cannot satisfy the detached comparison.
 
 The first version defers custom style categories, template-specific writing instructions for the Agent, a separate trial-fill workflow, fine-grained permission editors and continuous live Word editing. Existing [file safety](./OD_FORMAT_AND_ODXML.md), [Agent contracts](./AGENT_TOOLS_AND_LINTER.md) and [desktop acceptance](../guides/DEVELOPMENT_AND_TESTING.md#4-desktop-functional--visual-acceptance-npm-run-tauri-dev) remain in force.

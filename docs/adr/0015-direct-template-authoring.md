@@ -1,6 +1,7 @@
 # ADR-0015 · Editable template masters and selection on Word pages
 
 - **Status** Accepted
+- **Superseded by ADR-0019** in part. Authoring items 2–4 change only when the author [chooses writing regions before conversion](./0019-hybrid-template-authoring.md). Existing direct masters retain their contract.
 - **Superseded by ADR-0017** in part. Authoring item 4, per-owner empty starts, the single-body restriction and the v3 envelope change only for [multi-body writing](./0017-multi-body-writing.md).
 - **Date** 2026-12
 - **Partially supersedes** [ADR-0011](./0011-odtpl-unified-template-and-studio.md) for direct authoring only. The new master version, content retention and proof choices replace the corresponding assumptions in sections 1, 4 and 6.
