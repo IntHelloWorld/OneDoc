@@ -14,15 +14,16 @@ Keep the retained originals and desktop evidence local. Run targeted checks and 
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — Unclaimed
-- **Claimed At** — Pending
-- **Branch / Base SHA / Worktree** — Pending
-- **Modified / Uncommitted** — None
-- **Last Green Command** — Pending
-- **Blocker** — None
-- **Next First Action** — Reproduce the gap with a synthetic DOCX and check the retained case.
-- **Decisions** — Preserve all legacy golden fixtures and reject unsupported combinations explicitly.
+- **Claimant / Session** — Codex / E14 unblock
+- **Claimed At** — 2026-12-27T11:57:49+08:00
+- **Branch / Base SHA / Worktree** — `main` / `974a4bf` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `974a4bf`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Keep nonzero inherited line counts over later absolute spacing. Distinguish explicit zero, automatic spacing and omission. Check both preview and detached target styles when the numbering choice is none. Reject unrepresentable table and role inheritance.
 
 ## 进度日志（追加写）
 
 - `2026-12-27` — Scoped from the E14-T22 direct authoring preflight.
+- `2026-12-27` — Landed `974a4bf [feat] Preserve line-based paragraph spacing through direct Word authoring`. Tier 1 spacingC exercised eight spacing cases including inherited values and explicit zero through independent export. The explicit-leading fixture and the first three-page original matched fresh stable Word references with zero changed pixels. The other five retained inputs still failed safely without publication. An earlier implicit-leading control differed by 4,285 pixels on one page, consistent with the separate default leading discrepancy. Local evidence is in `.agent-acceptance/2026-12-27-E05-T09/`.
