@@ -18,6 +18,55 @@ fn source(body: &str) -> Vec<u8> {
 const PIC: &str = r#"<w:r><w:drawing><wp:inline><wp:extent cx="360000" cy="720000"/><a:blip r:embed="r1"/></wp:inline></w:drawing></w:r>"#;
 
 #[test]
+fn a_long_source_interns_each_distinct_layout_once_and_refuses_overflow_atomically() {
+    let para = |n| {
+        format!(r#"<w:p><w:pPr><w:spacing w:after="{n}"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#)
+    };
+    let mut profile = preset_gov_gbt9704();
+    profile.paragraph_layouts = Some(vec![crate::models::ParagraphLayout {
+        id: "paragraph-2".into(),
+        name: "Existing".into(),
+        after_twips: Some(0),
+        ..Default::default()
+    }]);
+    let mut body: String = (0..512).map(para).collect();
+    body.push_str(&para(0));
+    body.push_str(&para(511));
+    let blocks = convert_ordinary_content(&source(&body), &mut profile).unwrap();
+    assert_eq!(blocks.len(), 514);
+    assert_eq!(profile.paragraph_layouts().len(), 512);
+    let key = |n: usize| {
+        let DocBlock::Paragraph {
+            layout_ref: Some(id),
+            ..
+        } = &blocks[n]
+        else {
+            panic!()
+        };
+        id.clone()
+    };
+    assert_eq!(key(0), "paragraph-2");
+    assert_ne!(key(1), key(0));
+    assert_eq!(key(512), key(0));
+    assert_eq!(key(513), key(511));
+    assert_eq!(
+        profile.paragraph_layout(&key(511)).unwrap().after_twips,
+        Some(511)
+    );
+    let wire = serde_json::to_vec(&profile).unwrap();
+    let loaded: crate::models::StyleProfile = serde_json::from_slice(&wire).unwrap();
+    loaded.validate_layouts().unwrap();
+    loaded.validate_layout_references(&blocks).unwrap();
+
+    let mut original = preset_gov_gbt9704();
+    let before = serde_json::to_vec(&original).unwrap();
+    body.push_str(&para(512));
+    let error = convert_ordinary_content(&source(&body), &mut original).unwrap_err();
+    assert!(error.contains("512"), "{error}");
+    assert_eq!(serde_json::to_vec(&original).unwrap(), before);
+}
+
+#[test]
 fn every_child_is_accounted_for_without_role_inference_or_trim() {
     let bytes = source(&format!(
         r#"<w:p/><w:p><w:pPr><w:pStyle w:val="Head"/></w:pPr><w:r><w:t>Chapter</w:t></w:r></w:p>

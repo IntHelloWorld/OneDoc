@@ -225,7 +225,7 @@ fn paragraph_layout_rejects_invalid_fields_at_profile_and_override_boundaries() 
         json!([["x", "Label", 1]]),
         json!([{"id":"a","name":"Empty"}]),
         json!([{"id":"a","name":"X","afterTwips":0},{"id":"a","name":"Y","keepNext":true}]),
-        json!((0..65)
+        json!((0..513)
             .map(|i| json!({"id":i.to_string(),"name":i.to_string(),"keepNext":true}))
             .collect::<Vec<_>>()),
     ];

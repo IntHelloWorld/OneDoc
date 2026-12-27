@@ -3,8 +3,9 @@
 use super::{attr, known, scan, Layer, Paragraph, Parts, Styles, Values};
 use crate::models::{
     HeadingLayout, ParagraphAlign, ParagraphLayout, ParagraphLine, ParagraphLineRule,
-    RunTypography, StyleProfile, TextRun,
+    RunTypography, StyleProfile, TextRun, MAX_PARAGRAPH_LAYOUTS,
 };
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 mod border;
@@ -13,6 +14,9 @@ pub(in super::super) struct OrdinaryFormats {
     styles: Styles,
     parts: Parts,
     defaults: Values,
+    // Exactly one working profile per source. Index settings independently
+    // of display names and IDs, including explicit zeroes and false values.
+    layouts: Option<LayoutIndex>,
 }
 
 fn value<T: FromStr>(v: &Values, key: &str) -> Result<Option<T>, String> {
@@ -115,7 +119,14 @@ fn layout(v: &Values, marked: &Values) -> Result<ParagraphLayout, String> {
     })
 }
 
+struct LayoutIndex {
+    settings: HashMap<ParagraphLayout, String>,
+    ids: HashSet<String>,
+    next: usize,
+}
+
 fn assign_layout(
+    index: &mut Option<LayoutIndex>,
     mut props: ParagraphLayout,
     profile: &mut StyleProfile,
     level: Option<u8>,
@@ -124,20 +135,37 @@ fn assign_layout(
         return Ok(None);
     }
     let paragraphs = profile.paragraph_layouts.get_or_insert_with(Vec::new);
-    let id = if let Some(existing) = paragraphs.iter().find(|p| {
-        props.id.clone_from(&p.id);
-        props.name.clone_from(&p.name);
-        **p == props
-    }) {
-        existing.id.clone()
+    let index = index.get_or_insert_with(|| {
+        let mut entries = HashMap::new();
+        for layout in paragraphs.iter() {
+            let mut key = layout.clone();
+            key.name.clear();
+            let id = std::mem::take(&mut key.id);
+            entries.entry(key).or_insert(id);
+        }
+        LayoutIndex {
+            settings: entries,
+            ids: paragraphs.iter().map(|p| p.id.clone()).collect(),
+            next: paragraphs.len() + 1,
+        }
+    });
+    let id = if let Some(existing) = index.settings.get(&props) {
+        existing.clone()
     } else {
         let n = paragraphs.len() + 1;
-        if n > 64 {
-            return Err("段落版式超过 64 种".into());
+        if n > MAX_PARAGRAPH_LAYOUTS {
+            return Err(format!("段落版式超过 {MAX_PARAGRAPH_LAYOUTS} 种"));
         }
-        props.id = format!("paragraph-{n}");
+        let id = loop {
+            let candidate = format!("paragraph-{}", index.next);
+            index.next += 1;
+            if index.ids.insert(candidate.clone()) {
+                break candidate;
+            }
+        };
+        index.settings.insert(props.clone(), id.clone());
+        props.id.clone_from(&id);
         props.name = format!("原文段落 {n}");
-        let id = props.id.clone();
         paragraphs.push(props);
         id
     };
@@ -251,11 +279,12 @@ impl OrdinaryFormats {
             styles,
             parts,
             defaults,
+            layouts: None,
         })
     }
 
     pub(in super::super) fn apply(
-        &self,
+        &mut self,
         xml: &str,
         fragments: &[&str],
         runs: &mut [TextRun],
@@ -315,7 +344,7 @@ impl OrdinaryFormats {
             props.fill.as_deref(),
             warnings,
         )?;
-        assign_layout(props, profile, level)
+        assign_layout(&mut self.layouts, props, profile, level)
     }
 
     pub(in super::super) fn table_runs<'a>(

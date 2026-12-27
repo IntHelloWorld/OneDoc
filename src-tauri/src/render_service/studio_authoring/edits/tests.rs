@@ -41,6 +41,32 @@ fn edit(before: &Value, after: &Value) -> Result<Value, String> {
 }
 
 #[test]
+fn assigning_a_role_skips_reserved_names_in_a_large_paragraph_dictionary() {
+    let mut profile = preset_modern_report();
+    profile.paragraph_layouts = Some(
+        (1..=211)
+            .map(|n| crate::models::ParagraphLayout {
+                id: format!("assigned-paragraph-{n}"),
+                name: format!("段落设置 {}", n + 211),
+                after_twips: Some(n),
+                ..Default::default()
+            })
+            .collect(),
+    );
+    let mut block = serde_json::from_value(json!({
+        "type":"paragraph", "id":"p", "indent":false, "runs":[{"text":"Example"}]
+    }))
+    .unwrap();
+    role::assign(&mut block, crate::models::StudioBlockRole::H1, &mut profile).unwrap();
+    assert_eq!(profile.paragraph_layouts().len(), 212);
+    assert_eq!(
+        profile.layouts()[0].paragraph_layout_ref.as_deref(),
+        Some("assigned-paragraph-423")
+    );
+    profile.validate_layouts().unwrap();
+}
+
+#[test]
 fn assign_role_replays_one_occurrence_preserving_runs_layout_and_fixed_membership() {
     let mut profile = preset_modern_report();
     let runs = json!([{"text":"A","bold":false,"color":"#223344"},{"text":"B","italic":true}]);

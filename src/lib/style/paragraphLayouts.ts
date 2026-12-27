@@ -8,7 +8,7 @@ import { isPlainObject } from "./pointer";
 import { picturePlacementIssue } from "./picturePlacement";
 import { tableLayoutIssue } from "./tableLayouts";
 
-export const MAX_PARAGRAPH_LAYOUTS = 64;
+export const MAX_PARAGRAPH_LAYOUTS = 512;
 
 function inRange(value: unknown, min: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= MAX_LAYOUT_TWIPS;
@@ -118,9 +118,10 @@ export function paragraphLayoutIssue(
   layouts: readonly ParagraphLayout[] | undefined,
   remedy = "请重新选择或恢复继承"
 ): string | null {
+  const ids = new Set(layouts?.map(layout => layout.id));
   for (const block of blocks) {
     const ref = paragraphLayoutRef(block);
-    if (ref !== undefined && !resolveParagraphLayout(ref, layouts)) {
+    if (ref !== undefined && !ids.has(ref)) {
       const target = block.type === "image" ? "图片引用的段落版式"
         : block.type === "page_break" ? "分页符引用的段落版式" : "段落版式";
       return `${target} “${ref}” 不存在，${remedy}`;

@@ -1,7 +1,7 @@
 use serde::de::{value::MapAccessDeserializer, Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunFontHint {
     EastAsia,
@@ -37,7 +37,7 @@ impl<'de> Deserialize<'de> for RunFontHint {
 
 /// Direct run properties. Every omitted slot inherits independently, even
 /// when another slot on the same Word font element has been specified.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunTypography {
     #[serde(

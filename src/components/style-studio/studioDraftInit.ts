@@ -359,6 +359,18 @@ export function resolveMasterTarget(params: {
   };
 }
 
+// The active document supplies typography when no base was chosen. Its
+// private layout IDs belong to its own blocks and must not occupy slots
+// needed by the new Word source. Explicitly chosen bases retain their library.
+export function implicitWordBase(active: StyleProfile): StyleProfile {
+  const base = cloneStyleProfile(active);
+  delete base.paragraphLayouts;
+  delete base.headingLayouts;
+  delete base.tableLayouts;
+  delete base.picturePlacement;
+  return base;
+}
+
 export function buildWordDraft(base: StyleProfile, sourceDocxPath?: string): StyleProfile {
   const profile = cloneStyleProfile(base);
   return {
@@ -390,7 +402,7 @@ export function buildInitialStudioSnapshot(
     const base = ctx?.templateId
       ? BUILTIN_STYLE_PRESETS.find((p) => p.id === ctx.templateId) ??
         findTemplateEntryInLibrary(ctx.templateId, s.dotxTemplates, s.activeNativeTemplate)?.profile
-      : s.templateSnapshot;
+      : implicitWordBase(s.templateSnapshot);
     if (!base) throw new Error("所选基准模板不存在，请重新选择。");
     const entryIntent = resolveStudioEntryIntent(studioMode, {
       explicitIntent: ctx?.intent,

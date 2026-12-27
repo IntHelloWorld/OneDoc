@@ -2,7 +2,7 @@
 
 **Current scope.** Studio can save a supported unmarked Word document as a [reusable master](./STYLE_AND_OOXML.md#direct-authoring-masters). Ordinary text, blank paragraphs, supported tables and pictures become editable starting content in each [new document](./OD_FORMAT_AND_ODXML.md#15-writing-from-an-authoring-master). Removing the original file or editing one instance leaves the other instances independent. The exported master contains this material, so review it before sharing. Unsupported structures block direct saving. Existing templates keep their explicit body and field choices.
 
-A fresh direct DOCX draft starts with the original document's default body style. A paragraph or text run can still have its own formatting. Capturing a replacement body style takes precedence over the initial default. Reopening a saved template uses its saved settings.
+A new Word draft leaves the open document’s paragraph, heading, picture and table layouts behind. Choosing a base template explicitly keeps that template’s layouts. A fresh direct DOCX draft starts with the original document's default body style. A paragraph or text run can still have its own formatting. Capturing a replacement body style takes precedence over the initial default. Reopening a saved template uses its saved settings.
 
 Studio checks each source section's headers and footers separately. You can inspect a supported Word reference with multiple sections. A source section break still prevents direct saving because Studio cannot yet reproduce all of its settings in an independent template. The error may identify an earlier unsupported table or text format.
 

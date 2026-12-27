@@ -18,9 +18,10 @@ interface Props {
 const action = "inline-flex items-center gap-1 rounded-md px-1.5 py-1.5 text-xs text-blue-700 hover:bg-blue-50 disabled:opacity-40";
 const confirm = "rounded-md bg-blue-600 px-3 py-2 text-xs text-white hover:bg-blue-700 disabled:opacity-40";
 
-function isUsed({ blocks, headings }: Props, id: string) {
-  return headings.some(heading => heading.paragraphLayoutRef === id) ||
-    blocks.some(block => paragraphLayoutRef(block) === id);
+function referencedLayouts({ blocks, headings }: Props) {
+  const refs = new Set(headings.map(heading => heading.paragraphLayoutRef));
+  for (const block of blocks) refs.add(paragraphLayoutRef(block));
+  return refs;
 }
 
 function LayoutForm({ initial, layouts, onChange, onClose }: Pick<Props, "layouts" | "onChange"> & {
@@ -67,7 +68,9 @@ function checkCollection(source: string, props: Props): { layouts?: ParagraphLay
   const error = validateParagraphLayouts(input);
   if (error) return { error };
   const layouts = input as ParagraphLayout[];
-  const removed = props.layouts.find(item => isUsed(props, item.id) && !layouts.some(other => other.id === item.id));
+  const refs = referencedLayouts(props);
+  const ids = new Set(layouts.map(layout => layout.id));
+  const removed = props.layouts.find(item => refs.has(item.id) && !ids.has(item.id));
   if (removed) return { error: `「${removed.name}」正在使用，无法移除或更改标识` };
   return { layouts };
 }
@@ -95,6 +98,7 @@ function CollectionForm({ onClose, ...props }: Props & { onClose: () => void }) 
 
 export function ParagraphLayoutsEditor(props: Props) {
   const { layouts, onChange } = props;
+  const refs = referencedLayouts(props);
   const [editing, setEditing] = useState<ParagraphLayout | "collection">();
   const close = () => setEditing(undefined);
   function save(next: ParagraphLayout[]) {
@@ -112,7 +116,7 @@ export function ParagraphLayoutsEditor(props: Props) {
     <p className="text-[11px] leading-4 text-slate-500">双击正文段落或分页符选择版式，也可用作标题版式的基础。</p>
     <div className="max-h-64 overflow-y-auto">
       {layouts.map(layout => {
-        const used = isUsed(props, layout.id);
+        const used = refs.has(layout.id);
         return <div key={layout.id} className="flex items-center gap-1 border-t border-slate-100 py-1">
           <button type="button" className="min-w-0 flex-1 rounded text-left hover:bg-slate-50"
             aria-label={`编辑段落版式 ${layout.name}`} onClick={() => setEditing(layout)}>

@@ -1,7 +1,9 @@
 //! A role is assigned to one logical block. It never mutates another
 //! occurrence, guesses a number from visible characters or edits a shared role.
 use super::{text, DocBlock, TextRun};
-use crate::models::{resolve_heading_layout, HeadingLayout, StudioBlockRole, StyleProfile};
+use crate::models::{
+    resolve_heading_layout, HeadingLayout, StudioBlockRole, StyleProfile, MAX_PARAGRAPH_LAYOUTS,
+};
 use crate::numbering::strip_auto_numbering_prefix;
 
 const INVALID: &str = "请选择可独立调整的单行正文或标题";
@@ -19,17 +21,22 @@ fn target_level(role: StudioBlockRole) -> Option<u8> {
     }
 }
 
-// Each name and ID can occupy a different slot in a 64-entry collection.
+// Each name and ID can occupy a different slot in the collection.
 // Never repurpose somebody else's name or silently drop a local exception.
-fn identity(kind: &str, title: &str, taken: impl Fn(&str, &str) -> bool) -> (String, String) {
-    for n in 1..=129 {
+fn identity(
+    kind: &str,
+    title: &str,
+    count: usize,
+    taken: impl Fn(&str, &str) -> bool,
+) -> (String, String) {
+    for n in 1..=2 * count + 1 {
         let id = format!("assigned-{kind}-{n}");
         let name = format!("{title} {n}");
         if !taken(&id, &name) {
             return (id, name);
         }
     }
-    unreachable!("at most 64 existing names and IDs")
+    unreachable!("each layout can reserve at most two candidates")
 }
 
 // In a body paragraph indent=false is a direct first-line reset. A named
@@ -62,10 +69,12 @@ fn body_layout(
             return Ok(Some(layout.id));
         }
     }
-    if layouts.len() >= 64 {
-        return Err("段落版式已达 64 项，不能保留此段的缩进".into());
+    if layouts.len() >= MAX_PARAGRAPH_LAYOUTS {
+        return Err(format!(
+            "段落版式已达 {MAX_PARAGRAPH_LAYOUTS} 项，不能保留此段的缩进"
+        ));
     }
-    (layout.id, layout.name) = identity("paragraph", "段落设置", |id, name| {
+    (layout.id, layout.name) = identity("paragraph", "段落设置", layouts.len(), |id, name| {
         layouts.iter().any(|p| p.id == id || p.name == name)
     });
     let id = layout.id.clone();
@@ -85,7 +94,7 @@ fn heading_layout(profile: &mut StyleProfile, mut layout: HeadingLayout) -> Resu
     if layouts.len() >= 64 {
         return Err("标题版式已达 64 项，不能保留此段的版式".into());
     }
-    (layout.id, layout.name) = identity("heading", "标题设置", |id, name| {
+    (layout.id, layout.name) = identity("heading", "标题设置", layouts.len(), |id, name| {
         layouts.iter().any(|h| h.id == id || h.name == name)
     });
     let id = layout.id.clone();

@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BUILTIN_STYLE_PRESETS } from "../../../presets/stylePresets";
 import type { SourceFormatProperty, SourceFormatReport } from "../../../types/sourceFormat";
 import { applyStyleChange, captureTextStyle } from "../directStyleCapture";
+import { useAppStore } from "../../../store/useAppStore";
+import { useStyleStudioDraft } from "../useStyleStudioDraft";
+import { makeSavedEntry } from "./helpers/studioZoningFixtures";
+import { buildInitialStudioSnapshot } from "../studioDraftInit";
 import { directDraftProfile } from "../studioDraftDerived";
 import { type Studio, useDirectStudioControls } from "../useDirectStudioControls";
 
@@ -21,6 +25,53 @@ function capture(...properties: SourceFormatProperty[]) {
 }
 
 describe("capture from reviewed Word properties", () => {
+  it("starts a new Word draft from the library without reserving the previous master’s layouts", () => {
+    const initial = useAppStore.getState();
+    const entry = makeSavedEntry();
+    const layouts = [{ id: "other", name: "Private", afterTwips: 20 }];
+    const master = { ...entry, sourceKind: "direct_master", profile: { ...entry.profile, paragraphLayouts: layouts } };
+    try {
+      useAppStore.setState({ dotxTemplates: [master] });
+      initial.openTemplateStudio({ mode: "edit_library", templateId: master.id });
+      const hook = renderHook(() => useStyleStudioDraft());
+      expect(hook.result.current.draft.paragraphLayouts).toEqual(layouts);
+      act(() => hook.result.current.startWordDraft("C:/ws/another.docx"));
+      expect(hook.result.current.draft.paragraphLayouts).toBeUndefined();
+      expect(hook.result.current.baseTemplate.paragraphLayouts).toBeUndefined();
+      expect(master.profile.paragraphLayouts).toEqual(layouts);
+      hook.unmount();
+      initial.openTemplateStudio({ mode: "create_from_word", templateId: master.id });
+      const explicit = renderHook(() => useStyleStudioDraft());
+      act(() => explicit.result.current.startWordDraft("C:/ws/selected.docx"));
+      expect(explicit.result.current.draft.paragraphLayouts).toEqual(layouts);
+      explicit.unmount();
+    } finally {
+      useAppStore.setState(initial);
+    }
+  });
+
+  it("reserves the full dictionary for a new source without changing the open document", () => {
+    const active = {
+      ...profile,
+      paragraphLayouts: Array.from({length:512}, (_,i) => ({ id: "p"+i, name:"Layout "+i, beforeTwips:i })),
+      headingLayouts: [{id:"h", name:"Heading", level:1 as const, paragraphLayoutRef:"p511"}],
+      tableLayouts: [{id:"t", name:"Table", fixed:true}],
+      picturePlacement: {layout:{widthEmu:10000, heightEmu:10000, paragraphLayoutRef:"p511"}},
+    };
+    const initial = structuredClone(active);
+    const fresh = buildInitialStudioSnapshot({
+      templateStudioContext: {mode:"create_from_word"}, templateSnapshot:active, effectiveStyle:active,
+      activeNativeTemplate:null, dotxTemplates:[],
+    });
+    for (const value of [fresh.base, fresh.draft]) {
+      expect(value.typography).toEqual(active.typography);
+      for (const key of ["paragraphLayouts", "headingLayouts", "tableLayouts", "picturePlacement"]) {
+        expect(value).not.toHaveProperty(key);
+      }
+    }
+    expect(active).toEqual(initial);
+  });
+
   it("converts exact native measurements, flags and colours without rewriting numbering or unrelated roles", () => {
     const plan = capture(
       { key: "color", status: "known", raw: "ab0123" },

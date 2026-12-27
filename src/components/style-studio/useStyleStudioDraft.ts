@@ -33,6 +33,7 @@ import {
   buildDuplicatedDraftProfile,
   buildInitialStudioSnapshot,
   buildWordDraft,
+  implicitWordBase,
   buildResetUnnumberedTitles,
   buildToggleLevelParticipate,
   findTemplateEntryInLibrary,
@@ -786,7 +787,8 @@ export function useStyleStudioDraft() {
     handleSelectProfile, handleCreateBlankCustom, handleResetToTemplateDefault,
     startWordDraft: (path: string) => {
       setStudioMode("create_from_word");
-      syncModalDraftSelection(baseTemplate, buildWordDraft(baseTemplate, path), {
+      const base = isNewDraft && entryIntent === "from_exemplar" ? baseTemplate : implicitWordBase(baseTemplate);
+      syncModalDraftSelection(base, buildWordDraft(base, path), {
         isNew: true, switchedId: null, sourceDocxPath: path, intent: "from_exemplar",
       });
     },

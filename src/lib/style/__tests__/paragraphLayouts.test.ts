@@ -60,10 +60,22 @@ describe("named paragraph layouts", () => {
     ])).toBeNull();
   });
 
+  it("keeps the last of 512 layout definitions through a profile override and ODXML", () => {
+    const paragraphLayouts = Array.from({ length: 512 }, (_, n) =>
+      ({ id: `p-${n}`, name: `Layout ${n}`, afterTwips: n }));
+    const profile = { ...base, paragraphLayouts };
+    expect(validateStyleProfile(profile)).toBeNull();
+    expect(applyStyleOverrides(base, diffStyleToOverrides(base, profile)).effective).toEqual(profile);
+    const block = { ...paragraph, layoutRef: "p-511" };
+    expect(documentLayoutIssue([block], profile)).toBeNull();
+    expect(odXmlToBlocks(blocksToOdXml([block], { profile })).blocks[0]).toMatchObject({ layoutRef: "p-511" });
+    expect(validateParagraphLayouts([...paragraphLayouts, { ...layout, id: "another" }])).toContain("512");
+  });
+
   it("rejects invalid collections, conflicting indents, malformed nested data and unknown properties", () => {
     for (const value of [
       null, [], {}, [null], [layout, layout], [{ id: "x", name: "blank" }],
-      Array.from({ length: 65 }, (_, i) => ({ ...layout, id: String(i) })),
+      Array.from({ length: 513 }, (_, i) => ({ ...layout, id: String(i) })),
       ...[
         { id: "" }, { id: "not.a.path" }, { id: "x".repeat(65) }, { name: " x" }, { name: "\uD800" },
         { name: "x\ny" }, { name: "😀".repeat(65) }, { align: "both" }, { textAlignment: "middle" },

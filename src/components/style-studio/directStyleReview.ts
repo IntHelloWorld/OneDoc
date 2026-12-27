@@ -76,7 +76,7 @@ function assignmentIssue(
       ...paragraph, id:layout.id, name:layout.name, firstLineChars:0, firstLineTwips:0,
     }))?.id;
     if (!ref && (profile.paragraphLayouts?.length ?? 0) >= MAX_PARAGRAPH_LAYOUTS) {
-      return "保留此处缩进需要新的段落版式，已达到 64 个的上限。";
+      return `保留此处缩进需要新的段落版式，已达到 ${MAX_PARAGRAPH_LAYOUTS} 个的上限。`;
     }
   }
   const layouts = profile.headingLayouts;

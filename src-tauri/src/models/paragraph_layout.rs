@@ -1,4 +1,4 @@
-use super::heading_layout::{validate_layout_name, MAX_LAYOUTS, MAX_TWIPS};
+use super::heading_layout::{validate_layout_name, MAX_TWIPS};
 use super::run_typography::present;
 use super::{
     resolve_heading_layout, validate_heading_layouts, validate_layout_id, DocBlock, RunTypography,
@@ -8,11 +8,13 @@ use serde::de::{value::MapAccessDeserializer, Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 
+pub(crate) const MAX_PARAGRAPH_LAYOUTS: usize = 512;
+
 // Each property has one string spelling. In particular serde's tagged-object
 // representation of a unit variant is not a valid alignment or line rule.
 macro_rules! layout_keyword {
     ($name:ident { $($variant:ident => $wire:literal),+ }) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
         pub enum $name {
             $(#[serde(rename = $wire)] $variant),+
         }
@@ -71,7 +73,7 @@ macro_rules! layout_object {
     };
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(remote = "Self", deny_unknown_fields)]
 pub struct ParagraphLine {
     pub rule: ParagraphLineRule,
@@ -90,7 +92,7 @@ impl ParagraphLine {
 }
 
 /// A complete, physical bottom rule, independent of any preset decoration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParagraphBottomBorder {
     pub style: ParagraphBorderStyle,
@@ -117,7 +119,7 @@ impl ParagraphBottomBorder {
 
 /// Independently inheritable paragraph properties. Character measurements
 /// use hundredths of a character. Zero and false are explicit overrides.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParagraphLayout {
     pub id: String,
@@ -371,15 +373,36 @@ impl ParagraphLayout {
 pub(super) fn deserialize_paragraph_layouts<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<Option<Vec<ParagraphLayout>>, D::Error> {
-    let layouts = Vec::deserialize(d)?;
-    validate_list(&layouts).map_err(D::Error::custom)?;
-    Ok(Some(layouts))
+    struct Layouts;
+    impl<'de> Visitor<'de> for Layouts {
+        type Value = Vec<ParagraphLayout>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a bounded array of paragraph layouts")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut layouts = Vec::new();
+            while let Some(layout) = seq.next_element()? {
+                layouts.push(layout);
+                if layouts.len() > MAX_PARAGRAPH_LAYOUTS {
+                    break;
+                }
+            }
+            validate_list(&layouts).map_err(A::Error::custom)?;
+            Ok(layouts)
+        }
+    }
+    d.deserialize_seq(Layouts).map(Some)
 }
 
 fn validate_list(layouts: &[ParagraphLayout]) -> Result<(), String> {
-    if !(1..=MAX_LAYOUTS).contains(&layouts.len()) {
+    if !(1..=MAX_PARAGRAPH_LAYOUTS).contains(&layouts.len()) {
         return Err(format!(
-            "段落版式需有 1 至 {MAX_LAYOUTS} 项，无版式时请移除此属性"
+            "段落版式需有 1 至 {MAX_PARAGRAPH_LAYOUTS} 项，无版式时请移除此属性"
         ));
     }
     let mut ids = HashSet::new();
@@ -433,6 +456,7 @@ impl StyleProfile {
 
     pub(crate) fn validate_layout_references(&self, blocks: &[DocBlock]) -> Result<(), String> {
         super::validate_table_references(self.table_layouts.as_deref(), blocks)?;
+        let ids: HashSet<_> = self.paragraph_layouts().iter().map(|p| &p.id).collect();
         for block in blocks {
             if let DocBlock::Heading {
                 level,
@@ -441,23 +465,24 @@ impl StyleProfile {
             } = block
             {
                 resolve_heading_layout(self.layouts(), *level, id)?;
-            } else if let DocBlock::Paragraph {
-                layout_ref: Some(id),
-                ..
             }
-            | DocBlock::PageBreak {
-                layout_ref: Some(id),
-                ..
-            } = block
+            let reference = if let DocBlock::Paragraph { layout_ref, .. }
+            | DocBlock::PageBreak { layout_ref, .. } = block
             {
-                self.paragraph_layout(id)?;
+                layout_ref.as_ref()
             } else if let DocBlock::Image {
                 layout: Some(layout),
                 ..
             } = block
             {
-                if let Some(id) = &layout.paragraph_layout_ref {
-                    self.paragraph_layout(id)?;
+                layout.paragraph_layout_ref.as_ref()
+            } else {
+                None
+            };
+            if let Some(id) = reference {
+                validate_layout_id(id)?;
+                if !ids.contains(id) {
+                    return Err(format!("找不到段落版式「{id}」，请选择其他版式或恢复继承"));
                 }
             }
         }
