@@ -22,7 +22,7 @@ fn fixed_carriers_keep_the_middle_section_and_physical_order_through_both_packag
     for (first, active) in [(LANDSCAPE, RESTART), (RESTART, LANDSCAPE)] {
         let (prefix, suffix) = edges(first, active);
         let bytes = source(&format!("{prefix}{BODY}{suffix}"));
-        let shell = native_slot(&bytes, 1, 2).unwrap();
+        let (shell, _) = native_slot(&bytes, 1, 2).unwrap();
         let v2 = writing(&shell);
         let v3 = master(&v2);
         let reopened = open(&v3).unwrap();
@@ -73,7 +73,7 @@ fn a_selected_carrier_cannot_be_consumed_even_inside_a_longer_range() {
 #[test]
 fn a_fresh_hash_cannot_move_the_active_section_or_insert_a_synthetic_carrier() {
     let (prefix, suffix) = edges(LANDSCAPE, RESTART);
-    let shell = native_slot(&source(&format!("{prefix}{BODY}{suffix}")), 1, 2).unwrap();
+    let (shell, _) = native_slot(&source(&format!("{prefix}{BODY}{suffix}")), 1, 2).unwrap();
     for mutate in [
         |s: &mut SanitizedDotxShell| s.slot_sect_pr_xml = LANDSCAPE.into(),
         |s: &mut SanitizedDotxShell| s.slot_sect_pr_xml = SECTION.into(),

@@ -2,6 +2,8 @@ use super::*;
 use crate::models::{TemplateSlotFlowMode, TemplateSlotMeta};
 #[path = "tests/sections_tests.rs"]
 mod sections;
+#[path = "tests/spans_tests.rs"]
+mod spans;
 use crate::models::{DocBlock, DotxMetadata, DotxRoleMap, StyleProfile, TextRun};
 use crate::ooxml::spec::{
     A_NS, CT_FONT_TABLE, CT_NUMBERING, CT_SETTINGS, CT_STYLES, CT_THEME, PKG_CONTENT_TYPES_NS,
@@ -102,7 +104,13 @@ fn master(snapshot: &[u8]) -> Vec<u8> {
 fn physical_slot_reopens_without_source_ordinals_or_the_editable_text_in_writing() {
     for (prefix, suffix, start) in [(TABLE, TAIL, 1), (TABLE, "", 1), ("", TAIL, 0)] {
         let bytes = source(&format!("{prefix}{BODY}{suffix}"));
-        let shell = authoring::native_slot(&bytes, start, start + 1).unwrap();
+        let (shell, selection) = authoring::native_slot(&bytes, start, start + 1).unwrap();
+        assert!(std::ptr::eq(selection.bytes(), bytes.as_slice()));
+        assert_eq!(selection.spans(), std::slice::from_ref(&(start..start + 1)));
+        assert_eq!(
+            selection.report().total_top_level_children,
+            start + 1 + usize::from(!suffix.is_empty())
+        );
         assert_eq!(
             shell.slot_meta,
             slot(!prefix.is_empty(), !suffix.is_empty(), 0)
@@ -148,7 +156,7 @@ fn replace(bytes: &[u8], path: &str, from: &str, to: &str) -> Vec<u8> {
 #[test]
 fn both_discriminators_are_mandatory_and_the_style_only_codec_stays_closed() {
     let bytes = source(&format!("{TABLE}{BODY}{TAIL}"));
-    let shell = native_slot(&bytes, 1, 2).unwrap();
+    let (shell, _) = native_slot(&bytes, 1, 2).unwrap();
     let v2 = writing(&shell);
     let v3 = master(&v2);
     let remapped = writing_with_roles(
@@ -212,7 +220,8 @@ fn refuses_incompatible_permissions_and_owner_packages() {
     use crate::models::{StudioFieldForm, WritingPolicy};
     use authoring::{multi_body, writing};
     let bytes = source(&format!("{TABLE}{BODY}{TAIL}"));
-    let v2 = self::writing(&native_slot(&bytes, 1, 2).unwrap());
+    let (shell, _) = native_slot(&bytes, 1, 2).unwrap();
+    let v2 = self::writing(&shell);
     let blocks = vec![paragraph("a"), paragraph("b")];
     let protection = writing::Protection {
         prefix_ids: vec!["a".into()],
@@ -277,7 +286,7 @@ fn paired_navigation_marks_stay_entirely_on_a_fixed_side() {
     let suffix =
         r#"<w:p><w:bookmarkStart w:id="8" w:name="_GoBack"/><w:bookmarkEnd w:id="8"/></w:p>"#;
     let input = source(&format!("{prefix}{BODY}{suffix}"));
-    let shell = native_slot(&input, 2, 3).unwrap();
+    let (shell, _) = native_slot(&input, 2, 3).unwrap();
     let reopened = open(&master(&writing(&shell))).unwrap();
     assert_eq!(reopened.shell.prefix_xml, prefix);
     assert_eq!(reopened.shell.suffix_xml, suffix);
@@ -348,7 +357,7 @@ fn preserve_only_representable_document_level_content() {
     let bytes = source(&format!("{TABLE}{BODY}{TAIL}"));
     let before_body = |xml: &str| replace(&bytes, DOC, "<w:body>", &format!("{xml}<w:body>"));
     let solid = r#"<w:background w:color="2A3B4C"/>"#;
-    let shell = native_slot(&before_body(solid), 1, 2).unwrap();
+    let (shell, _) = native_slot(&before_body(solid), 1, 2).unwrap();
     let reopened = open(&master(&writing(&shell))).unwrap();
     let parts = read_parts(&reopened.writing_bytes).unwrap();
     assert!(xml(&parts, DOC)
@@ -424,7 +433,7 @@ fn native_defaults_keep_exactly_one_owner_on_import_and_reopen() {
         format!(r#"<Relationships xmlns="{PKG_RELS_NS}">{link}</Relationships>"#).into_bytes(),
     );
     let bytes = pack(&parts);
-    let shell = native_slot(&bytes, 1, 2).unwrap();
+    let (shell, _) = native_slot(&bytes, 1, 2).unwrap();
     let v2 = writing(&shell);
     assert_eq!(open(&master(&v2)).unwrap().writing_bytes, v2);
     let duplicate = format!("{link}{}", link.replace("Id=\"s\"", "Id=\"t\""));
@@ -523,7 +532,7 @@ fn layout_source() -> Vec<u8> {
 #[test]
 fn layout_overrides_must_match_the_original_relationships() {
     let bytes = layout_source();
-    let shell = native_slot(&bytes, 1, 2).unwrap();
+    let (shell, _) = native_slot(&bytes, 1, 2).unwrap();
     let snapshot = writing(&shell);
     assert_eq!(open(&master(&snapshot)).unwrap().writing_bytes, snapshot);
     let path = "[Content_Types].xml";
@@ -559,7 +568,7 @@ fn layout_overrides_must_match_the_original_relationships() {
 #[test]
 fn retained_layout_dependencies_are_rejected_before_pruning_and_on_reopen() {
     let bytes = layout_source();
-    let original = native_slot(&bytes, 1, 2).unwrap();
+    let (original, _) = native_slot(&bytes, 1, 2).unwrap();
     let styles = "word/styles.xml";
     let numbering = "word/numbering.xml";
     for (path, anchor, injected) in [
@@ -643,7 +652,7 @@ fn retained_layout_dependencies_are_rejected_before_pruning_and_on_reopen() {
 #[test]
 fn recomputing_the_shell_hash_cannot_grant_new_markup_or_flow_semantics() {
     let bytes = source(&format!("{TABLE}{BODY}{TAIL}"));
-    let shell = native_slot(&bytes, 1, 2).unwrap();
+    let (shell, _) = native_slot(&bytes, 1, 2).unwrap();
     for replacement in [
         TABLE.replace("Front &amp; Title", "{</w:t></w:r><w:r><w:t>{x}}"),
         TABLE.replace("<w:p/>", "<w:p><w:r/><w:pPr/></w:p>"),
@@ -723,7 +732,7 @@ fn picture_source() -> Vec<u8> {
 #[test]
 fn one_fixed_picture_owns_the_same_png_in_the_writing_snapshot() {
     let bytes = picture_source();
-    let shell = native_slot(&bytes, 1, 2).unwrap();
+    let (shell, _) = native_slot(&bytes, 1, 2).unwrap();
     let reopened = open(&master(&writing(&shell))).unwrap();
     assert!(reopened.shell.prefix_xml.contains(PICTURE));
     let path = "word/media/image1.png";

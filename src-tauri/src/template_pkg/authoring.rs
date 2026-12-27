@@ -26,7 +26,7 @@ use zip::{CompressionMethod, ZipArchive};
 pub(crate) mod examples;
 pub(crate) mod multi_body;
 mod native_slot;
-pub(crate) use native_slot::{native_slot, validate_native_span};
+pub(crate) use native_slot::{native_slot, CheckedNativeSpans};
 #[path = "authoring_stories.rs"]
 mod stories;
 #[path = "writing.rs"]

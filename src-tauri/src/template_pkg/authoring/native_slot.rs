@@ -16,7 +16,7 @@ use crate::template_pkg::{
     SanitizedRel, SlotExtractionRequest,
 };
 use quick_xml::{events::Event, Reader};
-use std::{collections::HashSet, io::Cursor};
+use std::{collections::HashSet, fmt, io::Cursor, ops::Range};
 use zip::ZipArchive;
 
 mod bookmarks;
@@ -375,44 +375,83 @@ fn check_extraction(
     Ok(())
 }
 
-/// Native retention and ordinary conversion must agree on the same cuts
-/// in the full source. Never truncate a grouped contents field.
-pub(crate) fn validate_native_span(
-    bytes: &[u8],
-    start: usize,
-    end: usize,
-) -> Result<DocxBodyStructureReport, String> {
-    let report = inspect_native_boundaries(bytes)?;
-    if start >= end
-        || end > report.total_top_level_children
-        || (start == 0 && end == report.total_top_level_children)
-    {
-        return Err(INVALID.into());
+/// A checked cut is meaningful only for the immutable source that supplied
+/// its child indices. Keep the report and ordered selections tied to it.
+pub(crate) struct CheckedNativeSpans<'a> {
+    bytes: &'a [u8],
+    spans: Vec<Range<usize>>,
+    report: DocxBodyStructureReport,
+}
+
+// Never include the input archive or the report's text in diagnostics.
+impl fmt::Debug for CheckedNativeSpans<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CheckedNativeSpans")
+            .field("spans", &self.spans)
+            .finish_non_exhaustive()
     }
-    if let Some(i) = report.existing_slot_child_indices.first() {
-        return Err(format!("原稿正文第 {} 项含有既有正文插槽", i + 1));
-    }
-    for i in [start, end] {
-        let cut = report
-            .cut_boundaries
-            .get(i)
-            .filter(|cut| cut.cut_idx == i)
-            .ok_or(INVALID)?;
-        if !cut.allowed {
-            return Err(format!(
-                "正文边界 {i} 无法划分：{}",
-                cut.disabled_reason.as_deref().unwrap_or(INVALID)
-            ));
-        }
-        if report
-            .toc_notices
-            .iter()
-            .any(|toc| toc.range.start_child_idx < i && i < toc.range.end_child_idx_exclusive)
+}
+
+impl<'a> CheckedNativeSpans<'a> {
+    pub(crate) fn new(bytes: &'a [u8], spans: Vec<Range<usize>>) -> Result<Self, String> {
+        if spans.is_empty()
+            || spans.iter().any(Range::is_empty)
+            || spans.windows(2).any(|pair| pair[0].end >= pair[1].start)
         {
-            return Err(format!("正文边界 {i} 不能拆分目录"));
+            return Err("写作区必须非空、按原稿顺序排列，区间之间须保留固定内容".into());
         }
+        let report = inspect_native_boundaries(bytes)?;
+        let total = report.total_top_level_children;
+        if spans
+            .iter()
+            .any(|span| span.end > total || (span.start == 0 && span.end == total))
+        {
+            return Err("写作区不能超出正文范围或覆盖全部正文".into());
+        }
+        if let Some(i) = report.existing_slot_child_indices.first() {
+            return Err(format!("原稿正文第 {} 项含有既有正文插槽", i + 1));
+        }
+        // scan_complex_fields_and_tocs sorts and merges its intervals.
+        // Both cuts and contents move forward, so each notice is visited once.
+        let mut notices = report.toc_notices.iter();
+        let mut toc = notices.next();
+        for i in spans.iter().flat_map(|span| [span.start, span.end]) {
+            let cut = report
+                .cut_boundaries
+                .get(i)
+                .filter(|cut| cut.cut_idx == i)
+                .ok_or(INVALID)?;
+            if !cut.allowed {
+                return Err(format!(
+                    "正文边界 {i} 无法划分：{}",
+                    cut.disabled_reason.as_deref().unwrap_or(INVALID)
+                ));
+            }
+            while toc.is_some_and(|notice| notice.range.end_child_idx_exclusive <= i) {
+                toc = notices.next();
+            }
+            if toc.is_some_and(|notice| notice.range.start_child_idx < i) {
+                return Err(format!("正文边界 {i} 不能拆分目录"));
+            }
+        }
+        Ok(Self {
+            bytes,
+            spans,
+            report,
+        })
     }
-    Ok(report)
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.bytes
+    }
+
+    pub(crate) fn spans(&self) -> &[Range<usize>] {
+        &self.spans
+    }
+
+    pub(crate) fn report(&self) -> &DocxBodyStructureReport {
+        &self.report
+    }
 }
 
 /// The caller separately converts [start, end) from the very same pinned
@@ -421,12 +460,12 @@ pub(crate) fn native_slot(
     bytes: &[u8],
     start: usize,
     end: usize,
-) -> Result<SanitizedDotxShell, String> {
+) -> Result<(SanitizedDotxShell, CheckedNativeSpans<'_>), String> {
     let DirectSource {
         mut shell,
         sections,
     } = DirectSource::open(bytes)?;
-    let report = validate_native_span(bytes, start, end)?;
+    let selection = CheckedNativeSpans::new(bytes, std::iter::once(start..end).collect())?;
     if sections.inline.iter().any(|(i, _)| start < *i && *i <= end) {
         return Err("写作区包含分节符，请将分节段落保留在固定区".into());
     }
@@ -447,7 +486,7 @@ pub(crate) fn native_slot(
     physical.kind = TemplateSlotKind::BodyTag;
     physical.source_selection = None;
     if physical.has_prefix != (start > 0)
-        || physical.has_suffix != (end < report.total_top_level_children)
+        || physical.has_suffix != (end < selection.report().total_top_level_children)
         || physical.slot_section_index != preceding
         || physical.native_toc.is_some()
         || checked.slot_had_inline_sect_pr
@@ -483,5 +522,5 @@ pub(crate) fn native_slot(
         }
     }
     direct_stories::validate(&shell)?;
-    Ok(shell)
+    Ok((shell, selection))
 }

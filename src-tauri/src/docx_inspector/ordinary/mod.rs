@@ -1,5 +1,5 @@
 //! Explicit, all-or-nothing conversion of an ordinary body or a reviewed
-//! interval. Fixed edges never enter the converter or consume layout IDs.
+//! set of intervals. Native gaps never enter the converter or consume layout IDs.
 mod evidence;
 mod run_switches;
 mod table;
@@ -18,7 +18,7 @@ use crate::common::xml::escape_xml_attr;
 use crate::models::{DocBlock, PictureLayout, StyleProfile, TextRun};
 use crate::ooxml::package::{parse_document_rels, DocumentRels, DocxPackage, ImageReadOutcome};
 use crate::template_pkg::{
-    authoring::validate_native_span, body_regions::parse_raw_body_children,
+    authoring::CheckedNativeSpans, body_regions::parse_raw_body_children,
     inspect_docx_body_structure_bytes, MAX_DOTX_ARCHIVE_BYTES,
 };
 use std::collections::BTreeMap;
@@ -360,19 +360,39 @@ pub(crate) fn convert_ordinary_content(
     bytes: &[u8],
     profile: &mut StyleProfile,
 ) -> Result<Vec<DocBlock>, String> {
-    convert_for_review(bytes, profile, &mut BTreeMap::new(), None, None)
+    let [blocks]: [Vec<DocBlock>; 1] = convert_for_review(
+        ReviewSource::Whole(bytes),
+        profile,
+        &mut BTreeMap::new(),
+        None,
+    )?
+    .try_into()
+    .expect("whole document has one body");
+    Ok(blocks)
 }
 
+pub(crate) enum ReviewSource<'a> {
+    Whole(&'a [u8]),
+    Selected(&'a CheckedNativeSpans<'a>),
+}
+
+/// One output group per source interval. Cache indices count converted
+/// blocks across groups, excluding gaps and collapsing each complete TOC.
 pub(crate) fn convert_for_review(
-    bytes: &[u8],
+    input: ReviewSource<'_>,
     profile: &mut StyleProfile,
     prior: &mut BTreeMap<usize, Vec<String>>,
     mode: Option<&str>,
-    selection: Option<std::ops::Range<usize>>,
-) -> Result<Vec<DocBlock>, String> {
-    let report = match &selection {
-        Some(range) => validate_native_span(bytes, range.start, range.end)?,
-        None => inspect_docx_body_structure_bytes(bytes)?,
+) -> Result<Vec<Vec<DocBlock>>, String> {
+    let whole_report;
+    let whole_body;
+    let (bytes, report, spans) = match input {
+        ReviewSource::Selected(checked) => (checked.bytes(), checked.report(), checked.spans()),
+        ReviewSource::Whole(bytes) => {
+            whole_report = inspect_docx_body_structure_bytes(bytes)?;
+            whole_body = 0..whole_report.total_top_level_children;
+            (bytes, &whole_report, std::slice::from_ref(&whole_body))
+        }
     };
     let mut pkg = DocxPackage::from_snapshot(bytes)?;
     let xml = pkg.read_xml("word/document.xml")?.ok_or("缺少文档正文")?;
@@ -392,43 +412,59 @@ pub(crate) fn convert_for_review(
         bytes,
         format!("<w:document{}><w:body{}>", attrs(doc), attrs(body)),
         mode,
-        selection.is_some(),
+        matches!(input, ReviewSource::Selected(_)),
     )?;
-    let range = selection.unwrap_or(0..children.len());
+    // The boundary scan emits complete, ordered contents groups. Skip
+    // groups in retained gaps without parsing their cached text.
+    let mut contents = report.toc_notices.iter().peekable();
     let mut working = profile.clone();
     let mut blocks = Vec::new();
     let mut caches = BTreeMap::new();
-    let mut i = range.start;
-    while i < range.end {
-        let at = |reason: String| format!("无法直接保存正文第 {} 项：{reason}", i + 1);
-        if let Some(toc) = report
-            .toc_notices
-            .iter()
-            .find(|n| n.range.start_child_idx == i)
+    let mut boundaries = Vec::with_capacity(spans.len());
+    for range in spans {
+        boundaries.push(blocks.len());
+        while contents
+            .peek()
+            .is_some_and(|toc| toc.range.end_child_idx_exclusive <= range.start)
         {
-            let end = toc.range.end_child_idx_exclusive;
-            if end <= i || end > range.end {
-                return Err(at("目录范围无效".into()));
+            contents.next();
+        }
+        let mut i = range.start;
+        while i < range.end {
+            let at = |reason: String| format!("无法直接保存正文第 {} 项：{reason}", i + 1);
+            if let Some(toc) = contents.next_if(|toc| toc.range.start_child_idx == i) {
+                let end = toc.range.end_child_idx_exclusive;
+                if end <= i || end > range.end {
+                    return Err(at("目录范围无效".into()));
+                }
+                blocks.push(
+                    evidence::contents(
+                        &children[i..end],
+                        id(),
+                        caches.entry(blocks.len()).or_default(),
+                    )
+                    .map_err(at)?,
+                );
+                i = end;
+            } else {
+                let (kind, raw) = &children[i];
+                blocks.push(source.child(kind, raw, &mut working).map_err(at)?);
+                i += 1;
             }
-            blocks.push(
-                evidence::contents(
-                    &children[i..end],
-                    id(),
-                    caches.entry(blocks.len()).or_default(),
-                )
-                .map_err(at)?,
-            );
-            i = end;
-        } else {
-            let (kind, raw) = &children[i];
-            blocks.push(source.child(kind, raw, &mut working).map_err(at)?);
-            i += 1;
         }
     }
     working.validate_layout_references(&blocks)?;
+    // Split from the end so each block moves at most once. Preserve the
+    // original allocation on the whole-document and one-slot paths.
+    let mut groups = Vec::with_capacity(spans.len());
+    for start in boundaries.into_iter().skip(1).rev() {
+        groups.push(blocks.split_off(start));
+    }
+    groups.push(blocks);
+    groups.reverse();
     for (index, rows) in caches {
         prior.entry(index).or_default().extend(rows);
     }
     *profile = working;
-    Ok(blocks)
+    Ok(groups)
 }

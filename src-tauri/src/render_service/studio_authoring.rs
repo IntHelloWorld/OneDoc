@@ -6,6 +6,7 @@ use crate::common::crypto::sha256_hex;
 use crate::docx_compiler::{
     compile_read_only_native_docx, EmissionLedger, SharedStyleConflictStrategy, TemplateBakeOutcome,
 };
+use crate::docx_inspector::ReviewSource;
 use crate::models::{
     DocBlock, DocDocument, StudioDirectChanges, StudioDirectDraft, StudioDirectProtection,
     StudioFieldForm, StudioPageMode, StyleProfile,
@@ -184,22 +185,30 @@ fn build_master(
         }
         None => {
             super::check_print_source(&fields.bytes)?;
-            let mut convert = |shell: &template_pkg::SanitizedDotxShell| {
+            let mut convert = |shell: &template_pkg::SanitizedDotxShell,
+                               input: ReviewSource<'_>|
+             -> Result<Vec<DocBlock>, String> {
                 crate::docx_inspector::direct_page(shell, &mut profile);
-                crate::docx_inspector::convert_for_review(
-                    &fields.bytes,
+                let groups = crate::docx_inspector::convert_for_review(
+                    input,
                     &mut profile,
                     &mut caches,
                     mode,
-                    range.clone(),
-                )
+                )?;
+                let [blocks]: [Vec<DocBlock>; 1] = groups
+                    .try_into()
+                    .map_err(|_| "当前模板只能保存一个连续正文区".to_string())?;
+                Ok(blocks)
             };
             let (mut blocks, shell) = if let Some(span) = &range {
-                let shell = authoring::native_slot(&fields.bytes, span.start, span.end)?;
-                (convert(&shell)?, shell)
+                let (shell, checked) = authoring::native_slot(&fields.bytes, span.start, span.end)?;
+                (convert(&shell, ReviewSource::Selected(&checked))?, shell)
             } else {
                 let source = authoring::DirectSource::open(&fields.bytes)?;
-                (convert(source.shell())?, source.into_single_section()?)
+                (
+                    convert(source.shell(), ReviewSource::Whole(&fields.bytes))?,
+                    source.into_single_section()?,
+                )
             };
             // Source order is immutable within the session. The importer normally
             // mints new IDs, so bind each ordinal to this pinned source instead.

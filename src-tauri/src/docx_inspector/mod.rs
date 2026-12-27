@@ -16,9 +16,9 @@ mod numbering_parse;
 mod office_math;
 mod ordinary;
 mod outline;
-pub(crate) use ordinary::convert_for_review;
 #[cfg(test)]
 pub(crate) use ordinary::convert_ordinary_content;
+pub(crate) use ordinary::{convert_for_review, ReviewSource};
 mod role_assign;
 mod role_cluster;
 mod run_typography;
