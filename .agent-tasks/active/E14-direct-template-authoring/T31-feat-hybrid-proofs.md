@@ -16,16 +16,17 @@ Tier 1. Run focused checks and a fresh `npm run verify`. Exercise the affected w
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Compare both previews and an actual new document from one template with a kept instruction, an example paragraph and a fillable cell.
-- **Decisions** — Keep or clear is the only new choice. Privacy checks cover every writing route.
+- **Claimant / Session** — Codex / hybrid authoring
+- **Claimed At** — 2026-12-27T23:00:56+08:00
+- **Branch / Base SHA / Worktree** — main / c3d8036 / merged branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — npm run verify on c3d8036, independent review and Tier 1 desktop acceptance passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Keep writable content by default. Mark or restore complete items within one writable span. Retain the master and its examples separately from clean instances and keep shared assets with live references.
 
 ## 进度日志（追加写）
 
 - `2026-12-27` — Planned native retention and selective conversion under E14.
 - `2026-12-27` — Scoped the two previews to retained starting content and isolated examples. Removed the former dependency on resolving cases 2 and 6.
+- `2026-12-27` — Landed `c3d8036 [feat] Keep author examples out of new documents from native Word templates`. Tier 1 passed at `.agent-acceptance/2026-12-27-E14-T31/ExampleB`. The real Studio prints for both modes matched across library reopen. The starting proof and both fresh Word exports matched at 144 dpi. The private picture and both author values were absent from the detached packages, search, Agent tools, history, recovery and export. Restoring a draft after a controlled restart preserved the live image and edits. A sibling started with the original field value and styled blank. The exclusive name collision was handled without overwriting the first instance. Workspace search still skips multi-body archives. In-document search found live text. Independent review passed.
