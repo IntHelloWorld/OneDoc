@@ -30,5 +30,5 @@
 | `E14-T23` | `锁定制模、复用、示例隔离与 Agent 编辑回归` | `[test]` | `TODO` | `E14-T21`, `E14-T22` | - | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
 | `E14-T24` | `实机完成六份制模、脱离原稿复用和 Word 零像素验收` | `[spike]` | `TODO` | `E14-T23` | - | [T24](./active/E14-direct-template-authoring/T24-spike-desktop-acceptance.md) |
 | `E05` | **`按需补齐文档表达能力`** · `根据 E13、E14 实测缺口拆分编号、表格、图文等任务，近似预览独立评估` | Epic | `TODO` | `E02-T01`, `E02-T06`, `E03`, `E04`, `E08` | - | [EPIC.md](./active/E05-rich-content-and-fallback/EPIC.md) |
-| `E05-T01` | `保留行内格式显式关闭与继承的区别` | `[fix]` | `TODO` | `E04` | - | [T01](./active/E05-rich-content-and-fallback/T01-fix-emphasis-resets.md) |
+| `E05-T01` | `保留行内格式显式关闭与继承的区别` | `[fix]` | `DONE` | `E04` | `9494076 [fix] Preserve explicit emphasis resets through direct Word authoring and ODXML` | [T01](./active/E05-rich-content-and-fallback/T01-fix-emphasis-resets.md) |
 | `E05-T02` | `保留表格单元格段落的行距和间距` | `[feat]` | `TODO` | `E04` | - | [T02](./active/E05-rich-content-and-fallback/T02-feat-cell-spacing.md) |

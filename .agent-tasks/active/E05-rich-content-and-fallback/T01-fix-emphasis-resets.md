@@ -14,15 +14,16 @@ Keep the retained originals and desktop evidence local. Run targeted checks and 
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — Unclaimed
-- **Claimed At** — Pending
-- **Branch / Base SHA / Worktree** — Pending
-- **Modified / Uncommitted** — None
-- **Last Green Command** — Pending
-- **Blocker** — None
-- **Next First Action** — Reproduce the gap with a synthetic DOCX and check the retained case.
-- **Decisions** — Preserve all legacy golden fixtures and reject unsupported combinations explicitly.
+- **Claimant / Session** — Codex / E14 unblock
+- **Claimed At** — 2026-12-27T08:57:32+08:00
+- **Branch / Base SHA / Worktree** — `main` / `9494076` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `9494076`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Explicit off is distinct from inherited formatting. Reject ambiguous native flag pairs, malformed values and duplicate declarations.
 
 ## 进度日志（追加写）
 
 - `2026-12-27` — Scoped from the E14-T22 direct authoring preflight.
+- `2026-12-27` — Landed `9494076 [fix] Preserve explicit emphasis resets through direct Word authoring and ODXML`. Verified 1,508 Vitest tests, 810 Rust unit tests, integration and golden checks. Saved, removed the synthetic DOCX, reopened and exported from the detached document on WebView2. The output inherited emphasis where requested and emitted all four Word reset flags for the next run. The first original advanced to its eighth body item and refused unsupported cell spacing. Unshaded first-row text visibility needs the cell layout fix. Evidence in `.agent-acceptance/2026-12-27-E05-T01/emphasisA/`.
