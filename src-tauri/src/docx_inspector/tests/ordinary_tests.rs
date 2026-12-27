@@ -86,6 +86,33 @@ fn no_diagnostic_fallback_can_authorize_an_incomplete_save() {
 }
 
 #[test]
+fn only_reject_inherited_borders_from_active_paragraph_styles() {
+    let styles = br#"<w:styles><w:style w:styleId="Ruled" w:type="paragraph">
+        <w:pPr><w:pBdr><w:left w:val="single" w:sz="12" w:space="2" w:color="111111"/></w:pBdr></w:pPr>
+        </w:style></w:styles>"#;
+    for active in [false, true] {
+        let props = if active {
+            r#"<w:pPr><w:pStyle w:val="Ruled"/></w:pPr>"#
+        } else {
+            ""
+        };
+        let doc = format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>{props}<w:r><w:t>Text</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#
+        );
+        let source = write_synthetic_zip_bytes(&[
+            ("word/document.xml", doc.as_bytes()),
+            ("word/styles.xml", styles),
+        ]);
+        let converted = convert_ordinary_content(&source, &mut preset_gov_gbt9704());
+        if active {
+            assert!(converted.unwrap_err().contains("继承的段落边框"));
+        } else {
+            converted.unwrap();
+        }
+    }
+}
+
+#[test]
 fn live_contents_replace_only_the_complete_field_cache() {
     let rows = r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> TOC \o "1-3" \h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r></w:p><w:p><w:r><w:t>stale-cache</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
     let blocks = convert_ordinary_content(&source(rows), &mut preset_gov_gbt9704()).unwrap();
@@ -107,6 +134,12 @@ fn live_contents_replace_only_the_complete_field_cache() {
     };
     let titled = convert_ordinary_content(&sdt("", ""), &mut preset_gov_gbt9704()).unwrap();
     assert!(matches!(&titled[0], DocBlock::Toc{title:Some(value),..} if value=="Contents"));
+    let ruled_title = title.replace("<w:p>",r#"<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="000000"/></w:pBdr></w:pPr>"#);
+    let ruled = source(&format!(
+        "<w:sdt><w:sdtContent>{ruled_title}{rows}</w:sdtContent></w:sdt>"
+    ));
+    let error = convert_ordinary_content(&ruled, &mut preset_gov_gbt9704()).unwrap_err();
+    assert!(error.contains("段落边框"), "{error}");
     for bad in [
         sdt(title, ""),
         sdt("<w:p/>", ""),

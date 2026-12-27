@@ -630,12 +630,35 @@ fn html_table_grid_keeps_cross_row_headers_and_real_paragraphs() {
 }
 
 #[test]
+fn styled_page_break_keeps_its_bottom_border() {
+    let mut style = sample_gbt9704_style();
+    style.paragraph_layouts=Some(serde_json::from_value(serde_json::json!([{
+        "id":"turn","name":"Turn","bottomBorder":{"style":"single","sizeEighthPt":12,"spacePt":0,"color":"#AABBCC"}
+    }])).unwrap());
+    let doc = sample_pdf_doc(
+        "pdf",
+        "Turn",
+        &style,
+        "2026-12-19T00:00:00Z",
+        vec![DocBlock::PageBreak {
+            id: "turn".into(),
+            layout_ref: Some("turn".into()),
+        }],
+    );
+    let html = render_document_html(&doc, &style, None);
+    assert!(
+        html.contains("break-before:page;border-bottom:1.5pt solid #AABBCC;padding-bottom:0pt;")
+    );
+}
+
+#[test]
 fn paragraph_layout_html_keeps_line_units_heading_overrides_and_blank_marks_separate() {
     let mut style = sample_gbt9704_style();
     style.paragraph_layouts = Some(
         serde_json::from_value(serde_json::json!([
             {"id":"label","name":"Label","beforeTwips":20,"line":{"rule":"exact","value":405},
              "align":"right","leftChars":-110,"leftTwips":45,"rightTwips":10,"firstLineChars":0,
+             "bottomBorder":{"style":"single","sizeEighthPt":6,"spacePt":1,"color":"#DD0000"},
              "mark":{"sizeHalfPt":19},"tabStopsTwips":[0,180],"keepNext":false,"keepLines":true,
              "widowControl":false,"fill":"#ABCDEF"},
             {"id":"auto","name":"Multiple","line":{"rule":"auto","value":300}},
@@ -656,6 +679,11 @@ fn paragraph_layout_html_keeps_line_units_heading_overrides_and_blank_marks_sepa
     let doc = sample_pdf_doc("pdf", "Layout", &style, "2026-12-19T00:00:00Z", blocks);
     let html = render_document_html(&doc, &style, None);
     assert_eq!(html.matches("font-size:9.5pt;").count(), 1);
+    assert_eq!(
+        html.matches("border-bottom:0.75pt solid #DD0000;padding-bottom:1pt;")
+            .count(),
+        3
+    );
     assert!(html.contains("font-size:9.5pt;\">&nbsp;</p>"));
     assert_eq!(
         html.matches("line-height:20.25pt;text-align:right;")

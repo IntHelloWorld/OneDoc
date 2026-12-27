@@ -35,6 +35,7 @@ macro_rules! layout_keyword {
 }
 
 layout_keyword!(ParagraphLineRule { Auto => "auto", AtLeast => "atLeast", Exact => "exact" });
+layout_keyword!(ParagraphBorderStyle { Single => "single" });
 layout_keyword!(ParagraphAlign { Left => "left", Center => "center", Right => "right", Justify => "justify" });
 layout_keyword!(ParagraphTextAlignment { Auto => "auto", Baseline => "baseline", Center => "center", Top => "top", Bottom => "bottom" });
 
@@ -88,6 +89,32 @@ impl ParagraphLine {
     }
 }
 
+/// A complete, physical bottom rule, independent of any preset decoration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParagraphBottomBorder {
+    pub style: ParagraphBorderStyle,
+    pub size_eighth_pt: u8,
+    pub space_pt: u8,
+    pub color: String,
+}
+layout_object!(ParagraphBottomBorder);
+
+impl ParagraphBottomBorder {
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if !(2..=96).contains(&self.size_eighth_pt) || self.space_pt > 31 {
+            return Err("段落下边框线宽需为 2 至 96 个八分之一磅，间距需为 0 至 31 磅".into());
+        }
+        if self.color.len() != 7
+            || !self.color.starts_with('#')
+            || !self.color.bytes().skip(1).all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("段落下边框颜色需为 #RRGGBB".into());
+        }
+        Ok(())
+    }
+}
+
 /// Independently inheritable paragraph properties. Character measurements
 /// use hundredths of a character. Zero and false are explicit overrides.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +140,12 @@ pub struct ParagraphLayout {
         deserialize_with = "present"
     )]
     pub line: Option<ParagraphLine>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub bottom_border: Option<ParagraphBottomBorder>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -284,6 +317,9 @@ impl ParagraphLayout {
         if let Some(line) = self.line {
             line.validate()?;
         }
+        if let Some(border) = &self.bottom_border {
+            border.validate()?;
+        }
         if let Some(fill) = &self.fill {
             if fill != "none"
                 && !(fill.len() == 7
@@ -319,6 +355,7 @@ impl ParagraphLayout {
         if distances.iter().all(Option::is_none)
             && flags.iter().all(Option::is_none)
             && self.line.is_none()
+            && self.bottom_border.is_none()
             && self.align.is_none()
             && self.text_alignment.is_none()
             && self.fill.is_none()

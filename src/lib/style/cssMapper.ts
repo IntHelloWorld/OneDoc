@@ -175,6 +175,11 @@ export function paragraphLayoutCss(layout?: ParagraphLayout, blank = false): CSS
   if (indent !== undefined) css.textIndent = indent;
   if (layout.align !== undefined) css.textAlign = layout.align;
   if (layout.fill !== undefined) css.backgroundColor = layout.fill === "none" ? "transparent" : layout.fill;
+  if (layout.bottomBorder) {
+    const { sizeEighthPt, spacePt, color } = layout.bottomBorder;
+    css.borderBottom = `${sizeEighthPt / 8}pt solid ${color}`;
+    css.paddingBottom = `${spacePt}pt`;
+  }
   if (layout.keepNext !== undefined) css.breakAfter = layout.keepNext ? "avoid" : "auto";
   if (layout.keepLines !== undefined) css.breakInside = layout.keepLines ? "avoid" : "auto";
   if (layout.widowControl !== undefined) css.widows = css.orphans = layout.widowControl ? 2 : 1;

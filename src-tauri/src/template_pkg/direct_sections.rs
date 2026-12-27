@@ -119,6 +119,11 @@ impl DirectSections {
                         if terminal.is_some() {
                             return Err(INVALID_SECTION.into());
                         }
+                        // A sliced paragraph loses its ancestor declarations. Verify
+                        // its Word binding here, before any direct rule is read.
+                        if e.name().as_ref() == b"w:p" && !word {
+                            return Err("无法核对正文段落的 Word 命名空间".into());
+                        }
                         child += 1;
                         properties_seen = false;
                     }

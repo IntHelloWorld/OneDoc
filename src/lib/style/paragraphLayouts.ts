@@ -30,6 +30,15 @@ function propertyIssue(key: string, value: unknown): string | null {
       return inRange(value, -MAX_LAYOUT_TWIPS) ? null : `${key} 需为 -${MAX_LAYOUT_TWIPS} 至 ${MAX_LAYOUT_TWIPS} 的整数`;
     case "line":
       return isParagraphLine(value) ? null : `行距需指定模式和 1 至 ${MAX_LAYOUT_TWIPS} 的整数值`;
+    case "bottomBorder":
+      if (!isPlainObject(value) || Object.keys(value).length !== 4 ||
+          !["style", "sizeEighthPt", "spacePt", "color"].every(key => Object.hasOwn(value, key)) ||
+          value.style !== "single" || !inRange(value.sizeEighthPt, 2) || value.sizeEighthPt > 96 ||
+          !inRange(value.spacePt, 0) || value.spacePt > 31 ||
+          typeof value.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(value.color)) {
+        return "下边框需指定单线、2–96 个八分之一磅的线宽、0–31 磅间距和 #RRGGBB 颜色";
+      }
+      return null;
     case "align":
       return typeof value === "string" && ["left", "center", "right", "justify"].includes(value)
         ? null : "段落对齐方式无效";

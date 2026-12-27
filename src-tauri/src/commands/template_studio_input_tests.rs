@@ -190,6 +190,76 @@ async fn adjacent_plain_cell_runs_survive_direct_replay_with_automatic_color() {
 }
 
 #[tokio::test]
+async fn paragraph_bottom_rules_preserve_identity_and_detached_measurements() {
+    let line = |size, color| {
+        format!(
+            r#"<w:pBdr><w:bottom w:val="single" w:sz="{size}" w:space="1" w:color="{color}"/></w:pBdr>"#
+        )
+    };
+    let paragraph =
+        |rule: &str, text| format!("<w:p><w:pPr>{rule}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>");
+    let thin = line(6, "000000");
+    let thick = line(12, "C00000");
+    let body = [
+        paragraph(&thin, "A"),
+        format!("<w:p><w:pPr>{thin}</w:pPr></w:p>"),
+        format!("<w:p><w:pPr>{thick}</w:pPr></w:p>"),
+        paragraph("", "D"),
+    ]
+    .concat();
+    let source = input(&body);
+    let mut profile = preset_modern_report();
+    let blocks = docx_inspector::convert_ordinary_content(&source, &mut profile).unwrap();
+    assert_eq!(profile.paragraph_layouts().len(), 2);
+    let references: Vec<_> = blocks
+        .iter()
+        .map(|block| {
+            let crate::models::DocBlock::Paragraph { layout_ref, .. } = block else {
+                panic!()
+            };
+            layout_ref.as_deref()
+        })
+        .collect();
+    assert_eq!(references[0], references[1]);
+    assert_ne!(references[0], references[2]);
+    assert!(references[3].is_none());
+    for block in &blocks[1..3] {
+        assert!(matches!(block,crate::models::DocBlock::Paragraph { runs,.. } if runs.is_empty()));
+    }
+    let (_, bytes) = round_trip(&source, false).await;
+    let doc = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
+    assert_eq!(doc.matches("<w:pBdr>").count(), 3);
+    assert_eq!(doc.matches(&thin).count(), 2);
+    assert_eq!(doc.matches(&thick).count(), 1);
+}
+
+#[test]
+fn paragraph_bottom_rules_reject_ambiguous_or_unsupported_edges() {
+    let good = r#"<w:bottom w:val="single" w:sz="6" w:space="1" w:color="123ABC"/>"#;
+    for bad in [
+        String::new(),
+        good.repeat(2),
+        good.replace("bottom", "left"),
+        good.replace("single", "double"),
+        good.replace("123ABC", "auto"),
+        good.replace(r#" w:space="1""#, ""),
+        good.replace(r#"w:sz="6""#, r#"w:sz="1""#),
+        good.replace(r#"w:sz="6""#, r#"w:sz="2.5""#),
+        good.replace(r#"w:space="1""#, r#"w:space="32""#),
+        good.replace("w:color", "xmlns:color"),
+        good.replace("w:sz", r#"xmlns:w="urn:wrong" w:sz"#),
+        good.replace("w:color", r#"w:themeColor="accent1" w:color"#),
+        good.replace("/>", "><w:foo/></w:bottom>"),
+        format!("{good}</w:pBdr><w:pBdr>{good}"),
+    ] {
+        let source = input(&format!("<w:p><w:pPr><w:pBdr>{bad}</w:pBdr></w:pPr></w:p>"));
+        let error = docx_inspector::convert_ordinary_content(&source, &mut preset_modern_report())
+            .unwrap_err();
+        assert!(error.contains("边框"), "{bad}: {error}");
+    }
+}
+
+#[tokio::test]
 async fn local_direct_replay() {
     let Some(path) = std::env::var_os("ONEDOC_DIRECT_INPUT") else {
         return;

@@ -12,6 +12,7 @@ export interface ParagraphSpacing {
 export interface ParagraphLayout extends ParagraphSpacing {
   id: string;
   name: string;
+  bottomBorder?: { style: "single"; sizeEighthPt: number; spacePt: number; color: string };
   leftTwips?: number;
   rightTwips?: number;
   leftChars?: number;

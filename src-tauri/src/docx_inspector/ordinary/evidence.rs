@@ -239,6 +239,7 @@ pub(super) fn contents(
                         in_para = true;
                     }
                     b"pPr" => in_properties = matches!(event, Event::Start(_)),
+                    b"pBdr" => return Err("自动目录不能保留独立段落边框".into()),
                     b"tab" if !in_properties && depth > 0 && result => cached.push('\t'),
                     b"tab" if !in_properties && (depth == 0 || !result) => {
                         return Err("目录域外含制表符".into())

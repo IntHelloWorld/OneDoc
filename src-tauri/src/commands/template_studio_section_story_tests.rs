@@ -65,6 +65,23 @@ const COVER: &[(&str, &str)] = &[H, F, FIRST, ("footer", "first")];
 const ALL: &[(&str, &str)] = &[H, F, FIRST, ("footer", "first"), ("footer", "even")];
 
 #[test]
+fn a_direct_paragraph_rule_requires_a_bound_word_paragraph() {
+    let input = |declaration: &str| {
+        let mut parts = source("", &[&[]]);
+        let xml = format!(
+            r#"<x:document xmlns:x="{W}"><x:body><w:p{declaration}><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="8" w:space="2" w:color="999999"/></w:pBdr></w:pPr></w:p><x:sectPr/></x:body></x:document>"#
+        );
+        parts.insert("word/document.xml".into(), xml.into_bytes());
+        pack(parts)
+    };
+    package::DirectSource::open(&input(&format!(r#" xmlns:w="{W}""#))).unwrap();
+    for invalid in ["", r#" xmlns:w="urn:foreign""#] {
+        let result = package::DirectSource::open(&input(invalid));
+        assert!(matches!(result, Err(e) if e.contains("命名空间")));
+    }
+}
+
+#[test]
 fn every_declared_story_survives_preflight_without_turning_links_into_new_parts() {
     let cases: &[(&[Section], usize, usize)] = &[
         (&[&[H, F], &[H, FIRST]], 3, 1),

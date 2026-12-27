@@ -199,6 +199,9 @@ impl Layer {
             "tabs" if self.origin != "paragraph" => {
                 self.set("inheritedTabs", Some("true".into()), Some("boolean"));
             }
+            "pBdr" if self.origin != "paragraph" => {
+                self.set("inheritedBorders", Some("true".into()), Some("boolean"));
+            }
             "jc" => {
                 self.set("align", attr(e, "val"), None);
             }

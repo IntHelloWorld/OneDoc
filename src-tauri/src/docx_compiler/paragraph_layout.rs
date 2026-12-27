@@ -54,6 +54,35 @@ impl<'a> Layout<'a> {
         )
     }
 
+    fn write_border(self, w: &mut XmlWriter, spec: Option<&TextStyleSpec>) -> Result<(), String> {
+        let (size, space, color);
+        let attributes = if let Some(border) = self.paragraph.and_then(|l| l.bottom_border.as_ref())
+        {
+            border.validate()?;
+            size = border.size_eighth_pt.to_string();
+            space = border.space_pt.to_string();
+            color = border.color[1..].to_ascii_uppercase();
+            [
+                ("w:val", border.style.as_str()),
+                ("w:sz", size.as_str()),
+                ("w:space", space.as_str()),
+                ("w:color", color.as_str()),
+            ]
+        } else if spec.and_then(|s| s.border_bottom) == Some(true) {
+            [
+                ("w:val", "single"),
+                ("w:sz", "6"),
+                ("w:space", "4"),
+                ("w:color", "CBD5E1"),
+            ]
+        } else {
+            return Ok(());
+        };
+        start_el(w, "w:pBdr", &[])?;
+        write_empty(w, "w:bottom", &attributes)?;
+        end_el(w, "w:pBdr")
+    }
+
     fn write_shading(self, w: &mut XmlWriter, spec: Option<&TextStyleSpec>) -> Result<(), String> {
         let fill = match self.paragraph.and_then(|l| l.fill.as_deref()) {
             Some("none") => return write_empty(w, "w:shd", &[("w:val", "nil")]),
@@ -85,6 +114,7 @@ impl<'a> Layout<'a> {
         size_pt: f64,
         align: Option<&str>,
     ) -> Result<(), String> {
+        self.write_border(w, spec)?;
         self.write_shading(w, spec)?;
         if let Some(l) = self.paragraph {
             if let Some(stops) = &l.tab_stops_twips {

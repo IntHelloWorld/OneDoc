@@ -106,6 +106,31 @@ fn check_break_marks(bytes: &[u8], bold: bool, full_mark: bool) {
 }
 
 #[test]
+fn bottom_rule_precedes_shading_and_overrides_only_the_assigned_paragraph() {
+    let mut style = style_with_layouts();
+    style.typography.body.border_bottom = Some(true);
+    style.paragraph_layouts.as_mut().unwrap()[0].bottom_border = Some(
+        serde_json::from_value(json!({
+            "style":"single","sizeEighthPt":12,"spacePt":1,"color":"#cc0011"
+        }))
+        .unwrap(),
+    );
+    let doc = make_doc(
+        &style,
+        vec![
+            paragraph("x", Some("equation"), "Edited"),
+            paragraph("y", None, "Ordinary"),
+        ],
+    );
+    let bytes = compile_docx_bytes(&doc, &style).unwrap();
+    let xml = read_docx_part(&bytes, "word/document.xml");
+    let p = paragraphs(&xml);
+    assert_eq!(p[0].matches("<w:pBdr>").count(), 1);
+    assert!(p[0].contains(r#"<w:pBdr><w:bottom w:val="single" w:sz="12" w:space="1" w:color="CC0011"/></w:pBdr><w:shd"#));
+    assert!(p[1].contains(r#"<w:bottom w:val="single" w:sz="6" w:space="4" w:color="CBD5E1"/>"#));
+}
+
+#[test]
 fn page_break_and_paragraph_marks_share_geometry_and_weight_without_changing_text_or_ledger() {
     for bold in [false, true] {
         let mut style = style_with_layouts();

@@ -7,6 +7,8 @@ use crate::models::{
 };
 use std::str::FromStr;
 
+mod border;
+
 pub(in super::super) struct OrdinaryFormats {
     styles: Styles,
     parts: Parts,
@@ -51,6 +53,9 @@ fn typography(values: &Values, mut t: RunTypography) -> Result<Option<RunTypogra
 }
 
 fn layout(v: &Values, marked: &Values) -> Result<ParagraphLayout, String> {
+    if v.contains_key("inheritedBorders") {
+        return Err("无法保留样式中继承的段落边框".into());
+    }
     if v.contains_key("inheritedTabs") {
         return Err("无法保留样式中继承的制表位".into());
     }
@@ -184,7 +189,12 @@ impl OrdinaryFormats {
         paragraph.mark.apply(&mut marked);
         let mut props = layout(&base, &marked)?;
         let mut tabs = Vec::new();
+        let mut border = border::DirectBorder::default();
+        let mut border_check = Ok(());
         scan(xml, "p", |parent, name, e| {
+            if border_check.is_ok() {
+                border_check = border.observe(parent, name, e);
+            }
             if parent == "/p/pPr/tabs" && name == "tab" {
                 let supported = attr(e, "val").as_deref() == Some("left")
                     && matches!(attr(e, "leader").as_deref(), None | Some("none"));
@@ -197,6 +207,8 @@ impl OrdinaryFormats {
                 });
             }
         })?;
+        border_check?;
+        props.bottom_border = border.finish()?;
         if !tabs.is_empty() {
             props.tab_stops_twips = Some(tabs.into_iter().collect::<Result<_, _>>()?);
         }
@@ -224,6 +236,9 @@ impl OrdinaryFormats {
         )?;
         if known(&base, "numId").is_some_and(|n| n != "0") {
             return Err("无法保留表内自动编号".into());
+        }
+        if base.contains_key("inheritedBorders") {
+            return Err("无法保留表格样式中继承的段落边框".into());
         }
         self.apply_runs(fragments, runs, base, warnings)
     }

@@ -38,6 +38,29 @@ fn overrides() -> BTreeMap<String, Value> {
 }
 
 #[test]
+fn paragraph_layout_bottom_rule_requires_exact_units_and_fields() {
+    let border = json!({"style":"single","sizeEighthPt":96,"spacePt":0,"color":"#0011AA"});
+    let valid = json!({"id":"r","name":"Rule","bottomBorder":border});
+    let layout: ParagraphLayout = serde_json::from_value(valid.clone()).unwrap();
+    assert_eq!(serde_json::to_value(layout).unwrap(), valid);
+    for invalid in [
+        json!(null),
+        json!([]),
+        json!(["single", 6, 1, "#000000"]),
+        json!({"style":"single","color":"#000000"}),
+        json!({"style":"single","sizeEighthPt":6,"spacePt":1,"color":"#000000","raw":1}),
+        json!({"style":"double","sizeEighthPt":6,"spacePt":1,"color":"#000000"}),
+        json!({"style":"single","sizeEighthPt":97,"spacePt":1,"color":"#000000"}),
+        json!({"style":"single","sizeEighthPt":6,"spacePt":32,"color":"#000000"}),
+        json!({"style":"single","sizeEighthPt":6,"spacePt":0,"color":"#abc"}),
+    ] {
+        let mut item = valid.clone();
+        item["bottomBorder"] = invalid;
+        assert!(serde_json::from_value::<ParagraphLayout>(item).is_err());
+    }
+}
+
+#[test]
 fn paragraph_layout_odxml_decodes_both_empty_forms_and_keeps_direct_options() {
     let xml = r#"<od-doc><p align="left" indent="false" layoutRef="body">A<math>x</math></p><p layoutref="space"/><p layoutRef="space"></p><p>Default</p></od-doc>"#;
     let (blocks, warnings) = od_xml_to_blocks(xml).unwrap();

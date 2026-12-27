@@ -79,6 +79,16 @@ pub(super) fn spec_css(
 // Headless printing approximates Word's metrics. A paragraph mark can size a
 // blank line, but its font must not be applied to visible text.
 fn append_layout_css(css: &mut String, layout: &ParagraphLayout, empty: bool) {
+    if let Some(border) = &layout.bottom_border {
+        write!(
+            css,
+            "border-bottom:{}pt solid {};padding-bottom:{}pt;",
+            f64::from(border.size_eighth_pt) / 8.0,
+            escape_html(&border.color),
+            border.space_pt
+        )
+        .unwrap();
+    }
     for (key, value) in [
         ("margin-top", layout.before_twips),
         ("margin-bottom", layout.after_twips),
@@ -630,7 +640,21 @@ pub fn render_document_html_with_assets(
                     ));
                 }
             }
-            DocBlock::PageBreak { .. } | DocBlock::SectionBreak { .. } => {
+            DocBlock::PageBreak {
+                layout_ref: Some(id),
+                ..
+            } => {
+                let layout = style
+                    .paragraph_layout(id)
+                    .expect("validated paragraph layout at PDF export");
+                let mut css = String::from("page-break-before:always;break-before:page;");
+                append_layout_css(&mut css, layout, true);
+                body.push_str(&format!("<div style=\"{css}\"></div>\n"));
+            }
+            DocBlock::PageBreak {
+                layout_ref: None, ..
+            }
+            | DocBlock::SectionBreak { .. } => {
                 body.push_str(
                     "<div style=\"page-break-before:always;break-before:page;\"></div>\n",
                 );

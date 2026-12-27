@@ -338,21 +338,6 @@ fn write_profile_ppr(
         end_el(w, "w:numPr")?;
     }
 
-    if spec.border_bottom.unwrap_or(false) {
-        start_el(w, "w:pBdr", &[])?;
-        write_empty(
-            w,
-            "w:bottom",
-            &[
-                ("w:val", "single"),
-                ("w:sz", "6"),
-                ("w:space", "4"),
-                ("w:color", "CBD5E1"),
-            ],
-        )?;
-        end_el(w, "w:pBdr")?;
-    }
-
     // Preserve the list level unless a deliberate reset or an unnumbered
     // paragraph requires a direct first-line value.
     let clear_indent =

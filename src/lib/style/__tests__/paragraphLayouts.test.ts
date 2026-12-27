@@ -28,6 +28,27 @@ const paragraph: DocBlock = {
 };
 
 describe("named paragraph layouts", () => {
+  it("keeps measured bottom rules across editing, assignment and profile overrides", () => {
+    const bottomBorder = { style: "single", sizeEighthPt: 6, spacePt: 1, color: "#C00000" } as const;
+    const ruled = { ...layout, bottomBorder };
+    const profile = { ...base, paragraphLayouts: [ruled] };
+    expect(validateStyleProfile(profile)).toBeNull();
+    const result = applyStyleOverrides(base, diffStyleToOverrides(base, profile));
+    expect(result.effective.paragraphLayouts).toEqual([ruled]);
+    expect(paragraphLayoutCss(ruled)).toMatchObject({ borderBottom: "0.75pt solid #C00000", paddingBottom: "1pt" });
+    const edited = { ...paragraph, runs: [{ text: "Edited" }] };
+    const xml = blocksToOdXml([edited], { profile });
+    expect(odXmlToBlocks(xml).blocks[0]).toMatchObject({ layoutRef: layout.id, runs: edited.runs });
+    expect(xml).not.toContain("bottomBorder");
+    for (const bad of [
+      null, ["single", 6, 1, "#000000"], { style: "single" }, { ...bottomBorder, xml: "" },
+      { ...bottomBorder, style: "double" }, { ...bottomBorder, color: "auto" },
+      { ...bottomBorder, color: "#ABC" }, { ...bottomBorder, spacePt: 32 },
+      { ...bottomBorder, spacePt: -1 }, { ...bottomBorder, sizeEighthPt: 1 },
+      { ...bottomBorder, sizeEighthPt: 97 }, { ...bottomBorder, sizeEighthPt: 3.5 },
+    ]) expect(validateParagraphLayouts([{ ...layout, bottomBorder: bad }])).toContain("下边框");
+  });
+
   it("accepts complete settings, explicit zeroes and false, and 64 Unicode scalar names", () => {
     expect(validateStyleProfile(derived)).toBeNull();
     expect(validateParagraphLayouts(undefined)).toBeNull();
