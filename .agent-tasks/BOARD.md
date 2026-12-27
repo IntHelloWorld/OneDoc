@@ -34,3 +34,5 @@
 | `E05-T02` | `保留单元格的段落间距和首选宽度` | `[feat]` | `DONE` | `E04` | `cf1be87 [feat] Preserve Word table spacing, physical widths and text contrast during direct authoring` | [T02](./active/E05-rich-content-and-fallback/T02-feat-cell-spacing.md) |
 | `E05-T03` | `按节校验原稿中的页眉页脚归属和引用` | `[fix]` | `DONE` | `E08` | `0f51ff4 [fix] Validate direct Word headers and footers within their source sections` | [T03](./active/E05-rich-content-and-fallback/T03-fix-section-stories.md) |
 | `E05-T04` | `保留段落底边框及其线宽、间距和颜色` | `[feat]` | `TODO` | `E04` | - | [T04](./active/E05-rich-content-and-fallback/T04-feat-paragraph-borders.md) |
+| `E05-T05` | `独立保留各单元格的段落对齐方式` | `[fix]` | `TODO` | `E05-T02` | - | [T05](./active/E05-rich-content-and-fallback/T05-fix-cell-alignment.md) |
+| `E05-T06` | `从已固定的原稿继承制模默认字体、颜色及排版` | `[fix]` | `TODO` | `E14-T09` | - | [T06](./active/E05-rich-content-and-fallback/T06-fix-source-typography.md) |
