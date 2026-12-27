@@ -14,15 +14,16 @@ Keep the retained originals and desktop evidence local. Run targeted checks and 
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — Unclaimed
-- **Claimed At** — Pending
-- **Branch / Base SHA / Worktree** — Pending
-- **Modified / Uncommitted** — None
-- **Last Green Command** — Pending
-- **Blocker** — None
-- **Next First Action** — Reproduce the gap with a synthetic DOCX and check the retained case.
-- **Decisions** — Preserve all legacy golden fixtures and reject unsupported combinations explicitly.
+- **Claimant / Session** — Codex / E14 unblock
+- **Claimed At** — 2026-12-27T12:24:51+08:00
+- **Branch / Base SHA / Worktree** — `main` / `8ee3102` / merged task branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — `npm run verify` on `8ee3102`, independent review and Tier 1 desktop checks passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
+- **Decisions** — Resolve ordinary and complex-script properties independently. Preserve legacy paired switches. Check that no output role introduces an inherited emphasis or highlight when the source text or mark leaves that slot unset.
 
 ## 进度日志（追加写）
 
 - `2026-12-27` — Scoped from the E14-T22 direct authoring preflight.
+- `2026-12-27` — Landed `8ee3102 [feat] Preserve independent Word script emphasis and reject unintended inherited formatting`. Tier 1 scriptsA checked the paragraph marks, individual runs and detached AST. A regular weight emitted by the existing body profile on the final run remained independent of the explicit complex-script italic reset. The first original matched two stable Word references on all three pages. The script emphasis fixture matched on its single page as well. The third original progressed to a top-level bookmark end at child 28 and the sixth to a mixed break at child 43. The five refusals produced no template. Evidence is local under `.agent-acceptance/2026-12-27-E05-T11/`.
