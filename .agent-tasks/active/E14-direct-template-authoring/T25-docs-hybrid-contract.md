@@ -14,15 +14,16 @@ Tier 0. Run a fresh `npm run verify` and independent review.
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Review current slot, E12 and direct authoring contracts together.
+- **Claimant / Session** — Codex / hybrid authoring
+- **Claimed At** — 2026-12-27T17:18:57+08:00
+- **Branch / Base SHA / Worktree** — main / 339adc7 / merged branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — npm run verify on 339adc7, independent review passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
 - **Decisions** — Preserve the supported unmarked workflow. Keep general editor expansion deferred.
 
 ## 进度日志（追加写）
 
 - `2026-12-27` — Planned native retention and selective conversion under E14.
+- `2026-12-27` — Landed `339adc7 [docs] Define selective Word conversion and native fixed regions in Studio`. Approved the source-first workflow in ADR-0019. The existing typed paths keep their current guarantees. Full verification and independent review passed.

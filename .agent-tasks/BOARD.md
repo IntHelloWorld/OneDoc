@@ -26,7 +26,7 @@
 | `E14-T19` | `提取可复用表格样式，以新数据从零建表` | `[feat]` | `DONE` | `E14-T13`, `E14-T16` | `62e3173 [feat] Capture reusable table layouts and build fresh tables from new data` | [T19](./active/E14-direct-template-authoring/T19-feat-new-tables.md) |
 | `E14-T20` | `让写作 Agent 按模板权限填写、增行和生成新表` | `[feat]` | `DONE` | `E14-T18`, `E14-T19` | `9b810bf [feat] Review permitted Agent field and table actions as one batch` | [T20](./active/E14-direct-template-authoring/T20-feat-agent-writing.md) |
 | `E14-T21` | `验证固定段落前后独立写作，按专项契约接入` | `[feat]` | `DONE` | `E14-T02`, `E14-T11`, `E14-T20`, `E12` | `3aa5004 [feat] Review fixed interior ranges in the Studio paragraph strip` | [T21](./active/E14-direct-template-authoring/T21-feat-interior-locks.md) |
-| `E14-T25` | `定义原生固定区与局部编辑的边界和兼容规则` | `[docs]` | `TODO` | `E14-T21` | - | [T25](./active/E14-direct-template-authoring/T25-docs-hybrid-contract.md) |
+| `E14-T25` | `定义原生固定区与局部编辑的边界和兼容规则` | `[docs]` | `DONE` | `E14-T21` | `339adc7 [docs] Define selective Word conversion and native fixed regions in Studio` | [T25](./active/E14-direct-template-authoring/T25-docs-hybrid-contract.md) |
 | `E14-T26` | `在原稿页面先选可写区，明确确认其余内容固定` | `[feat]` | `TODO` | `E14-T25` | - | [T26](./active/E14-direct-template-authoring/T26-feat-source-range.md) |
 | `E14-T27` | `保留两端原生结构，仅转换选区并完成独立保存与导出` | `[feat]` | `TODO` | `E14-T26` | - | [T27](./active/E14-direct-template-authoring/T27-feat-native-slot.md) |
 | `E14-T28` | `保留跨节版式、页眉页脚链接、分页和编号` | `[feat]` | `TODO` | `E14-T27` | - | [T28](./active/E14-direct-template-authoring/T28-feat-native-sections.md) |
