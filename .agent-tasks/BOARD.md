@@ -40,7 +40,7 @@
 | `E14-T37` | `解决 AI 读取整份固定区清单后无法填写和起草的问题` | `[fix]` | `DONE` | `E14-T35` | `f97d064 [fix] Guide the writing Agent to editable targets in native Word forms` | [T37](./active/E14-direct-template-authoring/T37-fix-agent-targets.md) |
 | `E14-T36` | `用自然语言完成填写、分区写作、审阅和 Word 导出` | `[spike]` | `DONE` | `E14-T37` | `Spike / Go for live writing` | [T36](./active/E14-direct-template-authoring/T36-spike-ai-writing.md) |
 | `E14-T23` | `回归模板复用、权限保护、示例隔离和独立导出` | `[test]` | `DONE` | `E14-T36` | `3e216b9 [test] Exercise protected Word template reuse, review and interrupted saves` | [T23](./active/E14-direct-template-authoring/T23-test-workflow-regression.md) |
-| `E14-T38` | `修复多正文打印时中文缺失或显示为方框的问题` | `[fix]` | `TODO` | `E14-T23` | - | [T38](./active/E14-direct-template-authoring/T38-fix-print-fonts.md) |
+| `E14-T38` | `修复多正文打印时中文缺失或显示为方框的问题` | `[fix]` | `DONE` | `E14-T23` | `d6292a5 [fix] Paint Word print pages in the document that owns PDF fonts` | [T38](./active/E14-direct-template-authoring/T38-fix-print-fonts.md) |
 | `E14-T24` | `验收四份文档的制模、人工与 AI 写作及 Word 导出` | `[spike]` | `BLOCKED` | `E14-T38` | `Codex / desktop acceptance` | [T24](./active/E14-direct-template-authoring/T24-spike-desktop-acceptance.md) |
 | `E15` | **`MVP 后续 · 长文档性能专项`** · `保留原 E14-T22 成果，暂缓实施` | Epic | `TODO` | `E14` | - | [EPIC.md](./active/E15-long-document-performance/EPIC.md) |
 | `E15-T01` | `原 E14-T22 · 待两份原稿可安全编辑后复测重排、定位与内存` | `[perf]` | `BLOCKED` | `E14` | `Codex / task/E14-T22-long-documents` | [T01](./active/E15-long-document-performance/T01-perf-long-documents.md) |
