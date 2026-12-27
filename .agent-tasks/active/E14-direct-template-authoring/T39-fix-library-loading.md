@@ -14,15 +14,16 @@ A cold desktop start with the four published masters showed zero local templates
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Trace the first library read into the Studio manager.
+- **Claimant / Session** — Codex / hybrid authoring
+- **Claimed At** — 2026-12-28T03:23:06+08:00
+- **Branch / Base SHA / Worktree** — main / 12ecab4 / merged branch and worktree removed
+- **Modified / Uncommitted** — None.
+- **Last Green Command** — npm run verify on 12ecab4, independent review and Tier 1 desktop acceptance passed.
+- **Blocker** — None.
+- **Next First Action** — None for this subtask.
 - **Decisions** — Correct initial feedback only. Keep timing outside the MVP gate.
 
 ## 进度日志（追加写）
 
 - `2026-12-28` — Reproduced the misleading empty state during T24 on c338f82. All four masters were intact.
+- `2026-12-28` — Landed `12ecab4 [fix] Show initial library loading in Template Studio`. The Studio library shows loading feedback until the first read finishes. A cold start and an in-progress search both populated in the same manager, with all four templates and their authoring data unchanged. See the private results in `.agent-acceptance/2026-12-28-E14-T39/`.
