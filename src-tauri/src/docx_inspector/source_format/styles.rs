@@ -189,6 +189,32 @@ impl Styles {
         selected.or_else(|| self.default_ids.get("paragraphStyle").map(String::as_str))
     }
 
+    pub fn has_paragraph_style(&self, id: &str) -> bool {
+        self.named
+            .get(id)
+            .is_some_and(|style| style.layer.origin == "paragraphStyle")
+    }
+
+    pub fn has_spacing_units(&self) -> bool {
+        std::iter::once(&self.defaults)
+            .chain(
+                self.named
+                    .values()
+                    .map(|s| &s.layer)
+                    .filter(|l| l.origin == "paragraphStyle"),
+            )
+            .any(|layer| {
+                [
+                    "spaceBeforeLines",
+                    "spaceAfterLines",
+                    "autoBefore",
+                    "autoAfter",
+                ]
+                .iter()
+                .any(|key| layer.values.contains_key(key))
+            })
+    }
+
     pub fn apply(
         &self,
         origin: &'static str,

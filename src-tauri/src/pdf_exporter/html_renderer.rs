@@ -91,11 +91,13 @@ fn append_layout_css(css: &mut String, layout: &ParagraphLayout, empty: bool) {
         )
         .unwrap();
     }
-    for (key, value) in [
-        ("margin-top", layout.before_twips),
-        ("margin-bottom", layout.after_twips),
+    for (key, lines, twips) in [
+        ("margin-top", layout.before_lines, layout.before_twips),
+        ("margin-bottom", layout.after_lines, layout.after_twips),
     ] {
-        if let Some(twips) = value {
+        if let Some(lines) = lines {
+            write!(css, "{key}:{}lh;", f64::from(lines) / 100.0).unwrap();
+        } else if let Some(twips) = twips {
             write!(css, "{key}:{}pt;", f64::from(twips) / 20.0).unwrap();
         }
     }

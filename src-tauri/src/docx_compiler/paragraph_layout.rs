@@ -8,6 +8,23 @@ use std::io::Cursor;
 
 type XmlWriter = Writer<Cursor<Vec<u8>>>;
 
+/// A heading override replaces both units on its side. An explicit pair
+/// in a paragraph stays intact, without synthesizing a role's cached twips.
+fn spacing_side(
+    override_twips: Option<u16>,
+    twips: Option<u16>,
+    lines: Option<u16>,
+    role_pt: Option<f64>,
+) -> (Option<String>, Option<String>) {
+    if let Some(value) = override_twips {
+        (Some(value.to_string()), None)
+    } else if twips.is_some() || lines.is_some() {
+        (twips.map(|v| v.to_string()), lines.map(|v| v.to_string()))
+    } else {
+        (role_pt.map(|v| pt_to_twips(v).to_string()), None)
+    }
+}
+
 /// A heading may reference the same paragraph settings as body text, with
 /// four level-specific measurements taking precedence over those settings.
 #[derive(Clone, Copy, Default)]
@@ -162,34 +179,35 @@ impl<'a> Layout<'a> {
         w: &mut XmlWriter,
         spec: Option<&TextStyleSpec>,
     ) -> Result<(), String> {
-        let before = self
-            .heading
-            .and_then(|l| l.before_twips)
-            .or_else(|| self.paragraph.and_then(|l| l.before_twips));
-        let after = self
-            .heading
-            .and_then(|l| l.after_twips)
-            .or_else(|| self.paragraph.and_then(|l| l.after_twips));
-        let line = self.paragraph.and_then(|l| l.line);
-        Self::write_spacing_values(w, spec, before, after, line, self.picture_minimum)
+        self.write_spacing_values(
+            w,
+            spec,
+            self.heading.and_then(|l| l.before_twips),
+            self.heading.and_then(|l| l.after_twips),
+            self.paragraph.and_then(|l| l.line),
+        )
     }
 
     pub(super) fn write_spacing_values(
+        self,
         w: &mut XmlWriter,
         spec: Option<&TextStyleSpec>,
         before: Option<u16>,
         after: Option<u16>,
         line: Option<crate::models::ParagraphLine>,
-        picture_minimum: Option<i64>,
     ) -> Result<(), String> {
-        let before = before
-            .map(i64::from)
-            .or_else(|| spec.map(|s| pt_to_twips(s.space_before_pt)))
-            .map(|v| v.to_string());
-        let after = after
-            .map(i64::from)
-            .or_else(|| spec.map(|s| pt_to_twips(s.space_after_pt)))
-            .map(|v| v.to_string());
+        let (before, before_lines) = spacing_side(
+            before,
+            self.paragraph.and_then(|l| l.before_twips),
+            self.paragraph.and_then(|l| l.before_lines),
+            spec.map(|s| s.space_before_pt),
+        );
+        let (after, after_lines) = spacing_side(
+            after,
+            self.paragraph.and_then(|l| l.after_twips),
+            self.paragraph.and_then(|l| l.after_lines),
+            spec.map(|s| s.space_after_pt),
+        );
         let mut attrs = Vec::new();
         if let Some(value) = before.as_deref() {
             attrs.push(("w:before", value));
@@ -197,11 +215,17 @@ impl<'a> Layout<'a> {
         if let Some(value) = after.as_deref() {
             attrs.push(("w:after", value));
         }
+        if let Some(value) = before_lines.as_deref() {
+            attrs.push(("w:beforeLines", value));
+        }
+        if let Some(value) = after_lines.as_deref() {
+            attrs.push(("w:afterLines", value));
+        }
         let line = line
             .map(|line| (i64::from(line.value), line.rule.as_str()))
             // A captured exact body line is a minimum for inline drawings.
             // Keep explicit host spacing even in a sparse Word style reference.
-            .or_else(|| picture_minimum.map(|height| (height, "atLeast")))
+            .or_else(|| self.picture_minimum.map(|height| (height, "atLeast")))
             .or_else(|| spec.map(line_spacing_attributes));
         let height;
         if let Some((value, rule)) = line {

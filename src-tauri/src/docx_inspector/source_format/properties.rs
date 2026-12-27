@@ -62,6 +62,7 @@ pub(super) struct Layer {
     pub origin: &'static str,
     pub style_id: Option<String>,
     pub values: Values,
+    spacing_seen: bool,
 }
 
 impl Layer {
@@ -70,6 +71,7 @@ impl Layer {
             origin,
             style_id: id.map(String::from),
             values: Values::new(),
+            spacing_seen: false,
         }
     }
 
@@ -194,6 +196,52 @@ impl Layer {
         }
     }
 
+    // The XML scanner checked attributes and escapes. Only qualified Word
+    // attributes can supply measurements. Mark a bad layer for conversion
+    // without making an unrelated, unused style block the whole import.
+    fn read_spacing(&mut self, e: &BytesStart<'_>) {
+        let mut invalid = self.spacing_seen || e.name().as_ref() != b"w:spacing";
+        self.spacing_seen = true;
+        for attribute in e.attributes() {
+            let a = attribute.expect("scan validates XML attributes");
+            let raw = a
+                .unescape_value()
+                .expect("scan validates XML attribute escapes");
+            let (key, unit) = match a.key.as_ref() {
+                b"w:before" => ("spaceBeforePt", Some("twip")),
+                b"w:after" => ("spaceAfterPt", Some("twip")),
+                b"w:beforeLines" => ("spaceBeforeLines", Some("hundredthLine")),
+                b"w:afterLines" => ("spaceAfterLines", Some("hundredthLine")),
+                b"w:line" => ("lineSpacingValue", None),
+                b"w:lineRule" => {
+                    self.set("lineSpacingRule", Some(raw.into_owned()), None);
+                    continue;
+                }
+                b"w:beforeAutospacing" | b"w:afterAutospacing" => {
+                    let key = if a.key.as_ref() == b"w:beforeAutospacing" {
+                        "autoBefore"
+                    } else {
+                        "autoAfter"
+                    };
+                    let flag = on_off(&raw);
+                    invalid |= flag.is_none();
+                    self.set(key, flag.map(|v| v.to_string()), Some("boolean"));
+                    continue;
+                }
+                b"xmlns:w" if raw == crate::ooxml::spec::W_NS => continue,
+                _ => {
+                    invalid = true;
+                    continue;
+                }
+            };
+            invalid |= raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit());
+            self.set(key, Some(raw.into_owned()), unit);
+        }
+        if invalid {
+            self.set("invalidSpacing", None, None);
+        }
+    }
+
     pub fn paragraph(&mut self, tag: &str, e: &BytesStart<'_>) {
         match tag {
             "tabs" if self.origin != "paragraph" => {
@@ -230,28 +278,7 @@ impl Layer {
                     }
                 }
             }
-            "spacing" => {
-                for (name, key, unit) in [
-                    ("lineRule", "lineSpacingRule", None),
-                    ("line", "lineSpacingValue", None),
-                    ("before", "spaceBeforePt", Some("twip")),
-                    ("after", "spaceAfterPt", Some("twip")),
-                    ("beforeLines", "spaceBeforeLines", Some("hundredthLine")),
-                    ("afterLines", "spaceAfterLines", Some("hundredthLine")),
-                ] {
-                    if let Some(raw) = attr(e, name) {
-                        self.set(key, Some(raw), unit);
-                    }
-                }
-                for (name, key) in [
-                    ("beforeAutospacing", "autoBefore"),
-                    ("afterAutospacing", "autoAfter"),
-                ] {
-                    if let Some(raw) = attr(e, name) {
-                        self.set(key, on_off(&raw).map(|v| v.to_string()), Some("boolean"));
-                    }
-                }
-            }
+            "spacing" => self.read_spacing(e),
             _ => {}
         }
     }
@@ -269,15 +296,24 @@ impl Layer {
     }
 
     pub fn apply(&self, out: &mut Values) {
-        for group in [
-            &["firstLineIndent", "firstLineIndentChars", "hangingIndent"][..],
-            &["spaceBeforePt", "spaceBeforeLines"],
-            &["spaceAfterPt", "spaceAfterLines"],
+        let indent = ["firstLineIndent", "firstLineIndentChars", "hangingIndent"];
+        if indent.iter().any(|key| self.values.contains_key(key)) {
+            for key in indent {
+                out.remove(key);
+            }
+        }
+        // MS-OI29500 2.1.60: only nonzero line counts survive a later
+        // twip-only override. A new line count starts a fresh pair.
+        for (twips, lines) in [
+            ("spaceBeforePt", "spaceBeforeLines"),
+            ("spaceAfterPt", "spaceAfterLines"),
         ] {
-            if group.iter().any(|key| self.values.contains_key(key)) {
-                for key in group {
-                    out.remove(key);
-                }
+            if self.values.contains_key(lines) {
+                out.remove(twips);
+            } else if self.values.contains_key(twips)
+                && known(out, lines).and_then(|raw| raw.parse::<u16>().ok()) == Some(0)
+            {
+                out.remove(lines);
             }
         }
         for (&key, value) in &self.values {

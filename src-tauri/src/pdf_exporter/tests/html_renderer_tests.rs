@@ -683,7 +683,7 @@ fn paragraph_layout_html_keeps_line_units_heading_overrides_and_blank_marks_sepa
     let mut style = sample_gbt9704_style();
     style.paragraph_layouts = Some(
         serde_json::from_value(serde_json::json!([
-            {"id":"label","name":"Label","beforeTwips":20,"line":{"rule":"exact","value":405},
+            {"id":"label","name":"Label","beforeTwips":20,"beforeLines":125,"afterLines":0,"line":{"rule":"exact","value":405},
              "align":"right","leftChars":-110,"leftTwips":45,"rightTwips":10,"firstLineChars":0,
              "bottomBorder":{"style":"single","sizeEighthPt":6,"spacePt":1,"color":"#DD0000"},
              "mark":{"sizeHalfPt":19},"tabStopsTwips":[0,180],"keepNext":false,"keepLines":true,
@@ -712,6 +712,10 @@ fn paragraph_layout_html_keeps_line_units_heading_overrides_and_blank_marks_sepa
         3
     );
     assert!(html.contains("font-size:9.5pt;\">&nbsp;</p>"));
+    assert_eq!(
+        html.matches("margin-top:1.25lh;margin-bottom:0lh;").count(),
+        3
+    );
     assert_eq!(
         html.matches("line-height:20.25pt;text-align:right;")
             .count(),

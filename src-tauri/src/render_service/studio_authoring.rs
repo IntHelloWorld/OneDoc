@@ -147,6 +147,7 @@ fn build_master(
                 &fields.bytes,
                 &mut profile,
                 &mut caches,
+                mode,
             )?;
             let shell = source.into_single_section()?;
             // Source order is immutable within the session. The importer normally

@@ -38,6 +38,32 @@ fn overrides() -> BTreeMap<String, Value> {
 }
 
 #[test]
+fn line_based_spacing_requires_integral_units_and_preserves_explicit_zero() {
+    for valid in [
+        json!({"id":"p","name":"Sparse","beforeLines":0}),
+        json!({"id":"p","name":"Max","afterLines":31680,"afterTwips":60}),
+        json!({"id":"p","name":"Inherited","beforeTwips":240}),
+    ] {
+        let layout: ParagraphLayout = serde_json::from_value(valid.clone()).unwrap();
+        assert_eq!(serde_json::to_value(layout).unwrap(), valid);
+    }
+    for key in ["beforeLines", "afterLines"] {
+        for invalid in [
+            json!(null),
+            json!("100"),
+            json!(false),
+            json!(1.5),
+            json!(-1),
+            json!(31681),
+        ] {
+            let mut layout = json!({"id":"p","name":"Spacing","beforeTwips":0});
+            layout[key] = invalid;
+            assert!(serde_json::from_value::<ParagraphLayout>(layout).is_err());
+        }
+    }
+}
+
+#[test]
 fn paragraph_layout_bottom_rule_requires_exact_units_and_fields() {
     let border = json!({"style":"single","sizeEighthPt":96,"spacePt":0,"color":"#0011AA"});
     let valid = json!({"id":"r","name":"Rule","bottomBorder":border});

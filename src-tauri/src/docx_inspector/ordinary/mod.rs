@@ -25,6 +25,7 @@ struct Source {
     rels: DocumentRels,
     formats: OrdinaryFormats,
     styles: ParsedStylesSheet,
+    output_styles: [Vec<String>; 5],
     table_styles: Result<table::TableStyles, String>,
     numbering: ParsedNumberingDef,
     theme: ThemeInfo,
@@ -59,7 +60,12 @@ fn attrs(items: Vec<(String, String)>) -> String {
 }
 
 impl Source {
-    fn open(mut pkg: DocxPackage, bytes: &[u8], prefix: String) -> Result<Self, String> {
+    fn open(
+        mut pkg: DocxPackage,
+        bytes: &[u8],
+        prefix: String,
+        mode: Option<&str>,
+    ) -> Result<Self, String> {
         let rel_xml = pkg
             .read_xml("word/_rels/document.xml.rels")?
             .unwrap_or_default();
@@ -91,10 +97,35 @@ impl Source {
             .unwrap_or_default();
         let formats = OrdinaryFormats::load(bytes)?;
         let table_styles = table::TableStyles::read(styles_xml.as_deref());
+        // The unbound native compiler uses a localized style ID only when
+        // inheriting Word's numbering. Imported headings suppress the number
+        // itself but still inherit paragraph properties from that style.
+        let mut output_styles = ["Normal", "Heading1", "Heading2", "Heading3", "Heading4"]
+            .map(|name| vec![name.to_owned()]);
+        if formats.checks_output_spacing() && mode != Some("suppress") {
+            let report = super::double_numbering::detect_double_heading_numbering(
+                &styles,
+                &numbering,
+                &Default::default(),
+            );
+            for (ids, role) in output_styles[1..].iter_mut().zip(["h1", "h2", "h3", "h4"]) {
+                if let Some(hit) = report.affected_roles.iter().find(|h| h.role == role) {
+                    // An explicit "none" uses the standard name in the initial
+                    // preview. A reopened master with no override can select
+                    // native numbering, so both style chains must be safe.
+                    if mode == Some("none") {
+                        ids.push(hit.style_id.clone());
+                    } else {
+                        ids[0].clone_from(&hit.style_id);
+                    }
+                }
+            }
+        }
         Ok(Self {
             pkg,
             rels,
             styles,
+            output_styles,
             table_styles,
             numbering,
             theme,
@@ -231,9 +262,10 @@ impl Source {
         } else {
             None
         };
-        let layout_ref = self
-            .formats
-            .apply(raw, &facts.runs, &mut p.runs, level, profile)?;
+        let output_styles = &self.output_styles[usize::from(level.unwrap_or(0))];
+        let layout_ref =
+            self.formats
+                .apply(raw, &facts.runs, &mut p.runs, level, output_styles, profile)?;
         if let Some(img) = p.image {
             let target = self
                 .rels
@@ -312,13 +344,14 @@ pub(crate) fn convert_ordinary_content(
     bytes: &[u8],
     profile: &mut StyleProfile,
 ) -> Result<Vec<DocBlock>, String> {
-    convert_for_review(bytes, profile, &mut std::collections::BTreeMap::new())
+    convert_for_review(bytes, profile, &mut std::collections::BTreeMap::new(), None)
 }
 
 pub(crate) fn convert_for_review(
     bytes: &[u8],
     profile: &mut StyleProfile,
     prior: &mut std::collections::BTreeMap<usize, Vec<String>>,
+    mode: Option<&str>,
 ) -> Result<Vec<DocBlock>, String> {
     let report = inspect_docx_body_structure_bytes(bytes)?;
     let mut pkg = DocxPackage::from_snapshot(bytes)?;
@@ -338,6 +371,7 @@ pub(crate) fn convert_for_review(
         pkg,
         bytes,
         format!("<w:document{}><w:body{}>", attrs(doc), attrs(body)),
+        mode,
     )?;
     let mut working = profile.clone();
     let mut blocks = Vec::new();

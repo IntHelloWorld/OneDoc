@@ -16,6 +16,19 @@ function change(label: string, value: string) {
 
 const layout: ParagraphLayout = { id: "tight", name: "窄行", beforeTwips: 0 };
 
+it("edits hundredths of a line without replacing paired twips or conflating zero with omission", () => {
+  const onChange = vi.fn();
+  const initial = { ...layout, beforeLines: 50, afterTwips: 312, afterLines: 100 };
+  render(<ParagraphLayoutsEditor layouts={[initial]} headings={[]} blocks={[]} onChange={onChange} />);
+  fireEvent.click(button("编辑段落版式 窄行"));
+  change("段前（百分之一行）", "0");
+  change("段后（百分之一行）", "31681");
+  expect(button("保存段落版式").disabled).toBe(true);
+  change("段后（百分之一行）", "");
+  fireEvent.click(button("保存段落版式"));
+  expect(onChange.mock.calls[0][0]).toStrictEqual([{ ...layout, afterTwips: 312, beforeLines: 0 }]);
+});
+
 it("edits blank mark settings and explicit leading without leaking intermediate values", () => {
   const onChange = vi.fn();
   render(<ParagraphLayoutsEditor layouts={[]} headings={[]} blocks={[]} onChange={onChange} />);

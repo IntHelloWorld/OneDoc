@@ -166,6 +166,8 @@ export function paragraphLayoutCss(layout?: ParagraphLayout, blank = false): CSS
   const css: CSSProperties = layout ? paragraphSpacingCss(layout) : {};
   if (blank) css.minHeight = "1lh";
   if (!layout) return css;
+  if (layout.beforeLines !== undefined) css.marginTop = `${layout.beforeLines / 100}lh`;
+  if (layout.afterLines !== undefined) css.marginBottom = `${layout.afterLines / 100}lh`;
   const left = indentCss(layout.leftChars, layout.leftTwips);
   const right = indentCss(layout.rightChars, layout.rightTwips);
   const indent = indentCss(layout.firstLineChars, layout.firstLineTwips)

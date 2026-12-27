@@ -106,6 +106,52 @@ fn check_break_marks(bytes: &[u8], bold: bool, full_mark: bool) {
 }
 
 #[test]
+fn line_based_spacing_replaces_each_role_side_independently() {
+    let mut style = style_with_layouts();
+    style.paragraph_layouts = Some(
+        serde_json::from_value(json!([
+            {"id":"gap","name":"Gap","beforeLines":0,"afterLines":75,"afterTwips":180}
+        ]))
+        .unwrap(),
+    );
+    style.heading_layouts = Some(
+        serde_json::from_value(json!([
+            {"id":"opening","name":"Opening","level":1,"paragraphLayoutRef":"gap","afterTwips":0}
+        ]))
+        .unwrap(),
+    );
+    let doc = make_doc(
+        &style,
+        vec![
+            paragraph("x", Some("gap"), "Body"),
+            DocBlock::Heading {
+                id: "h".into(),
+                level: 1,
+                text: "Title".into(),
+                runs: None,
+                numbered: None,
+                num_prefix: None,
+                layout_ref: Some("opening".into()),
+            },
+            page_break("b", Some("gap")),
+            paragraph("plain", None, "Normal"),
+        ],
+    );
+    let bytes = compile_docx_bytes(&doc, &style).unwrap();
+    let xml = read_docx_part(&bytes, "word/document.xml");
+    let p = paragraphs(&xml);
+    for paragraph in [p[0], p[2]] {
+        assert!(
+            paragraph.contains(r#"<w:spacing w:after="180" w:beforeLines="0" w:afterLines="75""#)
+        );
+    }
+    assert!(p[1].contains(r#"<w:spacing w:after="0" w:beforeLines="0""#));
+    assert!(!p[1].contains("w:afterLines"));
+    assert!(p[3].contains(r#"<w:spacing w:before="100" w:after="120""#));
+    assert!(!p[3].contains("Lines="));
+}
+
+#[test]
 fn bottom_rule_precedes_shading_and_overrides_only_the_assigned_paragraph() {
     let mut style = style_with_layouts();
     style.typography.body.border_bottom = Some(true);

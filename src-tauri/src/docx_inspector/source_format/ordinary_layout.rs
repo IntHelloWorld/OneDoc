@@ -14,6 +14,8 @@ pub(in super::super) struct OrdinaryFormats {
     styles: Styles,
     parts: Parts,
     defaults: Values,
+    // Only roles actually emitted by this draft need an inheritance check.
+    output_lines: Option<HashMap<String, (bool, bool)>>,
     // Exactly one working profile per source. Index settings independently
     // of display names and IDs, including explicit zeroes and false values.
     layouts: Option<LayoutIndex>,
@@ -64,6 +66,21 @@ fn inherited_border(v: &Values) -> bool {
         || known(v, "inheritedLeft") == Some("true")
 }
 
+fn check_spacing(v: &Values) -> Result<(), String> {
+    if v.contains_key("invalidSpacing") {
+        return Err("段距属性重复、无效或无法保留".into());
+    }
+    if known(v, "autoBefore") == Some("true") || known(v, "autoAfter") == Some("true") {
+        return Err("无法无损转换自动段距".into());
+    }
+    if v.contains_key("lineSpacingRule")
+        && (known(v, "lineSpacingRule").is_none() || !v.contains_key("lineSpacingValue"))
+    {
+        return Err("无法保留无效或缺少行距值的行距规则".into());
+    }
+    Ok(())
+}
+
 fn layout(v: &Values, marked: &Values) -> Result<ParagraphLayout, String> {
     if v.contains_key("backgroundColor") && known(v, "backgroundColor").is_none() {
         return Err("无法保留段落底纹，请检查填充色和主题".into());
@@ -74,13 +91,7 @@ fn layout(v: &Values, marked: &Values) -> Result<ParagraphLayout, String> {
     if known(v, "numId").is_some_and(|n| n != "0") || known(v, "pageBreakBefore") == Some("true") {
         return Err("无法无损转换自动编号或段前分页".into());
     }
-    if v.contains_key("spaceBeforeLines")
-        || v.contains_key("spaceAfterLines")
-        || known(v, "autoBefore") == Some("true")
-        || known(v, "autoAfter") == Some("true")
-    {
-        return Err("无法无损转换按行或自动段距".into());
-    }
+    check_spacing(v)?;
     let align = match known(v, "align") {
         None => None,
         Some("left" | "start") => Some(ParagraphAlign::Left),
@@ -95,10 +106,12 @@ fn layout(v: &Values, marked: &Values) -> Result<ParagraphLayout, String> {
         None | Some("auto") => ParagraphLineRule::Auto,
         Some(other) => return Err(format!("无法保留行距规则 {other}")),
     };
-    Ok(ParagraphLayout {
+    let layout = ParagraphLayout {
         fill: known(v, "backgroundColor").map(String::from),
         before_twips: value(v, "spaceBeforePt")?,
         after_twips: value(v, "spaceAfterPt")?,
+        before_lines: value(v, "spaceBeforeLines")?,
+        after_lines: value(v, "spaceAfterLines")?,
         line: value(v, "lineSpacingValue")?.map(|value| ParagraphLine { rule, value }),
         left_twips: units(v, "leftIndent", "twip")?,
         right_twips: units(v, "rightIndent", "twip")?,
@@ -116,7 +129,9 @@ fn layout(v: &Values, marked: &Values) -> Result<ParagraphLayout, String> {
         end_mark_bold: value(marked, "bold")?,
         mark: typography(marked, RunTypography::default())?,
         ..Default::default()
-    })
+    };
+    layout.validate_spacing()?;
+    Ok(layout)
 }
 
 struct LayoutIndex {
@@ -275,12 +290,50 @@ impl OrdinaryFormats {
         if let Some(reason) = warnings.into_iter().next() {
             return Err(reason);
         }
+        let output_lines = styles.has_spacing_units().then(HashMap::new);
         Ok(Self {
             styles,
             parts,
             defaults,
+            output_lines,
             layouts: None,
         })
+    }
+
+    pub(in super::super) fn checks_output_spacing(&self) -> bool {
+        self.output_lines.is_some()
+    }
+
+    /// A twip-only override cannot displace a nonzero line count supplied
+    /// by the output style. Adding a direct zero would change the meaning.
+    fn check_output_spacing(&mut self, id: &str, props: &ParagraphLayout) -> Result<(), String> {
+        let Some(output_lines) = &mut self.output_lines else {
+            return Ok(());
+        };
+        let (before, after) = if let Some(&counts) = output_lines.get(id) {
+            counts
+        } else {
+            let mut values = Values::new();
+            self.styles.defaults.apply(&mut values);
+            let mut warnings = Vec::new();
+            let selected = self.styles.has_paragraph_style(id).then_some(id);
+            self.styles
+                .apply("paragraphStyle", selected, &mut values, &mut warnings);
+            if let Some(reason) = warnings.into_iter().next() {
+                return Err(reason);
+            }
+            check_spacing(&values)?;
+            let counts = (
+                value::<u16>(&values, "spaceBeforeLines")?.is_some_and(|v| v > 0),
+                value::<u16>(&values, "spaceAfterLines")?.is_some_and(|v| v > 0),
+            );
+            output_lines.insert(id.into(), counts);
+            counts
+        };
+        if before && props.before_lines.is_none() || after && props.after_lines.is_none() {
+            return Err("导出样式会引入原段落没有的按行段距，无法无损转换".into());
+        }
+        Ok(())
     }
 
     pub(in super::super) fn apply(
@@ -289,6 +342,7 @@ impl OrdinaryFormats {
         fragments: &[&str],
         runs: &mut [TextRun],
         level: Option<u8>,
+        output_styles: &[String],
         profile: &mut StyleProfile,
     ) -> Result<Option<String>, String> {
         let mut warnings = Vec::new();
@@ -306,6 +360,9 @@ impl OrdinaryFormats {
         let mut marked = base.clone();
         paragraph.mark.apply(&mut marked);
         let mut props = layout(&base, &marked)?;
+        for style_id in output_styles {
+            self.check_output_spacing(style_id, &props)?;
+        }
         // An unrelated paragraph style need not inherit the default style.
         // Preserve an unshaded paragraph above a shaded reusable body role.
         if props.fill.is_none()
@@ -366,6 +423,10 @@ impl OrdinaryFormats {
         }
         if inherited_border(&base) {
             return Err("无法保留表格样式中继承的段落边框".into());
+        }
+        check_spacing(&base)?;
+        if base.contains_key("spaceBeforeLines") || base.contains_key("spaceAfterLines") {
+            return Err("无法保留表内继承的按行段距".into());
         }
         // In a source table the first physical row need not be a header.
         // Prevent the preset header role from fabricating a bold weight

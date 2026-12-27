@@ -240,6 +240,13 @@ pub(super) fn contents(
                     }
                     b"pPr" => in_properties = matches!(event, Event::Start(_)),
                     b"pBdr" => return Err("自动目录不能保留独立段落边框".into()),
+                    b"spacing"
+                        if in_properties
+                            && (attr_val(e, "beforeLines").is_some()
+                                || attr_val(e, "afterLines").is_some()) =>
+                    {
+                        return Err("自动目录不能保留按行设置的段距".into())
+                    }
                     b"tab" if !in_properties && depth > 0 && result => cached.push('\t'),
                     b"tab" if !in_properties && (depth == 0 || !result) => {
                         return Err("目录域外含制表符".into())

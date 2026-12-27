@@ -189,6 +189,15 @@ fn live_contents_replace_only_the_complete_field_cache() {
     ));
     let error = convert_ordinary_content(&ruled, &mut preset_gov_gbt9704()).unwrap_err();
     assert!(error.contains("段落边框"), "{error}");
+    let spaced = title.replace(
+        "<w:p>",
+        r#"<w:p><w:pPr><w:spacing w:beforeLines="50"/></w:pPr>"#,
+    );
+    let spaced = source(&format!(
+        "<w:sdt><w:sdtContent>{spaced}{rows}</w:sdtContent></w:sdt>"
+    ));
+    let error = convert_ordinary_content(&spaced, &mut preset_gov_gbt9704()).unwrap_err();
+    assert!(error.contains("按行设置的段距"), "{error}");
     for bad in [
         sdt(title, ""),
         sdt("<w:p/>", ""),

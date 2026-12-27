@@ -12,6 +12,9 @@ export interface ParagraphSpacing {
 export interface ParagraphLayout extends ParagraphSpacing {
   id: string;
   name: string;
+  /** Hundredths of a line override twips for the corresponding side. */
+  beforeLines?: number;
+  afterLines?: number;
   bottomBorder?: { style: "single"; sizeEighthPt: number; spacePt: number; color: string };
   leftTwips?: number;
   rightTwips?: number;

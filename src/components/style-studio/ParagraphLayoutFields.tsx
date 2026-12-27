@@ -57,6 +57,9 @@ export function ParagraphFields({ value, onChange, tabs, onTabs }:
         {...bind("align")} />
       <Metric label="段前（缇）" {...bind("beforeTwips")} />
       <Metric label="段后（缇）" {...bind("afterTwips")} />
+      <Metric label="段前（百分之一行）" {...bind("beforeLines")} />
+      <Metric label="段后（百分之一行）" {...bind("afterLines")} />
+      <p className="col-span-2 text-slate-500">100 表示一行。填写行数（含 0）时，优先采用行数。清空后按缇值设置。</p>
       <Choice label="行距规则" choices={{ exact: "固定值", atLeast: "最小值", auto: "多倍行距" }}
         value={line?.rule} onChange={setLine} />
       {line ? <Field label={line.rule === "auto" ? "行距值（240 为单倍）" : "行距值（缇）"}>

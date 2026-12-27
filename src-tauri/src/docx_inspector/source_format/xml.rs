@@ -134,6 +134,21 @@ pub(super) fn scan(
     scan_with_run_text(xml, root, visit, |_| {})
 }
 
+// These are the paragraph layers the resolver actually reads. Checking only
+// the last local name would allow a foreign or nested pPr to supply or hide
+// measurements that cannot be represented on the selected paragraph.
+fn paragraph_spacing_host(parent: &str) -> bool {
+    matches!(
+        parent,
+        "/p/pPr"
+            | "/styles/docDefaults/pPrDefault/pPr"
+            | "/styles/style/pPr"
+            | "/styles/style/tblStylePr/pPr"
+            | "/numbering/abstractNum/lvl/pPr"
+            | "/numbering/num/lvlOverride/lvl/pPr"
+    )
+}
+
 pub(super) fn scan_with_run_text(
     xml: &str,
     root: &str,
@@ -143,7 +158,9 @@ pub(super) fn scan_with_run_text(
     let mut reader = Reader::from_str(xml);
     let mut parent = String::new();
     let mut found = false;
-    let mut depth = 0usize;
+    // Direct paragraph fragments inherit w: from the checked document root.
+    // The stack tracks every ancestor, including namespace rebindings.
+    let mut word_path = Vec::new();
     loop {
         let event = reader
             .read_event()
@@ -151,26 +168,54 @@ pub(super) fn scan_with_run_text(
         match &event {
             Event::Start(e) | Event::Empty(e) => {
                 let name = local_name_str(e.name().as_ref());
+                if parent.ends_with("/pPr/spacing") {
+                    return Err("段距属性不能包含子元素".into());
+                }
                 if parent.is_empty() {
                     if found || name != root {
                         return Err(format!("范文中的 {root} 元素无效"));
                     }
                     found = true;
                 }
+                let mut word = word_path.last().copied().unwrap_or(true)
+                    && e.name().as_ref().strip_prefix(b"w:") == Some(name.as_bytes());
+                let mut paragraph_units = false;
                 for attribute in e.attributes() {
                     let item = attribute.map_err(|err| format!("{root} 属性无效: {err}"))?;
+                    paragraph_units |= matches!(
+                        item.key.local_name().as_ref(),
+                        b"beforeLines" | b"afterLines" | b"beforeAutospacing" | b"afterAutospacing"
+                    );
+                    if item.key.as_ref() == b"xmlns:w"
+                        && item.value.as_ref() != crate::ooxml::spec::W_NS.as_bytes()
+                    {
+                        word = false;
+                    }
                     item.unescape_value()
                         .map_err(|err| format!("{root} 属性值无效: {err}"))?;
                 }
+                if paragraph_units
+                    && (!word || name != "spacing" || !paragraph_spacing_host(&parent))
+                {
+                    return Err("按行或自动设置的段距位置无效".into());
+                }
                 visit(&parent, &name, e);
                 if matches!(event, Event::Start(_)) {
-                    depth += 1;
-                    if depth > 256 {
+                    word_path.push(word);
+                    if word_path.len() > 256 {
                         return Err(format!("{root} 的 XML 嵌套过深"));
                     }
                     parent.push('/');
                     parent.push_str(&name);
                 }
+            }
+            Event::Text(t)
+                if parent.ends_with("/pPr/spacing") && !t.iter().all(u8::is_ascii_whitespace) =>
+            {
+                return Err("段距属性不能包含文字".into());
+            }
+            Event::CData(_) if parent.ends_with("/pPr/spacing") => {
+                return Err("段距属性不能包含文字".into());
             }
             Event::Text(text) if parent == "/r/t" => {
                 let text = text
@@ -189,7 +234,7 @@ pub(super) fn scan_with_run_text(
                     .rfind('/')
                     .ok_or_else(|| format!("{root} 结束标记无效"))?;
                 parent.truncate(pos);
-                depth -= 1;
+                word_path.pop();
             }
             Event::DocType(_) => return Err(format!("{root} 包含不支持的文档类型声明")),
             Event::Eof if found && parent.is_empty() => return Ok(()),

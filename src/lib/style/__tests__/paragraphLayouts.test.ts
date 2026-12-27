@@ -28,6 +28,24 @@ const paragraph: DocBlock = {
 };
 
 describe("named paragraph layouts", () => {
+  it("preserves line units and cached twips through overrides, independently per side", () => {
+    const measured = { ...layout, beforeLines: 125, afterLines: 0 };
+    const profile = { ...base, paragraphLayouts: [measured] };
+    expect(validateStyleProfile(profile)).toBeNull();
+    expect(applyStyleOverrides(base, diffStyleToOverrides(base, profile)).effective.paragraphLayouts)
+      .toStrictEqual([measured]);
+    expect(paragraphLayoutCss(measured)).toMatchObject({ marginTop: "1.25lh", marginBottom: "0lh" });
+    expect(headingLayoutCss({ ...heading, afterTwips: 40 }, [measured]))
+      .toMatchObject({ marginTop: "1.25lh", marginBottom: "2pt" });
+    expect(paragraphLayoutCss(layout)).toMatchObject({ marginTop: "0pt", marginBottom: "3.25pt" });
+    expect(validateParagraphLayouts([{ id: "x", name: "Line", beforeLines: 31680 }])).toBeNull();
+    for (const key of ["beforeLines", "afterLines"]) {
+      for (const invalid of [null, "0", false, 0.5, -1, 31681]) {
+        expect(validateParagraphLayouts([{ ...layout, [key]: invalid }])).toContain(key);
+      }
+    }
+  });
+
   it("keeps measured bottom rules across editing, assignment and profile overrides", () => {
     const bottomBorder = { style: "single", sizeEighthPt: 6, spacePt: 1, color: "#C00000" } as const;
     const ruled = { ...layout, bottomBorder };

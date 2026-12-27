@@ -18,6 +18,8 @@ function propertyIssue(key: string, value: unknown): string | null {
   switch (key) {
     case "beforeTwips":
     case "afterTwips":
+    case "beforeLines":
+    case "afterLines":
     case "firstLineTwips":
     case "firstLineChars":
     case "hangingTwips":

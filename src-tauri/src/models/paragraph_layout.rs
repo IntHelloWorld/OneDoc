@@ -136,6 +136,19 @@ pub struct ParagraphLayout {
         deserialize_with = "present"
     )]
     pub after_twips: Option<u16>,
+    /// Word stores these in hundredths of a line alongside cached twips.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub before_lines: Option<u16>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub after_lines: Option<u16>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -293,12 +306,30 @@ pub struct ParagraphLayout {
 layout_object!(ParagraphLayout);
 
 impl ParagraphLayout {
+    pub(crate) fn validate_spacing(&self) -> Result<(), String> {
+        if [
+            self.before_twips,
+            self.after_twips,
+            self.before_lines,
+            self.after_lines,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|v| v > MAX_TWIPS)
+        {
+            return Err(format!("段前和段后间距需为 0 至 {MAX_TWIPS} 的整数"));
+        }
+        if let Some(line) = self.line {
+            line.validate()?;
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<(), String> {
         validate_layout_id(&self.id)?;
         validate_layout_name(&self.name)?;
+        self.validate_spacing()?;
         let distances = [
-            self.before_twips,
-            self.after_twips,
             self.left_twips.map(i16::unsigned_abs),
             self.right_twips.map(i16::unsigned_abs),
             self.left_chars.map(i16::unsigned_abs),
@@ -315,9 +346,6 @@ impl ParagraphLayout {
             && (self.hanging_twips.is_some() || self.hanging_chars.is_some())
         {
             return Err("首行缩进与悬挂缩进不能同时指定".into());
-        }
-        if let Some(line) = self.line {
-            line.validate()?;
         }
         if let Some(border) = &self.bottom_border {
             border.validate()?;
@@ -356,6 +384,10 @@ impl ParagraphLayout {
         ];
         if distances.iter().all(Option::is_none)
             && flags.iter().all(Option::is_none)
+            && self.before_twips.is_none()
+            && self.after_twips.is_none()
+            && self.before_lines.is_none()
+            && self.after_lines.is_none()
             && self.line.is_none()
             && self.bottom_border.is_none()
             && self.align.is_none()

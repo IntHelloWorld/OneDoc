@@ -104,7 +104,10 @@ async fn round_trip(source_bytes: &[u8], base: InputProfile) -> (String, Vec<u8>
                 String::from_utf8(parts(package).remove("word/document.xml").unwrap()).unwrap();
             doc.split('<')
                 .filter(|s| {
-                    s.starts_with("w:jc ") || s.starts_with("w:color ") || s.starts_with("w:shd ")
+                    s.starts_with("w:jc ")
+                        || s.starts_with("w:color ")
+                        || s.starts_with("w:shd ")
+                        || s.starts_with("w:spacing ")
                 })
                 .map(|s| s.split('>').next().unwrap().to_owned())
                 .collect::<Vec<_>>()
@@ -530,6 +533,9 @@ async fn invalid_body_default_preserves_reference_but_blocks_direct_print_and_sa
     assert_eq!(save_studio_request(dir, &manager, req).unwrap_err(), error);
     manager.close_session(&render, &info.session_id).unwrap();
 }
+
+#[path = "template_studio_spacing_tests.rs"]
+mod spacing_tests;
 
 #[tokio::test]
 async fn paragraph_bottom_rules_preserve_identity_and_detached_measurements() {
