@@ -169,8 +169,19 @@ impl Layer {
             "sz" => {
                 self.set("sizePt", attr(e, "val"), Some("halfPoint"));
             }
-            "b" => self.read_flag("bold", e),
-            "i" => self.read_flag("italic", e),
+            "b" | "bCs" | "i" | "iCs" => {
+                let key = match tag {
+                    "b" => "bold",
+                    "bCs" => "boldCs",
+                    "i" => "italic",
+                    _ => "italicCs",
+                };
+                if self.values.contains_key(key) {
+                    self.set(key, None, Some("boolean"));
+                } else {
+                    self.read_flag(key, e);
+                }
+            }
             "color" => {
                 if let Some(reference) = attr(e, "themeColor") {
                     let color = theme.resolve_theme_color_with_mod(
@@ -325,10 +336,10 @@ impl Layer {
         for (&key, value) in &self.values {
             let mut next = value.clone();
             if self.style_id.is_some()
-                && matches!(key, "bold" | "italic")
+                && matches!(key, "bold" | "italic" | "boldCs" | "italicCs")
                 && value.status == "known"
             {
-                // Style-level b/i are toggles. Direct run values are absolute.
+                // Style switches toggle each script independently. Direct values are absolute.
                 if value.raw.as_deref() == Some("false") {
                     continue;
                 }

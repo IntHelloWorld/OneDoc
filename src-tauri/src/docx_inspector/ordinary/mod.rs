@@ -1,7 +1,7 @@
 //! Explicit, all-or-nothing conversion for an unmarked template. This does
 //! not reuse the role clustering or the lossy diagnostic document.
 mod evidence;
-mod highlight;
+mod run_switches;
 mod table;
 
 use super::doc_parser::parse_document_xml;
@@ -103,7 +103,7 @@ impl Source {
         // itself but still inherit paragraph properties from that style.
         let mut output_styles = ["Normal", "Heading1", "Heading2", "Heading3", "Heading4"]
             .map(|name| vec![name.to_owned()]);
-        if formats.checks_output_spacing() && mode != Some("suppress") {
+        if formats.checks_output_styles() && mode != Some("suppress") {
             let report = super::double_numbering::detect_double_heading_numbering(
                 &styles,
                 &numbering,
@@ -153,8 +153,8 @@ impl Source {
             );
         let fragment = if empty { "<w:p></w:p>" } else { raw };
         let xml = format!("{}{fragment}</w:body></w:document>", self.prefix);
-        if raw.contains("highlight") || raw.contains("rStyle") {
-            facts.break_highlight = highlight::inspect(&xml)?;
+        if facts.check_switches || raw.contains("highlight") || raw.contains("rStyle") {
+            facts.break_highlight = run_switches::inspect(&xml)?;
         }
         let mut equations = EquationImport::new(&mut self.pkg, &xml, None)?;
         let mut parsed = parse_document_xml(
@@ -199,7 +199,7 @@ impl Source {
                     .as_mut()
                     .map_err(|reason| reason.clone())?
                     .resolve(t.tbl_style_id.as_deref())?;
-                let mark_weight = self.formats.table_runs(
+                let cell_defaults = self.formats.table_runs(
                     selected.as_deref(),
                     &facts.runs,
                     t.rows
@@ -215,13 +215,8 @@ impl Source {
                 {
                     join_paragraph_text(paragraph);
                 }
-                if let Some(weight) = mark_weight {
-                    layout
-                        .row_defaults
-                        .get_or_insert_default()
-                        .cell
-                        .get_or_insert_default()
-                        .end_mark_bold = Some(weight);
+                if cell_defaults.is_some() {
+                    layout.row_defaults.get_or_insert_default().cell = cell_defaults;
                 }
                 table::convert(raw, t, layout, selected.as_deref(), profile, id())
             }
@@ -273,7 +268,7 @@ impl Source {
             &mut p.runs,
             (level, output_styles),
             profile,
-            facts.break_highlight,
+            (p.is_page_break, facts.break_highlight),
         )?;
         if let Some(img) = p.image {
             let target = self

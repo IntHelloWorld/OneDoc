@@ -39,6 +39,7 @@ export interface ParagraphLayout extends ParagraphSpacing {
   tabStopsTwips?: number[];
   /** Overrides only the paragraph mark and a standalone page-break run. */
   endMarkBold?: boolean;
+  endMarkItalic?: boolean;
   mark?: RunTypography;
   /** Highlight reset on the standalone page-break run only. */
   breakHighlight?: "none";
@@ -67,6 +68,7 @@ export type TableBorders = Partial<Record<TableEdge | "insideH" | "insideV", Tab
 
 export interface TableCellStyle extends ParagraphSpacing {
   endMarkBold?: boolean;
+  endMarkItalic?: boolean;
   mark?: RunTypography;
   margins?: TableMargins;
   borders?: Pick<TableBorders, TableEdge>;

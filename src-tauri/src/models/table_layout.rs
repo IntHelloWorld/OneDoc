@@ -311,6 +311,12 @@ pub struct CellStyle {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
+    pub end_mark_italic: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     pub mark: Option<super::RunTypography>,
     #[serde(
         default,
@@ -499,6 +505,7 @@ impl CellStyle {
         self.after_twips = delta.after_twips.or(self.after_twips);
         self.line = delta.line.or(self.line);
         self.end_mark_bold = delta.end_mark_bold.or(self.end_mark_bold);
+        self.end_mark_italic = delta.end_mark_italic.or(self.end_mark_italic);
         apply(&mut self.mark, &delta.mark);
         apply(&mut self.vertical_align, &delta.vertical_align);
         apply(&mut self.align, &delta.align);

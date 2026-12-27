@@ -65,6 +65,25 @@ it("authors an absolute grid in one change, preserving explicit zeros, false and
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("edits the cell end script switches without dropping its size or highlight reset", () => {
+  const onChange = vi.fn();
+  const mark = { sizeHalfPt: 28, highlight: "none" as const };
+  const initial = { ...example, rowDefaults: { cell: { mark } } };
+  render(<TableLayoutsEditor layouts={[initial]} blocks={[]} onChange={onChange} />);
+  fireEvent.click(button("编辑表格版式 小表"));
+  fireEvent.click(button("默认行和单元格"));
+  change("单元格结束标记斜体", "off");
+  change("结束标记复杂文字加粗", "inherit");
+  change("结束标记复杂文字斜体", "on");
+  fireEvent.click(button("保存表格版式"));
+  expect(onChange).toHaveBeenCalledWith([{
+    ...initial, rowDefaults: { cell: {
+      endMarkItalic: false, mark: { ...mark, boldCs: "inherit", italicCs: "on" },
+    } },
+  }]);
+  expect(mark).toEqual({ sizeHalfPt: 28, highlight: "none" });
+});
+
 it("protects active references, checks imports and cancels the private form without changing the profile", () => {
   const onChange = vi.fn();
   render(<TableLayoutsEditor layouts={[example]} onChange={onChange}

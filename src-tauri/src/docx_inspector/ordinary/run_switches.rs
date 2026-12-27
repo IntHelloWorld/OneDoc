@@ -1,4 +1,4 @@
-//! A reset belongs to one Word run or paragraph end, never to a nearby
+//! A switch belongs to one Word run or paragraph end, never to a nearby
 //! piece of text. Check ownership while the original namespaces are in scope.
 use crate::models::RunHighlight;
 use crate::ooxml::spec::W_NS;
@@ -6,9 +6,9 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::NsReader;
 
-const INVALID: &str = "无法保留无效、重复或位置不明的高亮设置 highlight";
+const INVALID: &str = "无法保留无效、重复或位置不明的高亮 (highlight)、粗体或斜体设置";
 
-fn reset(reader: &NsReader<&[u8]>, e: &BytesStart<'_>) -> Result<(), String> {
+fn validate(reader: &NsReader<&[u8]>, e: &BytesStart<'_>, highlight: bool) -> Result<(), String> {
     let mut seen = false;
     for a in e.attributes() {
         let a = a.map_err(|err| err.to_string())?;
@@ -23,12 +23,15 @@ fn reset(reader: &NsReader<&[u8]>, e: &BytesStart<'_>) -> Result<(), String> {
         {
             return Err(INVALID.into());
         }
-        a.unescape_value()
-            .map_err(|err| err.to_string())?
-            .parse::<RunHighlight>()?;
+        let value = a.unescape_value().map_err(|err| err.to_string())?;
+        if highlight {
+            value.parse::<RunHighlight>()?;
+        } else if !matches!(value.as_ref(), "0" | "1" | "on" | "off" | "true" | "false") {
+            return Err(INVALID.into());
+        }
         seen = true;
     }
-    if !seen {
+    if highlight && !seen {
         return Err(INVALID.into());
     }
     Ok(())
@@ -36,7 +39,7 @@ fn reset(reader: &NsReader<&[u8]>, e: &BytesStart<'_>) -> Result<(), String> {
 
 #[derive(Default)]
 struct Run {
-    reset: bool,
+    switches: [bool; 5],
     has_style: bool,
     text: bool,
     page_break: bool,
@@ -46,12 +49,12 @@ pub(super) fn inspect(xml: &str) -> Result<Option<RunHighlight>, String> {
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().expand_empty_elements = true;
     let mut path = Vec::new();
-    let mut mark = false;
+    let mut mark = [false; 5];
     let mut run = Run::default();
     let mut break_highlight = None;
     loop {
         let event = reader.read_event().map_err(|err| err.to_string())?;
-        if path.last() == Some(&"highlight") && !matches!(event, Event::End(_)) {
+        if path.last() == Some(&"switch") && !matches!(event, Event::End(_)) {
             return Err(INVALID.into());
         }
         match event {
@@ -64,7 +67,7 @@ pub(super) fn inspect(xml: &str) -> Result<Option<RunHighlight>, String> {
                 }
                 let word = ns == ResolveResult::Bound(Namespace(W_NS.as_bytes()));
                 let tag = match name.as_ref() {
-                    b"highlight" => {
+                    tag @ (b"highlight" | b"b" | b"i" | b"bCs" | b"iCs") => {
                         if !word {
                             return Err(INVALID.into());
                         }
@@ -73,13 +76,23 @@ pub(super) fn inspect(xml: &str) -> Result<Option<RunHighlight>, String> {
                             | ["document", "body", "tbl", "tr", "tc", "p", host, "rPr"] => *host,
                             _ => return Err(INVALID.into()),
                         };
-                        match host {
-                            "r" if !run.reset => run.reset = true,
-                            "pPr" if !mark => mark = true,
+                        let flags = match host {
+                            "r" => &mut run.switches,
+                            "pPr" => &mut mark,
                             _ => return Err(INVALID.into()),
+                        };
+                        let slot = match tag {
+                            b"highlight" => 0,
+                            b"b" => 1,
+                            b"i" => 2,
+                            b"bCs" => 3,
+                            _ => 4,
+                        };
+                        if std::mem::replace(&mut flags[slot], true) {
+                            return Err(INVALID.into());
                         }
-                        reset(&reader, &e)?;
-                        "highlight"
+                        validate(&reader, &e, slot == 0)?;
+                        "switch"
                     }
                     _ if !word => "",
                     b"document" => "document",
@@ -88,7 +101,7 @@ pub(super) fn inspect(xml: &str) -> Result<Option<RunHighlight>, String> {
                     b"tr" => "tr",
                     b"tc" => "tc",
                     b"p" => {
-                        mark = false;
+                        mark = [false; 5];
                         "p"
                     }
                     b"pPr" => "pPr",
@@ -124,12 +137,14 @@ pub(super) fn inspect(xml: &str) -> Result<Option<RunHighlight>, String> {
                 if run.page_break && run.has_style {
                     return Err("无法保留分页符的字符样式".into());
                 }
-                if run.reset {
+                if run.switches.contains(&true) {
                     // Text and marks are read by the ordinary typography resolver.
                     // A lone page break has no TextRun to carry its reset.
                     match (run.text, run.page_break) {
                         (true, false) => {}
-                        (false, true) => break_highlight = Some(RunHighlight::None),
+                        (false, true) if run.switches[0] && !run.switches[1..].contains(&true) => {
+                            break_highlight = Some(RunHighlight::None)
+                        }
                         _ => return Err(INVALID.into()),
                     }
                 }

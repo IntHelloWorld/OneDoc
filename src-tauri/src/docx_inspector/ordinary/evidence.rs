@@ -34,6 +34,7 @@ pub(super) struct Evidence<'a> {
     pub bilevel: bool,
     pub breaks: usize,
     pub break_highlight: Option<crate::models::RunHighlight>,
+    pub check_switches: bool,
     pub math: usize,
     pub outline: Option<u8>,
 }
@@ -73,6 +74,7 @@ pub(super) fn inspect(xml: &str, table: bool) -> Result<Evidence<'_>, String> {
                     | "commentReference" | "customXml" => {
                         return Err(format!("无法无损转换 {local}"))
                     }
+                    "b" | "bCs" | "i" | "iCs" | "highlight" => facts.check_switches = true,
                     "pPr" if opens => in_properties = true,
                     "r" if opens => {
                         if (!table && depth != 2) || active_run.is_some() {

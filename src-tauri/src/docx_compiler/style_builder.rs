@@ -1,6 +1,8 @@
 use super::body_emitter::{EmissionMode, NativeHeadingStyle};
 use super::paragraph_layout::Layout;
-use super::run_properties::{write_code_and_superscript, write_fonts, write_metrics, write_snap};
+use super::run_properties::{
+    write_code_and_superscript, write_emphasis, write_fonts, write_metrics, write_snap,
+};
 use super::template_bake::{get_role_style_id, get_typography_spec, ROLE_DEFS};
 use crate::models::{HeadingLayout, RunTypography, StyleProfile, TextRun, TextStyleSpec};
 use crate::ooxml::color::{clean_hex, has_visible_color};
@@ -31,16 +33,18 @@ pub(super) fn write_rpr_from_spec(
 
 #[derive(Default)]
 struct MarkOverrides<'a> {
-    explicit_script_weight: bool,
+    explicit_bold: bool,
+    explicit_italic: bool,
     color: Option<&'a str>,
 }
 
-/// A mark override applies to both script weights. With a native binding,
+/// A mark's script settings are local to that mark. With a native binding,
 /// keep every unedited property inherited from the paragraph style.
 pub(super) fn write_mark_rpr(
     w: &mut Writer<Cursor<Vec<u8>>>,
     spec: Option<&TextStyleSpec>,
     weight: Option<bool>,
+    italic: Option<bool>,
     properties: Option<&RunTypography>,
     color: Option<&str>,
 ) -> Result<(), String> {
@@ -49,21 +53,33 @@ pub(super) fn write_mark_rpr(
             w,
             role,
             Some(weight.unwrap_or(role.bold)),
-            Some(role.italic),
+            Some(italic.unwrap_or(role.italic)),
             None,
             properties,
             MarkOverrides {
-                explicit_script_weight: weight.is_some(),
+                explicit_bold: weight.is_some(),
+                explicit_italic: italic.is_some(),
                 color,
             },
         );
     }
-    if weight.is_some() || properties.is_some() || color.is_some() {
+    if weight.is_some() || italic.is_some() || properties.is_some() || color.is_some() {
         start_el(w, "w:rPr", &[])?;
         write_fonts(w, properties, None, None)?;
-        if let Some(bold) = weight {
-            write_bold_pair(w, bold)?;
-        }
+        write_emphasis(
+            w,
+            ("w:b", "w:bCs"),
+            weight,
+            true,
+            properties.and_then(|p| p.bold_cs),
+        )?;
+        write_emphasis(
+            w,
+            ("w:i", "w:iCs"),
+            italic,
+            true,
+            properties.and_then(|p| p.italic_cs),
+        )?;
         write_snap(w, properties)?;
         if let Some(color) = color {
             write_empty(w, "w:color", &[("w:val", color.trim_start_matches('#'))])?;
@@ -72,12 +88,6 @@ pub(super) fn write_mark_rpr(
         end_el(w, "w:rPr")?;
     }
     Ok(())
-}
-
-fn write_bold_pair(w: &mut Writer<Cursor<Vec<u8>>>, bold: bool) -> Result<(), String> {
-    let attrs: &[(&str, &str)] = if bold { &[] } else { &[("w:val", "0")] };
-    write_empty(w, "w:b", attrs)?;
-    write_empty(w, "w:bCs", attrs)
 }
 
 fn write_profile_rpr(
@@ -95,23 +105,20 @@ fn write_profile_rpr(
     let font_en = if is_code { "Consolas" } else { &spec.font_en };
     write_fonts(w, properties, Some(font_en), Some(&spec.font_zh))?;
 
-    let bold = override_bold.unwrap_or(spec.bold);
-    if bold || mark.explicit_script_weight || run.is_some_and(|r| r.bold.is_some()) {
-        write_bold_pair(w, bold)?;
-    } else if override_bold == Some(false) {
-        write_empty(w, "w:b", &[("w:val", "0")])?;
-    }
-
-    let italic = override_italic.unwrap_or(spec.italic);
-    if italic {
-        write_empty(w, "w:i", &[])?;
-        write_empty(w, "w:iCs", &[])?;
-    } else if override_italic == Some(false) {
-        write_empty(w, "w:i", &[("w:val", "0")])?;
-        if run.is_some_and(|r| r.italic.is_some()) {
-            write_empty(w, "w:iCs", &[("w:val", "0")])?;
-        }
-    }
+    write_emphasis(
+        w,
+        ("w:b", "w:bCs"),
+        override_bold.or(spec.bold.then_some(true)),
+        mark.explicit_bold || run.is_some_and(|r| r.bold.is_some()),
+        properties.and_then(|p| p.bold_cs),
+    )?;
+    write_emphasis(
+        w,
+        ("w:i", "w:iCs"),
+        override_italic.or(spec.italic.then_some(true)),
+        mark.explicit_italic || run.is_some_and(|r| r.italic.is_some()),
+        properties.and_then(|p| p.italic_cs),
+    )?;
 
     // Preserve the established profile ordering for runs without a reset.
     // When both occur, Word's highlight precedes the underline.
@@ -221,8 +228,7 @@ impl<'a> RoleFormatting<'a> {
         self.native_heading.is_some()
     }
 
-    /// A standalone page break has no visible run. Word measures both its
-    /// break and paragraph mark, so give them identical formatting.
+    /// A standalone page break shares the mark's font metrics.
     pub(super) fn break_run_properties(
         &self,
         w: &mut Writer<Cursor<Vec<u8>>>,
@@ -232,10 +238,18 @@ impl<'a> RoleFormatting<'a> {
         let layout = self.layout.paragraph;
         let mut properties = layout.and_then(|l| l.mark.clone()).unwrap_or_default();
         properties.highlight = layout.and_then(|l| l.break_highlight);
+        // Preserve legacy paired weight on a break, but keep independent
+        // paragraph-mark switches out of the break's run.
+        let weight = layout
+            .and_then(|l| l.end_mark_bold)
+            .filter(|_| properties.bold_cs.is_none());
+        properties.bold_cs = None;
+        properties.italic_cs = None;
         write_mark_rpr(
             w,
             (self.native && self.bound_id.is_none()).then_some(self.spec),
-            layout.and_then(|l| l.end_mark_bold),
+            weight,
+            None,
             (!properties.is_empty()).then_some(&properties),
             None,
         )
@@ -510,20 +524,20 @@ pub(super) fn write_styleref_run(
         start_el(w, "w:rPr", &[])?;
         let properties = run.typography.as_deref();
         write_fonts(w, properties, is_code.then_some("Consolas"), None)?;
-        if let Some(bold) = run.bold {
-            write_bold_pair(w, bold)?;
-        }
-        match run.italic {
-            Some(true) => {
-                write_empty(w, "w:i", &[])?;
-                write_empty(w, "w:iCs", &[])?;
-            }
-            Some(false) => {
-                write_empty(w, "w:i", &[("w:val", "0")])?;
-                write_empty(w, "w:iCs", &[("w:val", "0")])?;
-            }
-            None => {}
-        }
+        write_emphasis(
+            w,
+            ("w:b", "w:bCs"),
+            run.bold,
+            true,
+            properties.and_then(|p| p.bold_cs),
+        )?;
+        write_emphasis(
+            w,
+            ("w:i", "w:iCs"),
+            run.italic,
+            true,
+            properties.and_then(|p| p.italic_cs),
+        )?;
         write_snap(w, properties)?;
         if let Some(c) = run.color.as_deref().filter(|c| has_visible_color(c)) {
             let color_hex = clean_hex(c, "1E293B");

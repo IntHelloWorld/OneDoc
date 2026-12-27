@@ -11,6 +11,48 @@ use std::io::{Cursor, Read};
 use zip::ZipArchive;
 
 #[test]
+fn script_emphasis_preserves_legacy_pairs_and_separate_sparse_overrides() {
+    use crate::ooxml::xml_writer::{finish_writer, new_writer};
+    let mut profile = sample_gbt9704_style().typography.body;
+    profile.bold = false;
+    profile.italic = false;
+    for (json, expected) in [
+        (
+            serde_json::json!({"text":"A","bold":false,"italic":true}),
+            r#"<w:b w:val="0"/><w:bCs w:val="0"/><w:i/><w:iCs/>"#,
+        ),
+        (
+            serde_json::json!({"text":"B","typography":{"boldCs":"on","italicCs":"off"}}),
+            r#"<w:bCs/><w:iCs w:val="0"/>"#,
+        ),
+        (
+            serde_json::json!({"text":"C","bold":true,"italic":false,"typography":{"boldCs":"inherit","italicCs":"inherit"}}),
+            r#"<w:b/><w:i w:val="0"/>"#,
+        ),
+        (
+            serde_json::json!({"text":"D","bold":false,"italic":true,"typography":{"boldCs":"on","italicCs":"off"}}),
+            r#"<w:b w:val="0"/><w:bCs/><w:i/><w:iCs w:val="0"/>"#,
+        ),
+    ] {
+        let run: TextRun = serde_json::from_value(json).unwrap();
+        for sparse in [true, false] {
+            let mut writer = new_writer();
+            if sparse {
+                style_builder::write_styleref_run(&mut writer, &run, 10.).unwrap();
+            } else {
+                style_builder::write_profile_run(&mut writer, &profile, &run, true).unwrap();
+            }
+            let xml = String::from_utf8(finish_writer(writer).unwrap()).unwrap();
+            let flags = xml
+                .split_inclusive('>')
+                .filter(|s| s.starts_with("<w:b") || s.starts_with("<w:i"))
+                .collect::<String>();
+            assert_eq!(flags, expected, "{xml}");
+        }
+    }
+}
+
+#[test]
 fn run_typography_preserves_sparse_and_profile_defaults_with_explicit_resets() {
     use crate::ooxml::xml_writer::{finish_writer, new_writer};
     let mut run: TextRun = serde_json::from_value(serde_json::json!({

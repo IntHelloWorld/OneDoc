@@ -31,7 +31,7 @@ pub use multi_body::{MultiBodyOwner, MultiBodyPolicy, MultiBodyScope};
 pub use paragraph_layout::*;
 pub use picture_layout::*;
 pub use repeat_rows::{RepeatInstance, RepeatPattern};
-pub use run_typography::{RunFontHint, RunHighlight, RunTypography};
+pub use run_typography::{RunFontHint, RunHighlight, RunTypography, ScriptEmphasis};
 pub use source_format::*;
 pub use studio_compare::*;
 pub use studio_direct::*;

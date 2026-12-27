@@ -67,7 +67,72 @@ impl<'de> Deserialize<'de> for RunHighlight {
     }
 }
 
-/// Direct run properties. Every omitted slot inherits independently, even
+/// A missing script switch retains the legacy paired output. Inherit
+/// explicitly omits just this script's switch even if the other is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScriptEmphasis {
+    Inherit,
+    On,
+    Off,
+}
+
+impl ScriptEmphasis {
+    /// The Word writer and the import preflight must agree on which slots
+    /// are left open to the output paragraph style. Without a script setting,
+    /// preserve the historical pairing of explicit ordinary overrides.
+    pub(crate) fn word_switches(
+        ordinary: Option<bool>,
+        explicit: bool,
+        script: Option<Self>,
+    ) -> (Option<bool>, Option<bool>) {
+        let ordinary = ordinary.filter(|on| *on || explicit || script.is_none());
+        let cs = match script {
+            None => ordinary.filter(|on| *on || explicit),
+            Some(Self::On) => Some(true),
+            Some(Self::Off) => Some(false),
+            Some(Self::Inherit) => None,
+        };
+        (ordinary, cs)
+    }
+
+    pub(crate) fn resolved(ordinary: Option<bool>, complex: Option<bool>) -> Option<Self> {
+        match complex {
+            Some(true) => Some(Self::On),
+            Some(false) => Some(Self::Off),
+            None => ordinary.map(|_| Self::Inherit),
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Inherit => "inherit",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+}
+
+impl std::str::FromStr for ScriptEmphasis {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "inherit" => Ok(Self::Inherit),
+            "on" => Ok(Self::On),
+            "off" => Ok(Self::Off),
+            _ => Err("复杂文字强调仅支持 on、off 或 inherit"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ScriptEmphasis {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        String::deserialize(d)?.parse().map_err(D::Error::custom)
+    }
+}
+
+/// Direct run properties. Every omitted font slot inherits independently, even
 /// when another slot on the same Word font element has been specified.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
@@ -121,6 +186,18 @@ pub struct RunTypography {
         deserialize_with = "present"
     )]
     pub highlight: Option<RunHighlight>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub bold_cs: Option<ScriptEmphasis>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub italic_cs: Option<ScriptEmphasis>,
 }
 
 // Omission is inheritance. An explicit null would confuse inheritance with reset.

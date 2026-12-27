@@ -309,6 +309,12 @@ pub struct ParagraphLayout {
         deserialize_with = "present"
     )]
     pub break_highlight: Option<super::RunHighlight>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub end_mark_italic: Option<bool>,
 }
 layout_object!(ParagraphLayout);
 
@@ -388,6 +394,7 @@ impl ParagraphLayout {
             self.auto_space_de,
             self.auto_space_dn,
             self.end_mark_bold,
+            self.end_mark_italic,
         ];
         if distances.iter().all(Option::is_none)
             && flags.iter().all(Option::is_none)

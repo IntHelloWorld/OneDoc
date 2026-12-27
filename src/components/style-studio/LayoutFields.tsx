@@ -29,12 +29,12 @@ export function Metric({ label, value, onChange, placeholder = "继承", min = 0
   </Field>;
 }
 
-export function Choice<T extends string>({ label, choices, value, onChange }:
-  Edit<T | undefined> & { label: string; choices: Record<T, string> }) {
+export function Choice<T extends string>({ label, choices, value, onChange, emptyLabel = "继承" }:
+  Edit<T | undefined> & { label: string; choices: Record<T, string>; emptyLabel?: string }) {
   return <Field label={label}>
     <select className={UI_SELECT_CLS} value={value ?? ""}
       onChange={e => onChange((Object.keys(choices) as T[]).find(key => e.target.value === key))}>
-      <option value="">继承</option>
+      <option value="">{emptyLabel}</option>
       {Object.keys(choices).map(k => <option key={k} value={k}>{choices[k as T]}</option>)}
     </select>
   </Field>;

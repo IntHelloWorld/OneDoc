@@ -175,8 +175,9 @@ pub(super) fn write_cell_paragraph(
         write_empty(w, "w:jc", &[("w:val", map_align(align))])?;
     }
     let weight = cell.end_mark_bold.filter(|_| last_paragraph);
+    let italic = cell.end_mark_italic.filter(|_| last_paragraph);
     let mark = cell.mark.as_ref().filter(|_| last_paragraph);
-    write_mark_rpr(w, spec, weight, mark, auto_color)?;
+    write_mark_rpr(w, spec, weight, italic, mark, auto_color)?;
     end_el(w, "w:pPr")
 }
 

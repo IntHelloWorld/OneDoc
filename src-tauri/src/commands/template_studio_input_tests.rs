@@ -2,6 +2,8 @@
 //! A private input can be exercised locally without adding it to the suite.
 use super::*;
 
+#[path = "template_studio_script_tests.rs"]
+mod script_tests;
 #[path = "template_studio_table_style_tests.rs"]
 mod table_style_tests;
 
@@ -12,10 +14,14 @@ enum InputProfile {
 }
 
 async fn round_trip(source_bytes: &[u8], base: InputProfile) -> (String, Vec<u8>) {
+    replay_mode(source_bytes, base, None).await
+}
+
+async fn replay_mode(bytes: &[u8], base: InputProfile, mode: Option<&str>) -> (String, Vec<u8>) {
     let tmp = TempTestDir::new("direct-input");
     let dir = tmp.path();
     let source = dir.join("input.docx");
-    fs::write(&source, source_bytes).unwrap();
+    fs::write(&source, bytes).unwrap();
     let mut profile = preset_modern_report();
     // Match the desktop table roles for both the preset and pinned source.
     profile.typography.table_header.keep_with_next = Some(false);
@@ -49,6 +55,7 @@ async fn round_trip(source_bytes: &[u8], base: InputProfile) -> (String, Vec<u8>
     }
     let body = serde_json::to_value(&profile.typography.body).unwrap();
     let mut req = default_save_req(None, None, "Example", profile);
+    req.heading_numbering_mode = mode.map(str::to_owned);
     req.session_id = Some(info.session_id.clone());
     req.expected_field_revision = Some(0);
     req.direct_authoring = Some(true);
@@ -109,6 +116,10 @@ async fn round_trip(source_bytes: &[u8], base: InputProfile) -> (String, Vec<u8>
                         || s.starts_with("w:shd ")
                         || s.starts_with("w:spacing ")
                         || s.starts_with("w:highlight ")
+                        || matches!(
+                            s.split([' ', '/', '>']).next(),
+                            Some("w:b" | "w:bCs" | "w:i" | "w:iCs")
+                        )
                 })
                 .map(|s| s.split('>').next().unwrap().to_owned())
                 .collect::<Vec<_>>()
@@ -139,7 +150,7 @@ async fn explicit_resets_survive_direct_save_reopen_and_detached_export() {
     );
     let (xml, bytes) = round_trip(&source, InputProfile::Emphasized).await;
     assert!(
-        xml.contains(r#"Inherit<span bold="false" italic="false">Reset</span>"#),
+        xml.contains(r#"Inherit<span bold="false" italic="false" bold-cs="inherit" italic-cs="inherit">Reset</span>"#),
         "{xml}"
     );
     let doc = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
@@ -152,8 +163,7 @@ async fn explicit_resets_survive_direct_save_reopen_and_detached_export() {
         .1;
     assert!(run.contains(r#"<w:b w:val="0"/>"#));
     assert!(run.contains(r#"<w:i w:val="0"/>"#));
-    assert!(run.contains(r#"<w:bCs w:val="0"/>"#));
-    assert!(run.contains(r#"<w:iCs w:val="0"/>"#));
+    assert!(!run.contains("<w:bCs") && !run.contains("<w:iCs"));
 }
 
 #[test]
@@ -161,8 +171,8 @@ fn explicit_resets_reject_unsupported_or_malformed_direct_flags() {
     for flags in [
         r#"<w:b w:val="bad"/><w:b w:val="0"/>"#,
         r#"<w:i w:val="bad"/>"#,
-        r#"<w:b w:val="off"/><w:bCs/>"#,
-        r#"<w:iCs w:val="0"/>"#,
+        r#"<w:b w:val="off"/><w:bCs/><w:bCs/>"#,
+        r#"<w:iCs w:val="00"/>"#,
     ] {
         let source = input(&format!(
             "<w:p><w:r><w:rPr>{flags}</w:rPr><w:t>x</w:t></w:r></w:p>"

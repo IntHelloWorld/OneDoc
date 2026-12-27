@@ -1,8 +1,26 @@
-use crate::models::{RunTypography, TextRun};
+use crate::models::{RunTypography, ScriptEmphasis, TextRun};
 use crate::ooxml::spec::pt_to_half_pt;
 use crate::ooxml::xml_writer::write_empty;
 use quick_xml::Writer;
 use std::io::Cursor;
+
+/// Legacy overrides apply to both scripts. A distinct CS instruction can
+/// also stand alone, without inventing a regular-weight or upright reset.
+pub(super) fn write_emphasis(
+    w: &mut Writer<Cursor<Vec<u8>>>,
+    tags: (&str, &str),
+    ordinary: Option<bool>,
+    explicit: bool,
+    script: Option<ScriptEmphasis>,
+) -> Result<(), String> {
+    let (ordinary, cs) = ScriptEmphasis::word_switches(ordinary, explicit, script);
+    for (tag, value) in [(tags.0, ordinary), (tags.1, cs)] {
+        if let Some(on) = value {
+            write_empty(w, tag, if on { &[] } else { &[("w:val", "0")] })?;
+        }
+    }
+    Ok(())
+}
 
 /// Resolve each slot separately. A native style binding supplies no direct
 /// defaults, so Word can keep inheriting every unedited font and size.

@@ -49,6 +49,8 @@ export function CellFields({ value, onChange }: Edit<TableCellStyle>) {
   const bind = <K extends keyof TableCellStyle>(key: K) => ({
     value: value[key], onChange: (v: TableCellStyle[K]) => onChange(setField(value, key, v)),
   });
+  const mark = value.mark ?? {};
+  const scripts = { inherit: "继承 Word 样式", on: "开启", off: "关闭" };
   return <div className="space-y-3">
     <div className="grid grid-cols-2 gap-2">
       <Choice label="水平对齐" choices={{ left: "居左", center: "居中", right: "居右", justify: "两端对齐" }} {...bind("align")} />
@@ -60,10 +62,16 @@ export function CellFields({ value, onChange }: Edit<TableCellStyle>) {
         </Field>
       ))}
       <Flag label="允许西文单词中间换行" {...bind("wordWrap")} />
-      <Flag label="单元格结束标记加粗" {...bind("endMarkBold")} />
       <Flag label="允许标点溢出边界" {...bind("overflowPunct")} />
       <Flag label="自动调整中西文间距" {...bind("autoSpaceDE")} />
       <Flag label="自动调整中文与数字间距" {...bind("autoSpaceDN")} />
+      <Flag label="单元格结束标记加粗" {...bind("endMarkBold")} />
+      <Flag label="单元格结束标记斜体" {...bind("endMarkItalic")} />
+      {(["boldCs", "italicCs"] as const).map(key => (
+        <Choice key={key} label={key === "boldCs" ? "结束标记复杂文字加粗" : "结束标记复杂文字斜体"}
+          choices={scripts} emptyLabel="沿用默认设置" value={mark[key]}
+          onChange={next => bind("mark").onChange(nonempty(setField(mark, key, next)))} />
+      ))}
     </div>
     <BoxFields value={value} onChange={onChange} />
   </div>;

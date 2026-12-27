@@ -6,8 +6,8 @@ use super::super::table_import::import_structured_table;
 use crate::common::xml::local_name_str;
 use crate::models::{
     validate_table_layouts, validate_table_references, Border, Borders, CellStyle, DocBlock,
-    Margins, ParagraphLine, ParagraphLineRule, RowStyle, RunTypography, StyleProfile,
-    TableCellRule, TableLayout, TableRowRule,
+    Margins, ParagraphLine, ParagraphLineRule, RowStyle, RunTypography, ScriptEmphasis,
+    StyleProfile, TableCellRule, TableLayout, TableRowRule,
 };
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
@@ -298,11 +298,20 @@ fn table_properties(
     })
 }
 
-fn mark_properties(tag: Tag<'_>, style: &mut CellStyle) -> Result<(), String> {
-    let mut mark = RunTypography::default();
+fn mark_properties(
+    tag: Tag<'_>,
+    style: &mut CellStyle,
+    inherited: Option<&RunTypography>,
+) -> Result<(), String> {
+    // The nearest complete mark wins in a grid. Carry the resolved script
+    // settings through a direct font, size or highlight on this mark.
+    let mut mark = inherited.cloned().unwrap_or_default();
     tag.children("", |e| {
         match e.name.as_str() {
             "b" => style.end_mark_bold = Some(e.switch()?),
+            "i" => style.end_mark_italic = Some(e.switch()?),
+            "bCs" => mark.bold_cs = ScriptEmphasis::resolved(None, Some(e.switch()?)),
+            "iCs" => mark.italic_cs = ScriptEmphasis::resolved(None, Some(e.switch()?)),
             "highlight" => mark.highlight = Some(e.value()?.parse()?),
             "rFonts" => {
                 e.leaf(&["ascii", "hAnsi", "eastAsia", "hint"])?;
@@ -322,14 +331,24 @@ fn mark_properties(tag: Tag<'_>, style: &mut CellStyle) -> Result<(), String> {
         }
         Ok(())
     })?;
-    if !mark.is_empty() {
+    mark.bold_cs = mark
+        .bold_cs
+        .or(ScriptEmphasis::resolved(style.end_mark_bold, None));
+    mark.italic_cs = mark
+        .italic_cs
+        .or(ScriptEmphasis::resolved(style.end_mark_italic, None));
+    if !mark.is_empty() && !tag.inner.trim().is_empty() {
         mark.validate()?;
         style.mark = Some(mark);
     }
     Ok(())
 }
 
-fn paragraph(tag: Tag<'_>, last: bool) -> Result<CellStyle, String> {
+fn paragraph(
+    tag: Tag<'_>,
+    last: bool,
+    inherited: Option<&RunTypography>,
+) -> Result<CellStyle, String> {
     let mut result = CellStyle::default();
     walk(tag.inner, "r", |child| match child.name.as_str() {
         // Effective runs are resolved and checked before layout extraction.
@@ -352,7 +371,7 @@ fn paragraph(tag: Tag<'_>, last: bool) -> Result<CellStyle, String> {
                 "autoSpaceDE" => result.auto_space_de = Some(e.switch()?),
                 "autoSpaceDN" => result.auto_space_dn = Some(e.switch()?),
                 "overflowPunct" => result.overflow_punct = Some(e.switch()?),
-                "rPr" if last => mark_properties(e, &mut result)?,
+                "rPr" if last => mark_properties(e, &mut result, inherited)?,
                 _ => return Err(e.unsupported()),
             }
             Ok(())
@@ -407,8 +426,15 @@ impl Builder {
             }),
             "p" => {
                 paragraphs += 1;
-                let mut current = paragraph(child, paragraphs == data.paragraphs.len())?;
+                let inherited = self
+                    .layout
+                    .row_defaults
+                    .as_ref()
+                    .and_then(|r| r.cell.as_ref())
+                    .and_then(|c| c.mark.as_ref());
+                let mut current = paragraph(child, paragraphs == data.paragraphs.len(), inherited)?;
                 style.end_mark_bold = current.end_mark_bold.take();
+                style.end_mark_italic = current.end_mark_italic.take();
                 style.mark = current.mark.take();
                 if common.as_ref().is_some_and(|prior| prior != &current) {
                     return Err("同一单元格内的段落版式不同，无法统一保留".into());

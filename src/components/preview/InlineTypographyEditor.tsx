@@ -15,6 +15,8 @@ const fields = [
   ["spacingTwips", "字间距 (磅)"],
   ["snapToGrid", "对齐文档网格"],
   ["highlight", "文字高亮"],
+  ["boldCs", "复杂文字加粗"],
+  ["italicCs", "复杂文字斜体"],
 ] as const;
 
 function initialValue(runs: TextRun[], field: Field): string | undefined {
@@ -68,10 +70,12 @@ export function InlineTypographyEditor({ selection: { draft, start, end }, onApp
       }
     }
     for (const run of selected) {
-      // Clearing fonts must not turn a cancellation back into inherited highlight.
+      // A font reset leaves highlighting and script emphasis untouched.
       const next: RunTypography = { ...run.typography, ...patch };
       if (reset) {
-        for (const [field] of fields) if (field !== "highlight") delete next[field];
+        for (const [field] of fields) {
+          if (field !== "highlight" && field !== "boldCs" && field !== "italicCs") delete next[field];
+        }
       }
       for (const field of remove) delete next[field];
       if (Object.keys(next).length) run.typography = next;
@@ -100,6 +104,7 @@ export function InlineTypographyEditor({ selection: { draft, start, end }, onApp
         {fields.map(([field, label]) => {
           const initial = initialValue(selected, field);
           const value = edits[field] ?? initial;
+          const script = field === "boldCs" || field === "italicCs";
           const update = (text: string) => {
             setError(undefined);
             setEdits({ ...edits, [field]: text });
@@ -108,7 +113,7 @@ export function InlineTypographyEditor({ selection: { draft, start, end }, onApp
           return (
             <label key={field} className="min-w-0">
               {label}
-              {field === "hint" || field === "snapToGrid" || field === "highlight" ? (
+              {field === "hint" || field === "snapToGrid" || field === "highlight" || script ? (
                 <select
                   aria-invalid={error?.field === field}
                   value={value ?? "mixed"}
@@ -116,8 +121,12 @@ export function InlineTypographyEditor({ selection: { draft, start, end }, onApp
                   onChange={event => update(event.target.value)}
                 >
                   {initial === undefined && <option value="mixed" disabled>保留混合设置</option>}
-                  <option value="">继承</option>
-                  {field === "highlight" ? <option value="none">取消高亮</option> : field === "hint" ? (
+                  <option value="">{script ? "跟随普通文字" : "继承"}</option>
+                  {script ? <>
+                    <option value="inherit">继承 Word 样式</option>
+                    <option value="on">开启</option>
+                    <option value="off">关闭</option>
+                  </> : field === "highlight" ? <option value="none">取消高亮</option> : field === "hint" ? (
                     <>
                       <option value="default">默认</option>
                       <option value="eastAsia">东亚</option>
@@ -145,7 +154,7 @@ export function InlineTypographyEditor({ selection: { draft, start, end }, onApp
       </div>
       {error && <p role="alert" className="mt-2 text-red-700">{error.message}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <span className="mr-auto text-[11px] text-slate-500">清空输入可恢复继承。网格效果以 Word 排版为准。</span>
+        <span className="mr-auto text-[11px] text-slate-500">清空输入可恢复继承。网格与复杂文字效果以 Word 排版为准。</span>
         <button type="button" className="cursor-pointer rounded px-2 py-1 hover:bg-slate-200" onClick={() => apply(true)}>
           清除选区字体设置
         </button>

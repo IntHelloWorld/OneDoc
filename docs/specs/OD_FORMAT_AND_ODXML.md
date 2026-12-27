@@ -195,8 +195,14 @@ Explicit emphasis resets use `bold="false"` and `italic="false"` on that same sp
 | `spacing-twips` | `spacingTwips` | Integer from -31,680 through 31,680 in twentieths of a point |
 | `snap-to-grid` | `snapToGrid` | `true` or `false` |
 | `highlight` | `highlight` | Only `none`, an explicit cancellation of Word text highlighting |
+| `bold-cs` | `boldCs` | Complex-script bold, one of `on`, `off`, `inherit` |
+| `italic-cs` | `italicCs` | Complex-script italic, one of `on`, `off`, `inherit` |
 
-Names contain 1 to 63 Unicode scalars with no leading or trailing whitespace, controls, ASCII quotation marks, angle brackets, backslash, comma, semicolon or braces. Omit `typography` for inherited settings. A null, empty, malformed or unknown property set is invalid. Equations cannot carry these marks. Adjacent runs with different font slots, sizes, spacing, grid settings or highlight resets remain distinct.
+Names contain 1 to 63 Unicode scalars with no leading or trailing whitespace, controls, ASCII quotation marks, angle brackets, backslash, comma, semicolon or braces. Omit `typography` for inherited settings. A null, empty, malformed or unknown property set is invalid. Equations cannot carry these marks. Adjacent runs with different font slots, sizes, spacing, grid settings, highlight resets or script emphasis remain distinct.
+
+For example, `<span bold="false" bold-cs="on">A</span>` disables ordinary bold while enabling it for complex scripts. An explicit `inherit` leaves the corresponding Word script switch unset. Within a nested span, omission keeps the surrounding value. When there is no script setting at any level, legacy ordinary overrides continue to apply to both scripts. Paragraph layouts and table cell styles use the same script values inside `mark`, alongside the optional booleans `endMarkBold` and `endMarkItalic`. A cell style applies these settings only at its final paragraph end, including in an empty cell.
+
+During ordinary Word conversion, the importer checks whether [the retained output style](./STYLE_AND_OOXML.md) would introduce emphasis on a slot the writer leaves unset. Such a conflict blocks conversion and preserves the distinction between an omitted setting and an explicit reset.
 
 In `<p>A<span highlight="none">B</span>C</p>`, only `B` cancels inherited highlighting. Restoring inheritance removes the attribute. A [paragraph layout](./STYLE_AND_OOXML.md) stores the paragraph end in `mark.highlight` and the standalone page-break run in `breakHighlight`. A referenced table layout stores the final paragraph mark of a cell in the cell style's `mark.highlight`, even when the cell is blank. Only text runs use ODXML spans. Each field independently accepts `"none"` or omission. Existing layout references keep these settings through save and reopen.
 

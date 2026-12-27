@@ -48,6 +48,30 @@ afterEach(() => {
 });
 
 describe("local typography in native OD text", () => {
+  it("keeps independent script emphasis through edits, font reset, undo and redo", () => {
+    const original = paragraph([{text:"A",bold:false,typography:{ascii:"Arial",boldCs:"on",highlight:"none"}}]);
+    const {edit} = setup(original);
+    const change = edit();
+    change.open(0,1);
+    expect(change.field("复杂文字加粗").value).toBe("on");
+    change.set("复杂文字加粗","inherit");
+    change.set("复杂文字斜体","off");
+    change.click("应用到选区");
+    change.click("完成编辑");
+    const beforeReset = state().document.blocks;
+    const reset = edit();
+    reset.open(0,1);
+    reset.click("清除选区字体设置");
+    reset.click("完成编辑");
+    const expected = paragraph([{text:"A",bold:false,typography:{boldCs:"inherit",italicCs:"off",highlight:"none"}}]);
+    expect(state().document.blocks).toStrictEqual([expected]);
+    expect(odXmlToBlocks(state().odDocXml).blocks).toStrictEqual([expected]);
+    act(() => state().undo());
+    expect(state().document.blocks).toStrictEqual(beforeReset);
+    act(() => state().redo());
+    expect(state().document.blocks).toStrictEqual([expected]);
+  });
+
   it("keeps a highlight reset independent of clearing the selection's fonts", () => {
     const original = paragraph([{ text:"A" }, { text:"B", typography:{ascii:"Arial",highlight:"none"} }]);
     const {edit} = setup(original);

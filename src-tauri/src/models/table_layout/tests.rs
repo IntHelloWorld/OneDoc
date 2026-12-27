@@ -228,6 +228,26 @@ fn cell_end_mark_weight_inherits_until_explicitly_set_or_cleared() {
 }
 
 #[test]
+fn cell_end_mark_italic_overrides_do_not_change_the_script_settings() {
+    let source = json!([layout(json!({
+        "rowDefaults":{"cell":{"endMarkItalic":true,"mark":{"italicCs":"off","boldCs":"inherit"}}},
+        "rows":[{"row":1,"style":{"cell":{"endMarkItalic":false}}}],
+        "cells":[{"row":1,"col":0,"style":{"endMarkItalic":true}}]
+    }))]);
+    let layouts = deserialize_layouts(&source).unwrap().unwrap();
+    assert_eq!(serde_json::to_value(&layouts).unwrap(), source);
+    let grid = &layouts[0];
+    assert_eq!(grid.cell_style(0, 0).end_mark_italic, Some(true));
+    assert_eq!(grid.cell_style(1, 0).end_mark_italic, Some(true));
+    assert_eq!(grid.cell_style(1, 1).end_mark_italic, Some(false));
+    assert_eq!(grid.cell_style(1, 1).mark, grid.cell_style(0, 0).mark);
+    assert_eq!(
+        TableLayout::default().cell_style(0, 0).end_mark_italic,
+        None
+    );
+}
+
+#[test]
 fn table_layout_definitions_reject_ambiguous_or_unsafe_records() {
     let invalid = [
         json!({}),
@@ -267,6 +287,11 @@ fn table_layout_definitions_reject_ambiguous_or_unsafe_records() {
         json!({"rowDefaults":{"cell":{"autoSpaceDe":true}}}),
         json!({"rowDefaults":{"cell":{"wordWrap":null}}}),
         json!({"rowDefaults":{"cell":{"endMarkBold":null,"align":"left"}}}),
+        json!({"rowDefaults":{"cell":{"endMarkItalic":null,"align":"left"}}}),
+        json!({"rows":[{"row":0,"style":{"cell":{"endMarkItalic":0}}}]}),
+        json!({"cells":[{"row":0,"col":0,"style":{"endMarkItalic":"true"}}]}),
+        json!({"rowDefaults":{"cell":{"mark":{"italicCs":"2"}}}}),
+        json!({"rowDefaults":{"cell":{"mark":{"boldCs":null}}}}),
         json!({"rows":[{"row":0,"style":{"cell":{"endMarkBold":1}}}]}),
         json!({"cells":[{"row":0,"col":0,"style":{"endMarkBold":"false"}}]}),
         json!({"rowDefaults":{"cell":{"borders":{"insideV":{"size":4}}}}}),

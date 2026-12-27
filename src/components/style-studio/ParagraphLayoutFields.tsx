@@ -5,8 +5,11 @@ import { Choice, Field, Flag, Metric, nonempty, setField, type Edit } from "./La
 
 type Line = NonNullable<ParagraphLayout["line"]>;
 
-function MarkFields({ value, onChange, bold }: Edit<RunTypography> & { bold: Edit<boolean | undefined> }) {
-  const count = Object.keys(value).length + Number(bold.value !== undefined);
+function MarkFields({ value, onChange, bold, italic }: Edit<RunTypography> & {
+  bold: Edit<boolean | undefined>; italic: Edit<boolean | undefined>;
+}) {
+  const count = Object.keys(value).length + [bold, italic].filter(flag => flag.value !== undefined).length;
+  const scripts = { inherit: "继承 Word 样式", on: "开启", off: "关闭" };
   const bind = <K extends keyof RunTypography>(key: K) => ({
     value: value[key], onChange: (next: RunTypography[K]) => onChange(setField(value, key, next)),
   });
@@ -24,6 +27,9 @@ function MarkFields({ value, onChange, bold }: Edit<RunTypography> & { bold: Edi
         <Metric label="标记字号（半磅）" min={2} max={400} {...bind("sizeHalfPt")} />
         <Metric label="标记字距（缇）" min={-31680} {...bind("spacingTwips")} />
         <Flag label="段落标记加粗" {...bold} />
+        <Flag label="段落标记斜体" {...italic} />
+        <Choice label="标记复杂文字加粗" choices={scripts} emptyLabel="跟随普通文字" {...bind("boldCs")} />
+        <Choice label="标记复杂文字斜体" choices={scripts} emptyLabel="跟随普通文字" {...bind("italicCs")} />
         <Flag label="标记与网格对齐" {...bind("snapToGrid")} />
         <Choice label="段落标记高亮" choices={{ none: "取消高亮" }} {...bind("highlight")} />
       </div>
@@ -87,7 +93,7 @@ export function ParagraphFields({ value, onChange, tabs, onTabs }:
       </Field></div>
     </details>
     <MarkFields value={value.mark ?? {}} onChange={v => bind("mark").onChange(nonempty(v))}
-      bold={bind("endMarkBold")} />
+      bold={bind("endMarkBold")} italic={bind("endMarkItalic")} />
     <details className="rounded-lg border border-slate-200 px-3 py-2">
       <summary className="cursor-pointer font-medium">分页、文字对齐和间距</summary>
       <div className="mt-3 grid grid-cols-2 gap-2">

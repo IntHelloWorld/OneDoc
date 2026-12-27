@@ -50,6 +50,7 @@ function propertyIssue(key: string, value: unknown): string | null {
     case "breakHighlight":
       return value === "none" ? null : "分页符高亮仅支持显式取消 breakHighlight=none";
     case "endMarkBold":
+    case "endMarkItalic":
     case "keepNext":
     case "keepLines":
     case "snapToGrid":

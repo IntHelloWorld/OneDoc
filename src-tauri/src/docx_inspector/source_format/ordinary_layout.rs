@@ -2,13 +2,14 @@
 //! paragraph deltas and run properties, never source XML or role guesses.
 use super::{attr, known, scan, Layer, Paragraph, Parts, Styles, Values};
 use crate::models::{
-    HeadingLayout, ParagraphAlign, ParagraphLayout, ParagraphLine, ParagraphLineRule,
-    RunTypography, StyleProfile, TextRun, MAX_PARAGRAPH_LAYOUTS,
+    CellStyle, HeadingLayout, ParagraphAlign, ParagraphLayout, ParagraphLine, ParagraphLineRule,
+    RunTypography, ScriptEmphasis, StyleProfile, TextRun, MAX_PARAGRAPH_LAYOUTS,
 };
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 mod border;
+mod emphasis;
 
 pub(in super::super) struct OrdinaryFormats {
     styles: Styles,
@@ -16,6 +17,7 @@ pub(in super::super) struct OrdinaryFormats {
     defaults: Values,
     // Only roles actually emitted by this draft need an inheritance check.
     output_lines: Option<HashMap<String, (bool, bool)>>,
+    output_emphasis: Option<HashMap<String, emphasis::OutputEmphasis>>,
     // Exactly one working profile per source. Index settings independently
     // of display names and IDs, including explicit zeroes and false values.
     layouts: Option<LayoutIndex>,
@@ -53,6 +55,8 @@ fn typography(values: &Values, mut t: RunTypography) -> Result<Option<RunTypogra
     t.size_half_pt = value(values, "sizePt")?.or(t.size_half_pt);
     t.snap_to_grid = value(values, "runGrid")?.or(t.snap_to_grid);
     t.highlight = value(values, "highlight")?.or(t.highlight);
+    t.bold_cs = ScriptEmphasis::resolved(value(values, "bold")?, value(values, "boldCs")?);
+    t.italic_cs = ScriptEmphasis::resolved(value(values, "italic")?, value(values, "italicCs")?);
     if t.is_empty() {
         return Ok(None);
     }
@@ -128,6 +132,7 @@ fn layout(v: &Values, marked: &Values) -> Result<ParagraphLayout, String> {
         widow_control: value(v, "widowControl")?,
         snap_to_grid: value(v, "snapToGrid")?,
         end_mark_bold: value(marked, "bold")?,
+        end_mark_italic: value(marked, "italic")?,
         mark: typography(marked, RunTypography::default())?,
         ..Default::default()
     };
@@ -292,17 +297,19 @@ impl OrdinaryFormats {
             return Err(reason);
         }
         let output_lines = styles.has_spacing_units().then(HashMap::new);
+        let output_emphasis = styles.has_paragraph_emphasis().then(HashMap::new);
         Ok(Self {
             styles,
             parts,
             defaults,
             output_lines,
+            output_emphasis,
             layouts: None,
         })
     }
 
-    pub(in super::super) fn checks_output_spacing(&self) -> bool {
-        self.output_lines.is_some()
+    pub(in super::super) fn checks_output_styles(&self) -> bool {
+        self.output_lines.is_some() || self.output_emphasis.is_some()
     }
 
     /// A twip-only override cannot displace a nonzero line count supplied
@@ -314,15 +321,7 @@ impl OrdinaryFormats {
         let (before, after) = if let Some(&counts) = output_lines.get(id) {
             counts
         } else {
-            let mut values = Values::new();
-            self.styles.defaults.apply(&mut values);
-            let mut warnings = Vec::new();
-            let selected = self.styles.has_paragraph_style(id).then_some(id);
-            self.styles
-                .apply("paragraphStyle", selected, &mut values, &mut warnings);
-            if let Some(reason) = warnings.into_iter().next() {
-                return Err(reason);
-            }
+            let values = self.styles.output_paragraph(id)?;
             check_spacing(&values)?;
             let counts = (
                 value::<u16>(&values, "spaceBeforeLines")?.is_some_and(|v| v > 0),
@@ -344,7 +343,7 @@ impl OrdinaryFormats {
         runs: &mut [TextRun],
         (level, output_styles): (Option<u8>, &[String]),
         profile: &mut StyleProfile,
-        break_highlight: Option<crate::models::RunHighlight>,
+        (page_break, break_highlight): (bool, Option<crate::models::RunHighlight>),
     ) -> Result<Option<String>, String> {
         let mut warnings = Vec::new();
         let paragraph = Paragraph::read(xml, &self.parts.theme)?;
@@ -401,8 +400,12 @@ impl OrdinaryFormats {
             runs.iter_mut().filter(|run| run.math.is_none()),
             base,
             props.fill.as_deref(),
+            None,
             warnings,
         )?;
+        for style_id in output_styles {
+            self.check_output_emphasis(style_id, level, profile, &props, runs, page_break)?;
+        }
         assign_layout(&mut self.layouts, props, profile, level)
     }
 
@@ -411,9 +414,9 @@ impl OrdinaryFormats {
         selected: Option<&str>,
         fragments: &[&str],
         runs: impl Iterator<Item = &'a mut TextRun>,
-    ) -> Result<Option<bool>, String> {
+    ) -> Result<Option<CellStyle>, String> {
         let mut warnings = Vec::new();
-        let mut base = Paragraph::default().resolve(
+        let base = Paragraph::default().resolve(
             &self.styles,
             selected,
             true,
@@ -432,21 +435,26 @@ impl OrdinaryFormats {
         }
         // Empty cells have a paragraph end but no run to validate. An active
         // inherited color must not be mistaken for an omitted cell reset.
-        value::<crate::models::RunHighlight>(&base, "highlight")?;
+        let bold = value(&base, "bold")?;
+        let italic = value(&base, "italic")?;
+        let mark = RunTypography {
+            highlight: value(&base, "highlight")?,
+            bold_cs: ScriptEmphasis::resolved(bold, value(&base, "boldCs")?),
+            italic_cs: ScriptEmphasis::resolved(italic, value(&base, "italicCs")?),
+            ..Default::default()
+        };
         // In a source table the first physical row need not be a header.
-        // Prevent the preset header role from fabricating a bold weight
-        // when the selected Word style and document have none.
-        let mut weight = None;
-        if selected.is_some() {
-            if !base.contains_key("bold") {
-                let mut regular = Layer::new("tableStyle", selected);
-                regular.set("bold", Some("false".into()), Some("boolean"));
-                base.extend(regular.values);
-            }
-            weight = value(&base, "bold")?;
-        }
-        self.apply_runs(fragments, runs, base, None, warnings)?;
-        Ok(weight)
+        // Apply the preset guard after resolving the actual script switches.
+        // It must not create a complex-script instruction of its own.
+        let regular = selected.map(|_| false);
+        let cell = CellStyle {
+            end_mark_bold: bold.or(regular),
+            end_mark_italic: italic,
+            mark: (!mark.is_empty()).then_some(mark),
+            ..Default::default()
+        };
+        self.apply_runs(fragments, runs, base, None, regular, warnings)?;
+        Ok((cell != CellStyle::default()).then_some(cell))
     }
 
     fn apply_runs<'a>(
@@ -455,23 +463,15 @@ impl OrdinaryFormats {
         mut ordinary: impl Iterator<Item = &'a mut TextRun>,
         base: Values,
         paragraph_fill: Option<&str>,
+        default_bold: Option<bool>,
         mut warnings: Vec<String>,
     ) -> Result<(), String> {
         for raw in fragments {
             let run = ordinary.next().ok_or("文字片段数量不一致")?;
             let mut style = None;
             let mut direct = Layer::new("run", None);
-            let mut emphasis = std::collections::BTreeMap::new();
-            let mut invalid = false;
             scan(raw, "r", |parent, name, e| {
                 if parent == "/r/rPr" {
-                    // A run exposes one bold and one italic override. Reject
-                    // duplicate, malformed or independently styled CS slots.
-                    if let Some(key) = ["b", "i", "bCs", "iCs"].into_iter().find(|k| *k == name) {
-                        let state =
-                            attr(e, "val").map_or(Some(true), |s| super::properties::on_off(&s));
-                        invalid |= state.is_none() || emphasis.insert(key, state).is_some();
-                    }
                     if name == "rStyle" {
                         style = attr(e, "val");
                     } else {
@@ -479,13 +479,6 @@ impl OrdinaryFormats {
                     }
                 }
             })?;
-            if invalid
-                || [("bCs", "b"), ("iCs", "i")].into_iter().any(|(cs, key)| {
-                    emphasis.contains_key(cs) && emphasis.get(cs) != emphasis.get(key)
-                })
-            {
-                return Err("无法保留无效、重复或分文字系统的粗体和斜体".into());
-            }
             let mut values = base.clone();
             self.styles.apply(
                 "characterStyle",
@@ -496,7 +489,7 @@ impl OrdinaryFormats {
             direct.apply(&mut values);
             let t = run.typography.take().map(|b| *b).unwrap_or_default();
             run.typography = typography(&values, t)?.map(Box::new);
-            run.bold = value(&values, "bold")?;
+            run.bold = value(&values, "bold")?.or(default_bold);
             run.italic = value(&values, "italic")?;
             if let Some(c) = known(&values, "color").filter(|c| *c != "auto") {
                 run.color = Some(c.into());

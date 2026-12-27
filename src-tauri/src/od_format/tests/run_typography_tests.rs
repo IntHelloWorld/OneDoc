@@ -3,6 +3,42 @@ use crate::models::{DocBlock, TextRun};
 use serde_json::json;
 
 #[test]
+fn script_emphasis_survives_nested_canonical_spans_with_strict_values() {
+    let xml = r#"<od-doc><p><span bold-cs="on">A<span bold="false" bold-cs="inherit" italic-cs="off">B</span>C</span>D</p></od-doc>"#;
+    let (blocks, warnings) = od_xml_to_blocks(xml).unwrap();
+    assert!(warnings.is_empty());
+    assert_eq!(
+        json!(blocks)[0]["runs"],
+        json!([
+            {"text":"A","typography":{"boldCs":"on"}},
+            {"text":"B","bold":false,"typography":{"boldCs":"inherit","italicCs":"off"}},
+            {"text":"C","typography":{"boldCs":"on"}},{"text":"D"}
+        ])
+    );
+    let normalized = blocks_to_od_xml(&blocks);
+    assert!(normalized.contains(r#"<span bold="false" bold-cs="inherit" italic-cs="off">B</span>"#));
+    assert_eq!(od_xml_to_blocks(&normalized).unwrap().0, blocks);
+    for invalid in [
+        r#"<p bold-cs="off"/>"#,
+        r#"<p><span italic-cs="1">x</span></p>"#,
+        r#"<p><span bold-cs="true">x</span></p>"#,
+        r#"<p><span bold-cs="off" BOLD-CS="on"/></p>"#,
+    ] {
+        assert!(od_xml_to_blocks(&format!("<od-doc>{invalid}</od-doc>")).is_err());
+    }
+    for bad in [json!(null), json!("Off"), json!(true), json!({"on":null})] {
+        assert!(
+            serde_json::from_value::<TextRun>(json!({"text":"x","typography":{"boldCs":bad}}))
+                .is_err()
+        );
+        assert!(serde_json::from_value::<crate::models::ParagraphLayout>(
+            json!({"id":"p","name":"P","mark":{"italicCs":bad}})
+        )
+        .is_err());
+    }
+}
+
+#[test]
 fn explicit_resets_override_only_the_enclosing_marks_and_remain_rich() {
     let xml = r#"<od-doc><p>a<b><i>b<span bold="false" italic="false">c<b>d</b>e</span>f</i></b>g</p><h2><span bold="false">h</span></h2><table><tr><td><span italic="false">i</span></td></tr></table></od-doc>"#;
     let (blocks, warnings) = od_xml_to_blocks(xml).unwrap();

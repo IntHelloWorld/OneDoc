@@ -38,7 +38,7 @@ fn package(styles: &str) -> Vec<u8> {
 #[test]
 fn direct_title_and_body_retain_native_measurements_and_explicit_off() {
     let bytes = package(
-        r#"<w:styles>
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
       <w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault>
         <w:pPrDefault><w:pPr><w:spacing w:lineRule="auto" w:line="276"/></w:pPr></w:pPrDefault>
       </w:docDefaults>
@@ -98,7 +98,7 @@ fn direct_title_and_body_retain_native_measurements_and_explicit_off() {
 
 #[test]
 fn cascade_uses_named_paragraph_and_character_bases_theme_and_direct_values() {
-    let styles = r#"<w:styles>
+    let styles = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
         <w:docDefaults><w:pPrDefault><w:pPr><w:widowControl/><w:spacing w:beforeLines="123" w:lineRule="auto" w:line="257"/></w:pPr></w:pPrDefault></w:docDefaults>
         <w:style w:type="paragraph" w:styleId="Base"><w:rPr><w:rFonts w:asciiTheme="majorHAnsi" w:ascii="Cached" w:eastAsiaTheme="minorEastAsia"/><w:b/></w:rPr>
         <w:pPr><w:jc w:val="both"/><w:keepNext/></w:pPr></w:style>
@@ -258,7 +258,7 @@ fn numbering_resolves_level_override_below_direct_paragraph_indents_and_zero_can
 
 #[test]
 fn table_base_and_grid_are_resolved_without_guessing_conditionals_or_unknown_theme() {
-    let styles = r#"<w:styles><w:style w:type="table" w:styleId="Ledger">
+    let styles = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="table" w:styleId="Ledger">
       <w:pPr><w:spacing w:line="329" w:lineRule="exact"/></w:pPr><w:rPr><w:b/><w:sz w:val="20"/></w:rPr>
       <w:tblStylePr w:type="firstRow"><w:rPr><w:b/><w:i/></w:rPr></w:tblStylePr>
     </w:style></w:styles>"#;

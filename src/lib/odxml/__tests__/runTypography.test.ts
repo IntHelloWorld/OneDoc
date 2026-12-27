@@ -24,6 +24,27 @@ const documentOf = (blocks: DocBlock[]): DocDocument => ({
 });
 
 describe("explicit run typography in ODXML", () => {
+  it("separates complex-script emphasis from ordinary formatting, including nested inheritance", () => {
+    const parsed = parse('<p><span bold-cs="on">A<span bold="false" bold-cs="inherit" italic-cs="off">B</span>C</span>D</p>');
+    const p = parsed.blocks[0];
+    if (p.type !== "paragraph") throw Error("Expected a paragraph");
+    expect(p.runs).toStrictEqual([
+      {text:"A",typography:{boldCs:"on"}},
+      {text:"B",bold:false,typography:{boldCs:"inherit",italicCs:"off"}},
+      {text:"C",typography:{boldCs:"on"}},{text:"D"},
+    ]);
+    expect(parsed.normalizedXml).toContain('<span bold="false" bold-cs="inherit" italic-cs="off">B</span>');
+    expect(odXmlToBlocks(blocksToOdXml(parsed.blocks,{profile})).blocks).toStrictEqual(parsed.blocks);
+    expect(mergeRuns(p.runs)).toStrictEqual(p.runs);
+    expect(editTextRuns(p.runs, "AXCD")[1]).toStrictEqual({...p.runs[1],text:"X"});
+    for (const invalid of ['<p bold-cs="on"/>', '<p><span italic-cs="1">x</span></p>',
+      '<p><span bold-cs="off" BOLD-CS="on"/></p>']) expect(parse(invalid).error).toBeTruthy();
+    for (const bad of [null,true,"Off","", {on:null}]) {
+      const run = {text:"x",typography:{italicCs:bad}} as unknown as TextRun;
+      expect(() => blocksToOdXml([paragraph([run])])).toThrow();
+    }
+  });
+
   it("keeps explicit highlight resets on their own spans through edits and normalization", () => {
     const parsed = parse('<p>A<span highlight="none">B<span spacing-twips="0">C</span></span>D</p>' +
       '<h1><span highlight="none">H</span></h1><table><tr><td><span highlight="none">T</span></td></tr></table>');

@@ -189,10 +189,29 @@ impl Styles {
         selected.or_else(|| self.default_ids.get("paragraphStyle").map(String::as_str))
     }
 
-    pub fn has_paragraph_style(&self, id: &str) -> bool {
-        self.named
+    pub fn output_paragraph(&self, id: &str) -> Result<Values, String> {
+        let selected = self
+            .named
             .get(id)
             .is_some_and(|style| style.layer.origin == "paragraphStyle")
+            .then_some(id);
+        let mut values = Values::new();
+        self.defaults.apply(&mut values);
+        let mut warnings = Vec::new();
+        self.apply("paragraphStyle", selected, &mut values, &mut warnings);
+        if let Some(reason) = warnings.into_iter().next() {
+            return Err(reason);
+        }
+        Ok(values)
+    }
+
+    pub fn has_paragraph_emphasis(&self) -> bool {
+        self.named.values().any(|s| {
+            s.layer.origin == "paragraphStyle"
+                && ["bold", "boldCs", "italic", "italicCs", "highlight"]
+                    .iter()
+                    .any(|key| s.layer.values.contains_key(key))
+        })
     }
 
     pub fn has_spacing_units(&self) -> bool {

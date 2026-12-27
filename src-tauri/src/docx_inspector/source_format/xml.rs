@@ -151,7 +151,12 @@ fn paragraph_spacing_host(parent: &str) -> bool {
 
 // Style layers read local names after scanning. Do not let a foreign val or
 // even xmlns:val mask the actual Word value before inheritance is resolved.
-fn style_highlight(parent: &str, word: bool, e: &BytesStart<'_>) -> Result<(), String> {
+fn style_run_switch(
+    parent: &str,
+    word: bool,
+    e: &BytesStart<'_>,
+    highlight: bool,
+) -> Result<(), String> {
     if !word
         || !matches!(
             parent,
@@ -160,7 +165,7 @@ fn style_highlight(parent: &str, word: bool, e: &BytesStart<'_>) -> Result<(), S
                 | "/styles/style/tblStylePr/rPr"
         )
     {
-        return Err("样式高亮的命名空间或位置无效".into());
+        return Err("样式高亮、粗体或斜体的命名空间或位置无效".into());
     }
     let mut seen = false;
     for a in e.attributes() {
@@ -170,10 +175,10 @@ fn style_highlight(parent: &str, word: bool, e: &BytesStart<'_>) -> Result<(), S
             key if key.starts_with(b"xmlns:")
                 && !key[6..].contains(&b':')
                 && key != b"xmlns:val" => {}
-            _ => return Err("样式高亮属性无效".into()),
+            _ => return Err("样式高亮、粗体或斜体属性无效".into()),
         }
     }
-    if !seen {
+    if highlight && !seen {
         return Err("样式高亮缺少 Word 属性值".into());
     }
     Ok(())
@@ -189,6 +194,7 @@ pub(super) fn scan_with_run_text(
     let mut parent = String::new();
     let mut found = false;
     let mut styles_bound = false;
+    let mut inside_style_switch = false;
     // Direct paragraph fragments inherit w: from the checked document root.
     // The stack tracks every ancestor, including namespace rebindings.
     let mut word_path = Vec::new();
@@ -197,8 +203,11 @@ pub(super) fn scan_with_run_text(
         let event = reader
             .read_event()
             .map_err(|e| format!("解析 {root} 失败: {e}"))?;
-        if root == "styles" && parent.ends_with("/highlight") && !matches!(event, Event::End(_)) {
-            return Err("样式高亮必须是空元素".into());
+        if inside_style_switch {
+            if !matches!(event, Event::End(_)) {
+                return Err("样式高亮、粗体和斜体必须是空元素".into());
+            }
+            inside_style_switch = false;
         }
         match &event {
             Event::Start(e) | Event::Empty(e) => {
@@ -252,8 +261,11 @@ pub(super) fn scan_with_run_text(
                 {
                     return Err("按行或自动设置的段距位置无效".into());
                 }
-                if root == "styles" && name == "highlight" {
-                    style_highlight(&parent, word && styles_bound, e)?;
+                if root == "styles"
+                    && matches!(name.as_str(), "highlight" | "b" | "i" | "bCs" | "iCs")
+                {
+                    style_run_switch(&parent, word && styles_bound, e, name == "highlight")?;
+                    inside_style_switch = matches!(event, Event::Start(_));
                 }
                 visit(&parent, &name, e);
                 if matches!(event, Event::Start(_)) {

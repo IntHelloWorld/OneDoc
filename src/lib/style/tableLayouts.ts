@@ -48,7 +48,8 @@ const cellStyle: Check = value => validFields<TableCellStyle>(value, {
   mark: item => !runTypographyError(item),
   verticalAlign: align => align === "top" || align === "center" || align === "bottom",
   align: align => align === "left" || align === "center" || align === "right" || align === "justify",
-  endMarkBold: flag, wordWrap: flag, autoSpaceDE: flag, autoSpaceDN: flag, overflowPunct: flag,
+  endMarkBold: flag, endMarkItalic: flag,
+  wordWrap: flag, autoSpaceDE: flag, autoSpaceDN: flag, overflowPunct: flag,
 });
 const rowStyle: Check = value => validFields<TableRowStyle>(value, {
   placement: side => side === "left" || side === "center" || side === "right",

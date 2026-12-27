@@ -16,6 +16,9 @@ export interface RunTypography {
   spacingTwips?: number;
   snapToGrid?: boolean;
   highlight?: "none";
+  /** Omission follows ordinary emphasis. Inherit leaves this script to Word. */
+  boldCs?: "on" | "off" | "inherit";
+  italicCs?: "on" | "off" | "inherit";
 }
 
 export interface TextRun {

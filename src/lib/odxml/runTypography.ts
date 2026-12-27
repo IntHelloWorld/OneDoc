@@ -11,6 +11,8 @@ const attributeNames = {
   spacingTwips: "spacing-twips",
   snapToGrid: "snap-to-grid",
   highlight: "highlight",
+  boldCs: "bold-cs",
+  italicCs: "italic-cs",
 } as const satisfies Record<keyof RunTypography, string>;
 
 const fields = Object.keys(attributeNames) as (keyof RunTypography)[];
@@ -80,6 +82,10 @@ export function runTypographyError(value: unknown): string | undefined {
         break;
       case "highlight":
         if (item !== "none") return "高亮仅支持显式取消 highlight=none";
+        break;
+      case "boldCs":
+      case "italicCs":
+        if (item !== "on" && item !== "off" && item !== "inherit") return "复杂文字强调仅支持 on、off 或 inherit";
         break;
       default:
         return "不支持的文字排版属性 " + field;

@@ -299,7 +299,38 @@ async fn none_mode_rejects_spacing_from_the_detached_native_heading_before_publi
         r#"<w:style w:type="paragraph" w:styleId="42"><w:name w:val="heading 1"/>
         <w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:spacing w:beforeLines="80"/></w:pPr></w:style>"#,
     );
-    let tmp = TempTestDir::new("none-mode-spacing");
+    assert_none_mode_rejected_before_publication(bytes, "按行段距").await;
+}
+
+#[tokio::test]
+async fn none_mode_rejects_highlight_from_the_detached_native_heading_before_publication() {
+    let styles = r#"<w:style w:type="paragraph" w:styleId="Base"><w:rPr>
+        <w:highlight w:val="yellow"/></w:rPr></w:style>
+        <w:style w:type="paragraph" w:styleId="42"><w:name w:val="heading 1"/>
+        <w:basedOn w:val="Base"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>"#;
+    let reset = r#"<w:rPr><w:highlight w:val="none"/></w:rPr>"#;
+    let heading = |mark: &str, text: &str| {
+        styled_input(
+            &format!(
+                r#"<w:p><w:pPr><w:outlineLvl w:val="0"/>{mark}</w:pPr><w:r>{text}<w:t>Heading</w:t></w:r></w:p>"#,
+            ),
+            styles,
+        )
+    };
+    for (mark, text) in [("", ""), (reset, ""), ("", reset)] {
+        assert_none_mode_rejected_before_publication(heading(mark, text), "高亮").await;
+    }
+    let (_, bytes) = replay_mode(&heading(reset, reset), InputProfile::Source, Some("none")).await;
+    let doc = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
+    let (mark, text) = doc.split_once("</w:pPr>").unwrap();
+    assert!(mark.contains(r#"<w:pStyle w:val="42"/>"#), "{mark}");
+    for host in [mark, text] {
+        assert_eq!(host.matches(r#"<w:highlight w:val="none"/>"#).count(), 1);
+    }
+}
+
+async fn assert_none_mode_rejected_before_publication(bytes: Vec<u8>, expected: &str) {
+    let tmp = TempTestDir::new("none-mode-inheritance");
     let source = tmp.path().join("heading.docx");
     let library = tmp.path().join("library");
     fs::create_dir(&library).unwrap();
@@ -344,9 +375,9 @@ async fn none_mode_rejects_spacing_from_the_detached_native_heading_before_publi
             .map(|_| ())
         })
         .unwrap_err();
-    assert!(preview.contains("按行段距"), "{preview}");
+    assert!(preview.contains(expected), "{preview}");
     let save = save_studio_request(&library, &manager, req).unwrap_err();
-    assert!(save.contains("按行段距"), "{save}");
+    assert!(save.contains(expected), "{save}");
     assert!(fs::read_dir(&library).unwrap().next().is_none());
     manager.close_session(&render, &info.session_id).unwrap();
 }

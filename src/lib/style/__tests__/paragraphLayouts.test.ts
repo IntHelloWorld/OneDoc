@@ -189,6 +189,12 @@ describe("named paragraph layouts", () => {
       expect(validateParagraphLayouts([{id:"p", name:"Mark", mark:{highlight}}])).toBeTruthy();
       expect(validateParagraphLayouts([{id:"p", name:"Break", breakHighlight:highlight}])).toBeTruthy();
     }
+    for (const endMarkItalic of [false,true]) {
+      const marked = {id:"line", name:"Line", endMarkItalic, mark: {italicCs:"off" as const}};
+      expect(validateParagraphLayouts([marked])).toBeNull();
+      expect(paragraphLayoutCss(marked, true).fontStyle).toBe(endMarkItalic ? "italic" : "normal");
+      expect(paragraphLayoutCss(marked, false)).not.toHaveProperty("fontStyle");
+    }
     for (const endMarkBold of [false, true]) {
       const marked = { id: "line", name: "Line", endMarkBold };
       const profile = { ...base, paragraphLayouts: [marked] };

@@ -305,6 +305,7 @@ impl<'a> Layout<'a> {
             w,
             spec,
             self.paragraph.and_then(|l| l.end_mark_bold),
+            self.paragraph.and_then(|l| l.end_mark_italic),
             self.paragraph.and_then(|l| l.mark.as_ref()),
             None,
         )

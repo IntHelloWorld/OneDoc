@@ -43,6 +43,26 @@ const table: Table = {
 };
 
 describe("reusable table layouts", () => {
+  it("resolves cell mark italic independently of complex-script emphasis", () => {
+    const form: TableLayout = {
+      id: "scripts", name: "Scripts",
+      rowDefaults: { cell: { endMarkItalic: true, mark: { italicCs: "off", boldCs: "inherit" } } },
+      cells: [{ row: 0, col: 1, style: { endMarkItalic: false } }],
+    };
+    expect(validateTableLayouts([form])).toBeNull();
+    const styles = resolveTableStyles(form);
+    expect(styles.cell(0, 0).endMarkItalic).toBe(true);
+    expect(styles.cell(0, 1)).toMatchObject({
+      endMarkItalic: false, mark: { italicCs: "off", boldCs: "inherit" },
+    });
+    for (const cell of [
+      { endMarkItalic: "true" }, { endMarkItalic: null }, { endMarkItalic: 1 },
+      { mark: { boldCs: false } }, { mark: { italicCs: null } }, { mark: { italicCs: "maybe" } },
+    ]) {
+      expect(validateTableLayouts([{ ...form, rowDefaults: { cell } }])).not.toBeNull();
+    }
+  });
+
   it("keeps a cell end highlight reset out of adjacent cells and visible text", () => {
     const form: TableLayout = {
       id: "marks", name: "Marks",

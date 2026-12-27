@@ -110,6 +110,8 @@ To change a font or spacing within a run, wrap only the selected text in a [typo
 
 Preserve `<span highlight="none">` when revising text with a Word highlight reset. Omission restores inheritance. Highlight colors cannot be authored in this span.
 
+Keep `bold-cs` and `italic-cs` on their original spans during edits. Each accepts `on`, `off` or `inherit`. Setting `inherit` leaves Word's corresponding complex-script switch unset even when ordinary emphasis changes. Removing the attribute can restore paired formatting.
+
 Edit a structured table through its [ODXML origins](./OD_FORMAT_AND_ODXML.md). Omit cells covered by another span. Retain `data-grid="true"` if removing the final structural marker would otherwise change literal text into Markdown. A valid grid may be headerless. The linter does not pad or reshape grids automatically.
 
 Both `od_write` and `od_edit` check the complete normalized proposal against the current effective style before applying a first draft or publishing a diff. Each `layoutRef` must identify a layout defined for the heading's level. A missing or mismatched layout returns `isError: true` with the current `docRevision` and leaves the document, fields, title, history and any previous proposal intact. To inherit the template's formatting, omit `layoutRef`.
