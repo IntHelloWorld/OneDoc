@@ -42,6 +42,7 @@ pub(crate) struct StudioFields {
     pub(crate) receipts: Arc<crate::render_service::studio_authoring::ownership::Receipts>,
     // Pinned once per unassigned source, independently of a caller-supplied session ID.
     fresh_authoring_seed: Option<Uuid>,
+    pub(crate) source_first: bool,
     direct_style_error: Option<String>,
     transaction: Arc<Mutex<()>>,
     projection: Option<Arc<FieldProjection>>,
@@ -60,6 +61,7 @@ impl StudioFields {
             bytes: Arc::new(bytes),
             fresh_authoring_seed: (library.is_none() && zone.is_none()).then(Uuid::new_v4),
             direct_style_error: None,
+            source_first: false,
             library: library.map(Arc::new),
             receipts: Arc::default(),
             transaction: Arc::new(Mutex::new(())),
@@ -96,6 +98,9 @@ impl StudioFields {
     /// Both direct save and print require an unassigned Word source or a
     /// verified editable master, with no pending legacy field projection.
     pub(crate) fn direct_draft_id(&self) -> Result<String, String> {
+        if self.source_first {
+            return Err("请先确认原稿选区".into());
+        }
         if let Some(error) = &self.direct_style_error {
             return Err(error.clone());
         }
@@ -144,6 +149,9 @@ impl StudioFields {
     }
 
     fn resolve_slot(&self, zone: Option<&StudioZoneSelection>) -> Result<SessionSlot<'_>, String> {
+        if self.source_first {
+            return Err("原稿划区不能混用整篇制模".into());
+        }
         match (&self.library, zone) {
             (Some(_), Some(_)) => Err("库模板会话不允许指定 Word 正文范围".into()),
             (Some(source), None) => Ok(SessionSlot::Library(&source.shell)),

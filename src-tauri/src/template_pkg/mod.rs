@@ -12,6 +12,7 @@ mod direct_sections;
 pub mod doc_props;
 pub mod edit_copy;
 mod embedded_objects;
+pub(crate) use embedded_objects::validate_managed_parts;
 pub mod field_anchors;
 pub mod field_markers;
 pub mod field_rewriter;

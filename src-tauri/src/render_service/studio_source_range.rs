@@ -216,6 +216,7 @@ impl TemplateStudioSessionManager {
         crate::render_service::studio_page_input::check_range_source(&bytes)?;
         let session_id = format!("ss-{}", Uuid::new_v4().simple());
         let mut fields = StudioFields::new(&session_id, bytes, None, None);
+        fields.source_first = true;
         let info = crate::models::StudioSourceSessionInfo {
             source_body: fields.source_body(&profile),
             field_revision: 0,
@@ -257,6 +258,7 @@ impl TemplateStudioSessionManager {
                 )
             };
             let print = printed()?;
+            crate::render_service::studio_page_input::check_range_source(&fields.bytes)?;
             let report = inspect_native_boundaries(&fields.bytes)?;
             let review = print.check(&req, &report)?;
             if !Arc::ptr_eq(&print, &printed()?) {

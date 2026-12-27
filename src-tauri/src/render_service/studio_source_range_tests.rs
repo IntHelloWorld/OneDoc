@@ -21,6 +21,13 @@ fn source_first_keeps_only_an_in_memory_snapshot_and_structural_metadata() {
         })
         .unwrap();
     std::fs::remove_file(&path).unwrap();
+    manager
+        .with_fields(&session.session_id, 0, |fields| {
+            assert!(fields.current(None).is_err());
+            assert!(fields.direct_draft_id().is_err());
+            Ok(())
+        })
+        .unwrap();
     let wire = serde_json::to_value(&session).unwrap();
     for private in ["importedDoc", "sourceRenderPath", "sourceFilePath"] {
         assert!(wire.get(private).is_none());
@@ -28,6 +35,25 @@ fn source_first_keeps_only_an_in_memory_snapshot_and_structural_metadata() {
     assert_eq!(
         manager.get_source_bytes(&session.session_id).unwrap(),
         bytes
+    );
+}
+
+#[test]
+fn source_selection_rejects_an_unreferenced_embedded_package() {
+    use std::io::{Cursor, Write};
+    let (_, _, bytes) = fixture();
+    let mut zip = zip::ZipWriter::new_append(Cursor::new(bytes)).unwrap();
+    zip.start_file(
+        "word/media/hidden.dat",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(b"PK\x03\x04payload").unwrap();
+    let malicious = zip.finish().unwrap().into_inner();
+    assert!(
+        crate::render_service::studio_page_input::check_range_source(&malicious)
+            .unwrap_err()
+            .contains("hidden.dat")
     );
 }
 

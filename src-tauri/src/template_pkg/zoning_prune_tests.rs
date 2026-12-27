@@ -28,6 +28,27 @@ fn native_review_never_splits_a_bookmark_even_if_legacy_zoning_can_prune_it() {
 }
 
 #[test]
+fn native_cuts_pair_bookmarks_by_exact_decoded_id_and_reject_numeric_aliases() {
+    let inspect = |start: &str, end: &str| {
+        let xml = wrap_document(&format!(
+            r#"<w:p><w:bookmarkStart w:id="{start}" w:name="Keep"/></w:p>
+            <w:p><w:r><w:t>Body</w:t></w:r></w:p>
+            <w:p><w:bookmarkEnd w:id="{end}"/></w:p>"#
+        ));
+        super::inspect_native_boundaries(&build_zip_docx(&xml, &[]))
+    };
+    for (start, end) in [("03", "3"), ("3", "0&#51;"), ("+3", "3"), ("-0", "0")] {
+        let error = inspect(start, end).unwrap_err();
+        assert!(error.contains("起止标识拼写不一致"), "{error}");
+    }
+    for (start, end) in [("03", "03"), ("&#51;", "3"), ("03", "0&#x33;")] {
+        let report = inspect(start, end).unwrap();
+        assert!(report.cut_boundaries[0].allowed && report.cut_boundaries[3].allowed);
+        assert!(!report.cut_boundaries[1].allowed && !report.cut_boundaries[2].allowed);
+    }
+}
+
+#[test]
 fn native_cuts_decode_field_attributes_and_require_paired_markers() {
     let bytes = build_zip_docx(
         &wrap_document(
@@ -43,6 +64,12 @@ fn native_cuts_decode_field_attributes_and_require_paired_markers() {
     for bad in [
         r#"<w:p><w:bookmarkEnd w:id="1"/></w:p>"#,
         r#"<w:p><w:bookmarkStart w:id="1" w:name="a"/></w:p>"#,
+        r#"<w:p><w:bookmarkStart w:id="3" w:name="a"/><w:bookmarkEnd w:id="3"/>
+          <w:bookmarkStart w:id="03" w:name="b"/><w:bookmarkEnd w:id="03"/></w:p>"#,
+        r#"<w:p><w:pPr><w:sectPr><w:bookmarkStart w:id="3" w:name="a"/></w:sectPr></w:pPr></w:p>
+          <w:p><w:bookmarkEnd w:id="3"/></w:p>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:fldChar w:fldCharType="separate"/>
+          <w:fldChar w:fldCharType="separat&#101;"/><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
         r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r></w:p>"#,
         r#"<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
     ] {

@@ -84,7 +84,7 @@ fn has_object_markup(entry: &SafeZipEntry) -> Result<bool, String> {
     }
 }
 
-pub(super) fn validate_managed_parts(entries: &[SafeZipEntry]) -> Result<(), String> {
+pub(crate) fn validate_managed_parts(entries: &[SafeZipEntry]) -> Result<(), String> {
     for entry in entries.iter().filter(|e| !e.is_dir) {
         let path = entry.name.to_ascii_lowercase();
         let xml = path.ends_with(".xml")

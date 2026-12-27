@@ -15,7 +15,7 @@ use crate::models::{
 };
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 #[derive(Debug, Clone)]
@@ -377,9 +377,13 @@ fn native_depths(infos: &[BodyChildInfo]) -> Result<Vec<usize>, String> {
     use super::bookmark_prune::bookmark_attr;
     let mut depths = vec![0];
     let mut separated = Vec::new();
-    let mut bookmarks = HashSet::new();
+    let mut bookmarks = HashMap::new();
     let mut seen = HashSet::new();
     for info in infos {
+        // Cut boundaries join the indexed endpoints by decoded string. Every
+        // marker must be indexed, even inside unexpected section markup.
+        let mut starts = info.bookmark_starts.iter().map(|(id, _)| id);
+        let mut ends = info.bookmark_ends.iter();
         let mut reader = Reader::from_str(&info.raw_xml);
         loop {
             match reader.read_event().map_err(|e| e.to_string())? {
@@ -395,17 +399,21 @@ fn native_depths(infos: &[BodyChildInfo]) -> Result<Vec<usize>, String> {
                         _ => return Err("无法确认原稿域的边界".into()),
                     },
                     b"bookmarkStart" | b"bookmarkEnd" => {
-                        let id = bookmark_attr(&e, b"id")?
-                            .ok_or("原稿书签缺少标识")?
-                            .parse::<i64>()
-                            .map_err(|_| "原稿书签标识无效")?;
-                        if local_name_bytes(e.name().as_ref()) == b"bookmarkStart" {
+                        let spelling = bookmark_attr(&e, b"id")?.ok_or("原稿书签缺少标识")?;
+                        let id = spelling.parse::<i64>().map_err(|_| "原稿书签标识无效")?;
+                        let start = local_name_bytes(e.name().as_ref()) == b"bookmarkStart";
+                        let indexed = if start { starts.next() } else { ends.next() };
+                        if indexed != Some(&spelling) {
+                            return Err("原稿书签边界与正文结构不一致".into());
+                        }
+                        if start {
                             if !seen.insert(id) {
                                 return Err("原稿书签标识重复".into());
                             }
-                            bookmarks.insert(id);
-                        } else if !bookmarks.remove(&id) {
-                            return Err("原稿书签缺少起点".into());
+                            bookmarks.insert(id, spelling);
+                        } else if bookmarks.remove(&id).ok_or("原稿书签缺少起点")? != spelling
+                        {
+                            return Err("原稿书签起止标识拼写不一致".into());
                         }
                     }
                     _ => {}
