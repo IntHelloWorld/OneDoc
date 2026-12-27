@@ -41,3 +41,4 @@
 | `E05-T09` | `保留按百分之一行设置的段前和段后间距` | `[feat]` | `TODO` | `E05-T04` | - | [T09](./active/E05-rich-content-and-fallback/T09-feat-line-spacing.md) |
 | `E05-T10` | `完整容纳长文档的独立段落版式` | `[feat]` | `DONE` | `E05-T04` | `3a47215 [feat] Retain up to 512 distinct paragraph layouts in long templates` | [T10](./active/E05-rich-content-and-fallback/T10-feat-paragraph-capacity.md) |
 | `E05-T11` | `分别保留普通文字与复杂文字的粗体和斜体` | `[feat]` | `TODO` | `E05-T01` | - | [T11](./active/E05-rich-content-and-fallback/T11-feat-script-emphasis.md) |
+| `E05-T12` | `规范化同格式相邻文本并保留空白与标记边界` | `[fix]` | `TODO` | `E05-T07` | - | [T12](./active/E05-rich-content-and-fallback/T12-fix-equivalent-runs.md) |
