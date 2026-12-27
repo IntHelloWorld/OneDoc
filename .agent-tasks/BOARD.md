@@ -34,7 +34,7 @@
 | `E14-T34` | `一次校验并分别转换多个可写区，跳过中间的固定原文` | `[feat]` | `DONE` | `E14-T27` | `cd8bbdc [feat] Convert ordered Word writing spans atomically against one checked source` | [T34](./active/E14-direct-template-authoring/T34-feat-ordered-spans.md) |
 | `E14-T28` | `用红头文件和论文跑通首版，核准科技报告与申请书的安全输入` | `[feat]` | `DONE` | `E14-T33` | `9948fac [feat] Preserve checked Word content in report and proposal templates` | [T28](./active/E14-direct-template-authoring/T28-feat-native-sections.md) |
 | `E14-T29` | `在多个写作区之间保留固定原文，支持撤销和独立保存` | `[feat]` | `DONE` | `E14-T34` | `ef1c0da [feat] Author separate writing regions around fixed Word content` | [T29](./active/E14-direct-template-authoring/T29-feat-hybrid-regions.md) |
-| `E14-T30` | `开放固定文字和表格中指定单元格的基础填写` | `[feat]` | `TODO` | `E14-T29` | - | [T30](./active/E14-direct-template-authoring/T30-feat-native-fields.md) |
+| `E14-T30` | `开放固定文字和表格中指定单元格的基础填写` | `[feat]` | `DONE` | `E14-T29` | `ce9d07a [feat] Bind independent text and cell fields in protected native Word regions` | [T30](./active/E14-direct-template-authoring/T30-feat-native-fields.md) |
 | `E14-T31` | `区分初始内容与仅供制模的示例，核对新建文档效果` | `[feat]` | `TODO` | `E14-T30` | - | [T31](./active/E14-direct-template-authoring/T31-feat-hybrid-proofs.md) |
 | `E14-T35` | `整合固定、填写和写作交互，完成四份模板的人工制模与复用` | `[feat]` | `TODO` | `E14-T28`, `E14-T31` | - | [T35](./active/E14-direct-template-authoring/T35-feat-studio-workflow.md) |
 | `E14-T36` | `用自然语言完成填写、分区写作、审阅和 Word 导出` | `[spike]` | `TODO` | `E14-T35` | - | [T36](./active/E14-direct-template-authoring/T36-spike-ai-writing.md) |
