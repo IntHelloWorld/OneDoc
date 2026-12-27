@@ -14,6 +14,7 @@ const fields = [
   ["sizeHalfPt", "字号 (磅)"],
   ["spacingTwips", "字间距 (磅)"],
   ["snapToGrid", "对齐文档网格"],
+  ["highlight", "文字高亮"],
 ] as const;
 
 function initialValue(runs: TextRun[], field: Field): string | undefined {
@@ -67,7 +68,11 @@ export function InlineTypographyEditor({ selection: { draft, start, end }, onApp
       }
     }
     for (const run of selected) {
-      const next = reset ? {} : { ...run.typography, ...patch };
+      // Clearing fonts must not turn a cancellation back into inherited highlight.
+      const next: RunTypography = { ...run.typography, ...patch };
+      if (reset) {
+        for (const [field] of fields) if (field !== "highlight") delete next[field];
+      }
       for (const field of remove) delete next[field];
       if (Object.keys(next).length) run.typography = next;
       else delete run.typography;
@@ -103,7 +108,7 @@ export function InlineTypographyEditor({ selection: { draft, start, end }, onApp
           return (
             <label key={field} className="min-w-0">
               {label}
-              {field === "hint" || field === "snapToGrid" ? (
+              {field === "hint" || field === "snapToGrid" || field === "highlight" ? (
                 <select
                   aria-invalid={error?.field === field}
                   value={value ?? "mixed"}
@@ -112,7 +117,7 @@ export function InlineTypographyEditor({ selection: { draft, start, end }, onApp
                 >
                   {initial === undefined && <option value="mixed" disabled>保留混合设置</option>}
                   <option value="">继承</option>
-                  {field === "hint" ? (
+                  {field === "highlight" ? <option value="none">取消高亮</option> : field === "hint" ? (
                     <>
                       <option value="default">默认</option>
                       <option value="eastAsia">东亚</option>

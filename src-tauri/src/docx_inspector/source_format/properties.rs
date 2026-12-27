@@ -154,6 +154,12 @@ impl Layer {
 
     pub fn run(&mut self, tag: &str, e: &BytesStart<'_>, theme: &ThemeInfo) {
         match tag {
+            "highlight" => {
+                let value = (!self.values.contains_key("highlight"))
+                    .then(|| attr(e, "val"))
+                    .flatten();
+                self.set("highlight", value, None);
+            }
             "rFonts" => {
                 self.read_font("fontZh", "eastAsia", "eastAsiaTheme", e, theme);
                 // Keep the two Latin slots independent through every cascade layer.

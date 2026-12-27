@@ -43,6 +43,20 @@ const table: Table = {
 };
 
 describe("reusable table layouts", () => {
+  it("keeps a cell end highlight reset out of adjacent cells and visible text", () => {
+    const form: TableLayout = {
+      id: "marks", name: "Marks",
+      cells: [{ row: 0, col: 1, style: { mark: { highlight: "none", sizeHalfPt: 28 } } }],
+    };
+    expect(validateTableLayouts([form])).toBeNull();
+    const styles = resolveTableStyles(form);
+    expect(styles.cell(0, 1).mark).toEqual({ highlight: "none", sizeHalfPt: 28 });
+    expect(styles.cell(0, 0).mark).toBeUndefined();
+    for (const highlight of [null, "NONE", "yellow", true, {}]) {
+      expect(validateTableLayouts([{ ...form, rowDefaults: { cell: { mark: { highlight } } } }])).not.toBeNull();
+    }
+  });
+
   it("preserves placement, indentation and cell marks independently of visible runs", () => {
     const form: TableLayout = {
       id: "form", name: "Form", indentTwips: 31680,

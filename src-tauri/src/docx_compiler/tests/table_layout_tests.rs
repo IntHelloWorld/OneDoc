@@ -462,6 +462,10 @@ fn named_layout_keeps_native_table_bindings_and_manual_unbound_typography() {
         .as_mut()
         .unwrap();
     rules[0].style.end_mark_bold = Some(true);
+    rules[0].style.mark = Some(crate::models::RunTypography {
+        highlight: Some(crate::models::RunHighlight::None),
+        ..Default::default()
+    });
     rules[1].style.end_mark_bold = Some(false);
     let (clean, _) = crate::docx_inspector::import_or_refresh_dotx_package(
         &raw, &style, "Test", None, None, None,
@@ -499,6 +503,9 @@ fn named_layout_keeps_native_table_bindings_and_manual_unbound_typography() {
         let (first, last) = inner(tbl, "tc").split_once("</w:p>").unwrap();
         assert_eq!(inner(first, "pPr").contains("<w:rPr>"), !mapped);
         assert!(inner(last, "pPr").contains("<w:b/><w:bCs/>"));
+        let reset = r#"<w:highlight w:val="none"/>"#;
+        assert_eq!(tbl.matches(reset).count(), 1);
+        assert!(inner(last, "pPr").contains(reset));
         assert!(!inner(last, "r").contains("<w:b/>"));
         let next = tbl.split_once("</w:tc>").unwrap().1;
         assert!(inner(next, "pPr").contains(r#"<w:b w:val="0"/><w:bCs w:val="0"/>"#));

@@ -182,6 +182,13 @@ describe("named paragraph layouts", () => {
   });
 
   it("keeps paragraph mark weight independent of visible text and explicit false distinct from inheritance", () => {
+    for (const setting of [{mark:{highlight:"none"}}, {breakHighlight:"none"}]) {
+      expect(validateParagraphLayouts([{id:"reset", name:"Reset", ...setting}])).toBeNull();
+    }
+    for (const highlight of [null, true, "yellow", "NONE"]) {
+      expect(validateParagraphLayouts([{id:"p", name:"Mark", mark:{highlight}}])).toBeTruthy();
+      expect(validateParagraphLayouts([{id:"p", name:"Break", breakHighlight:highlight}])).toBeTruthy();
+    }
     for (const endMarkBold of [false, true]) {
       const marked = { id: "line", name: "Line", endMarkBold };
       const profile = { ...base, paragraphLayouts: [marked] };

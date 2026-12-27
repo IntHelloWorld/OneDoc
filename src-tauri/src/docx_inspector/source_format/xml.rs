@@ -149,6 +149,36 @@ fn paragraph_spacing_host(parent: &str) -> bool {
     )
 }
 
+// Style layers read local names after scanning. Do not let a foreign val or
+// even xmlns:val mask the actual Word value before inheritance is resolved.
+fn style_highlight(parent: &str, word: bool, e: &BytesStart<'_>) -> Result<(), String> {
+    if !word
+        || !matches!(
+            parent,
+            "/styles/docDefaults/rPrDefault/rPr"
+                | "/styles/style/rPr"
+                | "/styles/style/tblStylePr/rPr"
+        )
+    {
+        return Err("样式高亮的命名空间或位置无效".into());
+    }
+    let mut seen = false;
+    for a in e.attributes() {
+        let a = a.expect("scan validates XML attributes");
+        match a.key.as_ref() {
+            b"w:val" if !seen => seen = true,
+            key if key.starts_with(b"xmlns:")
+                && !key[6..].contains(&b':')
+                && key != b"xmlns:val" => {}
+            _ => return Err("样式高亮属性无效".into()),
+        }
+    }
+    if !seen {
+        return Err("样式高亮缺少 Word 属性值".into());
+    }
+    Ok(())
+}
+
 pub(super) fn scan_with_run_text(
     xml: &str,
     root: &str,
@@ -158,13 +188,18 @@ pub(super) fn scan_with_run_text(
     let mut reader = Reader::from_str(xml);
     let mut parent = String::new();
     let mut found = false;
+    let mut styles_bound = false;
     // Direct paragraph fragments inherit w: from the checked document root.
     // The stack tracks every ancestor, including namespace rebindings.
     let mut word_path = Vec::new();
+    let mut table_style = false;
     loop {
         let event = reader
             .read_event()
             .map_err(|e| format!("解析 {root} 失败: {e}"))?;
+        if root == "styles" && parent.ends_with("/highlight") && !matches!(event, Event::End(_)) {
+            return Err("样式高亮必须是空元素".into());
+        }
         match &event {
             Event::Start(e) | Event::Empty(e) => {
                 let name = local_name_str(e.name().as_ref());
@@ -179,25 +214,46 @@ pub(super) fn scan_with_run_text(
                 }
                 let mut word = word_path.last().copied().unwrap_or(true)
                     && e.name().as_ref().strip_prefix(b"w:") == Some(name.as_bytes());
+                // Table parents have their own validator, which identifies
+                // the offending table in the source document.
+                let reference = matches!(name.as_str(), "rStyle" | "pStyle")
+                    || (name == "basedOn" && parent == "/styles/style" && !table_style);
                 let mut paragraph_units = false;
                 for attribute in e.attributes() {
                     let item = attribute.map_err(|err| format!("{root} 属性无效: {err}"))?;
+                    if reference
+                        && crate::common::xml::local_name_bytes(item.key.as_ref()) == b"val"
+                        && item.key.as_ref() != b"w:val"
+                    {
+                        return Err("样式引用的值必须属于 Word 命名空间".into());
+                    }
                     paragraph_units |= matches!(
                         item.key.local_name().as_ref(),
                         b"beforeLines" | b"afterLines" | b"beforeAutospacing" | b"afterAutospacing"
                     );
-                    if item.key.as_ref() == b"xmlns:w"
-                        && item.value.as_ref() != crate::ooxml::spec::W_NS.as_bytes()
-                    {
-                        word = false;
+                    if item.key.as_ref() == b"xmlns:w" {
+                        let bound = item.value.as_ref() == crate::ooxml::spec::W_NS.as_bytes();
+                        word &= bound;
+                        if parent.is_empty() {
+                            styles_bound = bound;
+                        }
                     }
                     item.unescape_value()
                         .map_err(|err| format!("{root} 属性值无效: {err}"))?;
+                }
+                if parent == "/styles" && name == "style" {
+                    table_style = attr(e, "type").as_deref() == Some("table");
+                }
+                if reference && !word {
+                    return Err("样式引用不属于 Word 命名空间".into());
                 }
                 if paragraph_units
                     && (!word || name != "spacing" || !paragraph_spacing_host(&parent))
                 {
                     return Err("按行或自动设置的段距位置无效".into());
+                }
+                if root == "styles" && name == "highlight" {
+                    style_highlight(&parent, word && styles_bound, e)?;
                 }
                 visit(&parent, &name, e);
                 if matches!(event, Event::Start(_)) {

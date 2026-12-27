@@ -1,6 +1,7 @@
 //! Explicit, all-or-nothing conversion for an unmarked template. This does
 //! not reuse the role clustering or the lossy diagnostic document.
 mod evidence;
+mod highlight;
 mod table;
 
 use super::doc_parser::parse_document_xml;
@@ -144,7 +145,7 @@ impl Source {
         if !matches!(kind, "p" | "tbl") {
             return Err(format!("不支持的顶层结构 {kind}"));
         }
-        let facts = evidence::inspect(raw, kind == "tbl")?;
+        let mut facts = evidence::inspect(raw, kind == "tbl")?;
         let empty = kind == "p"
             && matches!(
                 quick_xml::Reader::from_str(raw).read_event(),
@@ -152,6 +153,9 @@ impl Source {
             );
         let fragment = if empty { "<w:p></w:p>" } else { raw };
         let xml = format!("{}{fragment}</w:body></w:document>", self.prefix);
+        if raw.contains("highlight") || raw.contains("rStyle") {
+            facts.break_highlight = highlight::inspect(&xml)?;
+        }
         let mut equations = EquationImport::new(&mut self.pkg, &xml, None)?;
         let mut parsed = parse_document_xml(
             &xml,
@@ -263,9 +267,14 @@ impl Source {
             None
         };
         let output_styles = &self.output_styles[usize::from(level.unwrap_or(0))];
-        let layout_ref =
-            self.formats
-                .apply(raw, &facts.runs, &mut p.runs, level, output_styles, profile)?;
+        let layout_ref = self.formats.apply(
+            raw,
+            &facts.runs,
+            &mut p.runs,
+            (level, output_styles),
+            profile,
+            facts.break_highlight,
+        )?;
         if let Some(img) = p.image {
             let target = self
                 .rels

@@ -218,6 +218,98 @@ fn independent_selection_and_sparse_overrides_do_not_mutate_cached_ancestors() {
 }
 
 #[tokio::test]
+async fn cell_highlight_resets_remain_on_the_final_mark_or_the_original_text_run() {
+    let reset = r#"<w:highlight w:val="none"/>"#;
+    let body = format!(
+        r#"<w:tbl><w:tblPr><w:tblStyle w:val="Form"/></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="1200"/><w:gridCol w:w="1800"/></w:tblGrid>
+        <w:tr><w:tc>
+        <w:p><w:r><w:rPr>{reset}</w:rPr><w:t>Run</w:t></w:r></w:p>
+        <w:p><w:pPr><w:rPr><w:b w:val="0"/><w:sz w:val="28"/>{reset}</w:rPr></w:pPr>
+        <w:r><w:t>Mark</w:t></w:r></w:p>
+        </w:tc><w:tc><w:p><w:pPr><w:rPr>{reset}</w:rPr></w:pPr></w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p/></w:tc><w:tc><w:p><w:r><w:t>Inherit</w:t></w:r></w:p></w:tc></w:tr>
+        </w:tbl>"#
+    );
+    let source = styled_input(&body, &format!("{BASE}{FORM}"));
+    let mut profile = preset_modern_report();
+    docx_inspector::convert_ordinary_content(&source, &mut profile).unwrap();
+    let layout = &profile.table_layouts.as_ref().unwrap()[0];
+    let cell = layout.cell_style(0, 0);
+    assert_eq!(cell.end_mark_bold, Some(false));
+    assert_eq!(cell.mark.unwrap().size_half_pt, Some(28));
+    for col in 0..2 {
+        let mark = layout.cell_style(0, col).mark.unwrap();
+        assert_eq!(mark.highlight, Some(crate::models::RunHighlight::None));
+        assert!(layout.cell_style(1, col).mark.is_none());
+    }
+    let (xml, bytes) = round_trip(&source, InputProfile::Source).await;
+    // Only the visible run belongs in ODXML. Both end marks use the profile.
+    assert_eq!(xml.matches(r#"highlight="none""#).count(), 1);
+    let doc = String::from_utf8(parts(&bytes).remove("word/document.xml").unwrap()).unwrap();
+    let table = doc
+        .split_once("<w:tbl>")
+        .unwrap()
+        .1
+        .split_once("</w:tbl>")
+        .unwrap()
+        .0;
+    assert_eq!(table.matches(reset).count(), 3);
+    let paragraphs: Vec<_> = table
+        .split("<w:p>")
+        .skip(1)
+        .map(|p| {
+            p.split_once("</w:p>")
+                .unwrap()
+                .0
+                .split_once("</w:pPr>")
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(paragraphs.len(), 5);
+    for (i, (mark, text)) in paragraphs.iter().enumerate() {
+        assert_eq!(mark.contains(reset), i == 1 || i == 2);
+        assert_eq!(text.contains(reset), i == 0);
+    }
+    assert!(paragraphs[1].0.contains(r#"<w:sz w:val="28"/>"#));
+    assert!(paragraphs[2].1.is_empty());
+}
+
+#[test]
+fn malformed_or_unrepresentable_cell_highlights_block_conversion() {
+    let reset = r#"<w:highlight w:val="none"/>"#;
+    let mark = |flag: &str| format!("<w:p><w:pPr><w:rPr>{flag}</w:rPr></w:pPr></w:p>");
+    for paragraphs in [
+        mark(r#"<w:highlight w:val="yellow"/>"#),
+        mark(r#"<w:highlight w:val="NONE"/>"#),
+        mark(r#"<w:highlight xmlns:w="urn:foreign" w:val="none"/>"#),
+        mark(r#"<w:highlight w:val="none"><w:sz w:val="28"/></w:highlight>"#),
+        mark("<w:highlight/>"),
+        mark(&reset.repeat(2)),
+        format!("{}<w:p/>", mark(reset)),
+        format!("<w:p><w:rPr>{reset}</w:rPr></w:p>"),
+        format!("<w:p><w:sdt><w:sdtPr><w:rPr>{reset}</w:rPr></w:sdtPr></w:sdt></w:p>"),
+    ] {
+        let source = input(&format!(
+            "<w:tbl><w:tr><w:tc>{paragraphs}</w:tc></w:tr></w:tbl>"
+        ));
+        let mut profile = preset_modern_report();
+        assert!(
+            docx_inspector::convert_ordinary_content(&source, &mut profile).is_err(),
+            "{paragraphs}"
+        );
+        assert!(profile.table_layouts.is_none());
+    }
+    let inherited = styled_input(
+        "<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>",
+        r#"<w:style w:type="paragraph" w:styleId="Body" w:default="1"><w:rPr><w:highlight w:val="yellow"/></w:rPr></w:style>"#,
+    );
+    assert!(
+        docx_inspector::convert_ordinary_content(&inherited, &mut preset_modern_report()).is_err()
+    );
+}
+
+#[tokio::test]
 async fn explicit_row_height_replaces_the_complete_inherited_height() {
     let styled = FORM.replace(
         "<w:cantSplit/>",

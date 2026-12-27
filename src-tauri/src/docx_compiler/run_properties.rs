@@ -68,6 +68,9 @@ pub(super) fn write_metrics(
         write_empty(w, "w:sz", &[("w:val", &half_pt)])?;
         write_empty(w, "w:szCs", &[("w:val", &half_pt)])?;
     }
+    if let Some(highlight) = properties.and_then(|p| p.highlight) {
+        write_empty(w, "w:highlight", &[("w:val", highlight.as_str())])?;
+    }
     Ok(())
 }
 

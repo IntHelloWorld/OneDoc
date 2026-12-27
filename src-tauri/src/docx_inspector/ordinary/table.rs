@@ -303,6 +303,7 @@ fn mark_properties(tag: Tag<'_>, style: &mut CellStyle) -> Result<(), String> {
     tag.children("", |e| {
         match e.name.as_str() {
             "b" => style.end_mark_bold = Some(e.switch()?),
+            "highlight" => mark.highlight = Some(e.value()?.parse()?),
             "rFonts" => {
                 e.leaf(&["ascii", "hAnsi", "eastAsia", "hint"])?;
                 mark.ascii = e.attr("ascii");

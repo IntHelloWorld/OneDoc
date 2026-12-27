@@ -24,7 +24,7 @@ impl DirectTypography {
             }
             return;
         }
-        if !matches!(name, "sz" | "spacing" | "snapToGrid") {
+        if !matches!(name, "sz" | "spacing" | "snapToGrid" | "highlight") {
             return;
         }
         self.apply(name, element, losses);
@@ -64,6 +64,12 @@ fn read_property(next: &mut RunTypography, name: &str, e: &BytesStart<'_>) -> Re
         }
         "sz" => next.size_half_pt = Some(attr(b"val")?.ok_or(())?.parse().map_err(|_| ())?),
         "spacing" => next.spacing_twips = Some(attr(b"val")?.ok_or(())?.parse().map_err(|_| ())?),
+        "highlight" => {
+            if next.highlight.is_some() {
+                return Err(());
+            }
+            next.highlight = Some(attr(b"val")?.ok_or(())?.parse().map_err(|_| ())?);
+        }
         "snapToGrid" => {
             next.snap_to_grid = Some(match attr(b"val")?.as_deref() {
                 None | Some("on" | "1" | "true") => true,

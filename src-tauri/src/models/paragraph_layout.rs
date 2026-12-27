@@ -302,6 +302,13 @@ pub struct ParagraphLayout {
         deserialize_with = "present"
     )]
     pub end_mark_bold: Option<bool>,
+    /// The standalone manual page break's own run, independent of pPr/rPr.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub break_highlight: Option<super::RunHighlight>,
 }
 layout_object!(ParagraphLayout);
 
@@ -395,6 +402,7 @@ impl ParagraphLayout {
             && self.fill.is_none()
             && self.tab_stops_twips.is_none()
             && self.mark.is_none()
+            && self.break_highlight.is_none()
         {
             return Err(format!("段落版式「{}」至少需指定一项属性", self.name));
         }

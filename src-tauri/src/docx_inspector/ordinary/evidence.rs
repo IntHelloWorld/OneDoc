@@ -33,6 +33,7 @@ pub(super) struct Evidence<'a> {
     pub grayscale: bool,
     pub bilevel: bool,
     pub breaks: usize,
+    pub break_highlight: Option<crate::models::RunHighlight>,
     pub math: usize,
     pub outline: Option<u8>,
 }
@@ -67,9 +68,9 @@ pub(super) fn inspect(xml: &str, table: bool) -> Result<Evidence<'_>, String> {
                     | "altChunk" | "sdt" | "txbxContent" | "AlternateContent" | "hyperlink"
                     | "sym" | "ins" | "del" | "moveFrom" | "moveTo" | "fldSimple" | "instrText"
                     | "fldChar" | "footnoteReference" | "endnoteReference" | "drawingCanvas"
-                    | "anchor" | "chart" | "vanish" | "strike" | "dstrike" | "highlight"
-                    | "textEffect" | "ruby" | "oMathPara" | "dataBinding" | "subDoc"
-                    | "contentPart" | "commentReference" | "customXml" => {
+                    | "anchor" | "chart" | "vanish" | "strike" | "dstrike" | "textEffect"
+                    | "ruby" | "oMathPara" | "dataBinding" | "subDoc" | "contentPart"
+                    | "commentReference" | "customXml" => {
                         return Err(format!("无法无损转换 {local}"))
                     }
                     "pPr" if opens => in_properties = true,
@@ -247,6 +248,7 @@ pub(super) fn contents(
                     {
                         return Err("自动目录不能保留按行设置的段距".into())
                     }
+                    b"highlight" => return Err("自动目录不能保留独立高亮设置".into()),
                     b"tab" if !in_properties && depth > 0 && result => cached.push('\t'),
                     b"tab" if !in_properties && (depth == 0 || !result) => {
                         return Err("目录域外含制表符".into())

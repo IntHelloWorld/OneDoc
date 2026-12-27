@@ -52,6 +52,7 @@ fn typography(values: &Values, mut t: RunTypography) -> Result<Option<RunTypogra
     }
     t.size_half_pt = value(values, "sizePt")?.or(t.size_half_pt);
     t.snap_to_grid = value(values, "runGrid")?.or(t.snap_to_grid);
+    t.highlight = value(values, "highlight")?.or(t.highlight);
     if t.is_empty() {
         return Ok(None);
     }
@@ -341,9 +342,9 @@ impl OrdinaryFormats {
         xml: &str,
         fragments: &[&str],
         runs: &mut [TextRun],
-        level: Option<u8>,
-        output_styles: &[String],
+        (level, output_styles): (Option<u8>, &[String]),
         profile: &mut StyleProfile,
+        break_highlight: Option<crate::models::RunHighlight>,
     ) -> Result<Option<String>, String> {
         let mut warnings = Vec::new();
         let paragraph = Paragraph::read(xml, &self.parts.theme)?;
@@ -363,6 +364,7 @@ impl OrdinaryFormats {
         for style_id in output_styles {
             self.check_output_spacing(style_id, &props)?;
         }
+        props.break_highlight = break_highlight;
         // An unrelated paragraph style need not inherit the default style.
         // Preserve an unshaded paragraph above a shaded reusable body role.
         if props.fill.is_none()
@@ -428,6 +430,9 @@ impl OrdinaryFormats {
         if base.contains_key("spaceBeforeLines") || base.contains_key("spaceAfterLines") {
             return Err("无法保留表内继承的按行段距".into());
         }
+        // Empty cells have a paragraph end but no run to validate. An active
+        // inherited color must not be mistaken for an omitted cell reset.
+        value::<crate::models::RunHighlight>(&base, "highlight")?;
         // In a source table the first physical row need not be a header.
         // Prevent the preset header role from fabricating a bold weight
         // when the selected Word style and document have none.

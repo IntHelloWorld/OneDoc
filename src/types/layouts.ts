@@ -40,6 +40,8 @@ export interface ParagraphLayout extends ParagraphSpacing {
   /** Overrides only the paragraph mark and a standalone page-break run. */
   endMarkBold?: boolean;
   mark?: RunTypography;
+  /** Highlight reset on the standalone page-break run only. */
+  breakHighlight?: "none";
 }
 
 /** Named, level-specific direct formatting. One twip is 1/20 pt. */

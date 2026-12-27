@@ -48,6 +48,27 @@ afterEach(() => {
 });
 
 describe("local typography in native OD text", () => {
+  it("keeps a highlight reset independent of clearing the selection's fonts", () => {
+    const original = paragraph([{ text:"A" }, { text:"B", typography:{ascii:"Arial",highlight:"none"} }]);
+    const {edit} = setup(original);
+    const fonts = edit();
+    fonts.open(1, 2);
+    expect(fonts.field("文字高亮").value).toBe("none");
+    fonts.click("清除选区字体设置");
+    fonts.click("完成编辑");
+    const reset = paragraph([{text:"A"}, {text:"B", typography:{highlight:"none"}}]);
+    expect(state().document.blocks).toStrictEqual([reset]);
+    const restore = edit();
+    restore.open(1, 2);
+    restore.set("文字高亮", "");
+    restore.click("应用到选区");
+    restore.click("完成编辑");
+    expect(state().document.blocks).toStrictEqual([paragraph([{text:"AB"}])]);
+    act(() => state().undo());
+    expect(state().document.blocks).toStrictEqual([reset]);
+    expect(odXmlToBlocks(state().odDocXml).blocks).toStrictEqual([reset]);
+  });
+
   it("honors emphasis resets in an emphasized paragraph", () => {
     const runs = [{ text: "Inherit" }, { text: "Reset", bold: false, italic: false }];
     const ui = render(<p style={{ fontWeight: 700, fontStyle: "italic" }}>{renderRuns(runs)}</p>);

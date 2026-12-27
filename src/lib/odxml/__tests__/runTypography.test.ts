@@ -24,6 +24,31 @@ const documentOf = (blocks: DocBlock[]): DocDocument => ({
 });
 
 describe("explicit run typography in ODXML", () => {
+  it("keeps explicit highlight resets on their own spans through edits and normalization", () => {
+    const parsed = parse('<p>A<span highlight="none">B<span spacing-twips="0">C</span></span>D</p>' +
+      '<h1><span highlight="none">H</span></h1><table><tr><td><span highlight="none">T</span></td></tr></table>');
+    expect(parsed.warnings).toEqual([]);
+    const [p, h, t] = parsed.blocks;
+    if (p.type !== "paragraph") throw Error("Expected a paragraph");
+    expect(p.runs).toStrictEqual([
+      {text:"A"}, {text:"B", typography:{highlight:"none"}},
+      {text:"C", typography:{spacingTwips:0,highlight:"none"}}, {text:"D"},
+    ]);
+    expect(h).toMatchObject({runs:[{text:"H", typography:{highlight:"none"}}]});
+    expect(t).toMatchObject({rowRuns:[[[{text:"T", typography:{highlight:"none"}}]]]});
+    expect(parsed.normalizedXml).toContain('<span spacing-twips="0" highlight="none">C</span>');
+    expect(odXmlToBlocks(blocksToOdXml(parsed.blocks, {profile})).blocks).toEqual(parsed.blocks);
+    expect(mergeRuns(p.runs)).toEqual(p.runs);
+    expect(editTextRuns(p.runs, "AXCD")[1]).toEqual({text:"X", typography:{highlight:"none"}});
+    expect(() => runsToMarkdown(p.runs)).toThrow(/Markdown/);
+    for (const bad of ['<p highlight="none"/>','<p><span highlight="red">x</span></p>',
+      '<p><span highlight="none" HIGHLIGHT="none"/></p>']) expect(parse(bad).error).toBeTruthy();
+    for (const highlight of [null, false, "yellow", {none:null}]) {
+      const run = {text:"x", typography:{highlight}} as unknown as TextRun;
+      expect(() => blocksToOdXml([paragraph([run])])).toThrow(/高亮/);
+    }
+  });
+
   it("preserves negative emphasis across nested marks, edits and single-run hosts", () => {
     const parsed = parse('<p>a<b><i>b<span bold="false" italic="false">c<b>d</b>e</span>f</i></b>g</p>' +
       '<h2><span bold="false">h</span></h2><table><tr><td><span italic="false">i</span></td></tr></table>');

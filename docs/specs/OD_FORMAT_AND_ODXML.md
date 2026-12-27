@@ -194,8 +194,11 @@ Explicit emphasis resets use `bold="false"` and `italic="false"` on that same sp
 | `size-half-pt` | `sizeHalfPt` | Integer 2 through 400 in half points |
 | `spacing-twips` | `spacingTwips` | Integer from -31,680 through 31,680 in twentieths of a point |
 | `snap-to-grid` | `snapToGrid` | `true` or `false` |
+| `highlight` | `highlight` | Only `none`, an explicit cancellation of Word text highlighting |
 
-Names contain 1 to 63 Unicode scalars with no leading or trailing whitespace, controls, ASCII quotation marks, angle brackets, backslash, comma, semicolon or braces. Omit `typography` for inherited settings. A null, empty, malformed or unknown property set is invalid. Equations cannot carry these marks. Adjacent runs with different font slots, sizes, spacing or grid settings remain distinct.
+Names contain 1 to 63 Unicode scalars with no leading or trailing whitespace, controls, ASCII quotation marks, angle brackets, backslash, comma, semicolon or braces. Omit `typography` for inherited settings. A null, empty, malformed or unknown property set is invalid. Equations cannot carry these marks. Adjacent runs with different font slots, sizes, spacing, grid settings or highlight resets remain distinct.
+
+In `<p>A<span highlight="none">B</span>C</p>`, only `B` cancels inherited highlighting. Restoring inheritance removes the attribute. A [paragraph layout](./STYLE_AND_OOXML.md) stores the paragraph end in `mark.highlight` and the standalone page-break run in `breakHighlight`. A referenced table layout stores the final paragraph mark of a cell in the cell style's `mark.highlight`, even when the cell is blank. Only text runs use ODXML spans. Each field independently accepts `"none"` or omission. Existing layout references keep these settings through save and reopen.
 
 #### Editable table grids
 

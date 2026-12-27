@@ -35,6 +35,38 @@ impl<'de> Deserialize<'de> for RunFontHint {
     }
 }
 
+/// No value inherits. Word's explicit "none" cancels a highlight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunHighlight {
+    None,
+}
+
+impl RunHighlight {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+        }
+    }
+}
+
+impl std::str::FromStr for RunHighlight {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "none" => Ok(Self::None),
+            _ => Err("高亮仅支持显式取消 highlight=none"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for RunHighlight {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        String::deserialize(d)?.parse().map_err(D::Error::custom)
+    }
+}
+
 /// Direct run properties. Every omitted slot inherits independently, even
 /// when another slot on the same Word font element has been specified.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -83,6 +115,12 @@ pub struct RunTypography {
         deserialize_with = "present"
     )]
     pub snap_to_grid: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub highlight: Option<RunHighlight>,
 }
 
 // Omission is inheritance. An explicit null would confuse inheritance with reset.

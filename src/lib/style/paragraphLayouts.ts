@@ -47,6 +47,8 @@ function propertyIssue(key: string, value: unknown): string | null {
     case "textAlignment":
       return typeof value === "string" && ["auto", "baseline", "center", "top", "bottom"].includes(value)
         ? null : "文字对齐方式无效";
+    case "breakHighlight":
+      return value === "none" ? null : "分页符高亮仅支持显式取消 breakHighlight=none";
     case "endMarkBold":
     case "keepNext":
     case "keepLines":

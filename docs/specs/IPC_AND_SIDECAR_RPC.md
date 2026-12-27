@@ -198,6 +198,8 @@ Creation binds a protected master's fixed edges to fresh instance IDs. Existing-
 
 #### Studio Word pages
 
+The same [typed run and paragraph settings](./OD_FORMAT_AND_ODXML.md) travel with a direct draft and its detached writing copy. Explicit highlight cancellation uses `typography.highlight` on text, `mark.highlight` at the paragraph end and `breakHighlight` on a standalone page-break run. A cell style in `directContent.tableLayouts` uses `mark.highlight` for the cell's final paragraph end. Each value is the string `none`. Omission means inheritance. Reject nulls and other values. No source XML is sent with the draft.
+
 For unassigned DOCX input, `open_studio_draft_session` returns an optional `sourceBody: TextStyleSpec` in `StudioDraftSessionInfo`. The session reads it once from the normalized bytes. The caller's `profile` and explicit bindings remain unchanged. Assigned zones, Word templates, converted legacy files and library sessions omit the field. If the default style fails extraction or validation, the session retains the error for direct page requests and direct save. The original reference remains available. The direct workspace supplies its chosen body style through the same `effectiveProfile` on page and save requests.
 
 `render_studio_pages` requires `sessionId`, `documentId`, `revision`, `expectedFieldRevision`, `engine: "word"` and `mode`. Each request selects exactly one source.

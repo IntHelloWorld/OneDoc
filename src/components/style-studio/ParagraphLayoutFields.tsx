@@ -25,6 +25,7 @@ function MarkFields({ value, onChange, bold }: Edit<RunTypography> & { bold: Edi
         <Metric label="标记字距（缇）" min={-31680} {...bind("spacingTwips")} />
         <Flag label="段落标记加粗" {...bold} />
         <Flag label="标记与网格对齐" {...bind("snapToGrid")} />
+        <Choice label="段落标记高亮" choices={{ none: "取消高亮" }} {...bind("highlight")} />
       </div>
     </details>
   );
@@ -90,6 +91,7 @@ export function ParagraphFields({ value, onChange, tabs, onTabs }:
     <details className="rounded-lg border border-slate-200 px-3 py-2">
       <summary className="cursor-pointer font-medium">分页、文字对齐和间距</summary>
       <div className="mt-3 grid grid-cols-2 gap-2">
+        <Choice label="独立分页符高亮" choices={{ none: "取消高亮" }} {...bind("breakHighlight")} />
         <Choice label="文字对齐" choices={{ auto: "自动", baseline: "基线", top: "靠上", bottom: "靠下", center: "居中" }}
           {...bind("textAlignment")} />
         <Field label="段落底色">

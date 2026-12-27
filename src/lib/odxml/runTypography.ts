@@ -10,6 +10,7 @@ const attributeNames = {
   sizeHalfPt: "size-half-pt",
   spacingTwips: "spacing-twips",
   snapToGrid: "snap-to-grid",
+  highlight: "highlight",
 } as const satisfies Record<keyof RunTypography, string>;
 
 const fields = Object.keys(attributeNames) as (keyof RunTypography)[];
@@ -76,6 +77,9 @@ export function runTypographyError(value: unknown): string | undefined {
         break;
       case "snapToGrid":
         if (typeof item !== "boolean") return "对齐文档网格须为 true 或 false";
+        break;
+      case "highlight":
+        if (item !== "none") return "高亮仅支持显式取消 highlight=none";
         break;
       default:
         return "不支持的文字排版属性 " + field;

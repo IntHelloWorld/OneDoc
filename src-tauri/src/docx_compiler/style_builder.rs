@@ -113,7 +113,11 @@ fn write_profile_rpr(
         }
     }
 
-    if run.and_then(|r| r.underline) == Some(true) {
+    // Preserve the established profile ordering for runs without a reset.
+    // When both occur, Word's highlight precedes the underline.
+    let underline = run.and_then(|r| r.underline) == Some(true);
+    let highlight = properties.is_some_and(|p| p.highlight.is_some());
+    if underline && !highlight {
         write_empty(w, "w:u", &[("w:val", "single")])?;
     }
     write_snap(w, properties)?;
@@ -128,6 +132,9 @@ fn write_profile_rpr(
         spec.size_pt
     };
     write_metrics(w, properties, Some(sz_pt))?;
+    if underline && highlight {
+        write_empty(w, "w:u", &[("w:val", "single")])?;
+    }
     write_code_and_superscript(w, run)?;
     write_empty(w, "w:lang", &[("w:val", "en-US"), ("w:eastAsia", "zh-CN")])?;
     end_el(w, "w:rPr")
@@ -220,9 +227,17 @@ impl<'a> RoleFormatting<'a> {
         &self,
         w: &mut Writer<Cursor<Vec<u8>>>,
     ) -> Result<(), String> {
-        self.layout.write_mark(
+        // A manual break uses the mark's font and size, but the two
+        // highlights are independent. Never copy a reset across this boundary.
+        let layout = self.layout.paragraph;
+        let mut properties = layout.and_then(|l| l.mark.clone()).unwrap_or_default();
+        properties.highlight = layout.and_then(|l| l.break_highlight);
+        write_mark_rpr(
             w,
             (self.native && self.bound_id.is_none()).then_some(self.spec),
+            layout.and_then(|l| l.end_mark_bold),
+            (!properties.is_empty()).then_some(&properties),
+            None,
         )
     }
 

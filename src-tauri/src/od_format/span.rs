@@ -41,7 +41,7 @@ impl SpanContext {
     }
 }
 
-const ATTRS: [&str; 7] = [
+const ATTRS: [&str; 8] = [
     "font-ascii",
     "font-h-ansi",
     "font-east-asia",
@@ -49,6 +49,7 @@ const ATTRS: [&str; 7] = [
     "size-half-pt",
     "spacing-twips",
     "snap-to-grid",
+    "highlight",
 ];
 const RESETS: [&str; 2] = ["bold", "italic"];
 
@@ -101,6 +102,7 @@ pub(super) fn parse_typography(
             .map(|v| v.parse::<bool>())
             .transpose()
             .map_err(|_| "行内 snap-to-grid 必须为 true 或 false")?,
+        highlight: attrs.get("highlight").map(|v| v.parse()).transpose()?,
     };
     properties.validate()?;
     Ok(Some(Box::new(properties)))
@@ -134,6 +136,7 @@ impl SpanStyle {
                 p.size_half_pt = p.size_half_pt.or(parent.size_half_pt);
                 p.spacing_twips = p.spacing_twips.or(parent.spacing_twips);
                 p.snap_to_grid = p.snap_to_grid.or(parent.snap_to_grid);
+                p.highlight = p.highlight.or(parent.highlight);
             }
             self.typography = Some(p);
         }
@@ -177,6 +180,9 @@ pub(super) fn span_attributes(run: &TextRun) -> String {
         }
         if let Some(snap) = p.snap_to_grid {
             write!(attrs, r#" snap-to-grid="{snap}""#).unwrap();
+        }
+        if let Some(highlight) = p.highlight {
+            write!(attrs, r#" highlight="{}""#, highlight.as_str()).unwrap();
         }
     }
     attrs

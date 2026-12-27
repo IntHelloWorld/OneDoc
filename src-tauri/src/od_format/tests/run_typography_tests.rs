@@ -42,6 +42,47 @@ fn explicit_resets_override_only_the_enclosing_marks_and_remain_rich() {
 }
 
 #[test]
+fn highlight_none_is_typed_nested_and_distinct_from_inheritance() {
+    let xml = r#"<od-doc><p>A<span highlight="none">B<span spacing-twips="0">C</span></span>D</p><h1><span highlight="none">H</span></h1></od-doc>"#;
+    let (blocks, warnings) = od_xml_to_blocks(xml).unwrap();
+    assert!(warnings.is_empty());
+    let wire = json!(blocks);
+    assert_eq!(
+        wire[0]["runs"],
+        json!([
+            {"text":"A"}, {"text":"B","typography":{"highlight":"none"}},
+            {"text":"C","typography":{"spacingTwips":0,"highlight":"none"}}, {"text":"D"}
+        ])
+    );
+    let normalized = blocks_to_od_xml(&blocks);
+    assert_eq!(normalized.matches(r#"highlight="none""#).count(), 3);
+    assert!(normalized.contains(r#"<span spacing-twips="0" highlight="none">C</span>"#));
+    assert_eq!(od_xml_to_blocks(&normalized).unwrap().0, blocks);
+    for bad in [
+        r#"<p highlight="none"/>"#,
+        r#"<p><span highlight="red">x</span></p>"#,
+        r#"<p><span highlight="none" HIGHLIGHT="none"/></p>"#,
+    ] {
+        assert!(od_xml_to_blocks(&format!("<od-doc>{bad}</od-doc>")).is_err());
+    }
+    for bad in [
+        json!(null),
+        json!(true),
+        json!("yellow"),
+        json!({"none":null}),
+    ] {
+        assert!(serde_json::from_value::<TextRun>(
+            json!({"text":"x","typography":{"highlight":bad}})
+        )
+        .is_err());
+        assert!(serde_json::from_value::<crate::models::ParagraphLayout>(
+            json!({"id":"p","name":"P","breakHighlight":bad})
+        )
+        .is_err());
+    }
+}
+
+#[test]
 fn run_typography_nested_slots_restore_and_canonicalize() {
     let xml = r##"<od-doc><p><b><sup><span color="#123" font-ascii="A &amp; B" snap-to-grid="true">a<span snap-to-grid="false" spacing-twips="-7" size-half-pt="21" hint="eastAsia" font-east-asia="宋体" font-h-ansi="West">  </span>b</span></sup></b>c</p></od-doc>"##;
     let (blocks, warnings) = od_xml_to_blocks(xml).unwrap();

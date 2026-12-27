@@ -15,6 +15,7 @@ export interface RunTypography {
   sizeHalfPt?: number;
   spacingTwips?: number;
   snapToGrid?: boolean;
+  highlight?: "none";
 }
 
 export interface TextRun {

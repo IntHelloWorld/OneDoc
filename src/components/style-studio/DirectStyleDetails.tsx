@@ -130,6 +130,7 @@ function marks(run: TextRun) {
     t?.eastAsia,t?.ascii,t?.hAnsi !== t?.ascii && t?.hAnsi,t?.sizeHalfPt && t.sizeHalfPt/2+" 磅",
     t?.spacingTwips !== undefined && "字距 "+t.spacingTwips/20+" 磅",
     t?.snapToGrid !== undefined && (t.snapToGrid ? "对齐网格" : "不对齐网格"),
+    t?.highlight === "none" && "取消高亮",
     run.bold !== undefined && (run.bold ? "粗体" : "取消加粗"),
     run.italic !== undefined && (run.italic ? "斜体" : "取消斜体"),
     run.underline && "下划线",run.superscript && "上标",run.code && "代码",run.color,

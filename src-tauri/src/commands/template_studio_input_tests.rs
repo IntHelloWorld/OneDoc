@@ -108,6 +108,7 @@ async fn round_trip(source_bytes: &[u8], base: InputProfile) -> (String, Vec<u8>
                         || s.starts_with("w:color ")
                         || s.starts_with("w:shd ")
                         || s.starts_with("w:spacing ")
+                        || s.starts_with("w:highlight ")
                 })
                 .map(|s| s.split('>').next().unwrap().to_owned())
                 .collect::<Vec<_>>()
@@ -127,6 +128,9 @@ fn input(body: &str) -> Vec<u8> {
         ("[Content_Types].xml", br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#),
     ])
 }
+
+#[path = "template_studio_highlight_tests.rs"]
+mod highlight_tests;
 
 #[tokio::test]
 async fn explicit_resets_survive_direct_save_reopen_and_detached_export() {

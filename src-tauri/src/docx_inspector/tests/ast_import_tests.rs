@@ -663,7 +663,8 @@ fn run_typography_import_preserves_local_whitespace_properties_without_leaking()
     <w:p><w:r><w:t>Text before spaces</w:t></w:r>
     <w:r><w:rPr><w:rFonts w:ascii="A &amp; B" w:hAnsi="Other" w:eastAsia="Serif" w:hint="eastAsia"/>
     <w:snapToGrid w:val="0"/><w:spacing w:val="-4"/><w:sz w:val="21"/>
-    <w:rPrChange w:id="4"><w:rPr><w:sz w:val="24"/></w:rPr></w:rPrChange>
+    <w:highlight w:val="none"/>
+    <w:rPrChange w:id="4"><w:rPr><w:sz w:val="24"/><w:highlight w:val="yellow"/></w:rPr></w:rPrChange>
     </w:rPr><w:t xml:space="preserve">   </w:t></w:r><w:r><w:t>end</w:t></w:r></w:p>
     <w:sectPr/></w:body></w:document>"#;
     write_synthetic_docx(&path, &[("word/document.xml", xml)]);
@@ -679,7 +680,7 @@ fn run_typography_import_preserves_local_whitespace_properties_without_leaking()
         serde_json::to_value(&runs[1].typography).unwrap(),
         serde_json::json!({
             "ascii":"A & B","hAnsi":"Other","eastAsia":"Serif","hint":"eastAsia",
-            "sizeHalfPt":21,"spacingTwips":-4,"snapToGrid":false
+            "sizeHalfPt":21,"spacingTwips":-4,"snapToGrid":false,"highlight":"none"
         })
     );
 }
