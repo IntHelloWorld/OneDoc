@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Only the local OneDoc Next window can call the registered commands.",
+  "windows": ["main"],
+  "permissions": []
+}

@@ -1,0 +1,37 @@
+{
+  "id": "sample",
+  "name": "水质监测简报",
+  "blocks": [
+    { "id": "title", "type": "title", "text": "水质监测简报" },
+    { "id": "overview", "type": "heading", "level": 1, "text": "监测概况" },
+    {
+      "id": "intro", "type": "paragraph",
+      "text": "本月在青溪上游、中游和下游设置三个采样点，连续四周测量水温、酸碱度（pH）和溶解氧（DO）。各点位均在上午 9 时取样，以减少日内温度变化对结果的影响。"
+    },
+    { "id": "method", "type": "heading", "level": 2, "text": "采样与复核" },
+    {
+      "id": "steps", "type": "list", "ordered": false,
+      "items": ["每次采样前校准仪器，记录天气和流速。", "同一断面取两份平行样，差异较大时现场复测。"]
+    },
+    { "id": "results", "type": "heading", "level": 1, "text": "结果与分析" },
+    {
+      "id": "station-table", "type": "table", "caption": "各采样点监测指标月均值",
+      "rows": [
+        ["采样点", "水温（℃）", "pH", "DO（mg/L）"],
+        ["上游 A", "19.2", "7.3", "8.6"],
+        ["中游 B", "20.1", "7.2", "7.8"],
+        ["下游 C", "20.4", "7.4", "7.5"]
+      ]
+    },
+    { "id": "oxygen", "type": "heading", "level": 2, "text": "溶解氧变化" },
+    {
+      "id": "comparison", "type": "paragraph",
+      "text": "下游溶解氧均值比上游低 1.1 mg/L。同期水温沿程上升，后续将增加午后测次，结合流速和水温判断差异是否稳定。"
+    },
+    { "id": "follow-up", "type": "heading", "level": 3, "text": "下月安排" },
+    {
+      "id": "next", "type": "paragraph",
+      "text": "保留三个固定断面，增设一处支流汇入口观测点，对比降雨前后的变化。"
+    }
+  ]
+}

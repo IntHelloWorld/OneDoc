@@ -17,6 +17,8 @@ Per [ADR-0002](../adr/0002-tauri-v2-pure-rust-zero-c-deps.md), OneDoc's Rust bac
 
 ### 1.2 Repository Initialization & Git Hygiene
 
+Use the [separate setup and verification commands](../../onedoc-next/README.md) inside `onedoc-next/` for OneDoc Next. The root commands below cover the original application. For changes to Next, run both sets of checks and use a distinct WebView2 profile and debugging port for each desktop.
+
 ```powershell
 # 1. Configure git blame to ignore historical mechanical formatting commits (LF normalization & cargo fmt baseline)
 git config blame.ignoreRevsFile .git-blame-ignore-revs

@@ -1,0 +1,41 @@
+# OneDoc Next
+
+OneDoc Next is an independent Tauri application for Windows. Start with an empty document or inspect a synthetic water monitoring brief. Select a heading in the outline to jump to its content. The style view summarizes the report preset. Settings shows the three local storage directories. This first desktop shell displays semantic content. Editing, disk saves and Word output are separate steps in the [product requirements](./MVP.md).
+
+## Run a standalone copy
+
+Install Node.js 22.19 or newer (24 recommended), npm, Rust 1.92 or newer with rustfmt and Clippy, MSVC Build Tools with the Windows SDK, and WebView2. Use Windows PowerShell or PowerShell 7. Start in a fresh directory containing this project's source, resources, tests and lockfiles. Exclude `node_modules`, `dist`, `src-tauri/target` and `src-tauri/gen` from the copy. Choose a location without parent npm dependencies and clear inherited module search paths or Cargo target overrides.
+
+```powershell
+npm ci
+npm run verify
+npm run desktop:build
+npm run tauri dev
+```
+
+- `verify` type-checks the frontend and tests, builds with Vite, runs Vitest and the locked Rust tests, and checks rustfmt and Clippy with warnings denied. Run this gate inside this directory even when repository checks pass.
+- `desktop:build` produces `src-tauri/target/release/onedoc-next.exe` without an installer. It builds its frontend from this directory.
+- `tauri dev` uses the local desktop bridge. The development server binds to `http://localhost:1520` with strict port selection. The application can run alongside OneDoc on port 1420. Launch each from its own directory.
+- Check the empty sheet, open `查看示例`, navigate its outline and inspect `样式模板`. Return to the draft and verify that no example text was inserted. Open `设置` to compare the local paths with those of the other app.
+
+## Runtime boundary
+
+The bundle identifier is `com.onedoc.next`. Tauri uses the corresponding application data root, normally `%APPDATA%\com.onedoc.next` on Windows, with `documents`, `templates` and `recovery` subdirectories. The WebView profile also uses this distinct app identity. Startup creates these directories without reading existing user documents, importing old data or launching a model process.
+
+The async [open_workspace](./src-tauri/src/workspace.rs) command accepts no parameters. A blocking worker decodes the embedded [preset](./resources/report.json) and [example](./resources/water.json), validates separate snapshots and prepares the storage paths. The [desktop bridge](./src/desktop.ts) checks the reply `{ paths, document, sample }` before displaying it. A startup error is visible and retryable. Only the sample contains example blocks.
+
+## Native version 1
+
+The [TypeScript schemas](./src/model.ts) and native [document](./src-tauri/src/document.rs), [template](./src-tauri/src/template.rs) and [validation](./src-tauri/src/validation.rs) modules define the wire contract. Use UTF-8 JSON. Decode native bytes with `validation::decode`, then validate the complete typed value before use. Reject other formats and versions, unexpected fields, duplicate members, positional records, nulls and invalid content. Keep unsupported files untouched.
+
+| Kind | Extension | Format | Contents |
+| --- | --- | --- | --- |
+| Document | `.odn` | `onedoc-next.document` | `version: 1`, ID, name, ordered blocks and a complete template snapshot |
+| Style template | `.odnt` | `onedoc-next.template` | `version: 1`, ID, name, base preset, eight groups, review states, numbering and page setup |
+
+The caption lives on the image or table. An empty string means no authored caption text. The first table row is the header. Images carry their own base64-encoded bytes and MIME type. Never persist paths, external links or generated numbers in place of this content. Restyling replaces the snapshot independently of the blocks. A template contains no sample content or media.
+
+- Use 1–64 ASCII letters, digits, underscores or hyphens for IDs. Block IDs are unique within a document. Names including font families contain 1–80 Unicode scalar values, without control characters or surrounding whitespace.
+- A document allows one optional title, three heading levels and up to 10,000 blocks. Lists contain 1–1,000 items. Rectangular tables contain 2–1,000 rows and 1–63 columns. The combined count of blocks, list items and table cells cannot exceed 100,000.
+- Limit UTF-8 text and encoded image data together to 32 MiB, with an 80 MiB JSON input ceiling. Each still PNG or JPEG is limited to 8 MiB of binary data and 16,777,216 pixels. Rust checks the image type, dimensions and pixel decoding.
+- Fonts use 5–72 pt in half-point steps. Heading indentation is 0–72 pt. Paragraph spacing is 0–144 pt per side. Body first-line indentation uses 0–8 characters and line spacing uses a multiplier of 1–3. A4 and Letter accept whole millimeter margins from 0 to 100, leaving at least 50 mm per axis for content.

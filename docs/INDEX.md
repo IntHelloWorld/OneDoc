@@ -11,7 +11,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | Role / Goal | Recommended Starting Point | Coverage |
 | :--- | :--- | :--- |
 | **Explore product features & quick start** | [README.md](../README.md) · [README.zh-CN.md](../README.zh-CN.md) | Product positioning, core capabilities, Windows desktop setup, and verification commands |
-| **Review OneDoc Next product requirements** | [OneDoc Next MVP](../onedoc-next/MVP.md) | Planned standalone desktop app for reusable body styles, AI-assisted drafting and editable Word output |
+| **Run OneDoc Next or review its scope** | [Standalone desktop and contracts](../onedoc-next/README.md) · [MVP requirements](../onedoc-next/MVP.md) | Independent setup, verification, native formats and product requirements |
 | **Onboard as a contributor or AI Agent** | [AGENTS.md](../AGENTS.md) | Engineering invariants (pure Rust, fail-fast, zero dead code, PR discipline), acyclic DAGs, local gates, and Code-to-Doc ownership |
 | **Understand full-stack architecture & persistence** | [OVERVIEW.md](./architecture/OVERVIEW.md) | Layered architecture diagram, 18 Rust modules, Sidecar layout, three-channel preview, disk & `localStorage` layout, Known Limitations |
 | **Work on Zustand state, UI components, or modals** | [FRONTEND_AND_STATE.md](./architecture/FRONTEND_AND_STATE.md) | Zustand 7 slices + domain services, `effectiveStyle`, `HistoryManager`, `assetManager`, render isolation, and `ModalDialog` stack |
@@ -23,7 +23,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | **Modify the 13 Agent tools or `docLinter` rules** | [AGENT_TOOLS_AND_LINTER.md](./specs/AGENT_TOOLS_AND_LINTER.md) | 13 Agent tool contracts (`AUTO-GEN` synced), boolean `isError` bridge, `.od` five-tool optimistic locking/MultiEdit, and 11 `docLinter` rules |
 | **Set up Windows tooling, run tests, or run smoke checks** | [DEVELOPMENT_AND_TESTING.md](./guides/DEVELOPMENT_AND_TESTING.md) | Windows toolchain, `.git-blame-ignore-revs`, `npm run verify`, Vitest/Sidecar/Cargo test matrix, and 12-step desktop smoke checklist |
 | **Add a `DocBlock`, Tauri command, Agent tool, or preset** | [EXTENDING_ONEDOC.md](./guides/EXTENDING_ONEDOC.md) | End-to-end extension checklists backed by compile-time exhaustiveness (`match` / `assertNever` / `Record<OneDocToolName, ToolExecutor>`) |
-| **Review historical design rationale & security baselines** | [docs/adr/README.md](./adr/README.md) | `ADR-0001`–`ADR-0019` preserve the original decisions and record later amendments |
+| **Review historical design rationale & security baselines** | [docs/adr/README.md](./adr/README.md) | `ADR-0001`–`ADR-0020` preserve the original decisions and record later amendments |
 
 ---
 

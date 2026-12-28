@@ -1,0 +1,45 @@
+{
+  "format": "onedoc-next.template",
+  "version": 1,
+  "id": "report",
+  "name": "研究报告",
+  "base": "report",
+  "groups": {
+    "title": { "cjk": "黑体", "latin": "Arial", "sizePt": 20, "bold": true, "align": "center" },
+    "heading1": {
+      "font": { "cjk": "黑体", "latin": "Arial", "sizePt": 16, "bold": true, "align": "left" },
+      "indentPt": 0, "beforePt": 18, "afterPt": 8
+    },
+    "heading2": {
+      "font": { "cjk": "黑体", "latin": "Arial", "sizePt": 14, "bold": true, "align": "left" },
+      "indentPt": 0, "beforePt": 12, "afterPt": 6
+    },
+    "heading3": {
+      "font": { "cjk": "宋体", "latin": "Times New Roman", "sizePt": 12, "bold": true, "align": "left" },
+      "indentPt": 0, "beforePt": 8, "afterPt": 4
+    },
+    "body": {
+      "font": { "cjk": "宋体", "latin": "Times New Roman", "sizePt": 12, "bold": false, "align": "justify" },
+      "firstLineChars": 2, "lineSpacing": 1.5, "beforePt": 0, "afterPt": 6
+    },
+    "table": {
+      "header": { "cjk": "黑体", "latin": "Arial", "sizePt": 11, "bold": true, "align": "center" },
+      "cell": { "cjk": "宋体", "latin": "Times New Roman", "sizePt": 10.5, "bold": false, "align": "center" },
+      "border": "grid"
+    },
+    "figureCaption": { "cjk": "宋体", "latin": "Times New Roman", "sizePt": 10.5, "bold": false, "align": "center" },
+    "tableCaption": { "cjk": "黑体", "latin": "Arial", "sizePt": 11, "bold": true, "align": "center" }
+  },
+  "review": {
+    "title": "pending",
+    "heading1": "pending",
+    "heading2": "pending",
+    "heading3": "pending",
+    "body": "pending",
+    "table": "pending",
+    "figureCaption": "pending",
+    "tableCaption": "pending"
+  },
+  "numbering": { "headings": "decimal", "figures": true, "tables": true },
+  "page": { "paper": "a4", "topMm": 25, "rightMm": 25, "bottomMm": 25, "leftMm": 25 }
+}

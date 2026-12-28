@@ -32,6 +32,7 @@ This directory stores OneDoc's architectural, formatting, and security trade-off
 | **ADR-0017** | [0017-multi-body-writing.md](./0017-multi-body-writing.md) | Independent writing on both sides of fixed instructions | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
 | **ADR-0018** | [0018-repeatable-form-rows.md](./0018-repeatable-form-rows.md) | Independent data rows inside a fixed form | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
 | **ADR-0019** | [0019-hybrid-template-authoring.md](./0019-hybrid-template-authoring.md) | Select writing regions before conversion and preserve checked fixed Word content | Accepted | [TEMPLATE_AUTHORING.md](../specs/TEMPLATE_AUTHORING.md) |
+| **ADR-0020** | [0020-onedoc-next-isolation.md](./0020-onedoc-next-isolation.md) | Independent OneDoc Next desktop and versioned snapshots | Accepted | [OneDoc Next](../../onedoc-next/README.md) |
 
 ---
 
