@@ -18,15 +18,16 @@ Follow the [Epic verification and exit criteria](./EPIC.md#verification-and-exit
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Trace a new empty document through the chosen template, editor and preview before adding paste and persistence.
-- **Decisions** — See the [product boundaries](../../../onedoc-next/MVP.md#8-boundaries).
+- **Claimant / Session** — Codex / E16
+- **Claimed At** — 2026-12-28T18:31:58.1315609+08:00
+- **Branch / Base SHA / Worktree** — main / 2d7eba1 / E:/Projects/OneDoc
+- **Modified / Uncommitted** — None. Task branch retired after publication.
+- **Last Green Command** — npm run verify in both projects, followed by npm run verify -- --reuse on main and live desktop checks.
+- **Blocker** — None
+- **Next First Action** — Add reviewed model proposals in E16-T05 without changing the manual editing path.
+- **Decisions** — Save the effective template and original image in a versioned local document. A template update needs an explicit reapplication. Validate IDs and revisions inside the library lock on each bounded Windows replacement attempt.
 
 ## 进度日志（追加写）
 
 - `2026-12-28` — Defined scope and acceptance for A4. Planning only.
+- `2026-12-28` — `2d7eba1 [feat] Edit and reopen local drafts with inline images and reusable styles`. A4 passed on a fresh desktop and after restart. Fourteen ordered blocks, text including whitespace, pasted markup and embedded image bytes survived a library update and removal of the source image. Word matched five preview pages at 144 dpi. Failed replacement, unsaved close, keyboard history, malformed image and stale updates passed. Both verification gates and independent review passed.
