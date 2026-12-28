@@ -6,7 +6,7 @@ import report from "../../resources/report.json";
 import brief from "../../resources/brief.json";
 import water from "../../resources/water.json";
 import { Library } from "../App";
-import { renderWord, type Workspace } from "../desktop";
+import { copyProblem, copyWord, exportDocx, renderWord, type Workspace } from "../desktop";
 import { documentSchema, templateSchema } from "../model";
 import { useWordPreview } from "../WordPreview";
 
@@ -193,4 +193,135 @@ it("preserves the last good template and page until replacements paint", async (
   click("刷新预览");
   await screen.findByText("预览已更新");
   expect(screen.queryByLabelText("Word 预览第 2 页")).toBeNull();
+});
+
+function writingBody() {
+  const blocks: typeof sample.blocks = [
+    { type: "heading", id: "earlier", level: 1, text: "监测概况" },
+    { type: "heading", id: "second", level: 1, text: "结果对比" },
+    { type: "paragraph", id: "p", text: "比较记录" },
+    { type: "table", id: "tbl", caption: "采样", rows: [["指标", "读数"], ["pH", "7.3"]] },
+    sample.blocks.find(block => block.type === "image")!,
+  ];
+  return { ...workspace, document: { ...workspace.document, blocks } };
+}
+const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
+
+it("exports only a current painted revision, with independent cancellation, failure and retry", async () => {
+  let painted!: () => void;
+  paint.mockImplementationOnce(() => new Promise<void>(resolve => { painted = resolve; }));
+  bridge.mockResolvedValueOnce(print)
+    .mockResolvedValueOnce({ status: "cancelled" })
+    .mockRejectedValueOnce("文件已被其他程序修改")
+    .mockResolvedValueOnce({ status: "saved", path: "D:\\文稿\\检验.docx" });
+  render(<Library workspace={writingBody()} />);
+  click("预览并导出");
+  await waitFor(() => expect(paint).toHaveBeenCalled());
+  expect(button("导出 DOCX").disabled).toBe(true);
+  expect(button("带格式复制").disabled).toBe(true);
+  await act(async () => painted());
+  expect(button("导出 DOCX").disabled).toBe(false);
+  click("导出 DOCX");
+  await screen.findByText("已取消导出。");
+  click("导出 DOCX");
+  await screen.findByText("文件已被其他程序修改");
+  click("导出 DOCX");
+  await screen.findByText("已导出至 D:\\文稿\\检验.docx");
+  expect(bridge.mock.calls.map(([cmd]) => cmd)).toEqual(["render_word", "export_docx", "export_docx", "export_docx"]);
+  const printed = bridge.mock.calls[0][1];
+  for (const [, args] of bridge.mock.calls.slice(1)) expect(args).toEqual({ ...printed, previewDocx: print.docx });
+  choose("brief");
+  expect(button("导出 DOCX").disabled).toBe(true);
+  expect(button("带格式复制").disabled).toBe(true);
+  expect(screen.queryByText(/已导出至/)).toBeNull();
+  bridge.mockRejectedValueOnce("排版失败");
+  click("刷新预览");
+  await screen.findByText("排版失败");
+  expect(button("导出 DOCX").disabled).toBe(true);
+  click("编辑正文");
+  expect((screen.getByLabelText("正文 3") as HTMLTextAreaElement).value).toBe("比较记录");
+});
+
+it("prevents refresh and both delivery actions after undoing the last content in the preview", async () => {
+  bridge.mockResolvedValue(print);
+  render(<Library workspace={workspace} />);
+  click("粘贴");
+  fireEvent.change(screen.getByLabelText("待粘贴内容"), { target: { value: "水质观测" } });
+  click("插入正文");
+  click("预览并导出");
+  await screen.findByText("预览已更新");
+  fireEvent.keyDown(document, { key: "z", ctrlKey: true });
+  expect(screen.getByRole("alert").textContent).toContain("正文为空");
+  for (const label of ["刷新预览", "导出 DOCX", "带格式复制"]) {
+    expect(button(label).disabled).toBe(true);
+  }
+  expect(bridge).toHaveBeenCalledTimes(1);
+  click("编辑正文");
+  expect(screen.getByText("空白文档")).toBeTruthy();
+});
+
+it("reviews the inclusive block range and original numbers before requesting native Word copy", async () => {
+  bridge.mockResolvedValueOnce(print).mockResolvedValueOnce({ blocks: 3 });
+  render(<Library workspace={writingBody()} />);
+  click("选择第 4 个内容块");
+  click("选择第 2 个内容块");
+  click("预览并复制");
+  await screen.findByText("预览已更新");
+  const review = button(/^带格式复制/);
+  fireEvent.click(review);
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.textContent).toContain("保留源格式");
+  expect(dialog.textContent).toContain("第 2 至 4 块");
+  expect(dialog.textContent).toContain("2 结果对比");
+  expect(dialog.textContent).toContain("表 1");
+  expect(dialog.querySelectorAll("li")).toHaveLength(3);
+  click("取消");
+  expect(bridge).toHaveBeenCalledTimes(1);
+  fireEvent.click(review);
+  click("复制到剪贴板");
+  await screen.findByText(/已复制 3 个内容块/);
+  expect(bridge.mock.calls[1]).toEqual(["copy_word", {
+    ...bridge.mock.calls[0][1], previewDocx: print.docx, first: 1, last: 3,
+  }]);
+  expect(bridge).toHaveBeenCalledTimes(2);
+});
+
+it("explains how to select blocks or deliver an image without a partial copy", async () => {
+  bridge.mockResolvedValueOnce(print);
+  render(<Library workspace={writingBody()} />);
+  click("Word 预览");
+  await screen.findByText("预览已更新");
+  click("带格式复制");
+  expect(screen.getByRole("alert").textContent).toContain("块号");
+  click("返回正文选择");
+  click("选择第 3 个内容块");
+  click("选择第 5 个内容块");
+  click("预览并复制");
+  await waitFor(() => expect(button(/^带格式复制/).disabled).toBe(false));
+  fireEvent.click(button(/^带格式复制/));
+  expect(screen.getByRole("alert").textContent).toContain("导出 DOCX");
+  expect(screen.queryByText("复制到剪贴板")).toBeNull();
+  expect(bridge).toHaveBeenCalledTimes(1);
+});
+
+it("guards delivery payloads and rejects ambiguous success or partial clipboard receipts", async () => {
+  const source = writingBody().document;
+  for (const range of [
+    { first: -1, last: 1 }, { first: 2, last: 1 }, { first: 2.5, last: 3 }, { first: 1, last: 8 }, { first: 1, last: 4 },
+  ]) {
+    expect(copyProblem(source, range)).toBeTruthy();
+    await expect(copyWord(source, print, range)).rejects.toThrow();
+  }
+  await expect(exportDocx({ ...source, blocks: [] }, print)).rejects.toThrow();
+  await expect(exportDocx(source, { ...print, docx: print.pdf })).rejects.toThrow();
+  expect(bridge).not.toHaveBeenCalled();
+  for (const reply of [
+    null, { status: "cancelled", path: "D:\\file.docx" }, { status: "saved", path: "relative.docx" },
+    { status: "saved", path: "D:\\file.docm" }, { status: "saved", path: "D:\\file.docx", another: true },
+  ]) {
+    bridge.mockResolvedValueOnce(reply);
+    await expect(exportDocx(source, print)).rejects.toThrow("导出结果");
+  }
+  bridge.mockResolvedValueOnce({ blocks: 1 });
+  await expect(copyWord(source, print, { first: 1, last: 3 })).rejects.toThrow("整个选区");
 });

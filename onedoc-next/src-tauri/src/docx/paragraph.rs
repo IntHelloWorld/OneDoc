@@ -2,8 +2,10 @@ use super::WORD_NS;
 use crate::template::{Alignment, Font, Groups, Heading};
 use quick_xml::escape::escape;
 use std::fmt::Write;
+use std::hash::{BuildHasher, RandomState};
 
 pub(super) struct Format {
+    scope: String,
     style: &'static str,
     name: &'static str,
     layout: String,
@@ -33,7 +35,7 @@ struct Layout {
 }
 
 impl Layout {
-    fn xml(&self, alignment: Alignment) -> String {
+    fn xml(&self, alignment: Alignment, clipboard: bool) -> String {
         let align = match alignment {
             Alignment::Left => "left",
             Alignment::Right => "right",
@@ -44,6 +46,12 @@ impl Layout {
         let after = u32::from(self.after) * 20;
         let line = self.line.unwrap_or(240);
         let keep = u8::from(self.keep_next);
+        // A zero numId explicitly suppresses automatic list numbering.
+        let numbering = if clipboard {
+            r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#
+        } else {
+            ""
+        };
         let left = self.left;
         let indent = if self.hanging > 0 {
             format!(r#"w:hanging="{}""#, self.hanging)
@@ -51,7 +59,7 @@ impl Layout {
             format!(r#"w:firstLine="{}""#, self.first_line)
         };
         let mut xml = format!(
-            r#"<w:keepNext w:val="{keep}"/><w:keepLines w:val="{keep}"/><w:snapToGrid w:val="0"/><w:spacing w:before="{before}" w:after="{after}" w:line="{line}" w:lineRule="auto"/><w:ind w:left="{left}" w:right="0" {indent}/><w:jc w:val="{align}"/>"#,
+            r#"<w:keepNext w:val="{keep}"/><w:keepLines w:val="{keep}"/>{numbering}<w:snapToGrid w:val="0"/><w:spacing w:before="{before}" w:after="{after}" w:line="{line}" w:lineRule="auto"/><w:ind w:left="{left}" w:right="0" {indent}/><w:jc w:val="{align}"/>"#,
         );
         if let Some(level) = self.outline {
             write!(xml, r#"<w:outlineLvl w:val="{level}"/>"#).unwrap();
@@ -61,17 +69,31 @@ impl Layout {
 }
 
 impl Format {
-    fn new(style: &'static str, name: &'static str, font: &Font, layout: Layout) -> Self {
+    fn new(
+        scope: &str,
+        style: &'static str,
+        name: &'static str,
+        font: &Font,
+        layout: Layout,
+    ) -> Self {
         Self {
+            scope: scope.to_owned(),
             style,
             name,
-            layout: layout.xml(font.align),
+            layout: layout.xml(font.align, !scope.is_empty()),
             run: run_format(font),
         }
     }
 
-    fn heading(style: &'static str, name: &'static str, heading: &Heading, level: u8) -> Self {
+    fn heading(
+        scope: &str,
+        style: &'static str,
+        name: &'static str,
+        heading: &Heading,
+        level: u8,
+    ) -> Self {
         Self::new(
+            scope,
             style,
             name,
             &heading.font,
@@ -88,23 +110,35 @@ impl Format {
 
     fn definition(&self, xml: &mut String) {
         let Self {
+            scope,
             style,
             name,
             layout,
             run,
         } = self;
-        write!(xml, r#"<w:style w:type="paragraph" w:styleId="{style}"><w:name w:val="{name}"/><w:basedOn w:val="Normal"/><w:next w:val="NextBody"/><w:qFormat/><w:pPr>{layout}</w:pPr>{run}</w:style>"#).unwrap();
+        if scope.is_empty() {
+            write!(xml, r#"<w:style w:type="paragraph" w:styleId="{style}"><w:name w:val="{name}"/><w:basedOn w:val="Normal"/><w:next w:val="NextBody"/><w:qFormat/>"#).unwrap();
+        } else {
+            // Word merges pasted styles by name. Keep these styles independent
+            // of Normal, the built-in headings and earlier OneDoc pastes.
+            write!(xml, r#"<w:style w:type="paragraph" w:customStyle="1" w:styleId="{scope}{style}"><w:name w:val="{scope} {name}"/><w:next w:val="{scope}NextBody"/>"#).unwrap();
+        }
+        write!(xml, r#"<w:pPr>{layout}</w:pPr>{run}</w:style>"#).unwrap();
     }
 
     pub fn paragraph(&self, xml: &mut String, label: &str, text: &str) {
         // Direct formatting keeps source typography when pasted into a document
         // with different definitions for built-in heading styles.
         let Self {
-            style, layout, run, ..
+            scope,
+            style,
+            layout,
+            run,
+            ..
         } = self;
         write!(
             xml,
-            r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>{layout}{run}</w:pPr>"#
+            r#"<w:p><w:pPr><w:pStyle w:val="{scope}{style}"/>{layout}{run}</w:pPr>"#
         )
         .unwrap();
         if !label.is_empty() {
@@ -157,10 +191,17 @@ pub(super) struct Formats {
     pub cell: Format,
     pub figure_caption: Format,
     pub table_caption: Format,
+    pub table_style: Option<String>,
 }
 
 impl Formats {
-    pub fn new(groups: &Groups) -> Self {
+    pub fn new(groups: &Groups, clipboard: bool) -> Self {
+        let scope = if clipboard {
+            format!("OD{:016X}", RandomState::new().hash_one(()))
+        } else {
+            String::new()
+        };
+        let format = |style, name, font, layout| Format::new(&scope, style, name, font, layout);
         let body = &groups.body;
         let em = (body.font.size_pt * 20.0).round() as u16;
         let body_layout = || Layout {
@@ -175,7 +216,8 @@ impl Formats {
             ..Layout::default()
         };
         Self {
-            title: Format::new(
+            table_style: clipboard.then(|| format!("{scope}Grid")),
+            title: format(
                 "NextTitle",
                 "OneDoc Title",
                 &groups.title,
@@ -186,11 +228,11 @@ impl Formats {
                 },
             ),
             headings: [
-                Format::heading("Heading1", "heading 1", &groups.heading1, 0),
-                Format::heading("Heading2", "heading 2", &groups.heading2, 1),
-                Format::heading("Heading3", "heading 3", &groups.heading3, 2),
+                Format::heading(&scope, "Heading1", "heading 1", &groups.heading1, 0),
+                Format::heading(&scope, "Heading2", "heading 2", &groups.heading2, 1),
+                Format::heading(&scope, "Heading3", "heading 3", &groups.heading3, 2),
             ],
-            body: Format::new(
+            body: format(
                 "NextBody",
                 "OneDoc Body",
                 &body.font,
@@ -199,7 +241,7 @@ impl Formats {
                     ..body_layout()
                 },
             ),
-            list: Format::new(
+            list: format(
                 "NextList",
                 "OneDoc List",
                 &body.font,
@@ -209,19 +251,19 @@ impl Formats {
                     ..body_layout()
                 },
             ),
-            header: Format::new(
+            header: format(
                 "NextHeader",
                 "OneDoc Table Header",
                 &groups.table.header,
                 cell_layout(),
             ),
-            cell: Format::new(
+            cell: format(
                 "NextCell",
                 "OneDoc Table Cell",
                 &groups.table.cell,
                 cell_layout(),
             ),
-            figure_caption: Format::new(
+            figure_caption: format(
                 "NextFigureCaption",
                 "OneDoc Figure Caption",
                 &groups.figure_caption,
@@ -231,7 +273,7 @@ impl Formats {
                     ..Layout::default()
                 },
             ),
-            table_caption: Format::new(
+            table_caption: format(
                 "NextTableCaption",
                 "OneDoc Table Caption",
                 &groups.table_caption,
@@ -262,6 +304,13 @@ impl Formats {
             &self.table_caption,
         ] {
             format.definition(&mut xml);
+        }
+        // Word can inherit the destination's table spacing and omit run
+        // attributes equal to the source defaults during Keep Source Formatting.
+        // Carry the data cell font on the private grid as well as on the runs.
+        if let Some(id) = &self.table_style {
+            let run = &self.cell.run;
+            write!(xml, r#"<w:style w:type="table" w:customStyle="1" w:styleId="{id}"><w:name w:val="{id} Regular Table"/><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>{run}</w:style>"#).unwrap();
         }
         xml.push_str("</w:styles>");
         xml

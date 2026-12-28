@@ -3,6 +3,7 @@
 mod document;
 mod documents;
 mod docx;
+mod export;
 mod provider;
 mod render;
 mod storage;
@@ -16,6 +17,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             workspace::open_workspace,
             render::render_word,
+            render::copy_word,
+            export::export_docx,
             templates::list_templates,
             templates::save_template,
             documents::list_documents,

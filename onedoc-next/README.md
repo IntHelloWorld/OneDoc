@@ -84,6 +84,26 @@ Headings use native outline levels. Calculated heading, list and caption labels 
 
 Desktop Word and Windows PowerShell 5.1 are required for live pagination. The bundled [STA worker](./src-tauri/src/render/word.ps1) opens only the app's private temporary DOCX, read-only, with macros disabled and no recent-file entry. Requests are serialized within the app. The worker verifies a new hidden Word process, checks ownership before quitting and leaves global Word options unchanged. Its 45-second watchdog holds the verified process handle. The app limits the worker to 75 seconds and removes the temporary job directory on completion or failure. Unavailable Word errors start with `[WORD_UNAVAILABLE]`. Automated tests use a controlled print callback. Live verification must compare the returned pair on the same Word installation.
 
+## Delivering work to Word
+
+Open an editable draft with at least one block. Choose `预览并导出` or `Word 预览`. After a change, choose `刷新预览` and check the updated page. [Delivery controls](./src/WordDelivery.tsx) require a current, successfully displayed Word preview. The built-in sample and template editor are for review only. Saving the editable source in the local library remains a separate action.
+
+### Export a complete document
+
+Choose `导出 DOCX`, then select a local drive and filename in the Windows dialog. The [native export command](./src-tauri/src/export/mod.rs) accepts `export_docx({ documentJson, previewDocx })` and returns `{ status: "saved", path }` or `{ status: "cancelled" }`. It validates the snapshot, compiles the full DOCX again and requires byte equality with the base64 preview package before asking for a destination. The WebView cannot supply a path.
+
+Use a new filename for an existing Word original, a file edited in Word or any unrecognized file. Replacement requires a separate confirmation naming the destination. The [file writer](./src-tauri/src/export/destination.rs) checks for a regular, unlinked file, a matching v1 ZIP inventory and an intact package checksum. The checksum detects accidental changes and does not authenticate the author. Network paths, reparse points and packages over 128 MiB are unsupported.
+
+The writer syncs a temporary file beside the destination, then publishes it by rename. New files use a no-clobber operation. For replacement the writer rechecks the original file identity and digest after confirmation. Windows requires releasing the destination handle before replacement, so avoid concurrent changes during that final step. An export error leaves the draft editable. Close programs holding the file or choose a new name and retry.
+
+### Copy a passage
+
+Click the first and last block numbers in the editor. Choose `预览并复制`, then `带格式复制`. Verify the range and labels and choose `复制到剪贴板`. Wait for confirmation before using the clipboard. Paste into a blank paragraph in Word with **Keep Source Formatting**. Use DOCX export for pictures and their captions, or to preserve the entire page layout.
+
+The [copy command](./src-tauri/src/render/mod.rs) takes `copy_word({ documentJson, previewDocx, first, last })` with inclusive zero-based block indices. It checks the complete source and print, rejects unsupported selections in full and builds a temporary Word fragment. The compiler computes visible labels in the original document context and applies direct formatting with separate style names. The worker copies the range without the closing section mark. It checks for clipboard changes before copying and verifies RTF and Unicode text availability across Word shutdown before returning `{ blocks }`.
+
+Visible labels are editable text. Reorder content in OneDoc to recalculate them. The receiving document controls section geometry, available fonts and paste options. Word can map paragraph styles to the destination's Normal style while preserving direct formatting. Check line breaks, table spacing and style names in the destination.
+
 ## Native version 1
 
 The [TypeScript schemas](./src/model.ts) and native [document](./src-tauri/src/document.rs), [template](./src-tauri/src/template.rs) and [validation](./src-tauri/src/validation.rs) modules define the wire contract. Use UTF-8 JSON. Decode native bytes with `validation::decode`, then validate the complete typed value before use. Reject other formats and versions, unexpected fields, duplicate members, positional records, nulls and invalid content. Keep unsupported files untouched.

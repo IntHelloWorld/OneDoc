@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { renderWord, type WordPrint } from "./desktop";
 import type { Document } from "./model";
+import { useDelivery, type DeliveryTarget } from "./WordDelivery";
 import "./word-preview.css";
 
 type Snapshot = { source: Document; print: WordPrint; serial: number };
@@ -174,14 +175,21 @@ const notices = {
   stale: "排版已过期", unavailable: "Word 不可用", failed: "刷新失败",
 };
 
-export function WordPreview({ preview, disabled = false }: { preview: Preview; disabled?: boolean }) {
+export function WordPreview({ preview, disabled = false, delivery }: {
+  preview: Preview; disabled?: boolean; delivery?: DeliveryTarget;
+}) {
   const { snapshot, candidate, refresh, message } = preview;
   const [broken, setBroken] = useState<number>();
+  const [painted, setPainted] = useState<number>();
   const phase = snapshot && broken === snapshot.serial && preview.phase === "ready"
     ? "failed" : preview.phase;
+  const emptyDraft = delivery?.document.blocks.length === 0;
   const busy = phase === "rendering";
   const warning = phase === "stale" || phase === "unavailable" || phase === "failed";
   const fonts = snapshot?.print.missingFonts;
+  const { buttons, feedback } = useDelivery(delivery, snapshot,
+    !emptyDraft && !disabled && phase === "ready" && painted === snapshot?.serial,
+  );
   return <section className="word-preview" data-phase={phase} aria-label="Word 页面">
     <div className="word-status">
       <span role="status">
@@ -193,9 +201,12 @@ export function WordPreview({ preview, disabled = false }: { preview: Preview; d
       {snapshot && <span className="print-source">
         {phase !== "ready" && "上次预览 · "}{snapshot.source.template.name}
       </span>}
-      <button data-action="refresh" className="primary" disabled={busy || disabled}
+      <button data-action="refresh" className={delivery ? "secondary" : "primary"} disabled={emptyDraft || busy || disabled}
         onClick={() => void refresh()}><RefreshCw size={15} />刷新预览</button>
+      {buttons}
     </div>
+    {feedback}
+    {emptyDraft && <p className="word-warning" role="alert">正文为空，请返回「编辑正文」添加内容。</p>}
     {message && <p className="word-warning" role="alert">{message}</p>}
     {fonts && fonts.length > 0 && <p className="word-warning" role="alert">
       {phase === "ready" ? "缺少字体" : "上次预览缺少字体"} {fonts.join("、")}。Word 可能会替换字体，请安装或更换后刷新。
@@ -203,13 +214,14 @@ export function WordPreview({ preview, disabled = false }: { preview: Preview; d
     {[snapshot, candidate].map(sheet => sheet && (
       <div key={sheet.serial} style={{ display: sheet === candidate ? "none" : "contents" }}>
         <PdfPage pdf={sheet.print.pdf} onResult={error => {
+          if (!error) setPainted(sheet.serial);
           if (sheet === candidate) preview.complete(sheet, error);
           else if (error) setBroken(sheet.serial);
           else if (sheet.serial === broken) setBroken(undefined);
         }} />
       </div>
     ))}
-    {!snapshot && <div className="word-empty">
+    {!snapshot && !emptyDraft && <div className="word-empty">
           {busy ? <LoaderCircle className="spin" size={34} /> : <FileSearch size={36} />}
           <strong>{busy ? "正在生成 Word 页面…" : "在这里检查 Word 排版"}</strong>
           {!busy && <p>点击“刷新预览”，使用本机 Microsoft Word 查看分页与格式。</p>}

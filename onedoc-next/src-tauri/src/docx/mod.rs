@@ -4,9 +4,12 @@ mod paragraph;
 use crate::document::{DocBlock, Document};
 use crate::template::{Border, Page, Paper};
 use crate::validation::{CheckedImage, ImageMime};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use paragraph::Formats;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{Cursor, Write};
+use std::ops::Range;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
@@ -53,7 +56,15 @@ impl Geometry {
 }
 
 fn table(xml: &mut String, rows: &[Vec<String>], border: Border, width: u32, formats: &Formats) {
-    write!(xml, r#"<w:tbl><w:tblPr><w:tblW w:w="{width}" w:type="dxa"/><w:jc w:val="center"/><w:tblBorders>"#).unwrap();
+    xml.push_str("<w:tbl><w:tblPr>");
+    if let Some(id) = &formats.table_style {
+        write!(xml, r#"<w:tblStyle w:val="{id}"/>"#).unwrap();
+    }
+    write!(
+        xml,
+        r#"<w:tblW w:w="{width}" w:type="dxa"/><w:jc w:val="center"/><w:tblBorders>"#
+    )
+    .unwrap();
     for edge in ["top", "left", "bottom", "right", "insideH", "insideV"] {
         let visible = match border {
             Border::Grid => true,
@@ -133,10 +144,43 @@ impl Package {
 }
 
 pub fn compile(document: &Document) -> Result<Vec<u8>, String> {
+    assemble(document, &document.validated_images()?, None)
+}
+
+pub fn compile_for_copy(
+    document: &Document,
+    preview_docx: &str,
+    first: usize,
+    last: usize,
+) -> Result<Vec<u8>, String> {
+    if first > last || last >= document.blocks.len() {
+        return Err("请选择连续的完整内容块。".into());
+    }
+    let range = first..last + 1;
+    if document.blocks[range.clone()]
+        .iter()
+        .any(|block| matches!(block, DocBlock::Image { .. }))
+    {
+        return Err("选区包含图片，请改用 DOCX 导出以保留图片和图注。".into());
+    }
+    // Validate the entire source, including content outside the selection.
+    // Only locally compiled bytes can ever reach the Word worker.
     let images = document.validated_images()?;
+    if STANDARD.encode(assemble(document, &images, None)?) != preview_docx {
+        return Err("预览已过期，请刷新预览后再复制。".into());
+    }
+    assemble(document, &images, Some(range))
+}
+
+fn assemble(
+    document: &Document,
+    images: &HashMap<&str, CheckedImage>,
+    selection: Option<Range<usize>>,
+) -> Result<Vec<u8>, String> {
     let template = &document.template;
     let page = Geometry::new(&template.page);
-    let formats = Formats::new(&template.groups);
+    let clipboard = selection.is_some();
+    let formats = Formats::new(&template.groups, clipboard);
     let labels = numbering::labels(&document.blocks, &template.numbering);
     let mut package = Package(ZipWriter::new(Cursor::new(Vec::new())));
     let root = format!(
@@ -154,11 +198,13 @@ pub fn compile(document: &Document) -> Result<Vec<u8>, String> {
     );
     let mut image_number = 0;
     let mut last_table = false;
-    for (block, label) in document.blocks.iter().zip(labels) {
+    for index in selection.unwrap_or(0..document.blocks.len()) {
+        let block = &document.blocks[index];
+        let label = &labels[index];
         match block {
             DocBlock::Title { text, .. } => formats.title.paragraph(&mut xml, "", text),
             DocBlock::Heading { level, text, .. } => {
-                formats.headings[usize::from(*level) - 1].paragraph(&mut xml, &label, text);
+                formats.headings[usize::from(*level) - 1].paragraph(&mut xml, label, text);
             }
             DocBlock::Paragraph { text, .. } => formats.body.paragraph(&mut xml, "", text),
             DocBlock::List { ordered, items, .. } => {
@@ -173,7 +219,7 @@ pub fn compile(document: &Document) -> Result<Vec<u8>, String> {
             }
             DocBlock::Table { rows, caption, .. } => {
                 if !caption.is_empty() || !label.is_empty() {
-                    formats.table_caption.paragraph(&mut xml, &label, caption);
+                    formats.table_caption.paragraph(&mut xml, label, caption);
                 } else if last_table {
                     // Word combines adjacent tables without an intervening paragraph.
                     xml.push_str("<w:p/>");
@@ -201,25 +247,58 @@ pub fn compile(document: &Document) -> Result<Vec<u8>, String> {
                 let show = !caption.is_empty() || !label.is_empty();
                 figure(&mut xml, image_number, image, &page, show);
                 if show {
-                    formats.figure_caption.paragraph(&mut xml, &label, caption);
+                    formats.figure_caption.paragraph(&mut xml, label, caption);
                 }
             }
         }
         last_table = matches!(block, DocBlock::Table { .. });
     }
-    if last_table || document.blocks.is_empty() {
+    // Word's final paragraph mark carries section formatting. In a fragment,
+    // give the worker a separate, empty terminal paragraph to exclude.
+    if clipboard || last_table || document.blocks.is_empty() {
         xml.push_str("<w:p/>");
     }
-    xml.push_str(&page.section);
+    if !clipboard {
+        xml.push_str(&page.section);
+    }
     xml.push_str("</w:body></w:document>");
     rels.push_str("</Relationships>");
     package.add("word/document.xml", xml.as_bytes())?;
     package.add("word/_rels/document.xml.rels", rels.as_bytes())?;
-    package
+    package.0.set_comment(format!("{EXPORT_TAG}{:064}", 0));
+    let mut bytes = package
         .0
         .finish()
         .map(Cursor::into_inner)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let at = bytes.len() - COMMENT_BYTES;
+    let comment = export_comment(&bytes[..at]);
+    bytes[at..].copy_from_slice(comment.as_bytes());
+    Ok(bytes)
+}
+
+// The ZIP comment covers the complete archive through the end-of-central-directory
+// length field. A Word resave or an external edit requires a new export name.
+// The checksum detects changed outputs. The native picker and confirmation own
+// authorization, and the export boundary checks the package separately.
+const EXPORT_TAG: &str = "OneDoc Next DOCX v1 ";
+const COMMENT_BYTES: usize = EXPORT_TAG.len() + 64;
+const EOCD_BYTES: usize = 22;
+
+fn export_comment(prefix: &[u8]) -> String {
+    format!("{EXPORT_TAG}{}", crate::storage::revision(prefix))
+}
+
+pub fn unchanged_export(bytes: &[u8]) -> bool {
+    let Some(end) = bytes.len().checked_sub(COMMENT_BYTES + EOCD_BYTES) else {
+        return false;
+    };
+    let at = end + EOCD_BYTES;
+    bytes.starts_with(b"PK\x03\x04")
+        && bytes[end..].starts_with(b"PK\x05\x06")
+        && bytes[at - 2..at] == (COMMENT_BYTES as u16).to_le_bytes()
+        && bytes[at..].starts_with(EXPORT_TAG.as_bytes())
+        && bytes[at..] == *export_comment(&bytes[..at]).as_bytes()
 }
 
 #[cfg(test)]

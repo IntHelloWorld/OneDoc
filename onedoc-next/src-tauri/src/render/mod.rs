@@ -2,12 +2,13 @@ use crate::document::Document;
 use crate::template::Groups;
 use crate::{docx, validation};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Mutex;
+use tauri::ipc::{InvokeBody, Request};
 use tauri::Manager;
 
 static WORD_SESSION: Mutex<()> = Mutex::new(());
@@ -19,6 +20,11 @@ pub struct Preview {
     docx: String,
     pdf: String,
     missing_fonts: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct Copied {
+    blocks: usize,
 }
 
 fn family(name: &str) -> String {
@@ -67,13 +73,34 @@ fn worker_error(exit: Option<i32>) -> String {
         Some(14) => "无法确认 Word 已安全退出，请检查是否有窗口正在使用此实例。",
         Some(15) => "Word 排版超时，请检查 Word 是否响应后重试。",
         Some(16) => "无法读取 Word 可用字体，请重试。",
-        _ => "Word 预览进程异常退出。",
+        Some(17) => "Word 无法完整复制选区，请重试或改用 DOCX 导出。",
+        Some(18) => "无法确认剪贴板保留了 Word 格式，请重试或改用 DOCX 导出。",
+        Some(19) => "剪贴板内容已变化，已取消复制。请确认后重试。",
+        _ => "Word 进程异常退出。",
     }
     .into()
 }
 
 #[cfg(windows)]
-fn print(root: &Path) -> Result<(), String> {
+fn clipboard_sequence() -> Result<u32, String> {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetClipboardSequenceNumber() -> u32;
+    }
+    // SAFETY: this user32 function has no arguments or pointer preconditions.
+    match unsafe { GetClipboardSequenceNumber() } {
+        0 => Err(worker_error(Some(17))),
+        sequence => Ok(sequence),
+    }
+}
+
+#[cfg(not(windows))]
+fn clipboard_sequence() -> Result<u32, String> {
+    Err(worker_error(Some(10)))
+}
+
+#[cfg(windows)]
+fn run_word(root: &Path, copy_sequence: Option<u32>) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
@@ -89,7 +116,12 @@ fn print(root: &Path) -> Result<(), String> {
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
         .collect();
-    let mut child = Command::new(executable)
+    let mut command = Command::new(executable);
+    match copy_sequence {
+        Some(sequence) => command.env("ONEDOC_NEXT_COPY_SEQUENCE", sequence.to_string()),
+        None => command.env_remove("ONEDOC_NEXT_COPY_SEQUENCE"),
+    };
+    let mut child = command
         .creation_flags(0x08000000)
         .args([
             "-NoLogo",
@@ -119,10 +151,12 @@ fn print(root: &Path) -> Result<(), String> {
                 // owns the verified Word handle and never looks up a PID to kill.
                 child
                     .kill()
-                    .map_err(|e| format!("无法终止预览进程（{e}）"))?;
-                child.wait().map_err(|e| format!("预览进程未退出（{e}）"))?;
+                    .map_err(|e| format!("无法终止 Word 工作进程（{e}）"))?;
+                child
+                    .wait()
+                    .map_err(|e| format!("Word 工作进程未退出（{e}）"))?;
                 return Err(match outcome {
-                    Err(e) => format!("无法读取预览进程状态（{e}）"),
+                    Err(e) => format!("无法读取 Word 工作进程状态（{e}）"),
                     Ok(_) => worker_error(Some(15)),
                 });
             }
@@ -131,7 +165,7 @@ fn print(root: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn print(_root: &Path) -> Result<(), String> {
+fn run_word(_root: &Path, _copy_sequence: Option<u32>) -> Result<(), String> {
     Err(worker_error(Some(10)))
 }
 
@@ -146,6 +180,30 @@ fn read_output(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+fn with_word_file<T>(
+    cache: &Path,
+    bytes: &[u8],
+    worker: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
+    fs::create_dir_all(cache).map_err(|e| format!("无法准备缓存目录（{e}）"))?;
+    let job = tempfile::Builder::new()
+        .prefix("word-")
+        .tempdir_in(cache)
+        .map_err(|e| format!("无法创建 Word 临时目录（{e}）"))?;
+    let result = (|| {
+        let root = job.path();
+        File::create_new(root.join("document.docx"))
+            .and_then(|mut f| f.write_all(bytes))
+            .map_err(|e| format!("无法写入 Word 临时副本（{e}）"))?;
+        worker(root)
+    })();
+    match (result, job.close()) {
+        (outcome, Ok(())) => outcome,
+        (Ok(_), Err(e)) => Err(format!("无法清理 Word 临时副本（{e}）")),
+        (Err(reason), Err(e)) => Err(format!("{reason} 无法清理 Word 临时副本（{e}）")),
+    }
+}
+
 fn render_in(
     cache: &Path,
     document_json: &str,
@@ -154,16 +212,7 @@ fn render_in(
     let document: Document =
         validation::decode(document_json.as_bytes()).map_err(|e| format!("无法解析文档（{e}）"))?;
     let bytes = docx::compile(&document)?;
-    fs::create_dir_all(cache).map_err(|e| format!("无法准备缓存目录（{e}）"))?;
-    let job = tempfile::Builder::new()
-        .prefix("word-")
-        .tempdir_in(cache)
-        .map_err(|e| format!("无法创建预览目录（{e}）"))?;
-    let result = (|| {
-        let root = job.path();
-        File::create_new(root.join("document.docx"))
-            .and_then(|mut f| f.write_all(&bytes))
-            .map_err(|e| format!("无法写入预览副本（{e}）"))?;
+    with_word_file(cache, &bytes, |root| {
         worker(root)?;
         let pdf = read_output(&root.join("preview.pdf"), 128 * 1024 * 1024)?;
         if !pdf.starts_with(b"%PDF-") || !pdf.trim_ascii_end().ends_with(b"%%EOF") {
@@ -180,12 +229,24 @@ fn render_in(
             pdf: STANDARD.encode(&pdf),
             missing_fonts: missing_fonts(&document.template.groups, &fonts),
         })
-    })();
-    match (result, job.close()) {
-        (outcome, Ok(())) => outcome,
-        (Ok(_), Err(e)) => Err(format!("无法清理预览副本（{e}）")),
-        (Err(reason), Err(e)) => Err(format!("{reason} 无法清理预览副本（{e}）")),
-    }
+    })
+}
+
+fn copy_in(
+    cache: &Path,
+    document_json: &str,
+    preview_docx: &str,
+    first: usize,
+    last: usize,
+    worker: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<Copied, String> {
+    let document: Document =
+        validation::decode(document_json.as_bytes()).map_err(|e| format!("无法解析文档（{e}）"))?;
+    let bytes = docx::compile_for_copy(&document, preview_docx, first, last)?;
+    with_word_file(cache, &bytes, worker)?;
+    Ok(Copied {
+        blocks: last - first + 1,
+    })
 }
 
 #[tauri::command]
@@ -195,10 +256,53 @@ pub async fn render_word(app: tauri::AppHandle, document_json: String) -> Result
         let _session = WORD_SESSION
             .lock()
             .map_err(|_| "Word 预览服务异常，请重启应用。")?;
-        render_in(&cache, &document_json, print)
+        render_in(&cache, &document_json, |root| run_word(root, None))
     })
     .await
     .map_err(|e| format!("Word 预览任务失败（{e}）"))?
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct CopyRequest {
+    document_json: String,
+    preview_docx: String,
+    first: usize,
+    last: usize,
+}
+
+fn copy_request(body: &InvokeBody) -> Result<CopyRequest, &'static str> {
+    const INVALID: &str = "复制参数无效。";
+    match body {
+        InvokeBody::Json(value) if value.is_object() => {
+            CopyRequest::deserialize(value).map_err(|_| INVALID)
+        }
+        _ => Err(INVALID),
+    }
+}
+
+#[tauri::command]
+pub async fn copy_word(app: tauri::AppHandle, request: Request<'_>) -> Result<Copied, String> {
+    let CopyRequest {
+        document_json,
+        preview_docx,
+        first,
+        last,
+    } = copy_request(request.body())?;
+    // Capture before waiting for an outstanding preview or compiling the DOCX.
+    // Word rechecks just before Range.Copy to protect intervening user copies.
+    let sequence = clipboard_sequence()?;
+    let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _session = WORD_SESSION
+            .lock()
+            .map_err(|_| "Word 复制服务异常，请重启应用。")?;
+        copy_in(&cache, &document_json, &preview_docx, first, last, |root| {
+            run_word(root, Some(sequence))
+        })
+    })
+    .await
+    .map_err(|e| format!("Word 复制任务失败（{e}）"))?
 }
 
 #[cfg(test)]

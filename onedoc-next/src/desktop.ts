@@ -129,3 +129,49 @@ export async function renderWord(document: Document): Promise<WordPrint> {
   if (!result.success) throw new Error("Word 返回的预览文件不完整，请重试。");
   return result.data;
 }
+
+export type BlockRange = { first: number; last: number };
+
+function deliveryPayload(source: Document, print: WordPrint) {
+  const document = documentSchema.safeParse(source);
+  if (!document.success || document.data.blocks.length === 0 || !printSchema.safeParse(print).success) {
+    throw new Error("文档或预览不完整，请检查正文后刷新预览。");
+  }
+  return { documentJson: JSON.stringify(document.data), previewDocx: print.docx };
+}
+
+export function copyProblem(doc: Document, range?: BlockRange) {
+  if (!range) return "请在编辑正文时点击左侧的块号。选多块时，依次点击首尾两块的块号。";
+  if (!Number.isSafeInteger(range.first) || !Number.isSafeInteger(range.last) ||
+      range.first < 0 || range.last >= doc.blocks.length || range.first > range.last) {
+    return "选区无效，请重新选择一组连续的完整内容块。";
+  }
+  if (doc.blocks.slice(range.first, range.last + 1).some(block => block.type === "image")) {
+    return "选区含图片，无法完整复制。请导出 DOCX 保留图片和图题，或重新选择不含图片的内容。";
+  }
+}
+
+export async function copyWord(source: Document, print: WordPrint, range: BlockRange) {
+  const problem = copyProblem(source, range);
+  if (problem) throw new Error(problem);
+  const reply = await invoke<unknown>("copy_word", {
+    ...deliveryPayload(source, print), first: range.first, last: range.last,
+  });
+  const parsed = z.strictObject({ blocks: z.int().positive() }).safeParse(reply);
+  if (!parsed.success || parsed.data.blocks !== range.last - range.first + 1) {
+    throw new Error("未能确认整个选区已复制，请重新复制或导出 DOCX。");
+  }
+  return parsed.data;
+}
+
+const deliveryResult = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("cancelled") }),
+  z.strictObject({ status: z.literal("saved"), path: z.string().regex(/^[A-Z]:\\[^\p{Cc}]+\.docx$/iu) }),
+]);
+
+export async function exportDocx(source: Document, print: WordPrint) {
+  const reply = await invoke<unknown>("export_docx", deliveryPayload(source, print));
+  const parsed = deliveryResult.safeParse(reply);
+  if (!parsed.success) throw new Error("导出结果不完整，请检查目标文件。");
+  return parsed.data;
+}

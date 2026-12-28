@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  ChevronDown, ChevronRight, FileText, Files, HardDrive, LayoutTemplate, ListTree, PanelsTopLeft,
+  ChevronDown, ChevronRight, ClipboardCopy, FileDown, FileText, Files, HardDrive, LayoutTemplate, ListTree, PanelsTopLeft,
   Save, Settings, TriangleAlert, X,
 } from "lucide-react";
 import { openWorkspace, type Workspace } from "./desktop";
@@ -111,8 +111,9 @@ export function Library({ workspace }: { workspace: Workspace }) {
   const labels = sample ? sampleLabels : writer.labels;
   const [print, setPrint] = useState(false);
   const preview = useWordPreview(current);
+  const [delivering, setDelivering] = useState(false);
   const writing = screen === "documents";
-  useWriterShortcuts(writer, writing && !sample);
+  useWriterShortcuts(writer, writing && !sample && !delivering);
   const open = (showSample: boolean) => {
     setSample(showSample);
     setScreen("documents");
@@ -127,7 +128,7 @@ export function Library({ workspace }: { workspace: Workspace }) {
   if (writer.dirty || writer.copyName !== undefined || writer.paste !== undefined) dirty.push("当前文档");
 
   return <div className={"shell screen-" + screen}>
-    <CloseGuard dirty={dirty} busy={editor.saving || writer.busy} />
+    <CloseGuard dirty={dirty} busy={editor.saving || writer.busy || delivering} />
     <WriterDialogs writer={writer} />
     <aside className="sidebar">
       <div className="brand"><img src="/onedoc.svg" alt="" />OneDoc <span>Next</span></div>
@@ -195,7 +196,11 @@ export function Library({ workspace }: { workspace: Workspace }) {
           </button>}
         </header>
         {!sample && <WriterNotice writer={writer} />}
-        {print ? <WordPreview preview={preview} disabled={writer.busy} /> :
+        {print ? <WordPreview preview={preview} disabled={writer.busy || delivering}
+          delivery={sample ? undefined : {
+            document: current, selected: writer.selected, back: () => setPrint(false), onActivity: setDelivering,
+          }}
+        /> :
           sample ? <div className="canvas">
             <article data-document="sample" className="sheet">
               {current.blocks.map(block =>
@@ -215,6 +220,10 @@ export function Library({ workspace }: { workspace: Workspace }) {
             : writer.selected ? <button onClick={writer.clearSelection} data-action="clear-selection">
               已选第 {writer.selected.first + 1} 至 {writer.selected.last + 1} 块<X size={13} />
             </button> : <span>{current.blocks.length ? "回车分段 · Shift + 回车换行 · 点击块号选择" : "正文结构"}</span>}
+          {!sample && current.blocks.length > 0 &&
+            <button className="delivery-link" data-action="preview-delivery" onClick={showWord} disabled={writer.busy}>
+              {writer.selected ? <><ClipboardCopy size={14} />预览并复制</> : <><FileDown size={14} />预览并导出</>}
+            </button>}
         </footer>}
       </>}
     </main>
