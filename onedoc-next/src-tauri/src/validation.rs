@@ -2,6 +2,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 
+pub const MAX_FILE_BYTES: usize = 80 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PIXELS: u64 = 16_777_216;
 
@@ -27,7 +28,7 @@ fn valid_shape(value: &serde_json::Value) -> bool {
 }
 
 pub fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
-    if bytes.len() > 80 * 1024 * 1024 {
+    if bytes.len() > MAX_FILE_BYTES {
         return Err("文件超过 80 MiB".into());
     }
     {

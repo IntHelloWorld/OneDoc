@@ -4,7 +4,30 @@ use crate::template::Template;
 use crate::validation::decode;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use tauri::ipc::{InvokeBody, Request};
 use tauri::Manager;
+
+/// Storage commands accept named string arguments. Keep record-shaped or
+/// positional enum representations out of the IPC envelope.
+pub fn arguments<T: serde::de::DeserializeOwned>(request: Request<'_>) -> Result<T, String> {
+    let InvokeBody::Json(value) = request.body() else {
+        return Err("需要 JSON 参数。".into());
+    };
+    if !value
+        .as_object()
+        .is_some_and(|fields| fields.values().all(serde_json::Value::is_string))
+    {
+        return Err("需要具名的字符串参数。".into());
+    }
+    T::deserialize(value).map_err(|e| format!("参数无效（{e}）"))
+}
+
+// A missing revision authorizes creation only. Explicit null is not a revision.
+pub fn revision_if_present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
 
 #[derive(Serialize)]
 pub struct Paths {

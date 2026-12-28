@@ -2,13 +2,13 @@ import { z } from "zod";
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const text = z.string().regex(/^[^\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF\p{Cs}]*$/u);
-const name = text.refine(value =>
+export const nameSchema = text.refine(value =>
   value !== "" && value.trim() === value && Array.from(value).length <= 80 && !/\p{Cc}/u.test(value),
 );
 
 const fontSchema = z.strictObject({
-  cjk: name,
-  latin: name,
+  cjk: nameSchema,
+  latin: nameSchema,
   sizePt: z.number().min(5).max(72).multipleOf(0.5),
   bold: z.boolean(),
   align: z.enum(["left", "center", "right", "justify"]),
@@ -57,7 +57,7 @@ export const templateSchema = z.strictObject({
   format: z.literal("onedoc-next.template"),
   version: z.literal(1),
   id,
-  name,
+  name: nameSchema,
   base: z.enum(["report", "brief"]),
   groups,
   review: z.record(groups.keyof(), z.enum(["pending", "confirmed", "unused"])),
@@ -136,7 +136,7 @@ export const documentSchema = z.strictObject({
   format: z.literal("onedoc-next.document"),
   version: z.literal(1),
   id,
-  name,
+  name: nameSchema,
   blocks: z.array(blockSchema).max(10_000),
   template: templateSchema,
 }).refine(doc =>

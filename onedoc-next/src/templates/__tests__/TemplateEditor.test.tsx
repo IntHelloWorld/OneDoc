@@ -23,7 +23,7 @@ const sample = documentSchema.parse({
 });
 const workspace: Workspace = {
   document: { ...sample, id: "draft", name: "未命名文档", blocks: [] },
-  sample, catalog: { entries: [], issues: [] },
+  sample, catalog: { entries: [], issues: [] }, documents: { entries: [], issues: [] },
   paths: { documents: "d", templates: "t", recovery: "r" },
 };
 const id = "tpl_" + "e".repeat(32);
@@ -126,7 +126,7 @@ it("guards unsaved edits, rejects duplicate names, and keeps a changed library c
     return { template: input, revision };
   });
   render(<Library workspace={initial} />);
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: custom.id } });
+  fireEvent.change(screen.getByRole("combobox", { name: "选择样式模板" }), { target: { value: custom.id } });
   click("样式模板");
   await screen.findByText("刷新失败");
   click("项目简报");
@@ -152,7 +152,7 @@ it("guards unsaved edits, rejects duplicate names, and keeps a changed library c
   expect(saved[0].groups.body.firstLineChars).toBe(3);
   expect(bridge).toHaveBeenLastCalledWith("save_template", { templateJson: JSON.stringify(saved[0]), expectedRevision: revision });
   click("我的文档");
-  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("");
+  expect((screen.getByRole("combobox", { name: "选择样式模板" }) as HTMLSelectElement).value).toBe("");
   expect(screen.getByText("项目简报（文档版本）")).toBeTruthy();
   expect(custom.groups.body.firstLineChars).toBe(0);
   click("样式模板");

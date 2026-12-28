@@ -1,19 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowRight, BookOpenText, Check, ChevronDown, ChevronRight, File, Files, FileText, PanelsTopLeft,
-  FolderClosed, HardDrive, LayoutTemplate, ListTree, Settings, TriangleAlert,
+  ChevronDown, ChevronRight, FileText, Files, HardDrive, LayoutTemplate, ListTree, PanelsTopLeft,
+  Save, Settings, TriangleAlert, X,
 } from "lucide-react";
 import { openWorkspace, type Workspace } from "./desktop";
 import { assertNever, type DocBlock, type Template } from "./model";
 import { CloseGuard } from "./dialogs";
 import { TemplateEditor, TemplateList } from "./templates/TemplateEditor";
 import { useTemplateEditor } from "./templates/useTemplateEditor";
+import { DocumentList, useWriterShortcuts, WriterDialogs, WriterNotice, WritingDesk } from "./writer/WritingDesk";
+import { useWriter } from "./writer/useWriter";
 import { numberBlocks } from "./numbering";
 import { WordPreview, useWordPreview } from "./WordPreview";
 
-
 type Screen = "documents" | "templates" | "settings";
-type Source = "empty" | "sample";
 
 function Block({ block, label }: { block: DocBlock; label?: string }) {
   const prefix = label && <span className="block-label">{label} </span>;
@@ -43,7 +43,9 @@ function Block({ block, label }: { block: DocBlock; label?: string }) {
   }
 }
 
-function Outline({ blocks, labels }: { blocks: DocBlock[]; labels: ReadonlyMap<string, string> }) {
+function Outline({ blocks, labels, jump }: {
+  blocks: DocBlock[]; labels: ReadonlyMap<string, string>; jump: (id: string) => void;
+}) {
   const headings = blocks.filter(block => block.type === "heading");
   if (!headings.length) return null;
   return <nav className="outline" aria-label="文档大纲">
@@ -52,25 +54,10 @@ function Outline({ blocks, labels }: { blocks: DocBlock[]; labels: ReadonlyMap<s
       <button
         key={heading.id}
         className={`level-${heading.level}`}
-        onClick={() => document.getElementById(`block-${heading.id}`)!.focus()}
-      >{labels.has(heading.id) && <span>{labels.get(heading.id)}</span>}{heading.text}</button>
+        onClick={() => jump(heading.id)}
+      >{labels.has(heading.id) && <span>{labels.get(heading.id)}</span>}{heading.text || "未填写标题"}</button>
     ))}
   </nav>;
-}
-
-function Blank({ openSample }: { openSample: () => void }) {
-  return <div className="blank">
-    <div className="blank-illustration" aria-hidden="true">
-      <div className="paper-shadow" />
-      <div className="paper-icon"><i /><i /><i /><i /></div>
-      <span><Check size={20} strokeWidth={3} /></span>
-    </div>
-    <h1>空白文档</h1>
-    <p>打开水质监测简报，查看标题、段落和表格如何组织在一起。</p>
-    <button className="primary" onClick={openSample}>
-      <BookOpenText size={17} />查看示例<ArrowRight size={16} />
-    </button>
-  </div>;
 }
 
 function Storage({ paths }: { paths: Workspace["paths"] }) {
@@ -86,16 +73,17 @@ function Storage({ paths }: { paths: Workspace["paths"] }) {
   </section>;
 }
 
-function PresetPicker({ value, choices, onChange }: {
+function PresetPicker({ value, choices, onChange, disabled }: {
   value: Template;
   choices: Template[];
+  disabled: boolean;
   onChange: (next: Template) => void;
 }) {
   const current = choices.find(t => t.id === value.id);
   const same = current === value || JSON.stringify(current) === JSON.stringify(value);
   return <label className="preset-picker">
     <LayoutTemplate size={16} />
-    <select aria-label="选择样式模板" value={same ? value.id : ""} onChange={event => {
+    <select disabled={disabled} aria-label="选择样式模板" value={same ? value.id : ""} onChange={event => {
       const next = choices.find(template => template.id === event.target.value);
       if (!next) throw new Error("模板不存在");
       onChange(next);
@@ -107,25 +95,22 @@ function PresetPicker({ value, choices, onChange }: {
   </label>;
 }
 
-const screens = { documents: "我的文档", templates: "样式模板", settings: "设置" };
-
 export function Library({ workspace }: { workspace: Workspace }) {
   const editor = useTemplateEditor(workspace);
+  const writer = useWriter(workspace);
   const [screen, setScreen] = useState<Screen>("documents");
-  const [source, setSource] = useState<Source>("empty");
-  const sample = source === "sample";
-  const original = sample ? workspace.sample : workspace.document;
-  const [templates, setTemplates] = useState({
-    empty: workspace.document.template, sample: workspace.sample.template,
-  });
-  const template = templates[source];
-  const current = useMemo(() => ({ ...original, template }), [original, template]);
-  const labels = useMemo(() => numberBlocks(current.blocks, template.numbering), [current, template]);
+  const [sample, setSample] = useState(false);
+  const [sampleTemplate, setSampleTemplate] = useState(workspace.sample.template);
+  const example = useMemo(() => ({ ...workspace.sample, template: sampleTemplate }), [workspace, sampleTemplate]);
+  const sampleLabels = useMemo(() => numberBlocks(example.blocks, sampleTemplate.numbering), [example, sampleTemplate]);
+  const current = sample ? example : writer.doc;
+  const labels = sample ? sampleLabels : writer.labels;
   const [print, setPrint] = useState(false);
   const preview = useWordPreview(current);
   const writing = screen === "documents";
-  const open = (value: Source) => {
-    setSource(value);
+  useWriterShortcuts(writer, writing && !sample);
+  const open = (showSample: boolean) => {
+    setSample(showSample);
     setScreen("documents");
     setPrint(false);
   };
@@ -133,13 +118,17 @@ export function Library({ workspace }: { workspace: Workspace }) {
     setPrint(true);
     if (preview.phase === "empty") void preview.refresh();
   };
+  const dirty: string[] = [];
+  if (editor.dirty || editor.naming) dirty.push("样式模板");
+  if (writer.dirty || writer.copyName !== undefined || writer.paste !== undefined) dirty.push("当前文档");
 
   return <div className={"shell screen-" + screen}>
-    <CloseGuard dirty={editor.dirty || editor.naming ? ["样式模板"] : []} busy={editor.saving} />
+    <CloseGuard dirty={dirty} busy={editor.saving || writer.busy} />
+    <WriterDialogs writer={writer} />
     <aside className="sidebar">
       <div className="brand"><img src="/onedoc.svg" alt="" />OneDoc <span>Next</span></div>
       <nav className="navigation" aria-label="工作区">
-        <button aria-current={writing ? "page" : undefined} onClick={() => setScreen("documents")}>
+        <button data-action="documents" aria-current={writing ? "page" : undefined} onClick={() => open(false)}>
           <Files size={18} />我的文档
         </button>
         <button data-action="templates" aria-current={screen === "templates" ? "page" : undefined}
@@ -150,59 +139,67 @@ export function Library({ workspace }: { workspace: Workspace }) {
       </nav>
       <div className="side-content">
         {screen === "templates" ? <TemplateList editor={editor} /> : <>
-        <nav className="sources" aria-label="文档列表">
-          <h2><FolderClosed size={15} />文档列表</h2>
-          <button data-action="empty" aria-pressed={writing && !sample} onClick={() => open("empty")}>
-            <File size={16} />{workspace.document.name}
-          </button>
-          <button data-action="sample" aria-pressed={writing && sample} onClick={() => open("sample")}>
-            <FileText size={16} />{workspace.sample.name}<span className="tag">示例</span>
-          </button>
-        </nav>
-        {writing && !print && <Outline blocks={current.blocks} labels={labels} />}
+          <DocumentList writer={writer} sample={sample} writing={writing} sampleName={workspace.sample.name} show={open} />
+          {writing && !print && <Outline blocks={current.blocks} labels={labels}
+            jump={sample ? id => document.getElementById("block-" + id)!.focus() : writer.jump} />}
         </>}
       </div>
       <button data-action="settings" aria-current={screen === "settings" ? "page" : undefined}
         onClick={() => setScreen("settings")}><Settings size={18} />设置</button>
     </aside>
     <main>
-      {screen === "templates" ? <TemplateEditor editor={editor} sampleName={workspace.sample.name} /> : <>
-      <header>
-        <span>{screens[screen]}</span>
-        {writing && <>
-          <ChevronRight size={15} />
-          <strong>{current.name}</strong>
-          {sample && <span className="tag">只读示例</span>}
-          {sample && <div className="display-mode">
+      {screen === "templates" && <TemplateEditor editor={editor} sampleName={workspace.sample.name} />}
+      {screen === "settings" && <>
+        <header><span>设置</span></header>
+        <div className="canvas"><Storage paths={workspace.paths} /></div>
+      </>}
+      {writing && <>
+        <header className="document-header">
+          {sample ? <>
+            <span>我的文档</span><ChevronRight size={15} />
+            <strong>{current.name}</strong><span className="tag">只读示例</span>
+          </> : <>
+            <input className="document-name" aria-label="文档名称" value={current.name} title={current.name}
+              placeholder="文档名称" aria-invalid={!writer.nameValid} readOnly={writer.busy}
+              onChange={e => writer.rename(e.currentTarget.value)} />
+            <span className="file-state" role="status">{writer.operation ||
+              (writer.dirty ? "未保存" : writer.revision ? "已保存" : "新文档")}</span>
+          </>}
+          <div className="display-mode">
             <button data-action="structure" aria-pressed={!print} onClick={() => setPrint(false)}>
-              <FileText size={15} />正文结构
+              <FileText size={15} />{sample ? "正文结构" : "编辑正文"}
             </button>
-            <button data-action="word" aria-pressed={print} onClick={showWord}>
+            <button data-action="word" aria-pressed={print} onClick={showWord}
+              disabled={!current.blocks.length || writer.busy}>
               <PanelsTopLeft size={15} />Word 预览
             </button>
-          </div>}
-        </>}
-        {writing && <PresetPicker value={template} choices={editor.choices}
-          onChange={chosen => setTemplates({ ...templates, [source]: chosen })} />}
-      </header>
-      {writing && print ? <WordPreview preview={preview} /> :
-      <div className="canvas" key={`${screen}-${source}`}>
-        {writing && <article data-document={source} className="sheet">
-          {current.blocks.length === 0
-            ? <Blank openSample={() => open("sample")} />
-            : current.blocks.map(block =>
-              <div key={block.id} id={`block-${block.id}`} data-block-id={block.id} tabIndex={-1}>
-                <Block block={block} label={labels.get(block.id)} />
-              </div>,
-            )}
-        </article>}
-        {screen === "settings" && <Storage paths={workspace.paths} />}
-      </div>}
-      {writing && !print && <footer>
-        <span>{current.blocks.length} 个内容块</span>
-        <span>{current.template.page.paper.toUpperCase()}</span>
-        <span>{sample ? "正文结构 · 实际分页请查看 Word 预览" : "正文结构"}</span>
-      </footer>}
+          </div>
+          <PresetPicker value={current.template} choices={editor.choices} disabled={writer.busy}
+            onChange={sample ? setSampleTemplate : writer.applyTemplate} />
+          {!sample && <button className="primary save-button" data-action="save-document"
+            disabled={writer.busy} onClick={() => void writer.save()} title="保存 (Ctrl+S)">
+            <Save size={16} />保存
+          </button>}
+        </header>
+        {!sample && <WriterNotice writer={writer} />}
+        {print ? <WordPreview preview={preview} disabled={writer.busy} /> :
+          sample ? <div className="canvas">
+            <article data-document="sample" className="sheet">
+              {current.blocks.map(block =>
+                <div key={block.id} id={"block-" + block.id} data-block-id={block.id} tabIndex={-1}>
+                  <Block block={block} label={labels.get(block.id)} />
+                </div>,
+              )}
+            </article>
+          </div> : <WritingDesk writer={writer} openSample={() => open(true)} />}
+        {!print && <footer>
+          <span>{current.blocks.length} 个内容块</span>
+          <span>{current.template.page.paper.toUpperCase()}</span>
+          {sample ? <span>正文结构 · 实际分页请查看 Word 预览</span>
+            : writer.selected ? <button onClick={writer.clearSelection} data-action="clear-selection">
+              已选第 {writer.selected.first + 1} 至 {writer.selected.last + 1} 块<X size={13} />
+            </button> : <span>{current.blocks.length ? "回车分段 · Shift + 回车换行 · 点击块号选择" : "正文结构"}</span>}
+        </footer>}
       </>}
     </main>
   </div>;

@@ -1,6 +1,6 @@
 # OneDoc Next
 
-OneDoc Next is an independent Tauri application for Windows. Start with an empty document or inspect a synthetic water monitoring brief. Select a heading in the outline to jump to its content. Create and review custom templates beside the same Word example. Switch between the two presets to compare their Word layouts without changing the text. Settings shows the three local storage directories. See the [product requirements](./MVP.md) for the scope and acceptance cases.
+OneDoc Next is an independent Tauri application for Windows. Start with an empty draft, paste existing text or inspect a synthetic water monitoring brief. Select a heading in the outline to jump to its content. Create and review custom templates beside the same Word example. Switch between the two presets to compare their Word layouts without changing the text. Settings shows the three local storage directories. See the [product requirements](./MVP.md) for the scope and acceptance cases.
 
 ## Run a standalone copy
 
@@ -20,7 +20,7 @@ npm run tauri dev
 
 ## Runtime boundary
 
-The bundle identifier is `com.onedoc.next`. Tauri uses the corresponding application data root, normally `%APPDATA%\com.onedoc.next` on Windows, with `documents`, `templates` and `recovery` subdirectories. The WebView profile also uses this distinct app identity. Startup creates these directories without reading existing user documents, importing old data or launching a model process.
+The bundle identifier is `com.onedoc.next`. Tauri uses the corresponding application data root, normally `%APPDATA%\com.onedoc.next` on Windows, with `documents`, `templates` and `recovery` subdirectories. The WebView profile also uses this distinct app identity. Workspace initialization creates these directories without importing old data or launching a model process. The app then reads the local template library and validates saved documents to populate the lists.
 
 The async [open_workspace](./src-tauri/src/workspace.rs) command accepts no parameters. A blocking worker decodes the embedded [preset](./resources/report.json) and [example](./resources/water.json), validates separate snapshots and prepares the storage paths. The [desktop bridge](./src/desktop.ts) checks the reply `{ paths, document, sample }` before displaying it. A startup error is visible and retryable. Only the sample contains example blocks.
 
@@ -35,6 +35,26 @@ The [template commands](./src-tauri/src/templates/mod.rs) run on blocking worker
 `save_template({ templateJson, expectedRevision? })` returns the saved `{ template, revision }`. A new copy uses an ID consisting of `tpl_` and 32 lowercase hexadecimal digits. Omit the revision to create without replacing. Supply the last loaded revision to update that exact ID. Built-in names are reserved and custom names must be unique under Unicode lowercase comparison. The complete snapshot includes review progress and can have pending or unused groups.
 
 The app derives `templates/<id>.odnt` internally and limits a library template to 128 KiB. A [local write lock](./src-tauri/src/storage.rs) serializes competing app writers. Windows directory handles guard against redirection and the app rejects links and reparse points. A save syncs a temporary file in the same directory, rechecks the destination before an update and publishes by atomic rename. An inaccessible file that prevents a complete name check blocks a save until it can be read again.
+
+## Writing offline
+
+Open `我的文档` to return to the working draft. Enter a name in the top left of the editor. `开始写作` starts a paragraph. Use the toolbar to insert after the active block or `添加段落` at the bottom to append. Text blocks have role selectors. The arrows move blocks and the trash button removes them. Clicking an outline heading focuses the corresponding text. Click one block number and then another to select a contiguous passage.
+
+Enter splits a paragraph or list item. Shift+Enter inserts a line break. Table controls append rows and columns or remove the indicated row or column. The first row remains a header. Use `图片` to choose a local PNG or JPEG. `替换图片` keeps the caption. The editor shows document structure. Choose `Word 预览` for final layout.
+
+Use `粘贴` to choose plain text or Markdown, inspect the detected roles and insert them together. A paste outside a text field opens this dialog. A paste into a text field inserts literal text there. Plain text preserves each line as a paragraph including blank and final lines. Markdown accepts headings through level three, bullet and decimal lists and rectangular pipe tables. A table needs a header, a divider with three or more dashes per cell and a data row. One marker separator and one padding space beside a pipe are syntax. Ordered lists restart at one. Unsupported syntax such as code fences, nested lists, malformed tables or image links remains visible. No link is fetched. More than 10,000 lines stay in one multiline paragraph with a warning.
+
+Ctrl+S saves locally. `另存为` creates another document. Ctrl+Z and Ctrl+Y undo and redo up to 80 edits. Consecutive typing in one field coalesces for 800 ms. Applying a template is one edit. Viewing a sample, template settings or application settings keeps the working draft. A failed save keeps the draft and its history. Opening another document, starting a new one or closing the window prompts before discarding changes. Undo history is session-local.
+
+## Saved documents and local images
+
+The [document commands](./src-tauri/src/documents/mod.rs) use the same [guarded storage](./src-tauri/src/storage.rs) as the template library. `list_documents()` returns `{ entries, issues }` sorted by lowercase name and ID. Each entry contains only `{ id, name, revision }`. A scan validates one document at a time, releases each decoded image after checking it and reports damaged, incompatible or inaccessible files separately.
+
+`open_document({ id })` reads one complete `{ document, revision }` from `documents/<id>.odn`. A stored document ID consists of `doc_` and 32 lowercase hexadecimal digits. The file owns every image and a complete template snapshot. Reopening never looks up the source image or the current library template. Reapply a revised template explicitly to change a saved document’s format.
+
+`save_document({ documentJson, expectedRevision? })` returns `{ id, name, revision }`. Omit the revision to create a new ID without replacing a file. To update, supply the lowercase SHA-256 digest returned by the last open or save. A changed, missing or unreadable destination blocks the update. Document names must be unique under Unicode lowercase comparison. For both documents and templates, a Windows sharing, lock or access denial during replacement allows three brief retries under the same library lock. Each retry checks the original revision again. A changed, unreadable or persistently locked destination fails the save. The app checks the body and template, syncs a staging file beside the destination and publishes atomically under the document library lock.
+
+`validate_image({ mime, data })` takes `image/png` or `image/jpeg` and standard base64 bytes from the selected local file. It decodes the pixels before insertion and returns `{ width, height }`. The same image checks run during save, reopen and DOCX creation. The commands accept no file paths.
 
 ## Word preview
 

@@ -1,6 +1,7 @@
 use super::*;
 use crate::template::{Outline, ReviewState};
 use serde_json::{json, Value};
+use std::fs;
 use tempfile::tempdir;
 
 const ID_A: &str = "tpl_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -142,7 +143,7 @@ fn stale_or_incompatible_destinations_survive_create_and_update_requests() {
         encode(&future),
         encode(&snapshot(ID_B, "Different file")),
         "invalid".to_string(),
-        " ".repeat(MAX_BYTES as usize + 1),
+        " ".repeat(Entry::MAX_BYTES as usize + 1),
     ] {
         fs::write(&destination, &data).unwrap();
         assert!(save(root, &replacement, None).is_err());

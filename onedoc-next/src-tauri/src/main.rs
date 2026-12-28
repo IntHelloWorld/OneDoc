@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod document;
+mod documents;
 mod docx;
 mod render;
 mod storage;
@@ -15,7 +16,11 @@ fn main() {
             workspace::open_workspace,
             render::render_word,
             templates::list_templates,
-            templates::save_template
+            templates::save_template,
+            documents::list_documents,
+            documents::open_document,
+            documents::save_document,
+            documents::validate_image
         ])
         .run(tauri::generate_context!())
         .expect("OneDoc Next startup failed");

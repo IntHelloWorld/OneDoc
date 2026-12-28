@@ -29,6 +29,7 @@ afterEach(() => {
 
 it("opens a blank page, navigates the sample outline and returns to untouched content", async () => {
   vi.mocked(invoke).mockResolvedValueOnce(workspace)
+    .mockResolvedValueOnce({ entries: [], issues: [] })
     .mockResolvedValueOnce({ entries: [], issues: [] }).mockRejectedValueOnce("[WORD_UNAVAILABLE] 未安装");
   render(<App />);
   const empty = await screen.findByRole("article");
@@ -51,7 +52,7 @@ it("opens a blank page, navigates the sample outline and returns to untouched co
   expect(screen.getByRole("article").querySelector("[data-block-id]")).toBeNull();
   expect(screen.queryByRole("navigation", { name: "文档大纲" })).toBeNull();
   expect(vi.mocked(invoke).mock.calls.map(([cmd]) => cmd)).toEqual([
-    "open_workspace", "list_templates", "render_word",
+    "open_workspace", "list_templates", "list_documents", "render_word",
   ]);
 });
 
@@ -59,7 +60,8 @@ it("surfaces failed startup or incompatible replies and supports retry", async (
   vi.mocked(invoke)
     .mockRejectedValueOnce("目录不可写")
     .mockResolvedValueOnce({ ...workspace, document: { ...draft, version: 0 } })
-    .mockResolvedValueOnce(workspace).mockResolvedValueOnce({ entries: [], issues: [] });
+    .mockResolvedValueOnce(workspace).mockResolvedValueOnce({ entries: [], issues: [] })
+    .mockResolvedValueOnce({ entries: [], issues: [] });
   render(<App />);
   expect((await screen.findByRole("alert")).textContent).toContain("目录不可写");
   fireEvent.click(screen.getByRole("button", { name: "重试" }));

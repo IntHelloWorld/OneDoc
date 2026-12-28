@@ -34,7 +34,7 @@ const sample = documentSchema.parse({
   ...water, format: "onedoc-next.document", version: 1, template: report,
 });
 const workspace: Workspace = {
-  catalog: { entries: [], issues: [] },
+  catalog: { entries: [], issues: [] }, documents: { entries: [], issues: [] },
   document: { ...sample, id: "draft", name: "新文档", blocks: [] },
   sample,
   paths: { documents: "d", templates: "t", recovery: "r" },
@@ -42,7 +42,7 @@ const workspace: Workspace = {
 const print = { pdf: btoa("%PDF-1.7"), docx: btoa("PK\x03\x04"), missingFonts: [] };
 const bridge = vi.mocked(invoke);
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
-const choose = (value: string) => fireEvent.change(screen.getByRole("combobox"), { target: { value } });
+const choose = (value: string) => fireEvent.change(screen.getByRole("combobox", { name: "选择样式模板" }), { target: { value } });
 
 beforeEach(() => { bridge.mockReset(); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -96,7 +96,7 @@ it("renders report, brief and report without changing the body or the independen
   for (const call of calls) expect(call.blocks).toEqual(before.blocks);
   expect(sample).toEqual(before);
   click("新文档");
-  expect(screen.getByRole("combobox").getAttribute("aria-label")).toBe("选择样式模板");
+  expect(screen.getByRole("combobox", { name: "选择样式模板" }).getAttribute("aria-label")).toBe("选择样式模板");
   expect(screen.getByRole("article").querySelectorAll("[data-block-id]")).toHaveLength(0);
   expect(destroy).toHaveBeenCalled();
 });

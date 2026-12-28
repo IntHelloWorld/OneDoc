@@ -60,7 +60,7 @@ export function CloseGuard({ dirty, busy }: { dirty: string[]; busy: boolean }) 
       const current = latest.current;
       if (current.busy) {
         event.preventDefault();
-        setMessage("正在写入文件，请完成后再关闭。");
+        setMessage("正在处理本地文件，请完成后再关闭。");
       } else if (current.dirty.length) {
         event.preventDefault();
         request({

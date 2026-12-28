@@ -65,7 +65,7 @@ impl DocBlock {
     fn check<'a>(
         &'a self,
         remaining: &mut usize,
-        images: &mut HashMap<&'a str, CheckedImage>,
+        image: &mut impl FnMut(&'a str, CheckedImage),
     ) -> Result<(), String> {
         let mut charge = |text: &str| -> Result<(), String> {
             *remaining = remaining
@@ -105,7 +105,7 @@ impl DocBlock {
             } => {
                 charge(caption)?;
                 charge(data)?;
-                images.insert(self.id(), check_image(*mime, data)?);
+                image(self.id(), check_image(*mime, data)?);
                 Ok(())
             }
         }
@@ -131,10 +131,19 @@ pub struct Document {
 
 impl Document {
     pub fn validate(&self) -> Result<(), String> {
-        self.validated_images().map(|_| ())
+        // Listing, opening and saving only need one decoded image at a time.
+        self.check(|_, _| ())
     }
 
     pub fn validated_images(&self) -> Result<HashMap<&str, CheckedImage>, String> {
+        let mut images = HashMap::new();
+        self.check(|id, image| {
+            images.insert(id, image);
+        })?;
+        Ok(images)
+    }
+
+    fn check<'a>(&'a self, mut image: impl FnMut(&'a str, CheckedImage)) -> Result<(), String> {
         if self.version != 1 {
             return Err(format!("不支持的文档版本 {}", self.version));
         }
@@ -148,7 +157,6 @@ impl Document {
             return Err("正文块、列表项与表格单元格总数超过 100000".into());
         }
         let mut ids = HashSet::new();
-        let mut images = HashMap::new();
         let mut has_title = false;
         let mut budget = MAX_CONTENT_BYTES;
         for block in &self.blocks {
@@ -159,8 +167,8 @@ impl Document {
             if matches!(block, DocBlock::Title { .. }) && std::mem::replace(&mut has_title, true) {
                 return Err("文档仅支持一个总标题".into());
             }
-            block.check(&mut budget, &mut images)?;
+            block.check(&mut budget, &mut image)?;
         }
-        Ok(images)
+        Ok(())
     }
 }
