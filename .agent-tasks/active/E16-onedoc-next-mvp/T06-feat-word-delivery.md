@@ -18,15 +18,16 @@ Follow the [Epic verification and exit criteria](./EPIC.md#verification-and-exit
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Prepare an empty Word file and a destination with conflicting styles for separate export and clipboard checks.
-- **Decisions** — See the [product boundaries](../../../onedoc-next/MVP.md#8-boundaries).
+- **Claimant / Session** — Codex / E16
+- **Claimed At** — 2026-12-28T19:13:02.5410543+08:00
+- **Branch / Base SHA / Worktree** — main / e17b17d / E:/Projects/OneDoc
+- **Modified / Uncommitted** — None. Task branch retired after publication.
+- **Last Green Command** — npm run verify in both projects, followed by npm run verify -- --reuse on main and live desktop checks.
+- **Blocker** — None
+- **Next First Action** — Archive E16 after the clean main verification. Keep the existing application available independently.
+- **Decisions** — Deliver only a current Word preview. Replace an intact Next export with consent and avoid concurrent writers. Use Keep Source Formatting for text and tables with editable literal labels. Use DOCX for pictures and full page layout.
 
 ## 进度日志（追加写）
 
 - `2026-12-28` — Defined scope and acceptance for A6. Planning only.
+- `2026-12-28` — `e17b17d [feat] Export the reviewed Word document and copy formatted passages in OneDoc Next`. A1 through A6 and all 12 existing desktop journeys passed. Six editable files matched all eight Word preview pages at 144 dpi. Four pastes into conflicting styles preserved 870 checked values and the original destination formatting. Cancellations and failed replacements preserved prior bytes. WPS retained the page counts and content with up to 0.60 pt of picture size variation. The isolated build, both full verification gates and independent review passed. A transient Word exit check succeeded on retry. An unrelated recovery window shown after the existing app opened a test file was left untouched.

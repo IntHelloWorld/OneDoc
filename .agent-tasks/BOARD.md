@@ -10,4 +10,4 @@
 | `E16-T03` | `八组样式、编号与页面设置，保存和复用模板` | `[feat]` | `DONE` | `E16-T02` | `9534c91 [feat] Edit and reuse eight style groups in a local template library` | [T03](./active/E16-onedoc-next-mvp/T03-feat-style-templates.md) |
 | `E16-T04` | `正文编辑、文本与 Markdown 粘贴、切换模板和保存重开` | `[feat]` | `DONE` | `E16-T03` | `2d7eba1 [feat] Edit and reopen local drafts with inline images and reusable styles` | [T04](./active/E16-onedoc-next-mvp/T04-feat-body-editor.md) |
 | `E16-T05` | `AI 生成、续写和局部改写，审阅后应用` | `[feat]` | `DONE` | `E16-T04` | `6f0f410 [feat] Review scoped model drafts, continuations and revisions before applying edits` | [T05](./active/E16-onedoc-next-mvp/T05-feat-assisted-writing.md) |
-| `E16-T06` | `可编辑 DOCX 导出、带格式复制与完整 MVP 验收` | `[feat]` | `TODO` | `E16-T05` | - | [T06](./active/E16-onedoc-next-mvp/T06-feat-word-delivery.md) |
+| `E16-T06` | `可编辑 DOCX 导出、带格式复制与完整 MVP 验收` | `[feat]` | `DONE` | `E16-T05` | `e17b17d [feat] Export the reviewed Word document and copy formatted passages in OneDoc Next` | [T06](./active/E16-onedoc-next-mvp/T06-feat-word-delivery.md) |
