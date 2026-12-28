@@ -3,6 +3,7 @@
 mod document;
 mod documents;
 mod docx;
+mod provider;
 mod render;
 mod storage;
 mod template;
@@ -20,7 +21,9 @@ fn main() {
             documents::list_documents,
             documents::open_document,
             documents::save_document,
-            documents::validate_image
+            documents::validate_image,
+            provider::model_complete,
+            provider::cancel_model
         ])
         .run(tauri::generate_context!())
         .expect("OneDoc Next startup failed");

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowRight, BookOpenText, Check, ChevronDown, ClipboardPaste, Copy, File, FilePlus2, FileText,
   FolderClosed, List, ListOrdered, Plus, Redo2, RefreshCw, Table2, Undo2, X,
@@ -110,7 +110,7 @@ export function WriterNotice({ writer: w }: Props) {
   </div>;
 }
 
-function Tools({ writer: w }: Props) {
+function Tools({ writer: w, extra }: Props & { extra: ReactNode }) {
   const beginPaste = () => { w.setProblem(""); w.setPaste(""); };
   const copy = () => { w.setProblem(""); w.setCopyName(Array.from(w.doc.name).slice(0, 77).join("") + " 副本"); };
   return <fieldset className="writer-tools" disabled={w.busy} aria-label="编辑工具">
@@ -138,6 +138,7 @@ function Tools({ writer: w }: Props) {
       onClick={() => w.insert("ordered")}><ListOrdered size={16} /></button>
     <button data-action="insert-table" onClick={() => w.insert("table")}><Table2 size={16} />表格</button>
     <LocalImage writer={w} />
+    {extra}
     <button data-action="copy-document" onClick={copy}><Copy size={15} />另存为</button>
   </fieldset>;
 }
@@ -161,13 +162,15 @@ function Blank({ writer, openSample }: Props & { openSample: () => void }) {
 }
 
 export function useWriterShortcuts(w: Writer, active: boolean) {
-  useEffect(() => {
+  // Commit the matching shortcut handler before a saved or reviewed revision can receive input.
+  useLayoutEffect(() => {
     if (!active) return;
     function onKey(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const key = event.key.toLowerCase();
       if (!["s", "z", "y"].includes(key)) return;
+      if (key !== "s" && event.target instanceof HTMLElement && event.target.closest(".assistant")) return;
       event.preventDefault();
       if (w.busy) return;
       if (key === "s") {
@@ -189,7 +192,9 @@ export function useWriterShortcuts(w: Writer, active: boolean) {
   }, [w, active]);
 }
 
-export function WritingDesk({ writer: w, openSample }: Props & { openSample: () => void }) {
+export function WritingDesk({ writer: w, openSample, extra, panel }: Props & {
+  openSample: () => void; extra: ReactNode; panel: ReactNode;
+}) {
   useLayoutEffect(() => {
     if (!w.focus) return;
     const element = document.getElementById("block-" + w.focus.id);
@@ -218,18 +223,21 @@ export function WritingDesk({ writer: w, openSample }: Props & { openSample: () 
   }, [w]);
 
   return <>
-    <Tools writer={w} />
-    <div className="canvas writer-canvas" key={w.doc.id}>
-      <article className="sheet writer-sheet" data-document={w.doc.blocks.length ? "draft" : "empty"}>
-        <fieldset className="editable-area" disabled={w.busy}>
-          {w.doc.blocks.length === 0 ? <Blank writer={w} openSample={openSample} /> : <>
-            {w.doc.blocks.map((block, index) =>
-              <EditableBlock writer={w} block={block} key={block.id} index={index} />,
-            )}
-            <button className="append" data-action="append" onClick={() => w.insert("paragraph", true)}><Plus size={15} />添加段落</button>
-          </>}
-        </fieldset>
-      </article>
+    <Tools writer={w} extra={extra} />
+    <div className="writing-area">
+      <div className="canvas writer-canvas" key={w.doc.id}>
+        <article className="sheet writer-sheet" data-document={w.doc.blocks.length ? "draft" : "empty"}>
+          <fieldset className="editable-area" disabled={w.busy}>
+            {w.doc.blocks.length === 0 ? <Blank writer={w} openSample={openSample} /> : <>
+              {w.doc.blocks.map((block, index) =>
+                <EditableBlock writer={w} block={block} key={block.id} index={index} />,
+              )}
+              <button className="append" data-action="append" onClick={() => w.insert("paragraph", true)}><Plus size={15} />添加段落</button>
+            </>}
+          </fieldset>
+        </article>
+      </div>
+      {panel}
     </div>
   </>;
 }

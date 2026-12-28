@@ -1,6 +1,6 @@
 # OneDoc Next
 
-OneDoc Next is an independent Tauri application for Windows. Start with an empty draft, paste existing text or inspect a synthetic water monitoring brief. Select a heading in the outline to jump to its content. Create and review custom templates beside the same Word example. Switch between the two presets to compare their Word layouts without changing the text. Settings shows the three local storage directories. See the [product requirements](./MVP.md) for the scope and acceptance cases.
+OneDoc Next is an independent Tauri application for Windows. Start with an empty draft, paste existing text or inspect a synthetic water monitoring brief. Select a heading in the outline to jump to its content. Create and review custom templates beside the same Word example. Switch between the two presets to compare their Word layouts without changing the text. Settings shows local storage locations and the optional model connection. See the [product requirements](./MVP.md) for the scope and acceptance cases.
 
 ## Run a standalone copy
 
@@ -55,6 +55,22 @@ The [document commands](./src-tauri/src/documents/mod.rs) use the same [guarded 
 `save_document({ documentJson, expectedRevision? })` returns `{ id, name, revision }`. Omit the revision to create a new ID without replacing a file. To update, supply the lowercase SHA-256 digest returned by the last open or save. A changed, missing or unreadable destination blocks the update. Document names must be unique under Unicode lowercase comparison. For both documents and templates, a Windows sharing, lock or access denial during replacement allows three brief retries under the same library lock. Each retry checks the original revision again. A changed, unreadable or persistently locked destination fails the save. The app checks the body and template, syncs a staging file beside the destination and publishes atomically under the document library lock.
 
 `validate_image({ mime, data })` takes `image/png` or `image/jpeg` and standard base64 bytes from the selected local file. It decodes the pixels before insertion and returns `{ width, height }`. The same image checks run during save, reopen and DOCX creation. The commands accept no file paths.
+
+## Reviewed writing with a model
+
+The assistant starts disabled. In `设置`, enter the API base URL, model ID and an optional bearer key for a trusted OpenAI-compatible Chat Completions service with JSON mode. Select `启用并返回文档`. Enablement checks the settings locally. The first explicit generation contacts the service. To switch providers, disable the active one first. All connection settings are session-only. The application stores no prompts, responses or credentials in its libraries or logs. Only accepted blocks become document content. Use a trusted provider and review its retention policy before sharing text.
+
+Open `AI 助手` in an editable document. Supply an instruction and optional source material. Expand `查看发送内容` to check the user message and the structural instructions. The user message includes the selected writing mode. No template, sample, image, filename, block ID or other document is read into a prompt.
+
+- `起草` sends the instruction and supplied material. The proposal appends to the document.
+- `续写` also sends the selected complete blocks, or the final block if nothing is selected. New blocks follow that passage.
+- `改写选区` requires a contiguous selection. Click the first and last block numbers. Review each original beside the proposed replacement. Each block keeps its ID, role, heading level, list type and item count or table dimensions. Choose a range without images for continuation or revision.
+
+`生成提案` requests a single JSON object with a `blocks` array. The [validator](./src/assistant/proposals.ts) accepts 1–80 blocks in at most 128 KiB of UTF-8 JSON. It checks the document role shapes without IDs and rejects extra properties, duplicate keys, markup, control characters, generated prefixes and images. Use strings for table cells. The [request builder](./src/assistant/request.ts) checks the combined document before review. Check all facts and figures yourself. Accepting inserts or replaces the displayed range in one undoable edit. Dismissing a proposal keeps the draft. An edit, a changed selection, switching documents, disabling the provider or undoing a change invalidates the corresponding review. Cancellation stops the local request and discards late output. It cannot recall data already received by the service.
+
+The [native commands](./src-tauri/src/provider/mod.rs) accept `model_complete({ request: { requestId, endpoint, model, apiKey?, system, user } })` and `cancel_model({ requestId })`. Use a fresh lowercase hyphenated UUID and omit an absent key. The endpoint must use HTTPS except for the literal loopback hosts `127.0.0.1`, `localhost` and `[::1]`. Supply the base path, such as `http://127.0.0.1:8080/v1`, without user information, query parameters or a fragment. The app appends `/chat/completions`.
+
+One request runs at a time with a 90-second timeout. A private Windows PowerShell 5.1 worker reads request data through stdin and uses .NET HttpClient with TLS 1.2 for HTTPS. It disables redirects, proxies, cookies and automatic credentials. The optional token goes in the Authorization header. The service receives the model ID, one system message (up to 32 KiB), one user message (up to 512 KiB), `stream: false`, temperature 0.15 and the `json_object` response format. The response must fit 1 MiB and contain a single completed assistant choice with a JSON object in its content string. The app rejects tool calls, incomplete responses and detected credential echoes. The UI translates fixed error codes locally. Automated tests use loopback fixtures and require no configured model.
 
 ## Word preview
 

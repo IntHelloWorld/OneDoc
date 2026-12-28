@@ -5,6 +5,9 @@ import {
 } from "lucide-react";
 import { openWorkspace, type Workspace } from "./desktop";
 import { assertNever, type DocBlock, type Template } from "./model";
+import { useAssistant } from "./assistant/useAssistant";
+import { AssistantButton, AssistantPanel } from "./assistant/AssistantPanel";
+import { ConnectionSettings } from "./assistant/ConnectionSettings";
 import { CloseGuard } from "./dialogs";
 import { TemplateEditor, TemplateList } from "./templates/TemplateEditor";
 import { useTemplateEditor } from "./templates/useTemplateEditor";
@@ -98,6 +101,7 @@ function PresetPicker({ value, choices, onChange, disabled }: {
 export function Library({ workspace }: { workspace: Workspace }) {
   const editor = useTemplateEditor(workspace);
   const writer = useWriter(workspace);
+  const assistant = useAssistant(writer);
   const [screen, setScreen] = useState<Screen>("documents");
   const [sample, setSample] = useState(false);
   const [sampleTemplate, setSampleTemplate] = useState(workspace.sample.template);
@@ -151,7 +155,16 @@ export function Library({ workspace }: { workspace: Workspace }) {
       {screen === "templates" && <TemplateEditor editor={editor} sampleName={workspace.sample.name} />}
       {screen === "settings" && <>
         <header><span>设置</span></header>
-        <div className="canvas"><Storage paths={workspace.paths} /></div>
+        <div className="canvas settings-canvas">
+          <ConnectionSettings provider={assistant.provider} change={provider => {
+            assistant.configure(provider);
+            if (provider) {
+              if (!assistant.visible) assistant.toggle();
+              open(false);
+            }
+          }} />
+          <Storage paths={workspace.paths} />
+        </div>
       </>}
       {writing && <>
         <header className="document-header">
@@ -191,7 +204,10 @@ export function Library({ workspace }: { workspace: Workspace }) {
                 </div>,
               )}
             </article>
-          </div> : <WritingDesk writer={writer} openSample={() => open(true)} />}
+          </div> : <WritingDesk writer={writer} openSample={() => open(true)}
+            extra={<AssistantButton assistant={assistant} />}
+            panel={<AssistantPanel assistant={assistant} busy={writer.busy} settings={() => setScreen("settings")} />}
+          />}
         {!print && <footer>
           <span>{current.blocks.length} 个内容块</span>
           <span>{current.template.page.paper.toUpperCase()}</span>

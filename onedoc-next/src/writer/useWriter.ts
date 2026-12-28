@@ -222,6 +222,8 @@ export function useWriter(workspace: Workspace) {
     doc, dirty, revision, history, labels, library, operation, busy, active, focus, selected,
     problem, setProblem, dialog, copyName, setCopyName, paste, setPaste, insertion,
     jump, activate, edit, insert, split, pasteBlocks, image, reorder, remove, select, applyTemplate,
+    applyReviewed: (at: number, count: number, changes: DocBlock[]) =>
+      !locked.current && splice(at, count, changes),
     clearSelection: () => setSelection(undefined),
     nameValid: nameSchema.safeParse(doc.name).success,
     rename: (name: string) => commit({ ...doc, name }, "name"),

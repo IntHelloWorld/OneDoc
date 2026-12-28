@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { useLayoutEffect } from "react";
+import { useWriterShortcuts } from "../WritingDesk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -30,6 +32,29 @@ const start = () => renderHook(() => useWriter(workspace)).result;
 
 beforeEach(() => { bridge.mockReset(); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+it("can undo a reviewed edit as soon as the saved revision appears", async () => {
+  let finish!: (value: unknown) => void;
+  bridge.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const { result } = renderHook(() => {
+    const writer = useWriter(workspace);
+    useWriterShortcuts(writer, true);
+    useLayoutEffect(() => {
+      if (writer.revision && !writer.busy) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true }));
+      }
+    }, [writer.revision, writer.busy]);
+    return writer;
+  });
+  act(() => { result.current.applyReviewed(0, 0, [{ id: "new", type: "paragraph", text: "已审阅" }]); });
+  act(() => { void result.current.save(); });
+  expect(result.current.busy).toBe(true);
+  const { id, name } = result.current.doc;
+  await act(async () => finish({ id, name, revision }));
+  expect(result.current.revision).toBe(revision);
+  expect(result.current.doc.blocks).toEqual([]);
+  expect(result.current.dirty).toBe(true);
+});
 
 it("requires checked revisions, a matching ID and a complete document at IPC boundaries", async () => {
   bridge.mockResolvedValueOnce({ entries: [{ id, name: doc.name, revision }], issues: ["损坏的文件"] });
