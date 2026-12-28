@@ -30,6 +30,8 @@ npm run build:sidecar
 npm run tauri dev
 ```
 
+The [Vite development server](../../vite.config.ts) skips `src-tauri/` and `.agent-acceptance/` when watching for frontend changes. This keeps recorded frames out of the startup scan. OneDoc can still open a writing workspace inside the acceptance directory.
+
 > **Line endings & encoding discipline:** [.gitattributes](../../.gitattributes) enforces **UTF-8 without BOM and `LF` line endings** across all source files and Markdown documentation (only `*.bat` / `*.cmd` use `CRLF`). Run `git diff --check` before committing to ensure zero trailing whitespace or mixed line endings.
 
 ### 1.3 Environment Variables
