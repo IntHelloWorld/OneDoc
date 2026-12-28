@@ -11,6 +11,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | Role / Goal | Recommended Starting Point | Coverage |
 | :--- | :--- | :--- |
 | **Explore product features & quick start** | [README.md](../README.md) · [README.zh-CN.md](../README.zh-CN.md) | Product positioning, core capabilities, Windows desktop setup, and verification commands |
+| **Review OneDoc Next product requirements** | [OneDoc Next MVP](../onedoc-next/MVP.md) | Planned standalone desktop app for reusable body styles, AI-assisted drafting and editable Word output |
 | **Onboard as a contributor or AI Agent** | [AGENTS.md](../AGENTS.md) | Engineering invariants (pure Rust, fail-fast, zero dead code, PR discipline), acyclic DAGs, local gates, and Code-to-Doc ownership |
 | **Understand full-stack architecture & persistence** | [OVERVIEW.md](./architecture/OVERVIEW.md) | Layered architecture diagram, 18 Rust modules, Sidecar layout, three-channel preview, disk & `localStorage` layout, Known Limitations |
 | **Work on Zustand state, UI components, or modals** | [FRONTEND_AND_STATE.md](./architecture/FRONTEND_AND_STATE.md) | Zustand 7 slices + domain services, `effectiveStyle`, `HistoryManager`, `assetManager`, render isolation, and `ModalDialog` stack |
