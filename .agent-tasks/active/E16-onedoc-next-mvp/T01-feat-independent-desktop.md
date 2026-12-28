@@ -20,15 +20,16 @@ Follow the [Epic verification and exit criteria](./EPIC.md#verification-and-exit
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Trace startup dependencies and choose isolated application identifiers before creating the smallest runnable shell.
-- **Decisions** — See the [product boundaries](../../../onedoc-next/MVP.md#8-boundaries).
+- **Claimant / Session** — Codex / E16
+- **Claimed At** — 2026-12-28T17:34:30.9975397+08:00
+- **Branch / Base SHA / Worktree** — main / c92f03e / E:/Projects/OneDoc
+- **Modified / Uncommitted** — None. Task branch retired after publication.
+- **Last Green Command** — npm run verify in both projects, followed by npm run verify -- --reuse on main and live desktop checks.
+- **Blocker** — None
+- **Next First Action** — Use the water sample to compare report and brief under Word in E16-T02.
+- **Decisions** — Use independent com.onedoc.next storage and v1 UTF-8 JSON .odn documents with embedded images and template snapshots, plus .odnt templates. Decode strict named records before native validation.
 
 ## 进度日志（追加写）
 
 - `2026-12-28` — Defined scope and acceptance for A1. Planning only.
+- `2026-12-28` — `c92f03e [feat] Launch OneDoc Next with independent document and style contracts`. A1 passed. Fresh independent npm ci, npm run verify and desktop:build plus a live release run matched the dev sample. Root verify:changed and clean verification passed, as did 7 Next frontend and 6 native tests and independent review. Tier 1 exercised both apps together under a shared disposable home, separate WebViews and ports, file and recovery isolation, a failed startup and retry, the empty draft, all eleven sample blocks, outline and group navigation. 15 PNGs and 194 frames, no blank frames, unexpected errors or new leftover processes. The legacy development page requested its optional missing favicon.
