@@ -1,6 +1,6 @@
 # OneDoc Next
 
-OneDoc Next is an independent Tauri application for Windows. Start with an empty document or inspect a synthetic water monitoring brief. Select a heading in the outline to jump to its content. Switch between the two presets to compare their Word layouts without changing the text. Settings shows the three local storage directories. See the [product requirements](./MVP.md) for the scope and acceptance cases.
+OneDoc Next is an independent Tauri application for Windows. Start with an empty document or inspect a synthetic water monitoring brief. Select a heading in the outline to jump to its content. Create and review custom templates beside the same Word example. Switch between the two presets to compare their Word layouts without changing the text. Settings shows the three local storage directories. See the [product requirements](./MVP.md) for the scope and acceptance cases.
 
 ## Run a standalone copy
 
@@ -24,11 +24,23 @@ The bundle identifier is `com.onedoc.next`. Tauri uses the corresponding applica
 
 The async [open_workspace](./src-tauri/src/workspace.rs) command accepts no parameters. A blocking worker decodes the embedded [preset](./resources/report.json) and [example](./resources/water.json), validates separate snapshots and prepares the storage paths. The [desktop bridge](./src/desktop.ts) checks the reply `{ paths, document, sample }` before displaying it. A startup error is visible and retryable. Only the sample contains example blocks.
 
+## Local style library
+
+Open `样式模板` and select a preset or your own saved template. Expand a group to edit, restore the original preset values or confirm its current settings. `标为未使用` excludes a group from the count and keeps its format available if the role occurs. Editing a confirmed or unused group returns it to pending. Numbering and page setup have no review state. A validation warning blocks preview and save until the affected group is valid.
+
+Choose `保存副本` for a preset. For a custom template, `另存为` creates another copy and `保存更改` updates the same entry, including its name. The editor keeps unsaved settings while you navigate. Switching away from a modified template, reloading the library or closing the app requires a decision before discarding changes. Library updates leave the document snapshot untouched. Select the revised entry explicitly to apply it.
+
+The [template commands](./src-tauri/src/templates/mod.rs) run on blocking workers. `list_templates()` returns `{ entries, issues }`. Each entry contains a checked custom template and a lowercase SHA-256 revision of its file bytes. The list is sorted by lowercase name and ID. Issues identify corrupt, unsupported, mismatched or inaccessible files without hiding valid entries.
+
+`save_template({ templateJson, expectedRevision? })` returns the saved `{ template, revision }`. A new copy uses an ID consisting of `tpl_` and 32 lowercase hexadecimal digits. Omit the revision to create without replacing. Supply the last loaded revision to update that exact ID. Built-in names are reserved and custom names must be unique under Unicode lowercase comparison. The complete snapshot includes review progress and can have pending or unused groups.
+
+The app derives `templates/<id>.odnt` internally and limits a library template to 128 KiB. A [local write lock](./src-tauri/src/storage.rs) serializes competing app writers. Windows directory handles guard against redirection and the app rejects links and reparse points. A save syncs a temporary file in the same directory, rechecks the destination before an update and publishes by atomic rename. An inaccessible file that prevents a complete name check blocks a save until it can be read again.
+
 ## Word preview
 
 The [report](./resources/report.json) uses a centered title, decimal headings, a two-character first-line indent and 25 mm margins. The [brief](./resources/brief.json) uses a left-aligned title, a Chinese outline, flush body text and wider text area. Neither preset claims institutional compliance. The synthetic sample includes three heading levels, a list, two charts and two tables.
 
-Choose `水质监测简报`, then `Word 预览`. The first visit starts a render. Switch templates and choose `刷新预览` to repaginate. Use the arrows below the page to navigate and `整页` to check a complete page. The [viewer](./src/WordPreview.tsx) labels the last successful result while the source has changes or the latest refresh is pending or failed. Changing the source invalidates in-flight work. `正文结构` returns to the semantic view.
+Choose `水质监测简报`, then `Word 预览`. The first visit starts a render. Switch templates and choose `刷新预览` to repaginate. Use the arrows below the page to navigate, `整页` to check a complete page and `100%` to inspect its type at 96 CSS pixels per inch. The [viewer](./src/WordPreview.tsx) labels the last successful result while the source has changes or the latest refresh is pending or failed. Changing the source invalidates in-flight work. `正文结构` returns to the semantic view.
 
 The [render_word](./src-tauri/src/render/mod.rs) command accepts one `documentJson` string containing a complete version 1 snapshot. A blocking worker validates the input, [builds one editable DOCX](./src-tauri/src/docx/mod.rs) and gives those exact bytes to Microsoft Word for PDF pagination. The reply includes the base64 `docx` and `pdf` pair plus `missingFonts`, the requested families absent from Word's font list. Common localized and English names for the same family are matched. The warning indicates possible substitution. It cannot identify the font Word chose for each glyph.
 

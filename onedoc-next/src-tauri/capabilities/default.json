@@ -2,5 +2,9 @@
   "identifier": "default",
   "description": "Only the local OneDoc Next window can call the registered commands.",
   "windows": ["main"],
-  "permissions": []
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-destroy"
+  ]
 }

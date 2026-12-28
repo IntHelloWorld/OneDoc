@@ -1996,9 +1996,11 @@ dependencies = [
  "quick-xml",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tempfile",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

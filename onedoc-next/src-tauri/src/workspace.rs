@@ -1,4 +1,5 @@
 use crate::document::{Document, DocumentFormat};
+use crate::storage;
 use crate::template::Template;
 use crate::validation::decode;
 use serde::{Deserialize, Serialize};
@@ -19,9 +20,9 @@ impl Paths {
             templates: root.join("templates"),
             recovery: root.join("recovery"),
         };
+        let _app = storage::directory(root)?;
         for dir in [&paths.documents, &paths.templates, &paths.recovery] {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("无法创建本地目录 {}（{e}）", dir.display()))?;
+            storage::directory(dir)?;
         }
         Ok(paths)
     }

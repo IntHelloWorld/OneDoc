@@ -77,7 +77,7 @@ function PdfPage({ pdf, onResult }: { pdf: string; onResult: (error?: string) =>
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
   const [visible, setVisible] = useState(0);
-  const [whole, setWhole] = useState(false);
+  const [zoom, setZoom] = useState<"fit" | "whole" | "actual">("fit");
   const surface = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -114,6 +114,7 @@ function PdfPage({ pdf, onResult }: { pdf: string; onResult: (error?: string) =>
       const viewport = sheet.getViewport({ scale: 2.4 });
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
+      canvas.style.setProperty("--page-width", (viewport.width * 96 / (72 * 2.4)) + "px");
       canvas.setAttribute("aria-label", "Word 预览第 " + page + " 页");
       paint = sheet.render({ canvas, viewport });
       await paint.promise;
@@ -143,7 +144,7 @@ function PdfPage({ pdf, onResult }: { pdf: string; onResult: (error?: string) =>
     <TriangleAlert /><strong>页面显示失败</strong>{error}
   </div>;
   return <>
-    <div className={"word-surface" + (whole ? " whole-page" : "")} ref={surface}
+    <div className="word-surface" data-zoom={zoom} ref={surface}
       data-page={visible} aria-busy={page !== visible} />
     {error && <p role="alert" className="word-warning">翻页失败，仍在显示第 {visible} 页。{error}</p>}
     <div className="word-pages">
@@ -157,9 +158,11 @@ function PdfPage({ pdf, onResult }: { pdf: string; onResult: (error?: string) =>
           onClick={() => setPage(visible + 1)}>
           <ChevronRight size={17} />
         </button>
-        <button onClick={() => setWhole(!whole)}>
-          {whole ? <ArrowLeftRight size={15} /> : <Maximize size={15} />}
-          {whole ? "适合宽度" : "整页"}
+        <button aria-label="原始大小" title="按 100% 显示" aria-pressed={zoom === "actual"}
+          onClick={() => setZoom(zoom === "actual" ? "fit" : "actual")}>100%</button>
+        <button onClick={() => setZoom(zoom === "fit" ? "whole" : "fit")}>
+          {zoom === "fit" ? <Maximize size={15} /> : <ArrowLeftRight size={15} />}
+          {zoom === "fit" ? "整页" : "适合宽度"}
         </button>
       </>}
     </div>

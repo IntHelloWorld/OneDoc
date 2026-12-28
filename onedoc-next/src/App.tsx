@@ -4,12 +4,13 @@ import {
   FolderClosed, HardDrive, LayoutTemplate, ListTree, Settings, TriangleAlert,
 } from "lucide-react";
 import { openWorkspace, type Workspace } from "./desktop";
-import { assertNever, templateSchema, type DocBlock, type Font, type Group, type Template } from "./model";
-import brief from "../resources/brief.json";
+import { assertNever, type DocBlock, type Template } from "./model";
+import { CloseGuard } from "./dialogs";
+import { TemplateEditor, TemplateList } from "./templates/TemplateEditor";
+import { useTemplateEditor } from "./templates/useTemplateEditor";
 import { numberBlocks } from "./numbering";
 import { WordPreview, useWordPreview } from "./WordPreview";
 
-const briefTemplate = templateSchema.parse(brief);
 
 type Screen = "documents" | "templates" | "settings";
 type Source = "empty" | "sample";
@@ -72,40 +73,6 @@ function Blank({ openSample }: { openSample: () => void }) {
   </div>;
 }
 
-const groupNames: Record<Group, string> = {
-  title: "文档标题", heading1: "一级标题", heading2: "二级标题", heading3: "三级标题",
-  body: "正文", table: "表格", figureCaption: "图题", tableCaption: "表题",
-};
-const alignment = { left: "左对齐", center: "居中", right: "右对齐", justify: "两端对齐" };
-const outlines = { none: "无编号", decimal: "多级数字", chinese: "中文序号" };
-
-function describeFont(font: Font) {
-  return [font.cjk, font.latin, `${font.sizePt} 磅`, ...(font.bold ? ["加粗"] : []), alignment[font.align]].join(" · ");
-}
-
-function StyleSummary({ template }: { template: Template }) {
-  const { page, groups } = template;
-  return <section className="details" aria-label="样式详情">
-    <div className="eyebrow"><LayoutTemplate size={16} />内置模板</div>
-    <h1>{template.name}</h1>
-    <dl>{(Object.keys(groupNames) as Group[]).map(key => {
-      const group = groups[key];
-      return <div key={key}>
-        <dt>{groupNames[key]}</dt>
-        <dd>{"header" in group
-          ? <>表头　{describeFont(group.header)}<br />内容　{describeFont(group.cell)}</>
-          : describeFont("font" in group ? group.font : group)}</dd>
-      </div>;
-    })}</dl>
-    <h2>编号与页面</h2>
-    <dl>
-      <div><dt>标题编号</dt><dd>{outlines[template.numbering.headings]}</dd></div>
-      <div><dt>纸张</dt><dd>{page.paper.toUpperCase()}</dd></div>
-      <div><dt>页边距</dt><dd>上 {page.topMm} · 右 {page.rightMm} · 下 {page.bottomMm} · 左 {page.leftMm} 毫米</dd></div>
-    </dl>
-  </section>;
-}
-
 function Storage({ paths }: { paths: Workspace["paths"] }) {
   return <section className="details" aria-label="设置">
     <div className="eyebrow"><HardDrive size={16} />本机存储</div>
@@ -119,19 +86,21 @@ function Storage({ paths }: { paths: Workspace["paths"] }) {
   </section>;
 }
 
-function PresetPicker({ value, report, onChange }: {
+function PresetPicker({ value, choices, onChange }: {
   value: Template;
-  report: Template;
+  choices: Template[];
   onChange: (next: Template) => void;
 }) {
-  const choices = [report, briefTemplate];
+  const current = choices.find(t => t.id === value.id);
+  const same = current === value || JSON.stringify(current) === JSON.stringify(value);
   return <label className="preset-picker">
     <LayoutTemplate size={16} />
-    <select aria-label="选择样式模板" value={value.id} onChange={event => {
+    <select aria-label="选择样式模板" value={same ? value.id : ""} onChange={event => {
       const next = choices.find(template => template.id === event.target.value);
       if (!next) throw new Error("模板不存在");
       onChange(next);
     }}>
+      {!same && <option value="" disabled>{value.name}（文档版本）</option>}
       {choices.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
     </select>
     <ChevronDown size={14} />
@@ -141,6 +110,7 @@ function PresetPicker({ value, report, onChange }: {
 const screens = { documents: "我的文档", templates: "样式模板", settings: "设置" };
 
 export function Library({ workspace }: { workspace: Workspace }) {
+  const editor = useTemplateEditor(workspace);
   const [screen, setScreen] = useState<Screen>("documents");
   const [source, setSource] = useState<Source>("empty");
   const sample = source === "sample";
@@ -164,7 +134,8 @@ export function Library({ workspace }: { workspace: Workspace }) {
     if (preview.phase === "empty") void preview.refresh();
   };
 
-  return <div className="shell">
+  return <div className={"shell screen-" + screen}>
+    <CloseGuard dirty={editor.dirty || editor.naming ? ["样式模板"] : []} busy={editor.saving} />
     <aside className="sidebar">
       <div className="brand"><img src="/onedoc.svg" alt="" />OneDoc <span>Next</span></div>
       <nav className="navigation" aria-label="工作区">
@@ -172,9 +143,13 @@ export function Library({ workspace }: { workspace: Workspace }) {
           <Files size={18} />我的文档
         </button>
         <button data-action="templates" aria-current={screen === "templates" ? "page" : undefined}
-          onClick={() => setScreen("templates")}><LayoutTemplate size={18} />样式模板</button>
+          onClick={() => {
+            setScreen("templates");
+            if (editor.preview.phase === "empty" && !editor.errors.size) void editor.preview.refresh();
+          }}><LayoutTemplate size={18} />样式模板</button>
       </nav>
       <div className="side-content">
+        {screen === "templates" ? <TemplateList editor={editor} /> : <>
         <nav className="sources" aria-label="文档列表">
           <h2><FolderClosed size={15} />文档列表</h2>
           <button data-action="empty" aria-pressed={writing && !sample} onClick={() => open("empty")}>
@@ -185,11 +160,13 @@ export function Library({ workspace }: { workspace: Workspace }) {
           </button>
         </nav>
         {writing && !print && <Outline blocks={current.blocks} labels={labels} />}
+        </>}
       </div>
       <button data-action="settings" aria-current={screen === "settings" ? "page" : undefined}
         onClick={() => setScreen("settings")}><Settings size={18} />设置</button>
     </aside>
     <main>
+      {screen === "templates" ? <TemplateEditor editor={editor} sampleName={workspace.sample.name} /> : <>
       <header>
         <span>{screens[screen]}</span>
         {writing && <>
@@ -205,7 +182,7 @@ export function Library({ workspace }: { workspace: Workspace }) {
             </button>
           </div>}
         </>}
-        {screen !== "settings" && <PresetPicker value={template} report={workspace.document.template}
+        {writing && <PresetPicker value={template} choices={editor.choices}
           onChange={chosen => setTemplates({ ...templates, [source]: chosen })} />}
       </header>
       {writing && print ? <WordPreview preview={preview} /> :
@@ -219,7 +196,6 @@ export function Library({ workspace }: { workspace: Workspace }) {
               </div>,
             )}
         </article>}
-        {screen === "templates" && <StyleSummary template={current.template} />}
         {screen === "settings" && <Storage paths={workspace.paths} />}
       </div>}
       {writing && !print && <footer>
@@ -227,6 +203,7 @@ export function Library({ workspace }: { workspace: Workspace }) {
         <span>{current.template.page.paper.toUpperCase()}</span>
         <span>{sample ? "正文结构 · 实际分页请查看 Word 预览" : "正文结构"}</span>
       </footer>}
+      </>}
     </main>
   </div>;
 }

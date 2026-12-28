@@ -11,6 +11,9 @@ import { documentSchema, templateSchema } from "../model";
 import { useWordPreview } from "../WordPreview";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }),
+}));
 const destroy = vi.hoisted(() => vi.fn(async () => undefined));
 const paint = vi.hoisted(() => vi.fn(async (): Promise<void> => {}));
 vi.mock("pdfjs-dist", () => ({
@@ -31,6 +34,7 @@ const sample = documentSchema.parse({
   ...water, format: "onedoc-next.document", version: 1, template: report,
 });
 const workspace: Workspace = {
+  catalog: { entries: [], issues: [] },
   document: { ...sample, id: "draft", name: "新文档", blocks: [] },
   sample,
   paths: { documents: "d", templates: "t", recovery: "r" },
@@ -66,6 +70,9 @@ it("renders report, brief and report without changing the body or the independen
   await screen.findByLabelText("Word 预览第 1 页");
   click("下一页");
   await screen.findByLabelText("Word 预览第 2 页");
+  click("原始大小");
+  expect(screen.getByLabelText("Word 预览第 2 页").parentElement?.dataset.zoom).toBe("actual");
+  click("适合宽度");
   click("整页");
   expect(screen.getByRole("button", { name: "适合宽度" })).toBeTruthy();
   choose("brief");

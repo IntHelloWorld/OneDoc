@@ -289,3 +289,47 @@ footer span:last-child { margin-left: auto; }
   .canvas { padding: 20px; }
   .details { padding: 28px; }
 }
+
+button.secondary {
+  background: white;
+  border: 1px solid #cfdaeb;
+  color: #314869;
+}
+button.secondary:hover { background: #f4f7fd; border-color: #91afe1; color: var(--blue); }
+button.danger { color: white; background: #bf3c36; }
+button.danger:hover { color: white; background: #a02d28; }
+input, textarea, select { font: inherit; color: inherit; }
+input:focus-visible, textarea:focus-visible { outline: 2px solid #387af0; outline-offset: 1px; }
+input[type="checkbox"] { accent-color: var(--blue); }
+.preset-picker select { max-width: clamp(144px, 15vw, 260px); text-overflow: ellipsis; }
+.issue { color: #ae3826; overflow-wrap: anywhere; }
+.dialog {
+  width: min(430px, 92vw);
+  max-height: 90vh;
+  color: var(--ink);
+  background: white;
+  padding: 24px;
+  border: 1px solid #dce3ef;
+  border-radius: 14px;
+  box-shadow: 0 24px 80px #19273d35;
+}
+.dialog::backdrop { background: #16274250; }
+.dialog-title, .dialog-actions { display: flex; align-items: center; gap: 10px; }
+.dialog-title { justify-content: space-between; margin-bottom: 18px; }
+.dialog-title button { color: var(--muted); padding: 5px; }
+.dialog-title h2 { font-size: 18px; }
+.dialog p { margin-block: 12px; overflow-wrap: anywhere; }
+.dialog p:not(.issue) { color: #586980; }
+.dialog-field { display: grid; gap: 6px; font-weight: 500; }
+.dialog-field input, .dialog-field textarea, .dialog-field select {
+  width: 100%;
+  border: 1px solid #cbd6e7;
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.dialog-actions { justify-content: flex-end; margin-top: 24px; }
+.dialog-actions button { padding: 8px 16px; }
+@media (max-width: 1000px) {
+  .display-mode button { padding-inline: 8px; }
+  .preset-picker select { max-width: 140px; }
+}
