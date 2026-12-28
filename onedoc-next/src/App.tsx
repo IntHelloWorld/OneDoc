@@ -1,20 +1,26 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowRight, BookOpenText, Check, ChevronRight, File, Files, FileText,
+  ArrowRight, BookOpenText, Check, ChevronDown, ChevronRight, File, Files, FileText, PanelsTopLeft,
   FolderClosed, HardDrive, LayoutTemplate, ListTree, Settings, TriangleAlert,
 } from "lucide-react";
 import { openWorkspace, type Workspace } from "./desktop";
-import { assertNever, type DocBlock, type Font, type Group, type Template } from "./model";
+import { assertNever, templateSchema, type DocBlock, type Font, type Group, type Template } from "./model";
+import brief from "../resources/brief.json";
+import { numberBlocks } from "./numbering";
+import { WordPreview, useWordPreview } from "./WordPreview";
+
+const briefTemplate = templateSchema.parse(brief);
 
 type Screen = "documents" | "templates" | "settings";
 type Source = "empty" | "sample";
 
-function Block({ block }: { block: DocBlock }) {
+function Block({ block, label }: { block: DocBlock; label?: string }) {
+  const prefix = label && <span className="block-label">{label} </span>;
   switch (block.type) {
     case "title": return <h1>{block.text}</h1>;
     case "heading": {
       const Heading = (["h2", "h3", "h4"] as const)[block.level - 1];
-      return <Heading>{block.text}</Heading>;
+      return <Heading>{prefix}{block.text}</Heading>;
     }
     case "paragraph": return <p>{block.text}</p>;
     case "list": {
@@ -22,7 +28,7 @@ function Block({ block }: { block: DocBlock }) {
       return <List>{block.items.map((item, i) => <li key={i}>{item}</li>)}</List>;
     }
     case "table": return <table>
-      {block.caption && <caption>{block.caption}</caption>}
+      {(label || block.caption) && <caption>{prefix}{block.caption}</caption>}
       <thead><tr>{block.rows[0].map((cell, i) => <th key={i}>{cell}</th>)}</tr></thead>
       <tbody>{block.rows.slice(1).map((row, i) =>
         <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>,
@@ -30,13 +36,13 @@ function Block({ block }: { block: DocBlock }) {
     </table>;
     case "image": return <figure>
       <img src={`data:${block.mime};base64,${block.data}`} alt={block.caption} />
-      {block.caption && <figcaption>{block.caption}</figcaption>}
+      {(label || block.caption) && <figcaption>{prefix}{block.caption}</figcaption>}
     </figure>;
     default: return assertNever(block);
   }
 }
 
-function Outline({ blocks }: { blocks: DocBlock[] }) {
+function Outline({ blocks, labels }: { blocks: DocBlock[]; labels: ReadonlyMap<string, string> }) {
   const headings = blocks.filter(block => block.type === "heading");
   if (!headings.length) return null;
   return <nav className="outline" aria-label="文档大纲">
@@ -46,7 +52,7 @@ function Outline({ blocks }: { blocks: DocBlock[] }) {
         key={heading.id}
         className={`level-${heading.level}`}
         onClick={() => document.getElementById(`block-${heading.id}`)!.focus()}
-      >{heading.text}</button>
+      >{labels.has(heading.id) && <span>{labels.get(heading.id)}</span>}{heading.text}</button>
     ))}
   </nav>;
 }
@@ -113,17 +119,49 @@ function Storage({ paths }: { paths: Workspace["paths"] }) {
   </section>;
 }
 
+function PresetPicker({ value, report, onChange }: {
+  value: Template;
+  report: Template;
+  onChange: (next: Template) => void;
+}) {
+  const choices = [report, briefTemplate];
+  return <label className="preset-picker">
+    <LayoutTemplate size={16} />
+    <select aria-label="选择样式模板" value={value.id} onChange={event => {
+      const next = choices.find(template => template.id === event.target.value);
+      if (!next) throw new Error("模板不存在");
+      onChange(next);
+    }}>
+      {choices.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+    </select>
+    <ChevronDown size={14} />
+  </label>;
+}
+
 const screens = { documents: "我的文档", templates: "样式模板", settings: "设置" };
 
 export function Library({ workspace }: { workspace: Workspace }) {
   const [screen, setScreen] = useState<Screen>("documents");
   const [source, setSource] = useState<Source>("empty");
   const sample = source === "sample";
-  const current = sample ? workspace.sample : workspace.document;
+  const original = sample ? workspace.sample : workspace.document;
+  const [templates, setTemplates] = useState({
+    empty: workspace.document.template, sample: workspace.sample.template,
+  });
+  const template = templates[source];
+  const current = useMemo(() => ({ ...original, template }), [original, template]);
+  const labels = useMemo(() => numberBlocks(current.blocks, template.numbering), [current, template]);
+  const [print, setPrint] = useState(false);
+  const preview = useWordPreview(current);
   const writing = screen === "documents";
   const open = (value: Source) => {
     setSource(value);
     setScreen("documents");
+    setPrint(false);
+  };
+  const showWord = () => {
+    setPrint(true);
+    if (preview.phase === "empty") void preview.refresh();
   };
 
   return <div className="shell">
@@ -146,7 +184,7 @@ export function Library({ workspace }: { workspace: Workspace }) {
             <FileText size={16} />{workspace.sample.name}<span className="tag">示例</span>
           </button>
         </nav>
-        {writing && <Outline blocks={current.blocks} />}
+        {writing && !print && <Outline blocks={current.blocks} labels={labels} />}
       </div>
       <button data-action="settings" aria-current={screen === "settings" ? "page" : undefined}
         onClick={() => setScreen("settings")}><Settings size={18} />设置</button>
@@ -158,28 +196,36 @@ export function Library({ workspace }: { workspace: Workspace }) {
           <ChevronRight size={15} />
           <strong>{current.name}</strong>
           {sample && <span className="tag">只读示例</span>}
-          <button className="style-link" onClick={() => setScreen("templates")}>
-            <LayoutTemplate size={16} />{current.template.name}<ChevronRight size={14} />
-          </button>
+          {sample && <div className="display-mode">
+            <button data-action="structure" aria-pressed={!print} onClick={() => setPrint(false)}>
+              <FileText size={15} />正文结构
+            </button>
+            <button data-action="word" aria-pressed={print} onClick={showWord}>
+              <PanelsTopLeft size={15} />Word 预览
+            </button>
+          </div>}
         </>}
+        {screen !== "settings" && <PresetPicker value={template} report={workspace.document.template}
+          onChange={chosen => setTemplates({ ...templates, [source]: chosen })} />}
       </header>
+      {writing && print ? <WordPreview preview={preview} /> :
       <div className="canvas" key={`${screen}-${source}`}>
         {writing && <article data-document={source} className="sheet">
           {current.blocks.length === 0
             ? <Blank openSample={() => open("sample")} />
             : current.blocks.map(block =>
               <div key={block.id} id={`block-${block.id}`} data-block-id={block.id} tabIndex={-1}>
-                <Block block={block} />
+                <Block block={block} label={labels.get(block.id)} />
               </div>,
             )}
         </article>}
         {screen === "templates" && <StyleSummary template={current.template} />}
         {screen === "settings" && <Storage paths={workspace.paths} />}
-      </div>
-      {writing && <footer>
+      </div>}
+      {writing && !print && <footer>
         <span>{current.blocks.length} 个内容块</span>
         <span>{current.template.page.paper.toUpperCase()}</span>
-        <span>正文结构</span>
+        <span>{sample ? "正文结构 · 实际分页请查看 Word 预览" : "正文结构"}</span>
       </footer>}
     </main>
   </div>;

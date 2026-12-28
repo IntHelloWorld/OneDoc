@@ -33,10 +33,10 @@ it("opens a blank page, navigates the sample outline and returns to untouched co
   const sample = screen.getByRole("article");
   expect(sample.querySelectorAll("[data-block-id]")).toHaveLength(water.blocks.length);
   expect(within(sample).getByRole("heading", { level: 1 }).textContent).toBe("水质监测简报");
-  expect(within(sample).getByRole("cell", { name: "7.8" })).toBeTruthy();
+  expect(within(sample).getByRole("cell", { name: "20.1" })).toBeTruthy();
   const outline = screen.getByRole("navigation", { name: "文档大纲" });
-  fireEvent.click(within(outline).getByRole("button", { name: "监测概况" }));
-  expect(document.activeElement?.textContent).toBe("监测概况");
+  fireEvent.click(within(outline).getByRole("button", { name: "1 监测概况" }));
+  expect(document.activeElement?.textContent).toBe("1 监测概况");
   fireEvent.click(screen.getByRole("button", { name: "样式模板" }));
   expect(screen.getByText("图题")).toBeTruthy();
   expect(screen.getByText("表题")).toBeTruthy();

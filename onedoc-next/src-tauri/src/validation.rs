@@ -87,7 +87,13 @@ fn check_dimensions(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
-pub fn check_image(mime: ImageMime, data: &str) -> Result<(), String> {
+pub struct CheckedImage {
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn check_image(mime: ImageMime, data: &str) -> Result<CheckedImage, String> {
     if data.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
         return Err("图片不能超过 8 MiB".into());
     }
@@ -95,12 +101,12 @@ pub fn check_image(mime: ImageMime, data: &str) -> Result<(), String> {
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err("图片不能超过 8 MiB".into());
     }
-    match mime {
+    let (width, height) = match mime {
         ImageMime::Png => {
             if !bytes.ends_with(b"IEND\xae\x42\x60\x82") {
                 return Err("PNG 图片不完整".into());
             }
-            let mut reader = png::Decoder::new(Cursor::new(bytes))
+            let mut reader = png::Decoder::new(Cursor::new(&bytes))
                 .read_info()
                 .map_err(|_| "PNG 文件头无效")?;
             let info = reader.info();
@@ -113,17 +119,23 @@ pub fn check_image(mime: ImageMime, data: &str) -> Result<(), String> {
                 .next_frame(&mut vec![0; size])
                 .map_err(|_| "PNG 图片损坏")?;
             reader.finish().map_err(|_| "PNG 图片不完整")?;
+            (reader.info().width, reader.info().height)
         }
         ImageMime::Jpeg => {
             if !bytes.ends_with(&[0xff, 0xd9]) {
                 return Err("JPEG 图片不完整".into());
             }
-            let mut reader = jpeg_decoder::Decoder::new(Cursor::new(bytes));
+            let mut reader = jpeg_decoder::Decoder::new(Cursor::new(&bytes));
             reader.read_info().map_err(|_| "JPEG 文件头无效")?;
             let info = reader.info().ok_or("JPEG 信息缺失")?;
             check_dimensions(info.width.into(), info.height.into())?;
             reader.decode().map_err(|_| "JPEG 图片损坏")?;
+            (info.width.into(), info.height.into())
         }
-    }
-    Ok(())
+    };
+    Ok(CheckedImage {
+        bytes,
+        width,
+        height,
+    })
 }

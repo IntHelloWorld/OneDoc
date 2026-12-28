@@ -1,0 +1,45 @@
+{
+  "format": "onedoc-next.template",
+  "version": 1,
+  "id": "brief",
+  "name": "工作简报",
+  "base": "brief",
+  "groups": {
+    "title": { "cjk": "微软雅黑", "latin": "Arial", "sizePt": 18, "bold": true, "align": "left" },
+    "heading1": {
+      "font": { "cjk": "微软雅黑", "latin": "Arial", "sizePt": 14, "bold": true, "align": "left" },
+      "indentPt": 0, "beforePt": 10, "afterPt": 4
+    },
+    "heading2": {
+      "font": { "cjk": "微软雅黑", "latin": "Arial", "sizePt": 12, "bold": true, "align": "left" },
+      "indentPt": 0, "beforePt": 8, "afterPt": 4
+    },
+    "heading3": {
+      "font": { "cjk": "微软雅黑", "latin": "Arial", "sizePt": 11, "bold": true, "align": "left" },
+      "indentPt": 0, "beforePt": 6, "afterPt": 2
+    },
+    "body": {
+      "font": { "cjk": "微软雅黑", "latin": "Arial", "sizePt": 10.5, "bold": false, "align": "left" },
+      "firstLineChars": 0, "lineSpacing": 1.15, "beforePt": 0, "afterPt": 4
+    },
+    "table": {
+      "header": { "cjk": "微软雅黑", "latin": "Arial", "sizePt": 10, "bold": true, "align": "left" },
+      "cell": { "cjk": "微软雅黑", "latin": "Arial", "sizePt": 9.5, "bold": false, "align": "left" },
+      "border": "horizontal"
+    },
+    "figureCaption": { "cjk": "微软雅黑", "latin": "Arial", "sizePt": 9, "bold": false, "align": "right" },
+    "tableCaption": { "cjk": "微软雅黑", "latin": "Arial", "sizePt": 10.5, "bold": true, "align": "left" }
+  },
+  "review": {
+    "title": "pending",
+    "heading1": "pending",
+    "heading2": "pending",
+    "heading3": "pending",
+    "body": "pending",
+    "table": "pending",
+    "figureCaption": "pending",
+    "tableCaption": "pending"
+  },
+  "numbering": { "headings": "chinese", "figures": true, "tables": true },
+  "page": { "paper": "a4", "topMm": 20, "rightMm": 18, "bottomMm": 20, "leftMm": 18 }
+}

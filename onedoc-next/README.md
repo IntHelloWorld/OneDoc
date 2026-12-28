@@ -1,6 +1,6 @@
 # OneDoc Next
 
-OneDoc Next is an independent Tauri application for Windows. Start with an empty document or inspect a synthetic water monitoring brief. Select a heading in the outline to jump to its content. The style view summarizes the report preset. Settings shows the three local storage directories. This first desktop shell displays semantic content. Editing, disk saves and Word output are separate steps in the [product requirements](./MVP.md).
+OneDoc Next is an independent Tauri application for Windows. Start with an empty document or inspect a synthetic water monitoring brief. Select a heading in the outline to jump to its content. Switch between the two presets to compare their Word layouts without changing the text. Settings shows the three local storage directories. See the [product requirements](./MVP.md) for the scope and acceptance cases.
 
 ## Run a standalone copy
 
@@ -23,6 +23,18 @@ npm run tauri dev
 The bundle identifier is `com.onedoc.next`. Tauri uses the corresponding application data root, normally `%APPDATA%\com.onedoc.next` on Windows, with `documents`, `templates` and `recovery` subdirectories. The WebView profile also uses this distinct app identity. Startup creates these directories without reading existing user documents, importing old data or launching a model process.
 
 The async [open_workspace](./src-tauri/src/workspace.rs) command accepts no parameters. A blocking worker decodes the embedded [preset](./resources/report.json) and [example](./resources/water.json), validates separate snapshots and prepares the storage paths. The [desktop bridge](./src/desktop.ts) checks the reply `{ paths, document, sample }` before displaying it. A startup error is visible and retryable. Only the sample contains example blocks.
+
+## Word preview
+
+The [report](./resources/report.json) uses a centered title, decimal headings, a two-character first-line indent and 25 mm margins. The [brief](./resources/brief.json) uses a left-aligned title, a Chinese outline, flush body text and wider text area. Neither preset claims institutional compliance. The synthetic sample includes three heading levels, a list, two charts and two tables.
+
+Choose `水质监测简报`, then `Word 预览`. The first visit starts a render. Switch templates and choose `刷新预览` to repaginate. Use the arrows below the page to navigate and `整页` to check a complete page. The [viewer](./src/WordPreview.tsx) labels the last successful result while the source has changes or the latest refresh is pending or failed. Changing the source invalidates in-flight work. `正文结构` returns to the semantic view.
+
+The [render_word](./src-tauri/src/render/mod.rs) command accepts one `documentJson` string containing a complete version 1 snapshot. A blocking worker validates the input, [builds one editable DOCX](./src-tauri/src/docx/mod.rs) and gives those exact bytes to Microsoft Word for PDF pagination. The reply includes the base64 `docx` and `pdf` pair plus `missingFonts`, the requested families absent from Word's font list. Common localized and English names for the same family are matched. The warning indicates possible substitution. It cannot identify the font Word chose for each glyph.
+
+Headings use native outline levels. Calculated heading, list and caption labels occupy separate editable runs in the DOCX. They are recalculated by OneDoc when the body changes. Figure and table counters advance independently, including objects without authored captions. A table caption precedes the grid and a figure caption follows its inline picture. The package embeds its images and has no external relationships.
+
+Desktop Word and Windows PowerShell 5.1 are required for live pagination. The bundled [STA worker](./src-tauri/src/render/word.ps1) opens only the app's private temporary DOCX, read-only, with macros disabled and no recent-file entry. Requests are serialized within the app. The worker verifies a new hidden Word process, checks ownership before quitting and leaves global Word options unchanged. Its 45-second watchdog holds the verified process handle. The app limits the worker to 75 seconds and removes the temporary job directory on completion or failure. Unavailable Word errors start with `[WORD_UNAVAILABLE]`. Automated tests use a controlled print callback. Live verification must compare the returned pair on the same Word installation.
 
 ## Native version 1
 

@@ -1,7 +1,7 @@
 use crate::template::Template;
-use crate::validation::{check_id, check_image, check_name, check_text, ImageMime};
+use crate::validation::{check_id, check_image, check_name, check_text, CheckedImage, ImageMime};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const MAX_CONTENT_BYTES: usize = 32 * 1024 * 1024;
 
@@ -62,7 +62,11 @@ impl DocBlock {
         }
     }
 
-    fn check(&self, remaining: &mut usize) -> Result<(), String> {
+    fn check<'a>(
+        &'a self,
+        remaining: &mut usize,
+        images: &mut HashMap<&'a str, CheckedImage>,
+    ) -> Result<(), String> {
         let mut charge = |text: &str| -> Result<(), String> {
             *remaining = remaining
                 .checked_sub(text.len())
@@ -101,7 +105,8 @@ impl DocBlock {
             } => {
                 charge(caption)?;
                 charge(data)?;
-                check_image(*mime, data)
+                images.insert(self.id(), check_image(*mime, data)?);
+                Ok(())
             }
         }
     }
@@ -126,6 +131,10 @@ pub struct Document {
 
 impl Document {
     pub fn validate(&self) -> Result<(), String> {
+        self.validated_images().map(|_| ())
+    }
+
+    pub fn validated_images(&self) -> Result<HashMap<&str, CheckedImage>, String> {
         if self.version != 1 {
             return Err(format!("不支持的文档版本 {}", self.version));
         }
@@ -139,6 +148,7 @@ impl Document {
             return Err("正文块、列表项与表格单元格总数超过 100000".into());
         }
         let mut ids = HashSet::new();
+        let mut images = HashMap::new();
         let mut has_title = false;
         let mut budget = MAX_CONTENT_BYTES;
         for block in &self.blocks {
@@ -149,8 +159,8 @@ impl Document {
             if matches!(block, DocBlock::Title { .. }) && std::mem::replace(&mut has_title, true) {
                 return Err("文档仅支持一个总标题".into());
             }
-            block.check(&mut budget)?;
+            block.check(&mut budget, &mut images)?;
         }
-        Ok(())
+        Ok(images)
     }
 }
