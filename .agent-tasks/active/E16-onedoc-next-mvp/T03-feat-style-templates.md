@@ -18,15 +18,16 @@ Follow the [Epic verification and exit criteria](./EPIC.md#verification-and-exit
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Walk through the eight groups against the two T02 presets and map each control to a rendered example.
-- **Decisions** — See the [product boundaries](../../../onedoc-next/MVP.md#8-boundaries).
+- **Claimant / Session** — Codex / E16
+- **Claimed At** — 2026-12-28T18:15:25.5948593+08:00
+- **Branch / Base SHA / Worktree** — main / 9534c91 / E:/Projects/OneDoc
+- **Modified / Uncommitted** — None. Task branch retired after publication.
+- **Last Green Command** — npm run verify in both projects, followed by npm run verify -- --reuse on main and live desktop checks.
+- **Blocker** — None
+- **Next First Action** — Connect the manual editor and local document snapshots without a model dependency.
+- **Decisions** — Built-in presets are immutable. Named templates store settings and review state independently. Updates check the saved revision. Only explicit selection applies a revised copy to a document.
 
 ## 进度日志（追加写）
 
 - `2026-12-28` — Defined scope and acceptance for A3. Planning only.
+- `2026-12-28` — `9534c91 [feat] Edit and reuse eight style groups in a local template library`. Independent review, both verification gates and Tier 1 passed. A3 confirmed four of seven applicable roles and the all-unused case, enforced duplicate, stale and invalid settings checks, and preserved the template across restart. Word confirmed precisely the four modified roles. Ten pages matched at 144 dpi.
