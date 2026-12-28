@@ -18,15 +18,16 @@ Follow the [Epic verification and exit criteria](./EPIC.md#verification-and-exit
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Build the small public sample and list the expected differences between its two Word outputs.
-- **Decisions** — See the [product boundaries](../../../onedoc-next/MVP.md#8-boundaries).
+- **Claimant / Session** — Codex / E16
+- **Claimed At** — 2026-12-28T17:54:44.8121385+08:00
+- **Branch / Base SHA / Worktree** — main / f265477 / E:/Projects/OneDoc
+- **Modified / Uncommitted** — None. Task branch retired after publication.
+- **Last Green Command** — npm run verify in both projects, followed by npm run verify -- --reuse on main and live desktop checks.
+- **Blocker** — None
+- **Next First Action** — Build the eight-group editor and named template library with the same sample and renderer.
+- **Decisions** — The sample and presets use one DOCX compiler and the same Word print pair. Numbers are editable runs outside authored text. Publish a preview only after a successful first page paint.
 
 ## 进度日志（追加写）
 
 - `2026-12-28` — Defined scope and acceptance for A2. Planning only.
+- `2026-12-28` — `f265477 [feat] Preview one body in Word with interchangeable style presets`. Independent review, both full verification gates and Tier 1 passed. A2 checked 20 blocks, 36 cells, both PNGs and all three heading levels. Two pages per preset matched independent Word prints at 144 dpi with zero differing pixels. Switching back produced the original DOCX bytes. Late, missing-font, unavailable and failed refreshes were covered.
