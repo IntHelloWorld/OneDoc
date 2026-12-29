@@ -33,7 +33,7 @@ This directory stores OneDoc's architectural, formatting, and security trade-off
 | **ADR-0018** | [0018-repeatable-form-rows.md](./0018-repeatable-form-rows.md) | Independent data rows inside a fixed form | Accepted | [OD_FORMAT_AND_ODXML.md](../specs/OD_FORMAT_AND_ODXML.md) |
 | **ADR-0019** | [0019-hybrid-template-authoring.md](./0019-hybrid-template-authoring.md) | Select writing regions before conversion and preserve checked fixed Word content | Accepted | [TEMPLATE_AUTHORING.md](../specs/TEMPLATE_AUTHORING.md) |
 | **ADR-0020** | [0020-onedoc-next-isolation.md](./0020-onedoc-next-isolation.md) | Independent OneDoc Next desktop and versioned snapshots | Accepted | [OneDoc Next](../../onedoc-next/README.md) |
-| **ADR-0021** | [0021-onedoc-next-pi-agent.md](./0021-onedoc-next-pi-agent.md) | Pi Agent and atomic review in OneDoc Next | Proposed | [Writing agent design](../../onedoc-next/WRITING_AGENT.md) |
+| **ADR-0021** | [0021-onedoc-next-pi-agent.md](./0021-onedoc-next-pi-agent.md) | Pi Agent and atomic review in OneDoc Next | Accepted | [Writing agent design](../../onedoc-next/WRITING_AGENT.md) |
 
 ---
 

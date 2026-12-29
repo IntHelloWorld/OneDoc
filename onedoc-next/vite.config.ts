@@ -7,7 +7,7 @@ export default defineConfig({
   server: {
     port: 1520,
     strictPort: true,
-    watch: { ignored: ["**/src-tauri/**", "**/.agent-acceptance/**"] },
+    watch: { ignored: ["**/src-tauri/**", "**/agent-sidecar/dist/**", "**/.agent-acceptance/**"] },
   },
   test: {
     environment: "node",

@@ -8,13 +8,14 @@ Install Node.js 22.19 or newer (24 recommended), npm, Rust 1.92 or newer with ru
 
 ```powershell
 npm ci
+npm --prefix agent-sidecar ci
 npm run verify
 npm run desktop:build
 npm run tauri dev
 ```
 
-- `verify` type-checks the frontend and tests, builds with Vite, runs Vitest and the locked Rust tests, and checks rustfmt and Clippy with warnings denied. Run this gate inside this directory even when repository checks pass.
-- `desktop:build` produces `src-tauri/target/release/onedoc-next.exe` without an installer. It builds its frontend from this directory.
+- `verify` builds and type-checks the Next Pi sidecar, type-checks the frontend and tests, builds with Vite, runs the sidecar tests and RPC smoke, Vitest and the locked Rust tests, and checks rustfmt and Clippy with warnings denied. Run this gate inside this directory even when repository checks pass. The tests use local doubles. Run them without provider credentials.
+- `desktop:build` produces `src-tauri/target/release/onedoc-next.exe` without an installer. Copy that executable and its adjacent `agent-sidecar/` directory together. The [staging script](./scripts/stage-agent.mjs) uses the package cache populated by the second install to deploy the compiled modules, manifests and pinned production dependencies offline. Use the default Cargo target directory. No original OneDoc installation is required.
 - `tauri dev` uses the local desktop bridge. The development server binds to `http://localhost:1520` with strict port selection. The application can run alongside OneDoc on port 1420. Launch each from its own directory.
 - Check the empty sheet, open `查看示例`, navigate its outline and inspect `样式模板`. Return to the draft and verify that no example text was inserted. Open `设置` to compare the local paths with those of the other app.
 
@@ -55,6 +56,30 @@ The [document commands](./src-tauri/src/documents/mod.rs) use the same [guarded 
 `save_document({ documentJson, expectedRevision? })` returns `{ id, name, revision }`. Omit the revision to create a new ID without replacing a file. To update, supply the lowercase SHA-256 digest returned by the last open or save. A changed, missing or unreadable destination blocks the update. Document names must be unique under Unicode lowercase comparison. For both documents and templates, a Windows sharing, lock or access denial during replacement allows three brief retries under the same library lock. Each retry checks the original revision again. A changed, unreadable or persistently locked destination fails the save. The app checks the body and template, syncs a staging file beside the destination and publishes atomically under the document library lock.
 
 `validate_image({ mime, data })` takes `image/png` or `image/jpeg` and standard base64 bytes from the selected local file. It decodes the pixels before insertion and returns `{ width, height }`. The same image checks run during save, reopen and DOCX creation. The commands accept no file paths.
+
+## Pi Agent connection
+
+The optional [Pi Agent](./WRITING_AGENT.md) uses a separate connection. Install a trusted Node.js 22.19 or newer on the Windows executable search path. In a trusted launcher, supply the following environment to the **app** at startup. Keep credentials out of build tools, project files and command arguments.
+
+| Variable | Value |
+| --- | --- |
+| `ONEDOC_NEXT_PI_BASE_URL` | The exact approved HTTPS base, for example `https://provider.example/v1`. Use a canonical lowercase DNS host and an explicit path without a final slash, user information, escaping, query or fragment. |
+| `ONEDOC_NEXT_PI_MODEL` | `deepseek-v4.1-flash` |
+| `OPENAI_API_KEY` | A credential for that exact service and model. An unrelated default provider key must never be used. |
+
+For example, if the trusted launcher has already set the correct credential, set the other two variables there and run the executable. Replace the example address with the approved base before launch.
+
+```powershell
+$env:ONEDOC_NEXT_PI_BASE_URL = 'https://provider.example/v1'
+$env:ONEDOC_NEXT_PI_MODEL = 'deepseek-v4.1-flash'
+& '.\src-tauri\target\release\onedoc-next.exe'
+```
+
+In `设置`, choose `读取本机配置` to display the local model and destination without a network request. Confirm both before choosing `测试连接`. This sends fixed synthetic messages asking for `OK` with no tools or document data. `取消测试` or leaving settings during a test cancels it. `断开连接` stops the process. Rebind outside the application and restart to change the profile. If Node, the sidecar or the binding is unavailable, manual editing, Word delivery and the three existing assistant actions remain available.
+
+The [supervisor](./src-tauri/src/pi_sidecar/mod.rs) captures and clears the binding before creating the WebView. It resolves `agent-sidecar/dist/server.js` under this project in development or beside the executable in release builds. The [sidecar](./agent-sidecar/src/server.ts) has private pipes, an allowlisted environment, an empty credential store and package-local imports. Its adapter appends only `/chat/completions`, rejects redirects and disables retries. It checks stream framing, model identity when supplied, credential echoes and the final stop reason. Connection tests allow 45 seconds, a 64 KiB serialized request and a 1 MiB response. Failures expose fixed codes.
+
+The [session](./src/agent/session.ts) uses `pi_profile({})`, `pi_start({})`, `pi_send({ instanceId, command })` and `pi_stop({ instanceId })`. Only the first two return the destination and model. The start reply also names the process instance. The [protocol](./agent-sidecar/src/protocol.ts) limits each UTF-8 JSONL payload to 512 KiB. Configuration, check and abort acknowledgements on `next-pi-event` must match the instance, request, command, revision and applicable run ID. Only a validated `agent_end` can complete a run. `next-pi-exit` invalidates the connection.
 
 ## Reviewed writing with a model
 

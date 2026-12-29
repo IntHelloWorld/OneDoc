@@ -17,6 +17,7 @@ sha2 = { version = "0.11", default-features = false }
 tauri = { version = "2", features = [] }
 quick-xml = "0.42"
 tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]

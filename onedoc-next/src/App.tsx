@@ -6,6 +6,7 @@ import {
 import { openWorkspace, type Workspace } from "./desktop";
 import { assertNever, type DocBlock, type Template } from "./model";
 import { useAssistant } from "./assistant/useAssistant";
+import { PiSettings, usePiConnection } from "./agent/PiSettings";
 import { AssistantButton, AssistantPanel } from "./assistant/AssistantPanel";
 import { ConnectionSettings } from "./assistant/ConnectionSettings";
 import { CloseGuard } from "./dialogs";
@@ -102,6 +103,7 @@ export function Library({ workspace }: { workspace: Workspace }) {
   const editor = useTemplateEditor(workspace);
   const writer = useWriter(workspace);
   const assistant = useAssistant(writer);
+  const pi = usePiConnection();
   const [screen, setScreen] = useState<Screen>("documents");
   const [sample, setSample] = useState(false);
   const [sampleTemplate, setSampleTemplate] = useState(workspace.sample.template);
@@ -157,6 +159,7 @@ export function Library({ workspace }: { workspace: Workspace }) {
       {screen === "settings" && <>
         <header><span>设置</span></header>
         <div className="canvas settings-canvas">
+          <PiSettings connection={pi} />
           <ConnectionSettings provider={assistant.provider} change={provider => {
             assistant.configure(provider);
             if (provider) {

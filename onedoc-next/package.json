@@ -7,14 +7,16 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "dev": "vite",
+    "dev": "npm run build:agent && vite",
     "tauri": "tauri",
-    "build": "tsc --noEmit && vite build",
-    "desktop:build": "tauri build --no-bundle -- --locked",
+    "build:agent": "npm --prefix agent-sidecar run build",
+    "build": "npm run build:agent && tsc --noEmit && vite build",
+    "desktop:build": "tauri build --no-bundle -- --locked && node scripts/stage-agent.mjs",
+    "test:agent": "npm --prefix agent-sidecar test",
     "test": "vitest run",
     "test:rust": "cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "check:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml -- --check && cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
-    "verify": "npm run build && npm test && npm run test:rust && npm run check:rust"
+    "verify": "npm run build && npm run test:agent && npm test && npm run test:rust && npm run check:rust"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

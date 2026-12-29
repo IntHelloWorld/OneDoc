@@ -1,0 +1,15 @@
+.pi-settings { overflow-wrap: anywhere; }
+.pi-settings .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+.pi-settings .connected { background: #e5f6ee; color: #116f54; }
+.pi-settings .pi-destination {
+  color: var(--ink);
+  font: 14px/1.5 Consolas, monospace;
+  margin-bottom: 12px;
+}
+.pi-settings .issue { margin-top: 12px; }
+.pi-settings button { margin-top: 20px; }
