@@ -26,15 +26,16 @@ Follow the [shared verification and exit criteria](./EPIC.md#verification-and-ex
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Trace an approved selection from the writer to the proposed projection, including a hidden image and an out-of-scope duplicate.
-- **Decisions** — No document mutation is authorized in this milestone. Pi receives only run-local references and eligible authored content.
+- **Claimant / Session** — Codex / E17
+- **Claimed At** — 2026-12-29T23:01:27.2627092+08:00
+- **Branch / Base SHA / Worktree** — main / cab82a2 / E:/Projects/OneDoc
+- **Modified / Uncommitted** — None. Task branch retired after publication.
+- **Last Green Command** — npm run verify in both projects, followed by npm run verify -- --reuse on main and the required acceptance checks.
+- **Blocker** — None
+- **Next First Action** — Introduce candidate-only changes and the guarded writer transition for E17-T04.
+- **Decisions** — Three read tools use scoped handles and single-use pages. A missing acknowledgement retires the session. A crossed stop and cancellation drops the answer. A new question starts with a fresh transcript.
 
 ## 进度日志（追加写）
 
 - `2026-12-29` — Defined scope and acceptance for E17-T03. Planning only.
+- `2026-12-29` — `cab82a2 [feat] Let Pi inspect an authorized OneDoc Next draft`. Both clean gates, isolated build, independent review and Tier 1 passed. The first five-turn run ended with a provider error and no edits. A fresh Pi request used outline, search and read in four turns (9.3 seconds, 5217 input and 375 output tokens). It identified the payment section, row 3 and 40 of 50 at 80 percent. Five eligible blocks excluded the image and caption. Saved state and history were unchanged. Three direct actions used an isolated fixture. Manual editing and saving worked offline.
