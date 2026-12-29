@@ -1,9 +1,11 @@
+mod correlation;
 mod process;
 mod protocol;
 
 use crate::workspace::arguments;
+use correlation::Correlation;
 use process::{Binding, Process};
-use protocol::{Command, Correlation, Event};
+use protocol::{Command, Event};
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, Write};
 use std::process::ChildStdout;
@@ -199,7 +201,8 @@ impl Supervisor {
         Ok(())
     }
 
-    fn accept(&self, instance: &str, event: &Event) -> Outcome<()> {
+    fn accept(&self, instance: &str, event: &mut Event) -> Outcome<()> {
+        self.binding()?.check_content(event)?;
         self.lifecycle
             .lock()
             .map_err(|_| PiCode::Exit)?
@@ -213,14 +216,14 @@ impl Supervisor {
     fn read(owner: Weak<Self>, instance_id: String, output: ChildStdout, sink: Sink) {
         let mut reader = BufReader::new(output);
         let mut code = loop {
-            let event = match protocol::read_event(&mut reader) {
+            let mut event = match protocol::read_event(&mut reader) {
                 Ok(event) => event,
                 Err(code) => break code,
             };
             let Some(supervisor) = owner.upgrade() else {
                 return;
             };
-            if let Err(code) = supervisor.accept(&instance_id, &event) {
+            if let Err(code) = supervisor.accept(&instance_id, &mut event) {
                 break code;
             }
             if let Err(code) = sink(Notice::Event(event)) {

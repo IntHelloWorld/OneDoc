@@ -354,3 +354,98 @@ fn abrupt_desktop_exit_reaps_the_owned_child_without_a_shutdown_callback() {
     assert!(desktop.wait().unwrap().success());
     assert_eq!(wait(5000), WAIT_OBJECT_0);
 }
+
+#[test]
+fn native_relay_forwards_correlated_reads_but_stops_replayed_calls_and_credential_echoes() {
+    let root = tempfile::tempdir().unwrap();
+    let entry = write_entry(
+        root.path(),
+        r#"
+const send = msg => process.stdout.write(JSON.stringify(msg) + '\n');
+const instanceId = process.env.ONEDOC_NEXT_PI_INSTANCE;
+const callId = 'ae015251-21be-4853-86bd-e411539f538d';
+let mode;
+require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+    const {type, requestId, runId, revision, instruction, material, resultJson, isError} = JSON.parse(line);
+    const scope = {instanceId, revision, runId};
+    const ack = {type:'ack', ...scope, command:type, requestId};
+    const call = {callId, name:'search'};
+    const read = {type:'tool_request', ...scope, ...call, argumentsJson:'{"query":"40"}'};
+    if (type === 'configure') return send(ack);
+    if (type === 'prompt' && instruction === '定位重复值') {
+        mode = material;
+        send(ack);
+        if (mode === 'argument_echo') read.argumentsJson = '{"query":"synthetic\\u002dsecret"}';
+        return send(read);
+    }
+    if (type !== 'tool_result' || isError !== false || JSON.parse(resultJson).row !== 3) process.exit(3);
+    send({...ack, ...call});
+    if (mode === 'replay') return send(read);
+    send({type:'turn_end', ...scope, turn:1});
+    send({type:'turn_end', ...scope, turn:2});
+    const answer = mode === 'answer_echo' ? process.env.OPENAI_API_KEY : '第 3 行';
+    send({type:'agent_end', ...scope, turns:2, stopReason:'stop', hadToolError:false, answer});
+});"#,
+    );
+    let owner = supervisor();
+    let (tx, rx) = channel();
+    for mode in ["ok", "replay", "argument_echo", "answer_echo"] {
+        let id = launch(&owner, &entry, tx.clone()).instance_id;
+        owner
+            .send(&id, &command(&id, "configure").to_string())
+            .unwrap();
+        expect_event(&rx, ack(&id, "configure"));
+        let mut prompt = command(&id, "prompt");
+        prompt["instruction"] = json!("定位重复值");
+        prompt["material"] = json!(mode);
+        prompt["scope"] = json!("document");
+        owner.send(&id, &prompt.to_string()).unwrap();
+        expect_event(&rx, ack(&id, "prompt"));
+        if mode == "argument_echo" {
+            expect_exit(&rx, &id, PiCode::Echo);
+            continue;
+        }
+        let call = "ae015251-21be-4853-86bd-e411539f538d";
+        expect_event(
+            &rx,
+            json!({
+                "type":"tool_request", "instanceId":id, "revision":1, "runId":RUN, "callId":call,
+                "name":"search", "argumentsJson":r#"{"query":"40"}"#
+            }),
+        );
+        let mut reply = command(&id, "tool_result");
+        reply["callId"] = json!(call);
+        reply["name"] = json!("search");
+        reply["resultJson"] = json!(r#"{"row":3}"#);
+        reply["isError"] = json!(false);
+        owner.send(&id, &reply.to_string()).unwrap();
+        let mut accepted = ack(&id, "tool_result");
+        accepted["name"] = json!("search");
+        accepted["callId"] = json!(call);
+        expect_event(&rx, accepted);
+        if mode == "replay" {
+            expect_exit(&rx, &id, PiCode::Protocol);
+            continue;
+        }
+        for turn in 1..=2 {
+            expect_event(
+                &rx,
+                json!({"type":"turn_end","instanceId":id,"revision":1,"runId":RUN,"turn":turn}),
+            );
+        }
+        if mode == "answer_echo" {
+            expect_exit(&rx, &id, PiCode::Echo);
+            continue;
+        }
+        let mut answer = terminal(&id, "stop");
+        answer["answer"] = json!("第 3 行");
+        answer["turns"] = json!(2);
+        expect_event(&rx, answer);
+        assert_eq!(
+            owner.send(&id, &command(&id, "abort").to_string()),
+            Err(PiCode::Stale)
+        );
+        owner.stop(&id).unwrap();
+        expect_exit(&rx, &id, PiCode::Exit);
+    }
+}

@@ -1,4 +1,4 @@
-use super::{Outcome, PiCode, Profile};
+use super::{protocol::Event, Outcome, PiCode, Profile};
 use std::env;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -73,6 +73,29 @@ impl Binding {
             base.map_err(|_| PiCode::Profile)?,
             model.map_err(|_| PiCode::Profile)?,
         )
+    }
+
+    // Recheck just the model-controlled content before it reaches the
+    // WebView. Do not compare protocol constants or generated IDs to the key.
+    pub(super) fn check_content(&self, event: &Event) -> Outcome<()> {
+        let echo = match event {
+            Event::AgentEnd {
+                answer: Some(text), ..
+            } => text.contains(&self.key),
+            Event::ToolRequest { arguments_json, .. } => {
+                let args =
+                    crate::json::parse(arguments_json.as_bytes()).map_err(|_| PiCode::Protocol)?;
+                crate::json::includes(&args, &self.key)
+            }
+            Event::Ack { .. }
+            | Event::AgentEnd { answer: None, .. }
+            | Event::TurnEnd { .. }
+            | Event::Error { .. } => false,
+        };
+        if echo {
+            return Err(PiCode::Echo);
+        }
+        Ok(())
     }
 
     pub(super) fn checked(key: String, base_url: String, model: String) -> Outcome<Self> {

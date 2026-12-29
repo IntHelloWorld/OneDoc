@@ -1,3 +1,6 @@
+import { parseToolObject, UUID, wireText } from "./json.js";
+import { isToolName, parseToolArgs, type ToolName } from "./tools.js";
+
 // Shared by the WebView and Node. The operator binding never travels on these pipes.
 export const MODEL = "deepseek-v4.1-flash";
 const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -27,20 +30,31 @@ type Request = { instanceId: string; requestId: string };
 type Revision = { revision: number };
 type Run = Revision & { runId: string };
 
+type Call = { callId: string; name: ToolName };
+type Identity = Run & { instanceId: string };
+
 export type PiCommand =
   | (Request & Revision & { type: "configure" })
-  | (Request & Run & { type: "check" | "abort" });
+  | (Request & Run & { type: "check" | "abort" })
+  | (Request & Run & { type: "prompt"; instruction: string; material: string; scope: "selection" | "document" })
+  | (Request & Run & Call & { type: "tool_result"; isError: boolean; resultJson: string });
 
 export type PiEvent =
   | (Request & Revision & { type: "ack"; command: "configure" })
-  | (Request & Run & { type: "ack"; command: "check" | "abort" })
+  | (Request & Run & { type: "ack"; command: "check" | "abort" | "prompt" })
+  | (Request & Run & Call & { type: "ack"; command: "tool_result" })
   | (Request & { type: "error"; code: PiCode })
-  | (Run & {
+  | (Identity & Call & { type: "tool_request"; argumentsJson: string })
+  | (Identity & { type: "turn_end"; turn: number })
+  | (Identity & {
       type: "agent_end";
-      instanceId: string;
       stopReason: "stop" | "length" | "aborted" | "error";
       hadToolError: boolean;
       code?: PiCode;
+      turns?: number;
+      answer?: string;
+      inputTokens?: number;
+      outputTokens?: number;
     });
 
 export function isPiCode(value: unknown): value is PiCode {
@@ -52,8 +66,7 @@ export function isInstanceId(value: unknown): value is string {
 }
 
 export function isRequestId(value: unknown): value is string {
-  return typeof value === "string" &&
-    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+  return typeof value === "string" && UUID.test(value);
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -83,42 +96,94 @@ export function parsePiCommand(value: unknown): PiCommand {
     exact(value, ...configured);
     return { type, instanceId, requestId, revision };
   }
-  if ((type === "check" || type === "abort") && isRequestId(runId)) {
+  if (!isRequestId(runId)) invalid();
+  const ids = { instanceId, requestId, revision, runId };
+  if (type === "check" || type === "abort") {
     exact(value, ...configured, "runId");
-    return { type, instanceId, requestId, revision, runId };
+    return { type, ...ids };
+  }
+  if (type === "prompt") {
+    exact(value, ...configured, "runId", "instruction", "material", "scope");
+    const { instruction, material, scope } = value;
+    if ((scope !== "selection" && scope !== "document") ||
+      !wireText(instruction, 8192) || !instruction.trim() || !wireText(material, 8192)) invalid();
+    return { type, ...ids, instruction, material, scope };
+  }
+  if (type === "tool_result") {
+    exact(value, ...configured, "runId", "callId", "name", "isError", "resultJson");
+    const { callId, name, isError, resultJson } = value;
+    if (!isRequestId(callId) || !isToolName(name) || typeof isError !== "boolean" ||
+      typeof resultJson !== "string") invalid();
+    parseToolObject(resultJson);
+    return { type, ...ids, callId, name, isError, resultJson };
   }
   return invalid();
+}
+
+function count(n: unknown, max: number): n is number {
+  return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= max;
 }
 
 export function parsePiEvent(value: unknown): PiEvent {
   if (!isRecord(value)) invalid();
   const { type, instanceId, requestId, command, revision, runId, code, stopReason, hadToolError } = value;
+  const { callId, name, argumentsJson, turn, turns, answer, inputTokens, outputTokens } = value;
   if (!isInstanceId(instanceId)) invalid();
   if (type === "error" && isRequestId(requestId) && isPiCode(code)) {
     exact(value, ...request, "code");
     return { type, instanceId, requestId, code };
   }
   if (!validRevision(revision)) invalid();
+  if (type === "ack" && isRequestId(requestId) && command === "configure") {
+    exact(value, ...configured, "command");
+    return { type, instanceId, requestId, command, revision };
+  }
+  if (!isRequestId(runId)) invalid();
+  const ids = { instanceId, revision, runId };
   if (type === "ack" && isRequestId(requestId)) {
-    if (command === "configure") {
-      exact(value, ...configured, "command");
-      return { type, instanceId, requestId, command, revision };
-    }
-    if ((command === "check" || command === "abort") && isRequestId(runId)) {
+    if (command === "check" || command === "abort" || command === "prompt") {
       exact(value, ...configured, "command", "runId");
-      return { type, instanceId, requestId, command, revision, runId };
+      return { type, ...ids, requestId, command };
+    }
+    if (command === "tool_result" && isRequestId(callId) && isToolName(name)) {
+      exact(value, ...configured, "command", "runId", "callId", "name");
+      return { type, ...ids, requestId, command, callId, name };
     }
   }
-  if (type !== "agent_end" || !isRequestId(runId) || typeof hadToolError !== "boolean") invalid();
+  if (type === "tool_request" && isRequestId(callId) && isToolName(name) && typeof argumentsJson === "string") {
+    exact(value, "type", ...Object.keys(ids), "callId", "name", "argumentsJson");
+    parseToolArgs(name, argumentsJson);
+    return { type, ...ids, callId, name, argumentsJson };
+  }
+  if (type === "turn_end" && count(turn, 8) && turn > 0) {
+    exact(value, "type", ...Object.keys(ids), "turn");
+    return { type, ...ids, turn };
+  }
+  if (type !== "agent_end" || typeof hadToolError !== "boolean") invalid();
   if (stopReason !== "stop" && stopReason !== "length" &&
     stopReason !== "aborted" && stopReason !== "error") invalid();
-  const terminal = { type, instanceId, runId, revision, stopReason, hadToolError } as const;
+  const terminal: Extract<PiEvent, { type: "agent_end" }> = { type, ...ids, stopReason, hadToolError };
   if (Object.hasOwn(value, "code")) {
     if (!isPiCode(code) || stopReason === "stop") invalid();
-    exact(value, ...Object.keys(terminal), "code");
-    return { ...terminal, code };
+    terminal.code = code;
   }
   if (stopReason === "stop" && hadToolError) invalid();
+  if (Object.hasOwn(value, "turns")) {
+    if (!count(turns, 8)) invalid();
+    terminal.turns = turns;
+    if (stopReason === "stop") {
+      if (!turns || !wireText(answer, 32_768) || !answer || answer !== answer.trim()) invalid();
+      terminal.answer = answer;
+    }
+    if (Object.hasOwn(value, "inputTokens")) {
+      if (!count(inputTokens, 2_147_483_647)) invalid();
+      terminal.inputTokens = inputTokens;
+    }
+    if (Object.hasOwn(value, "outputTokens")) {
+      if (!count(outputTokens, 2_147_483_647)) invalid();
+      terminal.outputTokens = outputTokens;
+    }
+  }
   exact(value, ...Object.keys(terminal));
   return terminal;
 }

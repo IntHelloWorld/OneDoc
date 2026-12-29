@@ -7,6 +7,8 @@ import { openWorkspace, type Workspace } from "./desktop";
 import { assertNever, type DocBlock, type Template } from "./model";
 import { useAssistant } from "./assistant/useAssistant";
 import { PiSettings, usePiConnection } from "./agent/PiSettings";
+import { AgentButton, AgentPanel } from "./agent/AgentPanel";
+import { useAgent } from "./agent/useAgent";
 import { AssistantButton, AssistantPanel } from "./assistant/AssistantPanel";
 import { ConnectionSettings } from "./assistant/ConnectionSettings";
 import { CloseGuard } from "./dialogs";
@@ -115,6 +117,16 @@ export function Library({ workspace }: { workspace: Workspace }) {
   const preview = useWordPreview(current);
   const [delivering, setDelivering] = useState(false);
   const writing = screen === "documents";
+  const agent = useAgent(writer, pi.client, writing && !sample && !print && !assistant.visible);
+  function toggleAssistant() {
+    if (agent.visible) agent.toggle();
+    assistant.toggle();
+  }
+  function toggleAgent() {
+    if (assistant.job) assistant.reject();
+    if (assistant.visible) assistant.toggle();
+    agent.toggle();
+  }
   useWriterShortcuts(writer, writing && !sample && !delivering);
   const open = (showSample: boolean) => {
     setSample(showSample);
@@ -163,7 +175,7 @@ export function Library({ workspace }: { workspace: Workspace }) {
           <ConnectionSettings provider={assistant.provider} change={provider => {
             assistant.configure(provider);
             if (provider) {
-              if (!assistant.visible) assistant.toggle();
+              if (!assistant.visible) toggleAssistant();
               open(false);
             }
           }} />
@@ -213,8 +225,13 @@ export function Library({ workspace }: { workspace: Workspace }) {
               )}
             </article>
           </div> : <WritingDesk writer={writer} openSample={() => open(true)}
-            extra={<AssistantButton assistant={assistant} />}
-            panel={<AssistantPanel assistant={assistant} busy={writer.busy} settings={() => setScreen("settings")} />}
+            extra={<>
+              <AssistantButton assistant={assistant} toggle={toggleAssistant} />
+              <AgentButton state={agent} toggle={toggleAgent} />
+            </>}
+            panel={agent.visible ? <AgentPanel state={agent} profile={pi.client ? pi.view.profile : undefined} issue={pi.view.issue}
+              settings={() => setScreen("settings")} /> :
+              <AssistantPanel assistant={assistant} busy={writer.busy} settings={() => setScreen("settings")} />}
           />}
         {!print && <footer>
           <span>{current.blocks.length} 个内容块</span>

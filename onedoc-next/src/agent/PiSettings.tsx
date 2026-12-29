@@ -4,7 +4,7 @@ import type { PiCode } from "../../agent-sidecar/src/protocol";
 import { PiSession, readProfile, safeCode, type Profile } from "./session";
 import "./pi.css";
 
-const problems: Record<PiCode, string> = {
+export const problems: Record<PiCode, string> = {
   NO_KEY: "找不到有效的 OPENAI_API_KEY。请用可信的启动程序为该服务提供密钥后重启。",
   PROFILE: "请在启动应用前设置获准的 HTTPS 基础地址（含版本路径）和模型。",
   NODE: "找不到可用的 Node.js。请安装 Node.js 22.19 或更高版本后重启。",
@@ -16,7 +16,7 @@ const problems: Record<PiCode, string> = {
   TIMEOUT: "等待响应超时，请检查网络后重试。",
   NETWORK: "无法访问服务，请检查网络和 HTTPS 配置。",
   DENIED: "服务拒绝了请求，请检查密钥和模型权限。",
-  LIMIT: "请求超出限制，请稍后重试。",
+  LIMIT: "已达到请求限制，请缩小范围或缩短提问和材料后重试。",
   ECHO: "服务返回了敏感信息，已阻止显示并断开连接。",
   PROVIDER: "未收到完整的有效回复。请检查基础地址、模型和流式响应支持。",
 };
@@ -91,7 +91,8 @@ export function usePiConnection() {
     setView(previous => ({ ...previous, phase: "canceling" }));
   }, []);
 
-  return { view, read, check, cancel, disconnect: () => close({ phase: "idle" }) };
+  const client = view.phase === "online" ? session.current : null;
+  return { view, client, read, check, cancel, disconnect: () => close({ phase: "idle" }) };
 }
 
 const labels = {

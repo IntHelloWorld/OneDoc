@@ -37,7 +37,7 @@ const reject = (command, code) => ({ type: "error", instanceId, requestId: comma
 assert.deepEqual(exchange(""), []);
 assert.deepEqual(exchange(serialize(config)), [reject(config, "NO_KEY")]);
 
-// Never issue an authorized check to a real transport, even with a dummy key.
+// Never issue an authorized check or prompt to a real transport, even with a dummy key.
 const stale = { ...config, type: "check", requestId: randomUUID(), runId: randomUUID(), revision: 2 };
 const extra = { ...config, requestId: randomUUID(), apiKey: "private" };
 const unbound = { ...config, requestId: randomUUID(), instanceId: "dd".repeat(16) };
@@ -47,6 +47,17 @@ const ack = ({ type, ...rest }) => ({ ...rest, type: "ack", command: type });
 assert.deepEqual(exchange(serialize(config, stale, extra, unbound, lateAbort, config, next), dummy), [
   ack(config), reject(stale, "STALE"), reject(extra, "PROTOCOL"), reject(unbound, "STALE"),
   reject(lateAbort, "STALE"), reject(config, "STALE"), ack(next),
+]);
+const prompt = {
+  ...stale, type: "prompt", requestId: randomUUID(), scope: "selection", instruction: "private", material: "",
+};
+const bad = { ...prompt, requestId: randomUUID(), scope: "outside" };
+const receipt = {
+  ...lateAbort, type: "tool_result", callId: randomUUID(), name: "search", requestId: randomUUID(),
+  resultJson: '{"matches":[]}', isError: false,
+};
+assert.deepEqual(exchange(serialize(config, prompt, bad, receipt), dummy), [
+  ack(config), reject(prompt, "STALE"), reject(bad, "PROTOCOL"), reject(receipt, "STALE"),
 ]);
 for (const frame of ["{}\n", '{"private":0,"private":1}\n', "{", "x".repeat(512 * 1024 + 1)]) {
   assert.deepEqual(exchange(frame, dummy, 1), []);

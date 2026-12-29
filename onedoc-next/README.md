@@ -81,6 +81,24 @@ The [supervisor](./src-tauri/src/pi_sidecar/mod.rs) captures and clears the bind
 
 The [session](./src/agent/session.ts) uses `pi_profile({})`, `pi_start({})`, `pi_send({ instanceId, command })` and `pi_stop({ instanceId })`. Only the first two return the destination and model. The start reply also names the process instance. The [protocol](./agent-sidecar/src/protocol.ts) limits each UTF-8 JSONL payload to 512 KiB. Configuration, check and abort acknowledgements on `next-pi-event` must match the instance, request, command, revision and applicable run ID. Only a validated `agent_end` can complete a run. `next-pi-exit` invalidates the connection.
 
+## Read a scoped draft with Pi
+
+After a successful connection check, return to an editable draft and choose `Agent` in the toolbar. `仅选区` starts with no permission when nothing is selected. Click the first and last block numbers for a contiguous selection of at most 80 blocks. Choose `当前文档` explicitly to authorize the full draft. Both options exclude images and captions belonging to images. Expand `查看可读内容` to inspect the eligible text, headings, list items and table rows. The panel shows original positions locally. The provider sees positions within the eligible scope only.
+
+Enter a question and optional reference material of up to 8 KiB each. `发送提问` starts a fresh Pi transcript. The initial user message contains the question, material and scope choice. The model can request the authorized content through the following [tools](./agent-sidecar/src/tools.ts). The [host](./src/agent/host.ts) independently validates each request and services it against a private snapshot. It assigns short handles starting at `b1`. It never returns stored block IDs, a file name, template, generated label or image.
+
+| Tool | Disclosure |
+| --- | --- |
+| `get_outline` | Eligible title and headings in order, including levels and local handles. |
+| `search` | Literal matches with a short excerpt, handle and one-based UTF-16 offset in the field. Item numbers and table coordinates start at one. |
+| `read_blocks` | Authored fields with revision references such as `b1@1`. Read at most 80 blocks at a time, 20 by default. A row window addresses one table. Row 1 is the header. |
+
+Each page fits 12 KiB. Table pages split between rows. Continue with the single-use cursor returned by that tool and repeat the same query for search. Reduce scope when a single item or the accumulated conversation cannot fit. The host rejects duplicate calls, extra properties and coerced arguments. The [bridge](./agent-sidecar/src/bridge.ts) checks the original streamed arguments before Pi parses or schedules calls and checks the allowed result fields before sending them back to the model.
+
+The panel lists tool results and the corresponding local positions. `停止` cancels pending work. It cannot recall already disclosed data. Switching mode, leaving the editing screen, changing the document, selection or authorization, disconnecting or losing the process invalidates pending work. A read-only answer changes neither the draft nor its history. The next question receives a new scope decision and no previous conversation. Switching documents or disconnecting clears the displayed conversation. Check the answer against the original text.
+
+One run allows 8 model turns, 16 sequential host calls, 180 seconds in total and 60 seconds per host call within that deadline. One tool argument or result is limited to 128 KiB, one serialized provider request to 64 KiB, one response to 1 MiB and a displayed answer to 32 KiB. Each model call requests at most 2,048 output tokens. A `prompt` acknowledgement confirms delivery. A `tool_request` and its `tool_result` carry the same fresh call ID, name, run, instance and revision. `turn_end` advances progress only. Completion requires a matching successful terminal, an error-free history and no unfinished calls. The displayed token counts are aggregate provider usage when supplied.
+
 ## Reviewed writing with a model
 
 The assistant starts disabled. In `设置`, enter the API base URL, model ID and an optional bearer key for a trusted OpenAI-compatible Chat Completions service with JSON mode. Select `启用并返回文档`. Enablement checks the settings locally. The first explicit generation contacts the service. To switch providers, disable the active one first. All connection settings are session-only. The application stores no prompts, responses or credentials in its libraries or logs. Only accepted blocks become document content. Use a trusted provider and review its retention policy before sharing text.

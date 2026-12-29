@@ -13,3 +13,36 @@
 }
 .pi-settings .issue { margin-top: 12px; }
 .pi-settings button { margin-top: 20px; }
+
+.pi-panel .assistant-heading > svg, .pi-answer strong { color: var(--blue); }
+.pi-panel h2 .tag { vertical-align: middle; margin-left: 5px; }
+.pi-panel .assistant-scope { margin-top: 13px; }
+.pi-note, .pi-answer small { display: block; margin-top: 10px; color: var(--muted); font-size: 12px; }
+.pi-projection section { margin-top: 11px; }
+.pi-projection pre, .pi-activity pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pi-pager { display: flex; align-items: center; justify-content: space-between; }
+.pi-pager button { padding: 5px 0; color: var(--blue); }
+.pi-panel .assistant-modes + .pi-question { margin-top: 16px; }
+.pi-question {
+  background: #eff4fe;
+  border-radius: 9px;
+  white-space: pre-wrap;
+  padding: 12px 15px;
+  color: #234570;
+  line-height: 1.7;
+}
+.pi-answer { line-height: 1.85; margin-top: 18px; }
+.pi-answer strong { display: flex; align-items: center; gap: 6px; color: #1b785e; }
+.pi-answer p { white-space: pre-wrap; margin-top: 6px; font-size: 14px; }
+.pi-answer small + small { margin-top: 1px; }
+.pi-activity { border-block: 1px solid var(--border); padding: 14px 0; margin-top: 20px; }
+.pi-activity > span { color: var(--muted); margin-left: 8px; font-size: 12px; }
+.pi-activity summary { gap: 4px; align-items: baseline; }
+.pi-activity summary svg { align-self: center; flex: none; }
+.pi-activity summary span { max-width: 60%; text-align: right; font-size: 12px; margin-left: auto; }
+.pi-activity summary span:not(.issue) { color: var(--muted); }
+.pi-activity pre { background: #f6f8fc; font-size: 12px; }
+@media (max-width: 1100px) {
+  .writer-tools .assistant-toggle svg { display: none; }
+  .writer-tools button, .writer-tools .add-text { padding-inline: 5px; }
+}

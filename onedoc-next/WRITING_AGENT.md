@@ -2,7 +2,7 @@
 
 **Accepted architecture.** The [existing assistant](README.md#reviewed-writing-with-a-model) generates a single proposal for a draft, continuation or selected revision. Agent mode supports work that requires reading, deciding where to write and checking several related edits. The [MVP requirements](MVP.md#5-writing-and-ai) still govern review, undo, formatting and offline writing.
 
-The [connection check](README.md#pi-agent-connection) is available. Document tools and review below describe the remaining implementation. A compatibility exercise with Pi 1.6.0 and the operator-confirmed versioned base completed a synthetic draft in two turns and a read, table edit and conclusion revision in three. The second request used 3,310 input and 377 output tokens across the run. A stale second write discarded the candidate. These cases establish the adapter choice. They do not measure the service's maximum context size.
+The [connection check](README.md#pi-agent-connection) and [read-only tools](README.md#read-a-scoped-draft-with-pi) are available. The write tools and atomic review below describe the remaining implementation. A compatibility exercise with Pi 1.6.0 and the operator-confirmed versioned base completed a synthetic draft in two turns and a read, table edit and conclusion revision in three. The second request used 3,310 input and 377 output tokens across the run. A stale second write discarded the candidate. These cases establish the adapter choice. They do not measure the service's maximum context size.
 
 ## A writing session
 

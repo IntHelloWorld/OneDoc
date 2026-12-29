@@ -4,26 +4,68 @@ use std::io::{BufRead, Read};
 use uuid::{Uuid, Variant, Version};
 
 pub(super) const FRAME_LIMIT: usize = 512 * 1024;
-const MAX_PENDING: usize = 8;
+const TOOL_LIMIT: usize = 128 * 1024;
+pub(super) const MAX_TURNS: u8 = 8;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Kind {
     Configure,
     Check,
+    Prompt,
+    ToolResult,
     Abort,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Tool {
+    GetOutline,
+    ReadBlocks,
+    Search,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Scope {
+    Selection,
+    Document,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(
+    deny_unknown_fields,
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub(super) enum Action {
+    Configure {},
+    Check {},
+    Abort {},
+    Prompt {
+        instruction: String,
+        material: String,
+        scope: Scope,
+    },
+    ToolResult {
+        call_id: String,
+        name: Tool,
+        is_error: bool,
+        result_json: String,
+    },
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Command {
-    #[serde(rename = "type")]
-    kind: Kind,
-    instance_id: String,
-    request_id: String,
-    revision: u64,
+    pub instance_id: String,
+    pub request_id: String,
+    pub revision: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    run_id: Option<String>,
+    pub run_id: Option<String>,
+    #[serde(flatten)]
+    pub action: Action,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -50,11 +92,29 @@ pub(super) enum Event {
         revision: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
         run_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        call_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<Tool>,
     },
     Error {
         instance_id: String,
         request_id: String,
         code: PiCode,
+    },
+    ToolRequest {
+        instance_id: String,
+        run_id: String,
+        revision: u64,
+        call_id: String,
+        name: Tool,
+        arguments_json: String,
+    },
+    TurnEnd {
+        instance_id: String,
+        run_id: String,
+        revision: u64,
+        turn: u8,
     },
     AgentEnd {
         instance_id: String,
@@ -64,12 +124,19 @@ pub(super) enum Event {
         had_tool_error: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<PiCode>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        turns: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        input_tokens: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        output_tokens: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        answer: Option<String>,
     },
 }
 
 // Keep nulls, positional records and Serde's object representation of unit
-// variants out of this flat wire format. Re-read the original bytes with the
-// typed schema so duplicate members cannot disappear into a JSON map.
+// variants out of this flat wire format. Reject duplicate keys before decoding.
 fn decode<T: DeserializeOwned>(frame: &[u8]) -> Outcome<T> {
     if frame.len() > FRAME_LIMIT {
         return Err(PiCode::Limit);
@@ -77,7 +144,7 @@ fn decode<T: DeserializeOwned>(frame: &[u8]) -> Outcome<T> {
     if frame.contains(&b'\n') || frame.contains(&b'\r') {
         return Err(PiCode::Protocol);
     }
-    let value: serde_json::Value = serde_json::from_slice(frame).map_err(|_| PiCode::Protocol)?;
+    let value = crate::json::parse(frame).map_err(|_| PiCode::Protocol)?;
     if !value.as_object().is_some_and(|fields| {
         fields
             .values()
@@ -85,7 +152,7 @@ fn decode<T: DeserializeOwned>(frame: &[u8]) -> Outcome<T> {
     }) {
         return Err(PiCode::Protocol);
     }
-    serde_json::from_slice(frame).map_err(|_| PiCode::Protocol)
+    serde_json::from_value(value).map_err(|_| PiCode::Protocol)
 }
 
 fn uuid_v4(s: &str) -> bool {
@@ -96,15 +163,30 @@ fn uuid_v4(s: &str) -> bool {
     })
 }
 
+fn object(json: &str) -> Outcome<()> {
+    if json.len() > TOOL_LIMIT {
+        return Err(PiCode::Limit);
+    }
+    if !crate::json::parse(json.as_bytes()).is_ok_and(|value| value.is_object()) {
+        return Err(PiCode::Protocol);
+    }
+    Ok(())
+}
+
+// ECMAScript trim includes the BOM and excludes NEXT LINE.
+fn trimmed(value: &str) -> &str {
+    value.trim_matches(|c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()))
+}
+
 impl Command {
     pub(super) fn parse(instance_id: &str, json: &str) -> Outcome<Self> {
         let command: Self = decode(json.as_bytes())?;
         if !crate::storage::generated_id(&command.instance_id, "")
             || !uuid_v4(&command.request_id)
             || !(1..=9_007_199_254_740_991).contains(&command.revision)
-            || match command.kind {
-                Kind::Configure => command.run_id.is_some(),
-                Kind::Check | Kind::Abort => !command.run_id.as_deref().is_some_and(uuid_v4),
+            || match command.action {
+                Action::Configure {} => command.run_id.is_some(),
+                _ => !command.run_id.as_deref().is_some_and(uuid_v4),
             }
         {
             return Err(PiCode::Protocol);
@@ -112,11 +194,42 @@ impl Command {
         if command.instance_id != instance_id {
             return Err(PiCode::Stale);
         }
+        match &command.action {
+            Action::Prompt {
+                instruction,
+                material,
+                ..
+            } => {
+                if instruction.len() > 8192 || material.len() > 8192 {
+                    return Err(PiCode::Limit);
+                }
+                if trimmed(instruction).is_empty()
+                    || instruction.contains('\0')
+                    || material.contains('\0')
+                {
+                    return Err(PiCode::Protocol);
+                }
+            }
+            Action::ToolResult {
+                call_id,
+                result_json,
+                ..
+            } => {
+                if !uuid_v4(call_id) {
+                    return Err(PiCode::Protocol);
+                }
+                object(result_json)?;
+            }
+            Action::Configure {} | Action::Check {} | Action::Abort {} => {}
+        }
         Ok(command)
     }
 
     pub(super) fn line(&self) -> Outcome<Vec<u8>> {
         let mut line = serde_json::to_vec(self).map_err(|_| PiCode::Protocol)?;
+        if line.len() > FRAME_LIMIT {
+            return Err(PiCode::Limit);
+        }
         line.push(b'\n');
         Ok(line)
     }
@@ -138,92 +251,44 @@ pub(super) fn read_event(reader: &mut impl BufRead) -> Outcome<Event> {
             PiCode::Protocol
         });
     }
-    decode(&frame)
-}
-
-// An event can only return identifiers already sent by this host to this
-// instance. Only a matching check acknowledgement opens a terminal-event slot.
-#[derive(Default)]
-pub(super) struct Correlation {
-    pending: Vec<Command>,
-    running: Option<(String, u64)>,
-}
-
-impl Correlation {
-    pub(super) fn reserve(&mut self, command: Command) -> Outcome<()> {
-        if self.pending.len() == MAX_PENDING {
-            return Err(PiCode::Busy);
+    let event: Event = decode(&frame)?;
+    match &event {
+        Event::ToolRequest {
+            call_id,
+            arguments_json,
+            ..
+        } => {
+            if !uuid_v4(call_id) {
+                return Err(PiCode::Protocol);
+            }
+            object(arguments_json)?;
         }
-        if self
-            .pending
-            .iter()
-            .any(|p| p.request_id == command.request_id)
-        {
-            return Err(PiCode::Stale);
+        Event::TurnEnd { turn, .. } if !(1..=MAX_TURNS).contains(turn) => {
+            return Err(PiCode::Protocol)
         }
-        self.pending.push(command);
-        Ok(())
-    }
-
-    fn take(&mut self, instance_id: &str, request_id: &str) -> Outcome<Command> {
-        let index = self
-            .pending
-            .iter()
-            .position(|p| p.instance_id == instance_id && p.request_id == request_id)
-            .ok_or(PiCode::Protocol)?;
-        Ok(self.pending.swap_remove(index))
-    }
-
-    pub(super) fn accept(&mut self, instance: &str, event: &Event) -> Outcome<()> {
-        match event {
-            Event::Ack {
-                instance_id,
-                request_id,
-                command,
-                revision,
-                run_id,
-            } => {
-                let pending = self.take(instance_id, request_id)?;
-                if *command != pending.kind
-                    || *revision != pending.revision
-                    || *run_id != pending.run_id
-                {
+        Event::AgentEnd {
+            turns,
+            input_tokens,
+            output_tokens,
+            answer,
+            ..
+        } => {
+            if turns.is_some_and(|count| count > MAX_TURNS)
+                || input_tokens.is_some_and(|n| n > i32::MAX as u32)
+                || output_tokens.is_some_and(|n| n > i32::MAX as u32)
+            {
+                return Err(PiCode::Protocol);
+            }
+            if let Some(answer) = answer {
+                if answer.len() > 32 * 1024 {
+                    return Err(PiCode::Limit);
+                }
+                if answer.is_empty() || trimmed(answer) != answer || answer.contains('\0') {
                     return Err(PiCode::Protocol);
                 }
-                if *command == Kind::Check {
-                    if self.running.is_some() {
-                        return Err(PiCode::Protocol);
-                    }
-                    self.running = Some((pending.run_id.ok_or(PiCode::Protocol)?, *revision));
-                }
-            }
-            Event::Error {
-                instance_id,
-                request_id,
-                ..
-            } => {
-                self.take(instance_id, request_id)?;
-            }
-            Event::AgentEnd {
-                instance_id,
-                run_id,
-                revision,
-                stop_reason,
-                had_tool_error,
-                code,
-            } => {
-                if instance_id != instance
-                    || !self
-                        .running
-                        .as_ref()
-                        .is_some_and(|(id, rev)| id == run_id && rev == revision)
-                    || (*stop_reason == StopReason::Stop && (*had_tool_error || code.is_some()))
-                {
-                    return Err(PiCode::Protocol);
-                }
-                self.running = None;
             }
         }
-        Ok(())
+        Event::Ack { .. } | Event::Error { .. } | Event::TurnEnd { .. } => {}
     }
+    Ok(event)
 }

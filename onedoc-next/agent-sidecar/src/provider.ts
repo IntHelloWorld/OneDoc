@@ -7,10 +7,13 @@ import {
 } from "@earendil-works/pi-ai";
 import * as completions from "@earendil-works/pi-ai/api/openai-completions";
 import { approvedBase, isRecord, MODEL, type PiCode } from "./protocol.js";
-import { inspectResponse, ProviderFailure } from "./response.js";
+import { containsKey, inspectResponse, ProviderFailure, type RawCall, type Usage } from "./response.js";
+import { TOOL_DEFINITIONS } from "./tools.js";
 
 const MAX_REQUEST = 64 * 1024;
 export const CHECK_TIMEOUT = 45_000;
+export const RUN_TIMEOUT = 180_000;
+export const MAX_TURNS = 8;
 export const CHECK_SYSTEM = "You are a connectivity check assistant. Reply only with OK.";
 export const CHECK_PROMPT = "Reply with OK";
 
@@ -37,7 +40,7 @@ const emptyStore: CredentialStore = {
   async delete() { throw new Error("PROFILE"); },
 };
 
-function checkRequest(profile: Profile, url: string, input: RequestInfo | URL, init?: RequestInit) {
+function checkRequest(profile: Profile, url: string, tools: boolean, input: RequestInfo | URL, init?: RequestInit) {
   if (input !== url || init?.method !== "POST" || typeof init.body !== "string" || !init.signal ||
     new Headers(init.headers).get("authorization") !== "Bearer " + profile.key) {
     throw new ProviderFailure("PROFILE");
@@ -46,13 +49,31 @@ function checkRequest(profile: Profile, url: string, input: RequestInfo | URL, i
   if (init.body.includes(profile.key)) throw new ProviderFailure("ECHO");
   const payload: unknown = JSON.parse(init.body);
   if (!isRecord(payload) || payload.model !== profile.model || payload.stream !== true ||
-    "tools" in payload || !Array.isArray(payload.messages) || payload.messages.length !== 2) {
-    throw new ProviderFailure("PROFILE");
-  }
+    !Array.isArray(payload.messages) || payload.messages.length < 2) throw new ProviderFailure("PROFILE");
+  if (containsKey(payload, profile.key)) throw new ProviderFailure("ECHO");
+  if (tools) {
+    const declarations = payload.tools;
+    if (!Array.isArray(declarations) || declarations.length !== TOOL_DEFINITIONS.length ||
+      declarations.some((tool, i) => tool?.type !== "function" || tool.function?.name !== TOOL_DEFINITIONS[i].name)) {
+      throw new ProviderFailure("PROFILE");
+    }
+  } else if ("tools" in payload || payload.messages.length !== 2) throw new ProviderFailure("PROFILE");
   return { body: init.body, signal: init.signal };
 }
 
-export function bindProvider(profile: Profile, send: typeof fetch) {
+function totalUsage(turns: Usage[], completed: number): Usage {
+  const total: Usage = {};
+  if (!completed || turns.length !== completed) return total;
+  for (const field of ["inputTokens", "outputTokens"] as const) {
+    const known = turns.map(turn => turn[field]).filter(n => n !== undefined);
+    if (known.length !== turns.length) continue;
+    const sum = known.reduce((count, n) => count + n, 0);
+    if (sum <= 2_147_483_647) total[field] = sum;
+  }
+  return total;
+}
+
+export function bindProvider(profile: Profile, send: typeof fetch, onCalls?: (calls: RawCall[]) => void) {
   const model = Object.freeze<Model<"openai-completions">>({
     id: profile.model,
     name: profile.model,
@@ -84,13 +105,13 @@ export function bindProvider(profile: Profile, send: typeof fetch) {
   }));
 
   let failure: ProviderFailure | undefined;
-  let sent = false;
+  let sent = 0;
+  const usage: Usage[] = [];
   const url = profile.base + "/chat/completions";
   const guardedFetch: typeof fetch = async (input, init) => {
     try {
-      if (sent) throw new ProviderFailure("LIMIT");
-      sent = true;
-      const { signal, body } = checkRequest(profile, url, input, init);
+      if (++sent > (onCalls ? MAX_TURNS : 1)) throw new ProviderFailure("LIMIT");
+      const { signal, body } = checkRequest(profile, url, Boolean(onCalls), input, init);
       signal.throwIfAborted();
       // Rebuild the small HTTP allowlist, dropping SDK, tenant and cache headers.
       const response = await send(url, {
@@ -101,7 +122,11 @@ export function bindProvider(profile: Profile, send: typeof fetch) {
           accept: "text/event-stream",
         },
       });
-      return await inspectResponse(response, url, model.id, profile.key, signal);
+      const checked = await inspectResponse(response, url, model.id, profile.key, signal, Boolean(onCalls));
+      signal.throwIfAborted();
+      usage.push(checked.usage);
+      onCalls?.(checked.calls);
+      return checked.stream;
     } catch (error) {
       failure = error instanceof ProviderFailure ? error : new ProviderFailure("NETWORK");
       throw failure;
@@ -112,7 +137,7 @@ export function bindProvider(profile: Profile, send: typeof fetch) {
     return models.streamSimple(model, context, {
       signal: options?.signal,
       fetch: guardedFetch,
-      timeoutMs: CHECK_TIMEOUT,
+      timeoutMs: onCalls ? RUN_TIMEOUT : CHECK_TIMEOUT,
       maxRetries: 0,
       temperature: 0,
       maxTokens: model.maxTokens,
@@ -120,5 +145,5 @@ export function bindProvider(profile: Profile, send: typeof fetch) {
       disableContinuation: true,
     });
   };
-  return { model, streamFn, failure: () => failure };
+  return { model, streamFn, failure: () => failure, usage: (completed: number) => totalUsage(usage, completed) };
 }

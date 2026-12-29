@@ -8,6 +8,7 @@ const MODEL: &str = "deepseek-v4.1-flash";
 const DUMMY: &str = "synthetic-secret";
 const INSTANCE: &str = "fedcba98765432100123456789abcdef";
 const REQUEST: &str = "76039fca-5db4-4ccd-b8d2-9d92077f3947";
+const ABORT_ID: &str = "3cbe9732-eb47-4713-a6a0-cf751c30360c";
 const RUN: &str = "a09bfda9-31be-4ff2-b033-6fa3586a5655";
 
 fn binding(key: &str, base: &str, model: &str) -> Outcome<Binding> {
@@ -22,8 +23,16 @@ fn supervisor() -> Arc<Supervisor> {
 }
 
 fn command(instance: &str, kind: &str) -> Value {
+    let request = match kind {
+        "configure" => REQUEST,
+        "check" => "5b7bd256-69bd-43c5-8f80-4bb7e005cc69",
+        "prompt" => "cebe7999-04bf-42b1-aad2-14696f171727",
+        "abort" => ABORT_ID,
+        "tool_result" => "45597935-ceba-4a38-8530-5d1bd572890c",
+        _ => panic!("unexpected kind"),
+    };
     let mut command =
-        json!({"type":kind, "instanceId":instance, "requestId":REQUEST, "revision":1});
+        json!({"type":kind, "instanceId":instance, "requestId":request, "revision":1});
     if kind != "configure" {
         command["runId"] = json!(RUN);
     }
@@ -229,8 +238,27 @@ fn stdout_is_bounded_before_lf_and_rejects_ambiguous_or_truncated_frames() {
     }
 }
 
-fn pending(kind: &str) -> Correlation {
+fn configured() -> Correlation {
     let mut ledger = Correlation::default();
+    ledger
+        .reserve(Command::parse(INSTANCE, &command(INSTANCE, "configure").to_string()).unwrap())
+        .unwrap();
+    ledger
+        .accept(INSTANCE, &mut read(ack(INSTANCE, "configure")).unwrap())
+        .unwrap();
+    ledger
+}
+
+fn pending(kind: &str) -> Correlation {
+    let mut ledger = configured();
+    if kind == "abort" {
+        ledger
+            .reserve(Command::parse(INSTANCE, &command(INSTANCE, "check").to_string()).unwrap())
+            .unwrap();
+        ledger
+            .accept(INSTANCE, &mut read(ack(INSTANCE, "check")).unwrap())
+            .unwrap();
+    }
     let message = Command::parse(INSTANCE, &command(INSTANCE, kind).to_string()).unwrap();
     ledger.reserve(message).unwrap();
     ledger
@@ -238,19 +266,22 @@ fn pending(kind: &str) -> Correlation {
 
 #[test]
 fn acknowledgements_errors_and_terminal_events_require_exact_current_calls() {
-    let valid_ack = read(ack(INSTANCE, "check")).unwrap();
+    let mut valid_ack = read(ack(INSTANCE, "check")).unwrap();
     let mut ledger = pending("check");
-    ledger.accept(INSTANCE, &valid_ack).unwrap();
-    let end = read(terminal(INSTANCE, "stop")).unwrap();
-    ledger.accept(INSTANCE, &end).unwrap();
-    assert_eq!(ledger.accept(INSTANCE, &end), Err(PiCode::Protocol));
-    assert_eq!(ledger.accept(INSTANCE, &valid_ack), Err(PiCode::Protocol));
-    let err =
-        read(json!({"type":"error", "instanceId":INSTANCE, "requestId":REQUEST, "code":"BUSY"}))
+    ledger.accept(INSTANCE, &mut valid_ack).unwrap();
+    let mut end = read(terminal(INSTANCE, "stop")).unwrap();
+    ledger.accept(INSTANCE, &mut end).unwrap();
+    assert_eq!(ledger.accept(INSTANCE, &mut end), Err(PiCode::Protocol));
+    assert_eq!(
+        ledger.accept(INSTANCE, &mut valid_ack),
+        Err(PiCode::Protocol)
+    );
+    let mut err =
+        read(json!({"type":"error", "instanceId":INSTANCE, "requestId":ABORT_ID, "code":"BUSY"}))
             .unwrap();
     let mut ledger = pending("abort");
-    ledger.accept(INSTANCE, &err).unwrap();
-    assert_eq!(ledger.accept(INSTANCE, &err), Err(PiCode::Protocol));
+    ledger.accept(INSTANCE, &mut err).unwrap();
+    assert_eq!(ledger.accept(INSTANCE, &mut err), Err(PiCode::Protocol));
     for (field, value) in [
         ("instanceId", json!("0".repeat(32))),
         ("runId", json!(REQUEST)),
@@ -261,7 +292,7 @@ fn acknowledgements_errors_and_terminal_events_require_exact_current_calls() {
         let mut bad = ack(INSTANCE, "check");
         bad[field] = value;
         assert_eq!(
-            pending("check").accept(INSTANCE, &read(bad).unwrap()),
+            pending("check").accept(INSTANCE, &mut read(bad).unwrap()),
             Err(PiCode::Protocol)
         );
     }
@@ -273,23 +304,24 @@ fn acknowledgements_errors_and_terminal_events_require_exact_current_calls() {
         ("code", json!("PROVIDER")),
     ] {
         let mut ledger = pending("check");
-        ledger.accept(INSTANCE, &valid_ack).unwrap();
+        ledger.accept(INSTANCE, &mut valid_ack).unwrap();
         let mut bad = terminal(INSTANCE, "stop");
         bad[field] = value;
         assert_eq!(
-            ledger.accept(INSTANCE, &read(bad).unwrap()),
+            ledger.accept(INSTANCE, &mut read(bad).unwrap()),
             Err(PiCode::Protocol)
         );
     }
     for reason in ["length", "aborted", "error"] {
         let mut ledger = pending("check");
-        ledger.accept(INSTANCE, &valid_ack).unwrap();
+        ledger.accept(INSTANCE, &mut valid_ack).unwrap();
         let mut end = terminal(INSTANCE, reason);
         end["code"] = json!("TIMEOUT");
-        let event = read(end.clone()).unwrap();
-        ledger.accept(INSTANCE, &event).unwrap();
+        let mut event = read(end.clone()).unwrap();
+        ledger.accept(INSTANCE, &mut event).unwrap();
         assert_eq!(json!(event), end);
     }
 }
 
 mod children;
+mod relay;

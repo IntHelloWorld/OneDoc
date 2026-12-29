@@ -4,6 +4,7 @@ mod document;
 mod documents;
 mod docx;
 mod export;
+mod json;
 mod pi_sidecar;
 mod provider;
 mod render;

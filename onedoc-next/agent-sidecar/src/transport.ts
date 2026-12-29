@@ -1,40 +1,11 @@
 import { once } from "node:events";
-import { isRecord, parsePiEvent, type PiEvent } from "./protocol.js";
+import { parseJson } from "./json.js";
+import { parsePiEvent, type PiEvent } from "./protocol.js";
 
 export const MAX_FRAME = 512 * 1024;
 
 function invalid(): never {
   throw new Error("PROTOCOL");
-}
-
-// Count unquoted member separators before parsing. A duplicate (including an
-// escaped alias) collapses in JSON.parse and makes the decoded count smaller.
-export function parseJson(text: string): unknown {
-  let depth = 0;
-  let quoted = false;
-  let members = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (quoted && ch === "\\") i++;
-    else if (ch === '"') quoted = !quoted;
-    else if (!quoted) {
-      if (ch === ":") members++;
-      if ((ch === "{" || ch === "[") && ++depth > 64) invalid();
-      if (ch === "}" || ch === "]") depth--;
-    }
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(text, (_key, part: unknown) => {
-      if (isRecord(part)) members -= Object.keys(part).length;
-      if (typeof part === "number" && !Number.isFinite(part)) invalid();
-      return part;
-    });
-  } catch {
-    return invalid();
-  }
-  if (members !== 0) invalid();
-  return value;
 }
 
 export function emitEvent(event: PiEvent): void {

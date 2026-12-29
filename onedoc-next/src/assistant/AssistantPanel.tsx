@@ -12,8 +12,8 @@ const prompts = {
   revise: "例如，保留数据，将选中的段落改得更简洁。",
 };
 
-export function AssistantButton({ assistant: a }: { assistant: Assistant }) {
-  return <button className="assistant-toggle" data-action="assistant" aria-pressed={a.visible} onClick={a.toggle}>
+export function AssistantButton({ assistant: a, toggle }: { assistant: Assistant; toggle: () => void }) {
+  return <button className="assistant-toggle" data-action="assistant" aria-pressed={a.visible} onClick={toggle}>
     <Sparkles size={15} />{a.job?.state === "review" ? "审阅提案" : "AI 助手"}
   </button>;
 }
