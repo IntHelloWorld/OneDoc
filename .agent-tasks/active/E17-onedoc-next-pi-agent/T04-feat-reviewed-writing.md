@@ -24,13 +24,14 @@ Follow the [shared verification and exit criteria](./EPIC.md#verification-and-ex
 
 - **Claimant / Session** — -
 - **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Specify the before and after documents for an insertion plus edits at two non-adjacent positions, with stable IDs.
-- **Decisions** — One successful run yields at most one review and one history entry. Only the writer can commit the candidate.
+- **Branch / Base SHA / Worktree** — main / b6588cd / E:/Projects/OneDoc
+- **Modified / Uncommitted** — None. The empty T04 branch was retired. The task and both isolated author worktrees are clean and detached.
+- **Last Green Command** — T03 passed both clean verification suites, isolated verification, independent review and Tier 1 at `cab82a2`. The ledger passed `npm run check:docs` at `b6588cd`.
+- **Blocker** — Paused at the user's request after T03. Resume on request.
+- **Next First Action** — Claim T04 from current main. Specify the before and after documents for an insertion plus edits at two non-adjacent positions, with stable IDs. Bind read and write scopes through the prompt acknowledgement and test permission reset.
+- **Decisions** — Reuse the existing plain text and numbering rules. Only the writer can commit a complete candidate in one history entry. Keep the read-only scopes available and make writing explicit.
 
 ## 进度日志（追加写）
 
 - `2026-12-29` — Defined scope and acceptance for E17-T04. Planning only.
+- `2026-12-29` — Released the claim at the boundary after T03 (`b6588cd`). No T04 implementation, provider call or code commit was made.
