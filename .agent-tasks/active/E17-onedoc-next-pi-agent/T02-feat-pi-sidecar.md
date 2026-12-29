@@ -26,15 +26,16 @@ Follow the [shared verification and exit criteria](./EPIC.md#verification-and-ex
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Review the compatibility verdict and inventory the original runtime, route and supervision tests before porting the smallest working subset.
-- **Decisions** — Reuse the original Pi and process paths with Next-owned entry resolution and an explicitly bound custom provider.
+- **Claimant / Session** — Codex / E17
+- **Claimed At** — 2026-12-29T22:35:18.3708501+08:00
+- **Branch / Base SHA / Worktree** — main / 4c775b6 / E:/Projects/OneDoc
+- **Modified / Uncommitted** — None. Task branch retired after publication.
+- **Last Green Command** — npm run verify in both projects, followed by npm run verify -- --reuse on main and the required acceptance checks.
+- **Blocker** — None
+- **Next First Action** — Proceed to E17-T03 with exactly the three scoped read tools and a fresh transcript per run.
+- **Decisions** — Accepted ADR-0021. Keep the supplied binding outside the renderer, use the packaged Next sidecar and require matching acknowledgements plus a validated terminal event.
 
 ## 进度日志（追加写）
 
 - `2026-12-29` — Defined scope and acceptance for E17-T02. Planning only.
+- `2026-12-29` — `4c775b6 [feat] Connect OneDoc Next to an isolated Pi sidecar`. Both full gates and independent review passed. Next passed 91 frontend, 73 Rust and 14 Pi tests plus the child RPC smoke. The independent build and Tier 1 covered a real check, abort, child exit, restart, shutdown and original-app coexistence in a path with spaces. Manual save and the original assistant with a local fixture worked without Node or the packaged entry. The 22 PNGs and 250 frames had no unexpected WebView or IPC failures. An earlier parallel build coincided with three legacy timeouts. Their 22 focused tests and the full rerun passed.
