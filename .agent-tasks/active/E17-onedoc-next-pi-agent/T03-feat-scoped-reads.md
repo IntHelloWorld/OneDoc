@@ -6,6 +6,10 @@
 
 Add an Agent view to the writing workspace with instruction, optional material, destination, inspectable scope, run progress, tool activity, answer and stop. Start with read-only operation. Register exactly `get_outline`, `read_blocks` and `search` with Pi at this stage.
 
+## Stream validation
+
+The pinned adapter can repair malformed JSON string literals and Pi can coerce argument types. Retain the per-call argument fragments only in memory until validated, reject malformed JSON and duplicate fields, and compare the uncoerced object with Pi's validated arguments before executing. Preserve the cumulative failure flag even when a later turn ends normally.
+
 ## Scope
 
 - Port the original `HostToolBridge`, protocol declaration pattern, host executor registry, event filtering and request correlation. Validate raw arguments against the schema before coercion can change their meaning. Bind instance, configuration revision, run and call IDs through both directions. Return boolean errors. Make duplicate delivery unable to execute a tool twice.

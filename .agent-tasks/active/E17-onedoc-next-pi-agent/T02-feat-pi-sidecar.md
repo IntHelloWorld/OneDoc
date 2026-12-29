@@ -6,6 +6,10 @@
 
 Port a working subset of the original Sidecar and Rust supervisor into Next. From the Next settings panel, the writer can explicitly check the configured Pi connection with a synthetic message and cancel it. Expose document tools only as their host implementations land. Carry the T01 decision into the design and resolve the proposed ADR during implementation review.
 
+## Validated binding
+
+Use the [measured profile and limits](./T01-spike-pi-provider.md). The operator supplies the complete versioned base outside the WebView. Preserve that base path exactly and append only the adapter suffix. Never try alternative paths. Check actual event framing, declared model identity when present, and the final stop reason. A 200 status alone does not complete a check. Do not export the operator's hostname or credential to tracked fixtures, browser storage or diagnostics.
+
 ## Scope
 
 - Bring across `server.ts`, the relevant `runtime.ts` and `runtimeConfig.ts` paths, JSONL transport, provider isolation and the matching tests. Pin the validated Pi versions. Port `pi_sidecar` start, stop, exit and instance checks. Use Next-owned commands and an independent package, lockfile, protocol and artifact path. Include the sidecar build, type checks, runtime tests and RPC smoke test in the Next verification and release instructions.

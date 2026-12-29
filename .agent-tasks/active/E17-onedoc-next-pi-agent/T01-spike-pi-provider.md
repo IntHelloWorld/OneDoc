@@ -23,21 +23,33 @@ Record No-Go for an observed protocol incompatibility or unreliable tool executi
 
 ## 实测结论与裁决
 
-Reserved for the measured result and Go or No-Go decision after the exercise. No live compatibility claim is made during planning.
+**Go for the operator-confirmed profile.** On Windows with Node `24.15.0`, the original `custom-endpoint` router, `HostToolBridge` and sequential Pi Agent ran the two synthetic cases. The locked versions were `@earendil-works/pi-agent-core`, `@earendil-works/pi-ai` and `@earendil-works/pi-schema` at `1.6.0` and `openai` at `7.59.0`. The `openai-completions` adapter appended `/chat/completions` to an explicitly confirmed base ending in `/v1`. All five accepted HTTP responses were event streams identifying `deepseek-v4.1-flash`. Both runs ended once with `stop`, every host result matched its call, and no manual edit was needed.
+
+| Live case | Turns and tool order | Elapsed | Reported input / output tokens |
+| --- | --- | --- | --- |
+| Generate | 1. `insert_blocks` 2. stop | 6,323 ms | 1,743 / 192 |
+| Revise | 1. `read_blocks` 2. `edit_table` then `edit_text` 3. stop | 10,210 ms | 3,310 / 377 |
+
+The first case inserted the specified headings, prose and rectangular table. The second received only the requested new count. It observed fresh references, changed payment row 3 from `40` to `43` and `80%` to `86%` in one `set_cells` call, and revised the separate conclusion. The denominator stayed `50`. The other row, an unrelated `40`, the intervening image, its caption and the template were unchanged. The original document never changed.
+
+The first unversioned attempt at each case returned HTTP 200 in 1,433 ms and 800 ms respectively. Both stopped in the local media or missing-body check before Pi parsed an event. One request each, zero tools, usage unavailable. Those attempts do not establish what the response body contained. The operator then confirmed the versioned base. A corrected check let the native parser inspect bounded bytes without relying on the media label. No destination was inferred or retried automatically.
+
+The offline exercise passed 28 Pi scenarios, 12 pre-send rejection cases and five host tests. Two `edit_table` calls sharing one reference in the same response staged one edit, rejected the second with `STALE_REF` and discarded the candidate even after Pi emitted `stop`. Cancellation during fetch and host execution, late cancellation, interrupted responses, argument coercion, split credential echoes and repeated IDs all failed closed. Keep the proposed 8-turn, 16-call, 180-second run and 60-second host limits. The spike additionally capped each serialized request at 64 KiB, each streamed response at 1 MiB and requested at most 2,048 output tokens per turn. These small cases do not establish a provider context-window maximum.
 
 Follow the [shared verification and exit criteria](./EPIC.md#verification-and-exit).
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Read the local provider note and confirm that the operator can supply the requested secret to the intended process without exposing it.
-- **Decisions** — Pi owns the tool loop. A scripted JSON decision loop cannot establish compatibility.
+- **Claimant / Session** — Codex / E17 provider exercise
+- **Claimed At** — `2026-12-29T22:15:26+08:00`
+- **Branch / Base SHA / Worktree** — `main` / `a0710ae` / `E:/Projects/OneDoc`
+- **Modified / Uncommitted** — Task records only. No prototype code lands.
+- **Last Green Command** — `npm run verify` in both projects and two measured live exercises.
+- **Blocker** — None.
+- **Next First Action** — Port the isolated runtime in E17-T02 and verify the shipped resource layout.
+- **Decisions** — Go for the confirmed base and model with native Pi calls and host-side rollback.
 
 ## 进度日志（追加写）
 
 - `2026-12-29` — Defined scope and acceptance for E17-T01. Planning only.
+- `2026-12-29` — Go on `a0710ae`. Two live cases, the deterministic rollback exercise and independent review passed. Updated T02 and T03. Both `npm run verify` gates passed. The first root run hit a temporary-file error in the existing concurrent credential test, which passed three isolated repeats and the full rerun.
