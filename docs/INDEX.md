@@ -12,6 +12,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | :--- | :--- | :--- |
 | **Explore product features & quick start** | [README.md](../README.md) · [README.zh-CN.md](../README.zh-CN.md) | Product positioning, core capabilities, Windows desktop setup, and verification commands |
 | **Run OneDoc Next or review its scope** | [Standalone desktop and contracts](../onedoc-next/README.md) · [MVP requirements](../onedoc-next/MVP.md) | Independent setup, verification, native formats and product requirements |
+| **Review the proposed OneDoc Next writing agent** | [Design](../onedoc-next/WRITING_AGENT.md) · [ADR-0021](./adr/0021-onedoc-next-pi-agent.md) | Reusing Pi Agent, scoped document tools and one review for related edits |
 | **Onboard as a contributor or AI Agent** | [AGENTS.md](../AGENTS.md) | Engineering invariants (pure Rust, fail-fast, zero dead code, PR discipline), acyclic DAGs, local gates, and Code-to-Doc ownership |
 | **Understand full-stack architecture & persistence** | [OVERVIEW.md](./architecture/OVERVIEW.md) | Layered architecture diagram, 18 Rust modules, Sidecar layout, three-channel preview, disk & `localStorage` layout, Known Limitations |
 | **Work on Zustand state, UI components, or modals** | [FRONTEND_AND_STATE.md](./architecture/FRONTEND_AND_STATE.md) | Zustand 7 slices + domain services, `effectiveStyle`, `HistoryManager`, `assetManager`, render isolation, and `ModalDialog` stack |
@@ -23,7 +24,7 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | **Modify the 13 Agent tools or `docLinter` rules** | [AGENT_TOOLS_AND_LINTER.md](./specs/AGENT_TOOLS_AND_LINTER.md) | 13 Agent tool contracts (`AUTO-GEN` synced), boolean `isError` bridge, `.od` five-tool optimistic locking/MultiEdit, and 11 `docLinter` rules |
 | **Set up Windows tooling, run tests, or run smoke checks** | [DEVELOPMENT_AND_TESTING.md](./guides/DEVELOPMENT_AND_TESTING.md) | Windows toolchain, `.git-blame-ignore-revs`, `npm run verify`, Vitest/Sidecar/Cargo test matrix, and 12-step desktop smoke checklist |
 | **Add a `DocBlock`, Tauri command, Agent tool, or preset** | [EXTENDING_ONEDOC.md](./guides/EXTENDING_ONEDOC.md) | End-to-end extension checklists backed by compile-time exhaustiveness (`match` / `assertNever` / `Record<OneDocToolName, ToolExecutor>`) |
-| **Review historical design rationale & security baselines** | [docs/adr/README.md](./adr/README.md) | `ADR-0001`–`ADR-0020` preserve the original decisions and record later amendments |
+| **Review architectural decisions and proposals** | [docs/adr/README.md](./adr/README.md) | `ADR-0001`–`ADR-0021` cover original decisions, amendments and proposals |
 
 ---
 
@@ -45,7 +46,8 @@ This file is the **sole navigation hub** and **Single Source of Truth (SSOT) bou
 | [docs/specs/AGENT_TOOLS_AND_LINTER.md](./specs/AGENT_TOOLS_AND_LINTER.md) | Agent harness engineers | 13 Agent tool contracts (`AUTO-GEN` index, boolean `isError`, `.od` five-tool optimistic locking/MultiEdit) & `docLinter` ruleset | Sidecar wire framing details |
 | [docs/guides/DEVELOPMENT_AND_TESTING.md](./guides/DEVELOPMENT_AND_TESTING.md) | All contributors | Windows setup, `.git-blame-ignore-revs`, Cargo/Vitest/Sidecar test matrix, and 12-step desktop smoke checklist | Architectural rationale |
 | [docs/guides/EXTENDING_ONEDOC.md](./guides/EXTENDING_ONEDOC.md) | Feature contributors | Compile-time-exhaustive recipes for adding `DocBlock`s, Tauri commands, Agent tools, and built-in style presets | Full field schemas |
-| [docs/adr/README.md](./adr/README.md) (`0001`–`0019`) | Reviewers, maintainers | Per-decision architectural history (immutable original text with appended `Status` & `Amendments`) | Live API specifications |
+| [../onedoc-next/WRITING_AGENT.md](../onedoc-next/WRITING_AGENT.md) | Next contributors | Proposed Pi integration, tool semantics, scope and review | Existing assistant API contracts |
+| [docs/adr/README.md](./adr/README.md) (`0001`–`0021`) | Reviewers, maintainers | Per-decision architectural history (immutable original text with appended `Status` & `Amendments`) | Live API specifications |
 
 ---
 
