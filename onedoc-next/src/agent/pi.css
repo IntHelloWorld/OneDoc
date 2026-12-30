@@ -57,6 +57,7 @@
   display: flex;
   align-items: center;
   position: sticky;
+  z-index: 1;
   top: -17px;
   background: white;
   border-bottom: 1px solid var(--border);
@@ -72,7 +73,7 @@
 }
 .pi-review nav button { display: inline-flex; }
 .pi-review nav select { flex: 1; min-width: 0; font: inherit; }
-.pi-review section { scroll-margin-top: 45px; }
+.pi-review section { scroll-margin-top: 60px; }
 .pi-review section:focus { outline: 2px solid #b8d2fb; outline-offset: 5px; }
 .pi-review [data-change=insert] .proposal-after {
   border-left: 3px solid #3a9c79;
@@ -89,3 +90,57 @@
   flex: 1;
   border-bottom: 1px dashed #c6d3e5;
 }
+
+.pi-review .proposal-lead b, .pi-review [data-change=delete] > div:first-child span { color: #a33822; }
+.pi-review .pi-removal { border-left: 3px solid #c95840; }
+.pi-neighbors {
+  display: grid;
+  gap: 5px;
+  padding-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.pi-table-review { overflow-wrap: anywhere; }
+.pi-table-review > strong { color: #344a67; }
+.pi-table-review summary { padding: 10px 0; color: #275ba6; cursor: pointer; }
+.pi-table-item { padding: 9px 0; border-bottom: 1px solid #e3ebf2; }
+.pi-table-item > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+  color: #485e76;
+}
+.pi-table-item b { color: #253e59; }
+.pi-table-item small { color: var(--muted); }
+.pi-replacement {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 9px;
+  align-items: center;
+  margin-top: 6px;
+  color: var(--muted);
+}
+.pi-table-review :is(del, ins) {
+  display: block;
+  padding: 6px 10px;
+  border-radius: 5px;
+  white-space: pre-wrap;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.pi-table-review del { background: #fff2ed; color: #8a3d27; }
+.pi-table-review ins { background: #eaf7f2; color: #09634b; text-decoration: none; font-weight: 600; }
+.pi-table-review i { font-size: 12px; }
+.pi-table-review code {
+  display: block;
+  white-space: pre-wrap;
+  font: 11px/1.5 ui-monospace, monospace;
+  text-decoration: none;
+}
+.pi-axis { display: grid; gap: 4px; margin-top: 7px; max-height: 32vh; overflow: auto; }
+.pi-axis > div { display: grid; grid-template-columns: 53px 1fr; align-items: center; }

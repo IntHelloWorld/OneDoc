@@ -29,7 +29,7 @@ function reject(name, args) {
 }
 
 test("the prompt binds permissions to a closed scope and the ordered tool list", () => {
-  const names = ["get_outline", "read_blocks", "search", "insert_blocks", "edit_text"];
+  const names = ["get_outline", "read_blocks", "search", "insert_blocks", "edit_text", "edit_table", "delete_blocks"];
   assert.deepEqual(TOOL_DEFINITIONS.map(tool => tool.name), names);
   for (const scope of ["document", "selection", "append", "edit_selection", "edit_document"]) {
     const command = { ...prompt, scope };

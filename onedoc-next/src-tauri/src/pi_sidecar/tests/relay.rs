@@ -129,7 +129,7 @@ fn prompt_and_tool_result_are_strict_and_count_utf8_bytes() {
     }
 }
 
-const WRITE_TOOLS: [&str; 2] = ["insert_blocks", "edit_text"];
+const WRITE_TOOLS: [&str; 4] = ["insert_blocks", "edit_text", "edit_table", "delete_blocks"];
 
 #[test]
 fn only_acknowledged_write_prompts_can_mix_staging_and_read_tools() {
@@ -138,15 +138,21 @@ fn only_acknowledged_write_prompts_can_mix_staging_and_read_tools() {
         let mut input = prompt();
         input["scope"] = json!(scope);
         send(&mut ledger, input).unwrap();
-        let mut early = request();
-        early["name"] = json!("insert_blocks");
-        assert_eq!(receive(&mut ledger, early), Err(PiCode::Protocol));
+        for name in WRITE_TOOLS {
+            let mut early = request();
+            early["name"] = json!(name);
+            assert_eq!(receive(&mut ledger, early), Err(PiCode::Protocol));
+        }
         receive(&mut ledger, ack(INSTANCE, "prompt")).unwrap();
         complete_call(&mut ledger, "insert_blocks", false);
         receive(&mut ledger, turn(1)).unwrap();
-        complete_call(&mut ledger, "read_blocks", false);
+        for name in ["get_outline", "search", "read_blocks"] {
+            complete_call(&mut ledger, name, false);
+        }
         receive(&mut ledger, turn(2)).unwrap();
         complete_call(&mut ledger, "edit_text", false);
+        complete_call(&mut ledger, "edit_table", false);
+        complete_call(&mut ledger, "delete_blocks", false);
         receive(&mut ledger, turn(3)).unwrap();
         receive(&mut ledger, turn(4)).unwrap();
         receive(&mut ledger, end("stop", 4)).unwrap();
@@ -181,17 +187,41 @@ fn read_only_prompts_and_checks_reject_staging_and_scope_injection() {
 }
 
 #[test]
+fn table_and_deletion_cannot_trade_a_result_or_ack_for_the_same_call_id() {
+    for (name, other) in [
+        ("edit_table", "delete_blocks"),
+        ("delete_blocks", "edit_table"),
+    ] {
+        let mut ledger = with_scope("edit_document");
+        let mut write = request();
+        write["name"] = json!(name);
+        receive(&mut ledger, write).unwrap();
+        let mut reply = result();
+        reply["name"] = json!(other);
+        assert_eq!(send(&mut ledger, reply.clone()), Err(PiCode::Stale));
+        reply["name"] = json!(name);
+        send(&mut ledger, reply.clone()).unwrap();
+        let mut forged = delivery(&reply);
+        forged["name"] = json!(other);
+        assert_eq!(receive(&mut ledger, forged), Err(PiCode::Protocol));
+        assert_eq!(receive(&mut ledger, turn(1)), Err(PiCode::Protocol));
+    }
+}
+
+#[test]
 fn a_failed_staged_change_prevents_a_successful_terminal_after_an_insertion() {
-    let mut ledger = with_scope("edit_selection");
-    complete_call(&mut ledger, "insert_blocks", false);
-    complete_call(&mut ledger, "edit_text", true);
-    receive(&mut ledger, turn(1)).unwrap();
-    receive(&mut ledger, turn(2)).unwrap();
-    assert_eq!(receive(&mut ledger, end("stop", 2)), Err(PiCode::Protocol));
-    let mut failure = end("error", 2);
-    failure["hadToolError"] = json!(true);
-    failure["code"] = json!("PROVIDER");
-    receive(&mut ledger, failure).unwrap();
+    for name in ["edit_text", "edit_table", "delete_blocks"] {
+        let mut ledger = with_scope("edit_selection");
+        complete_call(&mut ledger, "insert_blocks", false);
+        complete_call(&mut ledger, name, true);
+        receive(&mut ledger, turn(1)).unwrap();
+        receive(&mut ledger, turn(2)).unwrap();
+        assert_eq!(receive(&mut ledger, end("stop", 2)), Err(PiCode::Protocol));
+        let mut failure = end("error", 2);
+        failure["hadToolError"] = json!(true);
+        failure["code"] = json!("PROVIDER");
+        receive(&mut ledger, failure).unwrap();
+    }
 }
 
 #[test]

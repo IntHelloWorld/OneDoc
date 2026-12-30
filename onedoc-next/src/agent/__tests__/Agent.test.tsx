@@ -76,24 +76,24 @@ const draft = [
   { ...image, caption: "禁止披露" }, block("secret-4", "通过 40 次"),
 ];
 
-function fixture(): Workspace {
+function fixture(blocks: DocBlock[] = draft): Workspace {
   return {
-    document: { ...sample, id: "new", name: "本机文件名", blocks: draft }, sample,
+    document: { ...sample, id: "new", name: "本机文件名", blocks }, sample,
     paths: { documents: "documents", templates: "templates", recovery: "recovery" },
     catalog: { entries: [], issues: [] }, documents: { entries: [], issues: [] },
   };
 }
 
-function mount() {
-  render(<Library workspace={fixture()} />);
+function mount(blocks?: DocBlock[]) {
+  render(<Library workspace={fixture(blocks)} />);
 }
 
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const click = (name: string) => fireEvent.click(button(name));
 const ask = (value: string) => fireEvent.change(screen.getByLabelText("向 Agent 提问"), { target: { value } });
 
-async function connect() {
-  mount();
+async function connect(blocks?: DocBlock[]) {
+  mount(blocks);
   click("Agent");
   expect(screen.getByText("连接 Pi Agent")).toBeTruthy();
   expect(commands).toHaveLength(0);
@@ -485,3 +485,125 @@ it.each(["select", "clear", "scope", "toggle", "edit", "undo", "template", "reje
     await session.close();
   },
 );
+
+const payment: DocBlock = {
+  type: "table", id: "secret-table", caption: "模块执行结果",
+  rows: [["Module", "Passed", "Executed", "Rate"], ["Control", "40", "50", "80%"], ["Payment", "40", "50", "80%"]],
+};
+const rowValues = (row: number) => Array.from(document.querySelectorAll<HTMLTextAreaElement>(
+  "article .editable-block[data-type=table] tr:nth-child(" + row + ") textarea",
+), input => input.value);
+
+it("shows two exact payment cell edits, rejects, retries and commits them with the conclusion once", async () => {
+  await connect([draft[0], payment, draft[2], block("after", "通过 40/50，比例 80%")]);
+  const unchanged = ["Payment", "40", "50", "80%"];
+  const expected = ["Payment", "43", "50", "86%"];
+  for (const approve of [false, true]) {
+    if (!approve) {
+      click("选择第 2 个内容块");
+      click("选择第 4 个内容块");
+    }
+    const run = write("修改正文");
+    await request(run, "read_blocks", {});
+    await act(async () => turn(run, 1));
+    await request(run, "edit_table", { ref: "b1@1", op: "set_cells", cells: [
+      { row: 3, column: 2, oldValue: "40", newValue: "43" },
+      { row: 3, column: 4, oldValue: "80%", newValue: "86%" },
+    ] });
+    await request(run, "edit_text", {
+      ref: "b2@1", field: "text", oldText: "40/50，比例 80%", newText: "43/50，比例 86%",
+    });
+    await complete(run, 2);
+    const panel = document.querySelector(".pi-review")!;
+    const cells = Array.from(panel.querySelectorAll<HTMLElement>("[data-diff=cell]"), el => [
+      el.dataset.row, el.dataset.column, el.querySelector("del")?.textContent, el.querySelector("ins")?.textContent,
+    ]);
+    expect(cells).toEqual([["3", "2", "40", "43"], ["3", "4", "80%", "86%"]]);
+    expect(panel.textContent).toContain("Payment · Passed");
+    expect(panel.textContent).toContain("Payment · Rate");
+    expect(panel.textContent).not.toContain("禁止披露");
+    expect(panel.textContent).toContain("通过 43/50，比例 86%");
+    expect(field(4).value).toBe("通过 40/50，比例 80%");
+    expect(rowValues(3)).toEqual(unchanged);
+    expect(button("撤销").disabled).toBe(true);
+    click(approve ? "全部应用" : "全部放弃");
+    if (!approve) expect(rowValues(3)).toEqual(unchanged);
+  }
+  await screen.findByText("已应用全部更改。可一次撤销。");
+  expect(rowValues(2)).toEqual(["Control", "40", "50", "80%"]);
+  expect(rowValues(3)).toEqual(expected);
+  expect(field(4).value).toBe("通过 43/50，比例 86%");
+  click("撤销");
+  expect(rowValues(3)).toEqual(unchanged);
+  expect(field(4).value).toBe("通过 40/50，比例 80%");
+  expect(button("撤销").disabled).toBe(true);
+  click("重做");
+  expect(rowValues(3)).toEqual(expected);
+  expect(field(4).value).toBe("通过 43/50，比例 86%");
+  expect(button("重做").disabled).toBe(true);
+});
+
+it("shows entire removed content, remaining neighbors and affected table structure, including empty cells", async () => {
+  await connect([draft[0], payment, draft[1], draft[2], draft[3]]);
+  click("选择第 2 个内容块");
+  click("选择第 3 个内容块");
+  const run = write("修改正文");
+  await request(run, "read_blocks", {});
+  await act(async () => turn(run, 1));
+  await request(run, "edit_table", { ref: "b1@1", op: "insert_column", column: 1, values: ["ID", "01", ""] });
+  await request(run, "delete_blocks", { refs: ["b2@1"] });
+  await complete(run, 2);
+  const panel = document.querySelector(".pi-review")!;
+  expect(panel.querySelector("[data-change=delete] .pi-removal")!.textContent).toContain("付款次数");
+  const neighbors = panel.querySelector(".pi-neighbors")!.textContent;
+  expect(neighbors).toContain("第 2 块 · 表格");
+  expect(neighbors).toContain("第 3 块 · 图片");
+  expect(panel.textContent).not.toContain("禁止披露");
+  expect(Array.from(panel.querySelectorAll(".pi-axis ins"), el => el.textContent)).toEqual(["ID", "01", "空值"]);
+  expect(panel.querySelector("[data-diff=insert_column]")!.textContent).toContain("新增第 1 列");
+  expect(field(3).value).toBe("付款次数");
+  click("全部应用");
+  await screen.findByText("已应用全部更改。可一次撤销。");
+  expect(rowValues(3)).toEqual(["", "Payment", "40", "50", "80%"]);
+  expect(document.querySelectorAll("article .editable-block")).toHaveLength(4);
+  expect(document.querySelector("article .editable-block[data-type=image]")).toBeTruthy();
+  click("撤销");
+  expect(field(3).value).toBe("付款次数");
+  expect(rowValues(3)).toEqual(["Payment", "40", "50", "80%"]);
+});
+
+it("distinguishes whitespace-only cells and invisible trailing changes in review", async () => {
+  await connect([{ type: "table", id: "cells", caption: "空格", rows: [["A", "B"], [" ", "40"]] }]);
+  click("选择第 1 个内容块");
+  const run = write("修改正文");
+  await request(run, "read_blocks", {});
+  await act(async () => turn(run, 1));
+  await request(run, "edit_table", { ref: "b1@1", op: "set_cells", cells: [
+    { row: 2, column: 1, oldValue: " ", newValue: "\u3000" },
+    { row: 2, column: 2, oldValue: "40", newValue: "40 " },
+  ] });
+  await complete(run, 2);
+  const cells = document.querySelectorAll(".pi-review [data-diff=cell]");
+  expect(cells[0].querySelector("del code")!.textContent).toContain("U+0020");
+  expect(cells[0].querySelector("ins code")!.textContent).toContain("U+3000");
+  expect(cells[1].querySelector("del")!.textContent).toBe("40");
+  expect(cells[1].querySelector("ins code")!.textContent).toContain("40⟦U+0020⟧");
+  click("全部应用");
+  await screen.findByText("已应用全部更改。可一次撤销。");
+  expect(rowValues(2)).toEqual(["\u3000", "40 "]);
+});
+
+it("limits local deletion context by whole code points and never discloses the neighbors to Pi", async () => {
+  const prefix = "𠮷".repeat(24);
+  await connect([block("prefix", prefix + "外".repeat(20000)), draft[1], draft[2]]);
+  click("选择第 2 个内容块");
+  const run = write("修改正文");
+  await request(run, "read_blocks", {});
+  await act(async () => turn(run, 1));
+  await request(run, "delete_blocks", { refs: ["b1@1"] });
+  await complete(run, 2);
+  const neighbors = document.querySelector(".pi-neighbors")!.textContent;
+  expect(neighbors).toContain(prefix + "…");
+  expect(neighbors).not.toMatch(/外|禁止披露/);
+  expect(JSON.stringify(commands)).not.toMatch(/𠮷|禁止披露/);
+});

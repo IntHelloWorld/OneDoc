@@ -58,9 +58,12 @@ const receipt = {
   ...lateAbort, type: "tool_result", callId: randomUUID(), name: "search", requestId: randomUUID(),
   resultJson: '{"matches":[]}', isError: false,
 };
-assert.deepEqual(exchange(serialize(config, prompt, bad, writable, forged, receipt), dummy), [
+const table = { ...receipt, requestId: randomUUID(), name: "edit_table",
+  resultJson: '{"ref":"b1@2","op":"delete_row","row":2}' };
+const removal = { ...receipt, requestId: randomUUID(), name: "delete_blocks", resultJson: '{"removed":["b1"]}' };
+assert.deepEqual(exchange(serialize(config, prompt, bad, writable, forged, receipt, table, removal), dummy), [
   ack(config), reject(prompt, "STALE"), reject(bad, "PROTOCOL"), reject(writable, "STALE"),
-  reject(forged, "PROTOCOL"), reject(receipt, "STALE"),
+  reject(forged, "PROTOCOL"), reject(receipt, "STALE"), reject(table, "STALE"), reject(removal, "STALE"),
 ]);
 for (const frame of ["{}\n", '{"private":0,"private":1}\n', "{", "x".repeat(512 * 1024 + 1)]) {
   assert.deepEqual(exchange(frame, dummy, 1), []);

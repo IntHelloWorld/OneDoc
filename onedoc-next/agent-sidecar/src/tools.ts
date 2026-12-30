@@ -19,6 +19,14 @@ export type WriteBlock =
   | { type: "list"; ordered: boolean; items: string[] }
   | { type: "table"; caption: string; rows: string[][] };
 
+type CellEdit = { row: number; column: number; oldValue: string; newValue: string };
+type TableEdit =
+  | { ref: string; op: "set_cells"; cells: CellEdit[] }
+  | { ref: string; op: "insert_row"; row: number; values: string[] }
+  | { ref: string; op: "delete_row"; row: number }
+  | { ref: string; op: "insert_column"; column: number; values: string[] }
+  | { ref: string; op: "delete_column"; column: number };
+
 const handle = /^b[1-9][0-9]{0,4}$/;
 const reference = /^b[1-9][0-9]{0,4}@(1[0-7]|[1-9])$/;
 const text = { type: "string", minLength: 1 };
@@ -48,6 +56,24 @@ const blocks = {
       },
     }),
   ] },
+};
+
+const ref = { type: "string", pattern: reference.source, description: "Current block ref, including its revision." };
+const column = { type: "integer", minimum: 1, maximum: 63 };
+const tableOps = {
+  set_cells: ["cells"],
+  insert_row: ["row", "values"],
+  delete_row: ["row"],
+  insert_column: ["column", "values"],
+  delete_column: ["column"],
+} satisfies Record<TableEdit["op"], string[]>;
+const cells = {
+  type: "array", minItems: 1, maxItems: 63_000,
+  description: "Only for set_cells. Supply each coordinate once with its exact old and proposed new string.",
+  items: {
+    type: "object", additionalProperties: false, required: ["row", "column", "oldValue", "newValue"],
+    properties: { row: { type: "integer", minimum: 1, maximum: 1000 }, column, oldValue: cell, newValue: cell },
+  },
 };
 
 const cursor = {
@@ -108,11 +134,35 @@ export const TOOL_DEFINITIONS = [
     parameters: {
       type: "object", additionalProperties: false, required: ["ref", "field", "oldText", "newText"],
       properties: {
-        ref: { type: "string", pattern: reference.source, description: "Current block ref, including its revision." },
+        ref,
         field: { type: "string", enum: ["text", "item", "caption"] },
         item: { type: "integer", minimum: 1, maximum: 1000, description: "One-based list index." },
         oldText: text, newText: { type: "string" },
       },
+    },
+  },
+  {
+    name: "edit_table", label: "Edit table",
+    description: "Edit one observed table revision. Use one-based coordinates. Batch all cell replacements in one set_cells. For structure supply row or column. Insert before the index or append at size plus one. Returns fresh ref and affected coordinates.",
+    parameters: {
+      type: "object", additionalProperties: false, required: ["ref", "op"],
+      properties: {
+        ref, op: { type: "string", enum: Object.keys(tableOps) }, cells,
+        row: { type: "integer", minimum: 2, maximum: 1000, description: "Only for insert_row or delete_row." },
+        column: { ...column, description: "Only for insert_column or delete_column." },
+        values: {
+          type: "array", minItems: 1, maxItems: 1000, items: cell,
+          description: "Only for insertion. Supply exactly one full row or column, including the column header.",
+        },
+      },
+    },
+  },
+  {
+    name: "delete_blocks", label: "Remove blocks",
+    description: "Stage removal of fully read consecutive blocks. Supply their current refs in document order. Returns removed handles.",
+    parameters: {
+      type: "object", additionalProperties: false, required: ["refs"],
+      properties: { refs: { type: "array", minItems: 1, maxItems: 80, uniqueItems: true, items: ref } },
     },
   },
 ] as const;
@@ -132,6 +182,8 @@ export type ToolInputs = {
     | { field: "item"; item: number }
     | { field: "text" | "caption"; item?: never }
   );
+  edit_table: TableEdit;
+  delete_blocks: { refs: string[] };
 };
 
 export function isToolName(name: unknown): name is ToolName {
@@ -181,6 +233,41 @@ function validBlock(value: unknown, index: number): value is WriteBlock {
   }
 }
 
+function validCells(value: unknown): value is CellEdit[] {
+  if (!Array.isArray(value) || !integer(value.length, cells.maxItems)) return false;
+  const seen = new Set<string>();
+  for (const edit of value) {
+    if (!edit || typeof edit !== "object" || Array.isArray(edit) ||
+      Object.keys(edit).length !== cells.items.required.length ||
+      cells.items.required.some(key => !Object.hasOwn(edit, key)) ||
+      !integer(edit.row, 1000) || !integer(edit.column, 63) ||
+      !wireText(edit.oldValue, MAX_TOOL_BYTES) || !plain(edit.newValue, true)) return false;
+    const at = edit.row + "/" + edit.column;
+    if (seen.has(at)) return false;
+    seen.add(at);
+  }
+  return true;
+}
+
+function checkTable(args: Record<string, unknown>) {
+  const { ref, op, row, column, values } = args;
+  if (!validRef(ref) || typeof op !== "string" || !Object.hasOwn(tableOps, op)) invalid();
+  // Keep the wire schema a single function object. Each operation accepts
+  // exactly its own fields, without nullable placeholders for other variants.
+  const fields = tableOps[op as TableEdit["op"]];
+  if (Object.keys(args).length !== fields.length + 2 || fields.some(k => !Object.hasOwn(args, k))) invalid();
+  if (op === "set_cells") {
+    if (!validCells(args.cells)) invalid();
+    return;
+  }
+  const byRow = op === "insert_row" || op === "delete_row";
+  if (byRow ? !integer(row, 1000) || row === 1 : !integer(column, 63)) invalid();
+  if (op === "insert_row" || op === "insert_column") {
+    if (!Array.isArray(values) || !integer(values.length, byRow ? 63 : 1000) ||
+      (!byRow && values.length < 2) || !values.every(value => plain(value, true))) invalid();
+  }
+}
+
 // Validate the original JSON, without assigning defaults or accepting Pi's
 // schema coercions. The host repeats this check on the exact same bytes.
 export function parseToolArgs<N extends ToolName>(name: N, argumentsJson: string): ToolInputs[N] {
@@ -211,6 +298,12 @@ export function parseToolArgs<N extends ToolName>(name: N, argumentsJson: string
     if (args.field === "item") {
       if (!integer(args.item, 1000)) invalid();
     } else if ((args.field !== "caption" && args.field !== "text") || "item" in args) invalid();
+  }
+  if (name === "edit_table") checkTable(args);
+  if (name === "delete_blocks") {
+    const { refs } = args;
+    if (!Array.isArray(refs) || !integer(refs.length, 80) || !refs.every(validRef) ||
+      new Set(refs.map(ref => ref.split("@")[0])).size !== refs.length) invalid();
   }
   return args as ToolInputs[N];
 }

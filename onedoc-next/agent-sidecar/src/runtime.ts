@@ -36,6 +36,12 @@ function promptFor(scope: PiScope) {
     "Never guess a handle or revision. Never combine a read and its dependent edit in one turn.",
     "Use edit_text with a current ref and a unique literal. Each edit expires the old ref.",
     "Wait for the new ref before a dependent edit. Independent edits to different observed blocks may share a turn.",
+    "For edit_table, group all changes to cells of one table into ONE set_cells call.",
+    "Include only changed cells. For each, give row, column, the exact oldValue string and a newValue string.",
+    "Use absolute row and column numbers starting at 1. The header is row 1. Never remove it or insert above it.",
+    "Read the full table before structural changes. After inserting or deleting a row or column, read the table again",
+    "with read_blocks before any further edit. Do not remove the last data row or the last column.",
+    "Use delete_blocks only when asked to remove consecutive, fully read blocks. Never cross an image or gap.",
     "After the tools succeed, finish with a short plain text summary of the staged changes.",
   ].join(" ");
 }

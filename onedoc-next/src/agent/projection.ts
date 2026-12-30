@@ -3,6 +3,8 @@ import { assertNever, type DocBlock, type Document } from "../model";
 
 export type Scope = PiScope;
 export const writing = canWrite;
+export class Refusal extends Error {}
+
 export type Range = { first: number; last: number };
 export type Readable = Exclude<DocBlock, { type: "image" }>;
 export type Entry = { handle: string; index: number; block: Readable };

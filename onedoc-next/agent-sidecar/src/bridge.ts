@@ -146,6 +146,30 @@ function exactly(value: Record<string, unknown>, ...keys: string[]) {
   return Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 }
 
+function nextRevision(prior: unknown, current: unknown) {
+  if (!validRef(prior) || !validRef(current)) return false;
+  const [handle, revision] = prior.split("@");
+  return current === handle + "@" + (Number(revision) + 1);
+}
+
+function tableReceipt(args: Record<string, unknown>, result: Record<string, unknown>) {
+  if (!nextRevision(args.ref, result.ref) || args.op !== result.op) return false;
+  switch (args.op) {
+    case "set_cells": {
+      const { cells } = args;
+      return exactly(result, "ref", "op", "cells") && Array.isArray(cells) && Array.isArray(result.cells) &&
+        result.cells.length === cells.length && result.cells.every((at: unknown, i: number) =>
+          isRecord(at) && exactly(at, "row", "column") &&
+          at.row === cells[i].row && at.column === cells[i].column);
+    }
+    case "insert_row":
+    case "delete_row": return exactly(result, "ref", "op", "row") && result.row === args.row;
+    case "insert_column":
+    case "delete_column": return exactly(result, "ref", "op", "column") && result.column === args.column;
+    default: return false;
+  }
+}
+
 // The host owns scope and authorizations. Independently allowlist disclosed
 // fields at the provider boundary before returning a result through Pi.
 function validToolResult(call: RawCall, scope: PiScope, result: Record<string, unknown>, isError: boolean) {
@@ -165,13 +189,18 @@ function validToolResult(call: RawCall, scope: PiScope, result: Record<string, u
     return true;
   }
   if (name === "edit_text") {
-    if (!exactly(result, "ref", "value") || !validRef(args.ref) || !validRef(result.ref) ||
-      typeof args.newText !== "string" || !text(result.value)) return false;
-    const [handle, revision] = args.ref.split("@");
-    if (result.ref !== handle + "@" + (Number(revision) + 1) || !result.value.includes(args.newText) ||
+    if (!exactly(result, "ref", "value") || !nextRevision(args.ref, result.ref) ||
+      typeof args.newText !== "string" || !text(result.value) || !result.value.includes(args.newText) ||
       !validPlain(result.value)) return false;
     return args.field === "text" ||
       ((args.field === "item" || args.field === "caption") && unnumbered(result.value, args.field));
+  }
+  if (name === "edit_table") return tableReceipt(args, result);
+  if (name === "delete_blocks") {
+    const { refs } = args;
+    return exactly(result, "removed") && Array.isArray(refs) && Array.isArray(result.removed) &&
+      result.removed.length === refs.length &&
+      result.removed.every((handle: unknown, i: number) => validHandle(handle) && handle === refs[i].split("@")[0]);
   }
   const field = resultFields[name];
   const items = result[field];

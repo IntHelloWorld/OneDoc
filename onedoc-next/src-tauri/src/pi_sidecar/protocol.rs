@@ -25,6 +25,8 @@ pub(super) enum Tool {
     Search,
     InsertBlocks,
     EditText,
+    EditTable,
+    DeleteBlocks,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -41,10 +43,12 @@ impl Scope {
     pub(super) fn permits(&self, tool: Tool) -> bool {
         match tool {
             Tool::GetOutline | Tool::ReadBlocks | Tool::Search => true,
-            Tool::InsertBlocks | Tool::EditText => match self {
-                Self::Selection | Self::Document => false,
-                Self::Append | Self::EditSelection | Self::EditDocument => true,
-            },
+            Tool::InsertBlocks | Tool::EditText | Tool::EditTable | Tool::DeleteBlocks => {
+                match self {
+                    Self::Selection | Self::Document => false,
+                    Self::Append | Self::EditSelection | Self::EditDocument => true,
+                }
+            }
         }
     }
 }

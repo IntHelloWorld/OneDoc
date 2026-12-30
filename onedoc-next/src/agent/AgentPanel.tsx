@@ -11,7 +11,8 @@ import type { AgentState } from "./useAgent";
 import { ReviewPanel } from "./ReviewPanel";
 
 const operations: Record<ToolName, string> = {
-  get_outline: "查看大纲", read_blocks: "阅读正文", search: "搜索文字", insert_blocks: "拟新增内容", edit_text: "拟改写文字",
+  get_outline: "查看大纲", read_blocks: "阅读正文", search: "搜索文字",
+  insert_blocks: "拟新增内容", edit_text: "拟改写文字", edit_table: "拟修改表格", delete_blocks: "拟删除内容",
 };
 
 function Access({ view }: { view: Projection }) {
@@ -25,7 +26,7 @@ function Access({ view }: { view: Projection }) {
   return <div className="assistant-scope">
     <strong>{view.summary}</strong>
     <p>按需读取，排除图片、图注和样式。{writing(view.scope)
-      ? "可改写范围内的文字，在范围起止处或可读块后插入。所有更改须经你确认。"
+      ? "可改写文字、调整表格、增删本范围内的内容。所有更改须经你确认。"
       : "仅回答问题，不会修改文档。"}</p>
     <details onToggle={e => setOpen(e.currentTarget.open)}>
       <summary><ChevronRight size={14} />查看可读内容</summary>

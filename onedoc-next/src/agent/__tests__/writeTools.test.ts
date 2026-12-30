@@ -40,7 +40,7 @@ it("binds a new generation to its own blocks and assigns each ID only once", () 
   const source = doc([]);
   const { host, call } = run(source, "append");
   expect(toolsForScope("append").map(t => t.name)).toEqual([
-    "get_outline", "read_blocks", "search", "insert_blocks", "edit_text",
+    "get_outline", "read_blocks", "search", "insert_blocks", "edit_text", "edit_table", "delete_blocks",
   ]);
   expect(call("read_blocks")).toEqual({ blocks: [] });
   const values = [{ type: "title", text: "报告" }, heading("进度"), paragraph("结论"), list, table];
@@ -57,11 +57,12 @@ it("binds a new generation to its own blocks and assigns each ID only once", () 
   const review = host.finish()!;
   expect(source.blocks).toEqual([]);
   expect(review.changes.map(c => c.kind)).toEqual(values.map(() => "insert"));
-  expect(review.changes[1].after.label).toBe("1");
-  expect(review.changes[4].after.label).toBe("表 1");
+  const additions = review.changes.filter(c => c.kind === "insert");
+  expect(additions[1].after.label).toBe("1");
+  expect(additions[4].after.label).toBe("表 1");
   expect(review.permits(source)).toBe(true);
   expect(Object.isFrozen(review.after.blocks)).toBe(true);
-  expect(review.after.blocks.map(b => b.id)).toEqual(review.changes.map(c => c.after.block.id));
+  expect(review.after.blocks.map(b => b.id)).toEqual(additions.map(c => c.after.block.id));
   expect(new Set(review.after.blocks.map(b => b.id)).size).toBe(5);
   expect(() => host.finish()).toThrow();
 });

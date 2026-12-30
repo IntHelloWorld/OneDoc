@@ -362,52 +362,85 @@ fn native_relay_retires_a_child_reusing_a_write_grant_after_success() {
         root.path(),
         r#"
 const send = data => process.stdout.write(JSON.stringify(data) + '\n');
-const call = {callId:'ae015251-21be-4853-86bd-e411539f538d', name:'insert_blocks'};
-const argumentsJson = JSON.stringify({after:'end',blocks:[{type:'paragraph',text:'Done'}]});
+const callId = 'ae015251-21be-4853-86bd-e411539f538d';
+let call, expected;
 require('node:readline').createInterface({input:process.stdin}).on('line', line => {
-    const {type, instanceId, requestId, runId, revision} = JSON.parse(line);
+    const command = JSON.parse(line);
+    const {type, instanceId, requestId, runId, revision} = command;
     const run = {instanceId, revision, runId};
     const ack = {type:'ack', ...run, command:type, requestId};
     if (type === 'configure') return send(ack);
     if (type === 'prompt') {
+        const {name, argumentsJson, resultJson} = JSON.parse(command.material);
+        call = {callId, name};
+        expected = resultJson;
         send(ack);
         return send({type:'tool_request', ...run, ...call, argumentsJson});
     }
-    if (type !== 'tool_result') process.exit(3);
+    if (type !== 'tool_result' || command.name !== call.name || command.callId !== callId ||
+        command.isError !== false || command.resultJson !== expected) process.exit(3);
     send({...ack, ...call});
     send({type:'turn_end', ...run, turn:1});
     send({type:'turn_end', ...run, turn:2});
     send({type:'agent_end', ...run, turns:2, stopReason:'stop', hadToolError:false, answer:'Staged'});
 });"#,
     );
+    for (scope, name, arguments, result) in [
+        (
+            "append",
+            "insert_blocks",
+            json!({"after":"end","blocks":[{"type":"paragraph","text":"Done"}]}),
+            json!({"inserted":[{"handle":"b1","ref":"b1@1"}]}),
+        ),
+        (
+            "edit_selection",
+            "edit_table",
+            json!({"ref":"b4@1","op":"set_cells","cells":[
+                {"row":3,"column":2,"oldValue":"40","newValue":"43"},
+                {"row":3,"column":4,"oldValue":"80%","newValue":"86%"}
+            ]}),
+            json!({"ref":"b4@2","op":"set_cells","cells":[{"row":3,"column":2},{"row":3,"column":4}]}),
+        ),
+        (
+            "edit_document",
+            "delete_blocks",
+            json!({"refs":["b5@1","b6@1"]}),
+            json!({"removed":["b5","b6"]}),
+        ),
+    ] {
+        stage_then_deny(&entry, scope, name, arguments, result);
+    }
+}
+
+fn stage_then_deny(entry: &Path, scope: &str, name: &str, arguments: Value, result: Value) {
     let owner = supervisor();
     let (tx, rx) = channel();
-    let id = launch(&owner, &entry, tx).instance_id;
+    let id = launch(&owner, entry, tx).instance_id;
     owner
         .send(&id, &command(&id, "configure").to_string())
         .unwrap();
     expect_event(&rx, ack(&id, "configure"));
     let mut prompt = command(&id, "prompt");
-    prompt["instruction"] = json!("Stage a paragraph");
-    prompt["material"] = json!("");
-    prompt["scope"] = json!("append");
+    prompt["instruction"] = json!("Stage a change");
+    let fixture = json!({"name":name, "argumentsJson":arguments.to_string(), "resultJson":result.to_string()});
+    prompt["material"] = json!(fixture.to_string());
+    prompt["scope"] = json!(scope);
     owner.send(&id, &prompt.to_string()).unwrap();
     expect_event(&rx, ack(&id, "prompt"));
     let call = "ae015251-21be-4853-86bd-e411539f538d";
     expect_event(
         &rx,
         json!({"type":"tool_request","instanceId":id,"runId":RUN,"revision":1,
-            "callId":call,"name":"insert_blocks",
-            "argumentsJson":r#"{"after":"end","blocks":[{"type":"paragraph","text":"Done"}]}"#}),
+            "callId":call,"name":name,"argumentsJson":arguments.to_string()}),
     );
     let mut reply = command(&id, "tool_result");
     let mut accepted = ack(&id, "tool_result");
     for value in [&mut reply, &mut accepted] {
         value["callId"] = json!(call);
-        value["name"] = json!("insert_blocks");
+        value["name"] = json!(name);
     }
     reply["isError"] = json!(false);
-    reply["resultJson"] = json!(r#"{"inserted":[{"handle":"b1","ref":"b1@1"}]}"#);
+    reply["resultJson"] = json!(result.to_string());
     owner.send(&id, &reply.to_string()).unwrap();
     expect_event(&rx, accepted);
     for turn in 1..=2 {
