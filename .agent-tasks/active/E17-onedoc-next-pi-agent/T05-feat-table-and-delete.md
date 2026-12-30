@@ -22,15 +22,16 @@ Follow the [shared verification and exit criteria](./EPIC.md#verification-and-ex
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — -
-- **Modified / Uncommitted** — -
-- **Last Green Command** — -
-- **Blocker** — -
-- **Next First Action** — Build the repeated-value report and list the exact permitted changes for the payment count, rate and conclusion.
-- **Decisions** — A model supplies changes and observed references. Local checks enforce identity, shape and scope. An invalid step cancels the batch.
+- **Claimant / Session** — Codex / E17
+- **Claimed At** — 2026-12-30T23:25:55.8752884+08:00
+- **Branch / Base SHA / Worktree** — main / 8285dce / E:/Projects/OneDoc
+- **Modified / Uncommitted** — None. Task branch retired after publication.
+- **Last Green Command** — npm run verify in both projects, followed by npm run verify -- --reuse on main and the required acceptance checks.
+- **Blocker** — None
+- **Next First Action** — Wait for an explicit request to resume. T06 is still TODO. Its offline assembled integration suite and full desktop delivery acceptance remain outstanding.
+- **Decisions** — Keep exact strings and one-based positions. Only earlier turns establish read permissions. A structural change requires a fresh read. The host checks actual adjacent document positions for deletion and presents the complete candidate before one history transition.
 
 ## 进度日志（追加写）
 
 - `2026-12-29` — Defined scope and acceptance for E17-T05. Planning only.
+- `2026-12-30` — `8285dce [feat] Review Pi table edits and scoped block deletions in OneDoc Next`. Independent review, clean full verification of both applications, isolated build and Tier 1 passed. The live Pi exercise used a synthetic report. Read, edit_table and edit_text staged the rejected proposal in 13.8 s (9072 input, 384 output tokens). The retry also requested the outline and took 22.9 s (12012 and 504). One grouped edit changed only payment row 3 to 43 of 50 and 86 percent, with one separate conclusion edit. Control, unrelated 40, intervening image, caption and template were unchanged. Outline, read, edit_table, re-read and delete_blocks staged an ID column with leading zeros and a list removal in 17.3 s (17863 and 319). Both approvals, single-step undo and redo matched the expected saved documents. Malformed, stale, partially observed, out-of-scope and late invalid mutations were rejected offline. The local desktop build staged all seven tools and passed launcher preflight without opening the user library. Paused after T05 at the user's request. T06 remains unclaimed.
