@@ -17,7 +17,7 @@ export const problems: Record<PiCode, string> = {
   NETWORK: "无法访问服务，请检查网络和 HTTPS 配置。",
   DENIED: "服务拒绝了请求，请检查密钥和模型权限。",
   LIMIT: "已达到请求限制，请缩小范围或缩短提问和材料后重试。",
-  ECHO: "服务返回了敏感信息，已阻止显示并断开连接。",
+  ECHO: "检测到敏感信息，已拦截此次回复。",
   PROVIDER: "未收到完整的有效回复。请检查基础地址、模型和流式响应支持。",
 };
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { parsePiCommand, parsePiEvent } from "../../dist/protocol.js";
 import { parseJson } from "../../dist/json.js";
-import { parseToolArgs, TOOL_DEFINITIONS } from "../../dist/tools.js";
+import { parseToolArgs, TOOL_DEFINITIONS, toolsForScope } from "../../dist/tools.js";
 import { MAX_FRAME, receive } from "../../dist/transport.js";
 
 const instanceId = "faf0".repeat(8);
@@ -77,7 +77,9 @@ test("binary framing counts UTF-8 bytes, handles split characters and refuses pa
 
 test("read-only declarations match strict arguments without defaults, repairs or type coercion", () => {
   const cursor = randomUUID();
-  assert.deepEqual(TOOL_DEFINITIONS.map(def => def.name), ["get_outline", "read_blocks", "search"]);
+  for (const scope of ["document", "selection"]) {
+    assert.deepEqual(toolsForScope(scope).map(def => def.name), ["get_outline", "read_blocks", "search"]);
+  }
   for (const { parameters } of TOOL_DEFINITIONS) assert.equal(parameters.additionalProperties, false);
   for (const [name, args] of [
     ["get_outline", {}], ["get_outline", { cursor }],
@@ -95,7 +97,7 @@ test("read-only declarations match strict arguments without defaults, repairs or
     ["read_blocks", { rowStart: null }], ["read_blocks", { rowStart: 1001 }],
     ["read_blocks", { cursor, count: 1 }], ["read_blocks", { cursor, rowStart: 1 }],
     ["read_blocks", { cursor, start: "b1" }], ["read_blocks", { cursor: "x" }],
-    ...["b0", "b01", "B1", "b1@1", "b10001", 1, null].map(start => ["read_blocks", { start }]),
+    ...["b0", "b01", "B1", "b1@1", "b11281", 1, null].map(start => ["read_blocks", { start }]),
     ["search", { cursor }], ["search", { query: " " }], ["search", { query: "\u0000" }],
     ["search", { query: "\udc00" }], ["search", { query: "🍎".repeat(257) }],
     ["search", { query: "a", regexp: false }], ["search", { query: "a", cursor: "b2" }],
@@ -119,7 +121,7 @@ test("prompt and tool receipts require bounded literal text, exact IDs and boole
     receipt, { ...receipt, isError: true, resultJson: '{"error":"UNKNOWN"}' },
   ]) assert.deepEqual(parsePiCommand(value), value);
   for (const patch of [
-    { scope: "append" }, { instruction: "" }, { instruction: " \n" }, { instruction: max + "a" },
+    { scope: "append_all" }, { instruction: "" }, { instruction: " \n" }, { instruction: max + "a" },
     { material: max + "x" }, { instruction: "\ud800" }, { material: "\0" }, { material: null },
     { instruction: { text: "why?" } }, { documentId: "private" }, { messages: [] },
   ]) assert.throws(() => parsePiCommand({ ...prompt, ...patch }), /PROTOCOL/);

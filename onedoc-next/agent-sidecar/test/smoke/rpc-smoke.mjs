@@ -52,12 +52,15 @@ const prompt = {
   ...stale, type: "prompt", requestId: randomUUID(), scope: "selection", instruction: "private", material: "",
 };
 const bad = { ...prompt, requestId: randomUUID(), scope: "outside" };
+const writable = { ...prompt, requestId: randomUUID(), scope: "edit_document" };
+const forged = { ...prompt, requestId: randomUUID(), write: true };
 const receipt = {
   ...lateAbort, type: "tool_result", callId: randomUUID(), name: "search", requestId: randomUUID(),
   resultJson: '{"matches":[]}', isError: false,
 };
-assert.deepEqual(exchange(serialize(config, prompt, bad, receipt), dummy), [
-  ack(config), reject(prompt, "STALE"), reject(bad, "PROTOCOL"), reject(receipt, "STALE"),
+assert.deepEqual(exchange(serialize(config, prompt, bad, writable, forged, receipt), dummy), [
+  ack(config), reject(prompt, "STALE"), reject(bad, "PROTOCOL"), reject(writable, "STALE"),
+  reject(forged, "PROTOCOL"), reject(receipt, "STALE"),
 ]);
 for (const frame of ["{}\n", '{"private":0,"private":1}\n', "{", "x".repeat(512 * 1024 + 1)]) {
   assert.deepEqual(exchange(frame, dummy, 1), []);

@@ -79,6 +79,11 @@ export class PiSession {
 
   get issue() { return this.failure; }
 
+  // A review is valid only for this exact configuration and native process.
+  binding() {
+    return this.closed || this.failure || !this.instanceId ? undefined : this.instanceId + "/" + this.revision;
+  }
+
   constructor(private readonly lost: (code: PiCode) => void) {}
 
   private fail(code: PiCode) {

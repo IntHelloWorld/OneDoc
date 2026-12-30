@@ -17,7 +17,7 @@ function setup(t) {
   const events = [];
   const bridge = new HostToolBridge(ids, event => events.push(event), "synthetic-credential", () => {
     assert.fail("unexpected timeout");
-  });
+  }, "selection");
   t.after(() => bridge.close());
   bridge.receiveCalls([raw]);
   const tool = bridge.tools.find(entry => entry.name === raw.name);

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -7,6 +7,8 @@ import { parsePiCommand, type PiCommand } from "../../../agent-sidecar/src/proto
 import report from "../../../resources/report.json";
 import water from "../../../resources/water.json";
 import { Library } from "../../App";
+import { useWriter } from "../../writer/useWriter";
+import { useAgent } from "../useAgent";
 import { documentSchema, type DocBlock } from "../../model";
 import type { Workspace } from "../../desktop";
 import { PiSession, type Prompt } from "../session";
@@ -74,13 +76,16 @@ const draft = [
   { ...image, caption: "禁止披露" }, block("secret-4", "通过 40 次"),
 ];
 
-function mount() {
-  const workspace: Workspace = {
+function fixture(): Workspace {
+  return {
     document: { ...sample, id: "new", name: "本机文件名", blocks: draft }, sample,
     paths: { documents: "documents", templates: "templates", recovery: "recovery" },
     catalog: { entries: [], issues: [] }, documents: { entries: [], issues: [] },
   };
-  render(<Library workspace={workspace} />);
+}
+
+function mount() {
+  render(<Library workspace={fixture()} />);
 }
 
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
@@ -299,6 +304,184 @@ it.each(["duplicate", "bad ack", "pending", "missing turn", "failed tool", "unkn
     outcome(run, 2);
     await pending;
     if (kind === "duplicate") expect(callbacks.execute).toHaveBeenCalledTimes(1);
+    await session.close();
+  },
+);
+
+const field = (n: number) => screen.getByLabelText("正文 " + n) as HTMLTextAreaElement;
+const write = (mode = "文末新增") => {
+  click(mode);
+  fireEvent.change(screen.getByLabelText("写作指令"), { target: { value: "复核本次结果" } });
+  click("生成提案");
+  return prompt();
+};
+const add = { after: "end", blocks: [{ type: "paragraph", text: "本次新增" }] };
+async function request(run: Run, name: string, input: unknown) {
+  await act(async () => tool(run, crypto.randomUUID(), { name, argumentsJson: JSON.stringify(input) }));
+  const result = commands.at(-1)!;
+  if (result.type !== "tool_result") throw new Error("missing host reply");
+  return result;
+}
+async function complete(run: Run, start = 1) {
+  await act(async () => { turn(run, start); turn(run, start + 1); outcome(run, start + 1, "复核完毕"); });
+  await screen.findByText("全部应用");
+}
+
+it("reviews disjoint edits together, leaves the image intact and isolates typing on either side", async () => {
+  await connect();
+  fireEvent.change(field(2), { target: { value: "付款次数未定" } });
+  click("选择第 2 个内容块");
+  click("选择第 4 个内容块");
+  const run = write("修改正文");
+  expect(run.scope).toBe("edit_selection");
+  const picture = document.querySelector("article img")!.getAttribute("src");
+  await request(run, "read_blocks", {});
+  await act(async () => turn(run, 1));
+  await request(run, "edit_text", { ref: "b1@1", field: "text", oldText: "未定", newText: "已定" });
+  await request(run, "edit_text", { ref: "b2@1", field: "text", oldText: "40", newText: "43" });
+  expect(document.querySelector(".pi-activity pre")).toBeNull();
+  await complete(run, 2);
+  expect(field(2).value).toBe("付款次数未定");
+  expect(field(4).value).toBe("通过 40 次");
+  const review = document.querySelector(".pi-review")!;
+  expect(review.querySelectorAll("[data-change=edit]")).toHaveLength(2);
+  expect(review.textContent).toContain("1 个内容块未变");
+  expect(review.textContent).not.toContain("禁止披露");
+  expect(review.textContent).toContain("付款次数已定");
+  expect(review.textContent).toContain("通过 43 次");
+  const accept = button("全部应用");
+  act(() => { accept.click(); accept.click(); });
+  expect(await screen.findByText("已应用全部更改。可一次撤销。")).toBeTruthy();
+  expect(field(2).value).toBe("付款次数已定");
+  expect(field(4).value).toBe("通过 43 次");
+  expect(document.querySelector("article img")!.getAttribute("src")).toBe(picture);
+  fireEvent.change(field(2), { target: { value: "手动修改" } });
+  click("撤销");
+  expect(field(2).value).toBe("付款次数已定");
+  click("撤销");
+  expect(field(2).value).toBe("付款次数未定");
+  expect(field(4).value).toBe("通过 40 次");
+  click("撤销");
+  expect(field(2).value).toBe("付款次数");
+  expect(button("撤销").disabled).toBe(true);
+});
+
+it("keeps pending work out of save and allows rejection while the original is being saved", async () => {
+  await connect();
+  const run = write();
+  expect(run.scope).toBe("append");
+  await request(run, "insert_blocks", add);
+  await complete(run);
+  let finish!: (reply: unknown) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  let candidate!: { name: string; id: string; blocks: DocBlock[] };
+  vi.mocked(invoke).mockImplementationOnce(async (method, args) => {
+    expect(method).toBe("save_document");
+    candidate = JSON.parse((args as { documentJson: string }).documentJson);
+    return pending;
+  });
+  click("保存");
+  expect(candidate.blocks).toEqual(draft);
+  expect(button("全部应用").disabled).toBe(true);
+  click("全部放弃");
+  await act(async () => finish({ name: candidate.name, id: candidate.id, revision: "a".repeat(64) }));
+  expect(document.querySelector(".file-state")?.textContent).toBe("已保存");
+  expect(document.querySelectorAll("article [data-block-id]")).toHaveLength(4);
+  expect(button("撤销").disabled).toBe(true);
+  expect(document.body.textContent).not.toContain("本次新增");
+});
+
+it.each(["edit", "selection", "document", "template", "provider", "close", "exit"])(
+  "invalidates review after %s without publishing anything", async kind => {
+    await connect();
+    const run = write();
+    await request(run, "insert_blocks", add);
+    await complete(run);
+    if (kind === "edit") {
+      fireEvent.change(field(2), { target: { value: "临时编辑" } });
+      click("撤销");
+    }
+    if (kind === "selection") click("选择第 2 个内容块");
+    if (kind === "document") click("新建文档");
+    if (kind === "template") fireEvent.change(screen.getByLabelText("选择样式模板"), { target: { value: "brief" } });
+    if (kind === "provider") {
+      click("设置");
+      click("断开连接");
+      await screen.findByText("未连接");
+      click("我的文档");
+    }
+    if (kind === "close") { click("收起 Agent"); click("Agent"); }
+    if (kind === "exit") await act(async () => listeners.get("next-pi-exit")!({ instanceId, code: "EXIT" }));
+    expect(screen.queryByText("全部应用")).toBeNull();
+    expect(document.body.textContent).not.toContain("本次新增");
+    expect(document.querySelectorAll("article [data-block-id]")).toHaveLength(4);
+  },
+);
+
+it.each(["error", "abort", "no tools", "echo"])("never offers partial work or unchecked output after %s", async kind => {
+  await connect();
+  const run = write();
+  if (kind !== "no tools") await request(run, "insert_blocks", add);
+  if (kind === "echo") {
+    await act(async () => turn(run, 1));
+    await request(run, "read_blocks", {});
+    await act(async () => turn(run, 2));
+    await request(run, "edit_text", { ref: "b1@1", field: "text", oldText: "本次", newText: "敏感" });
+    expect(document.body.textContent).not.toContain("敏感新增");
+  }
+  if (kind === "abort") {
+    click("停止");
+    await waitFor(() => expect(commands.at(-1)?.type).toBe("abort"));
+  } else if (kind === "no tools") {
+    await act(async () => { turn(run, 1); outcome(run, 1, "我已经写了三段"); });
+    await screen.findByText("未产生更改，正文保持不变");
+  } else {
+    await act(async () => {
+      const finalTurn = kind === "echo" ? 3 : 1;
+      turn(run, finalTurn);
+      emit({ ...ids(run), type: "agent_end", turns: finalTurn, stopReason: "error", hadToolError: true,
+        code: kind === "echo" ? "ECHO" : "PROVIDER" });
+    });
+    expect(screen.getByRole("alert").textContent).toContain(kind === "echo" ? "敏感信息" : "未完成");
+  }
+  expect(document.body.textContent).not.toContain("敏感新增");
+  expect(screen.queryByText("全部应用")).toBeNull();
+  expect(button("撤销").disabled).toBe(true);
+});
+
+it.each(["select", "clear", "scope", "toggle", "edit", "undo", "template", "reject"])(
+  "does not race a same-batch %s against acceptance", async kind => {
+    const { session } = await client();
+    const workspace = fixture();
+    const { result } = renderHook(() => {
+      const writer = useWriter(workspace);
+      return { writer, agent: useAgent(writer, session, true) };
+    });
+    act(() => { result.current.agent.toggle(); result.current.writer.select("secret-2"); });
+    act(() => { result.current.agent.setScope("edit_selection"); result.current.agent.setInstruction("修改"); });
+    let pending!: Promise<void>;
+    act(() => { pending = result.current.agent.run(); });
+    const run = prompt();
+    await request(run, "read_blocks", {});
+    await act(async () => turn(run, 1));
+    await request(run, "edit_text", { ref: "b1@1", field: "text", oldText: "次数", newText: "记录" });
+    await act(async () => { turn(run, 2); turn(run, 3); outcome(run, 3); await pending; });
+    const { agent, writer } = result.current;
+    expect(agent.job?.state).toBe("review");
+    act(() => {
+      if (kind === "select") writer.select("secret-4");
+      if (kind === "clear") writer.clearSelection();
+      if (kind === "scope") agent.setScope("append");
+      if (kind === "toggle") agent.toggle();
+      if (kind === "edit" || kind === "undo") writer.edit(block("secret-2", "手动改写"));
+      if (kind === "undo") writer.undo();
+      if (kind === "template") writer.applyTemplate({ ...writer.doc.template, name: "新模板" });
+      if (kind === "reject") agent.reset();
+      agent.accept();
+    });
+    expect(result.current.writer.doc.blocks[1]).toEqual(block("secret-2", kind === "edit" ? "手动改写" : "付款次数"));
+    if (kind === "select") expect(result.current.writer.selected).toEqual({ first: 1, last: 3 });
+    expect(result.current.agent.job?.state).not.toBe("applied");
     await session.close();
   },
 );

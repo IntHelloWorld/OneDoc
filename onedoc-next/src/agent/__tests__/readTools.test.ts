@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import report from "../../../resources/report.json";
-import { TOOL_DEFINITIONS, type ToolName } from "../../../agent-sidecar/src/tools";
+import { toolsForScope, type ToolName } from "../../../agent-sidecar/src/tools";
 import { templateSchema, type DocBlock, type Document } from "../../model";
 import { ToolHost } from "../host";
 import { project, type Projection } from "../projection";
@@ -59,7 +59,7 @@ it("requires an explicit scope, rejects missing, empty, invalid, image-only and 
 it("returns fresh handles for authorized blocks, duplicate headings and literal matches with local positions", () => {
   const before = structuredClone(document);
   const { call, report } = run();
-  expect(TOOL_DEFINITIONS.map(t => t.name)).toEqual(["get_outline", "read_blocks", "search"]);
+  expect(toolsForScope("selection").map(t => t.name)).toEqual(["get_outline", "read_blocks", "search"]);
   expect(call("get_outline")).toEqual({ outline: [
     { handle: "b1", position: 1, type: "heading", level: 1, text: "结果" },
     { handle: "b3", position: 3, type: "heading", level: 2, text: "结果" },

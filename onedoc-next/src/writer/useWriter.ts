@@ -24,7 +24,12 @@ export function useWriter(workspace: Workspace) {
   const [saved, setSaved] = useState(doc);
   const [revision, setRevision] = useState<string>();
   const [activeId, activate] = useState<string>();
-  const [selection, setSelection] = useState<Selection>();
+  const [selection, updateSelection] = useState<Selection>();
+  const [selectionVersion, setSelectionVersion] = useState(0);
+  function setSelection(value: Selection | undefined) {
+    updateSelection(value);
+    setSelectionVersion(version => version + 1);
+  }
   const [focus, setFocus] = useState<{ id: string }>();
   const [problem, setProblem] = useState("");
   const [copyName, setCopyName] = useState<string>();
@@ -150,6 +155,25 @@ export function useWriter(workspace: Workspace) {
     return true;
   }
 
+  // An Agent review can span many disjoint locations. Only this transition
+  // may publish it, without a typing key or an intermediate range replacement.
+  function applyCandidate(
+    batch: { after: Document; permits: (current: Document) => boolean },
+    authorized: () => boolean,
+  ) {
+    if (locked.current || !authorized() || !batch.permits(doc)) return false;
+    setHistory(h => {
+      if (h.serial !== history.serial || h.current !== doc || !authorized() ||
+        !batch.permits(h.current)) return h;
+      return change(h, batch.after);
+    });
+    setProblem("");
+    setSelection(undefined);
+    activate(undefined);
+    setFocus(undefined);
+    return true;
+  }
+
   function insert(role: InsertRole, atEnd = false) {
     if (!locked.current) splice(atEnd ? doc.blocks.length : insertion, 0, [emptyBlock(role)]);
   }
@@ -219,9 +243,9 @@ export function useWriter(workspace: Workspace) {
   }
 
   return {
-    doc, dirty, revision, history, labels, library, operation, busy, active, focus, selected,
+    doc, dirty, revision, history, labels, library, operation, busy, active, focus, selected, selectionVersion,
     problem, setProblem, dialog, copyName, setCopyName, paste, setPaste, insertion,
-    jump, activate, edit, insert, split, pasteBlocks, image, reorder, remove, select, applyTemplate,
+    jump, activate, edit, insert, split, pasteBlocks, image, reorder, remove, select, applyTemplate, applyCandidate,
     applyReviewed: (at: number, count: number, changes: DocBlock[]) =>
       !locked.current && splice(at, count, changes),
     clearSelection: () => setSelection(undefined),

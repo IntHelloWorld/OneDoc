@@ -356,6 +356,84 @@ fn abrupt_desktop_exit_reaps_the_owned_child_without_a_shutdown_callback() {
 }
 
 #[test]
+fn native_relay_retires_a_child_reusing_a_write_grant_after_success() {
+    let root = tempfile::tempdir().unwrap();
+    let entry = write_entry(
+        root.path(),
+        r#"
+const send = data => process.stdout.write(JSON.stringify(data) + '\n');
+const call = {callId:'ae015251-21be-4853-86bd-e411539f538d', name:'insert_blocks'};
+const argumentsJson = JSON.stringify({after:'end',blocks:[{type:'paragraph',text:'Done'}]});
+require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+    const {type, instanceId, requestId, runId, revision} = JSON.parse(line);
+    const run = {instanceId, revision, runId};
+    const ack = {type:'ack', ...run, command:type, requestId};
+    if (type === 'configure') return send(ack);
+    if (type === 'prompt') {
+        send(ack);
+        return send({type:'tool_request', ...run, ...call, argumentsJson});
+    }
+    if (type !== 'tool_result') process.exit(3);
+    send({...ack, ...call});
+    send({type:'turn_end', ...run, turn:1});
+    send({type:'turn_end', ...run, turn:2});
+    send({type:'agent_end', ...run, turns:2, stopReason:'stop', hadToolError:false, answer:'Staged'});
+});"#,
+    );
+    let owner = supervisor();
+    let (tx, rx) = channel();
+    let id = launch(&owner, &entry, tx).instance_id;
+    owner
+        .send(&id, &command(&id, "configure").to_string())
+        .unwrap();
+    expect_event(&rx, ack(&id, "configure"));
+    let mut prompt = command(&id, "prompt");
+    prompt["instruction"] = json!("Stage a paragraph");
+    prompt["material"] = json!("");
+    prompt["scope"] = json!("append");
+    owner.send(&id, &prompt.to_string()).unwrap();
+    expect_event(&rx, ack(&id, "prompt"));
+    let call = "ae015251-21be-4853-86bd-e411539f538d";
+    expect_event(
+        &rx,
+        json!({"type":"tool_request","instanceId":id,"runId":RUN,"revision":1,
+            "callId":call,"name":"insert_blocks",
+            "argumentsJson":r#"{"after":"end","blocks":[{"type":"paragraph","text":"Done"}]}"#}),
+    );
+    let mut reply = command(&id, "tool_result");
+    let mut accepted = ack(&id, "tool_result");
+    for value in [&mut reply, &mut accepted] {
+        value["callId"] = json!(call);
+        value["name"] = json!("insert_blocks");
+    }
+    reply["isError"] = json!(false);
+    reply["resultJson"] = json!(r#"{"inserted":[{"handle":"b1","ref":"b1@1"}]}"#);
+    owner.send(&id, &reply.to_string()).unwrap();
+    expect_event(&rx, accepted);
+    for turn in 1..=2 {
+        expect_event(
+            &rx,
+            json!({"type":"turn_end","instanceId":id,"revision":1,"runId":RUN,"turn":turn}),
+        );
+    }
+    let mut answer = terminal(&id, "stop");
+    answer["answer"] = json!("Staged");
+    answer["turns"] = json!(2);
+    expect_event(&rx, answer);
+
+    let mut ack = ack(&id, "prompt");
+    for value in [&mut prompt, &mut ack] {
+        value["requestId"] = json!(ABORT_ID);
+        value["runId"] = json!("9c21eff9-7c53-4c3a-854f-991ab803a990");
+    }
+    prompt["scope"] = json!("document");
+    owner.send(&id, &prompt.to_string()).unwrap();
+    expect_event(&rx, ack);
+    expect_exit(&rx, &id, PiCode::Protocol);
+    assert!(owner.lifecycle.lock().unwrap().live.is_none());
+}
+
+#[test]
 fn native_relay_forwards_correlated_reads_but_stops_replayed_calls_and_credential_echoes() {
     let root = tempfile::tempdir().unwrap();
     let entry = write_entry(

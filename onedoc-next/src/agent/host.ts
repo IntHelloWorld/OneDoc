@@ -1,5 +1,7 @@
 import { isToolName, parseToolArgs, type ToolInputs, type ToolName } from "../../agent-sidecar/src/tools";
-import { authored, outline, search, type Entry, type Projection } from "./projection";
+import type { Document } from "../model";
+import { Draft, Refusal } from "./draft";
+import { authored, outline, search, writing, type Entry, type Projection, type Range } from "./projection";
 
 export type ToolReply = { resultJson: string; isError: boolean };
 export type Activity = ToolReply & { name: ToolName; locations: number[] };
@@ -16,19 +18,41 @@ const encoder = new TextEncoder();
 const size = (object: unknown) => encoder.encode(JSON.stringify(object)).length;
 const error = (code: string): ToolReply => ({ isError: true, resultJson: JSON.stringify({ error: code }) });
 
-class Refusal extends Error {}
-
 export class ToolHost {
   private readonly cursors = new Map<string, Cursor>();
   private readonly signatures = new Set<string>();
   private readonly calls = new Set<string>();
   private readonly entries: Entry[];
-  private readonly positions: Map<string, number>;
+  private readonly draft?: Draft;
+  private finished = false;
   private failure = false;
 
-  constructor(projection: Projection, private readonly report: (item: Activity) => void) {
-    this.entries = structuredClone(projection.entries);
-    this.positions = new Map(this.entries.map(item => [item.handle, item.index + 1]));
+  constructor(projection: Projection, private readonly report: (item: Activity) => void,
+    source?: { doc: Document; selected?: Range },
+  ) {
+    if (writing(projection.scope)) {
+      if (!source) throw new Refusal("SCOPE");
+      this.draft = new Draft(source.doc, projection, source.selected);
+      this.entries = this.draft.entries;
+    } else this.entries = structuredClone(projection.entries);
+  }
+
+  turnEnd() {
+    if (!this.failure && !this.finished) this.draft?.turnEnd();
+  }
+
+  finish() {
+    if (this.failure || this.finished) throw new Refusal("FAILED");
+    this.finished = true;
+    return this.draft?.review();
+  }
+
+  private stage(operation: (draft: Draft) => Page): Page {
+    if (!this.draft) throw new Refusal("SCOPE");
+    const page = operation(this.draft);
+    this.cursors.clear();
+    this.signatures.clear();
+    return page;
   }
 
   get failed() { return this.failure; }
@@ -39,6 +63,8 @@ export class ToolHost {
     read_blocks: input => input.cursor ? this.resume("read_blocks", input.cursor) : this.read(input),
     search: ({ query, cursor }) => cursor ? this.resume("search", cursor, query)
       : this.list("search", search(this.entries, query), query),
+    insert_blocks: input => this.stage(draft => draft.insert(input)),
+    edit_text: input => this.stage(draft => draft.edit(input)),
   };
 
   private invoke<N extends ToolName>(name: N, raw: string) {
@@ -53,14 +79,15 @@ export class ToolHost {
     let response: ToolReply;
     let locations: number[] = [];
     try {
-      if (this.failure) throw new Refusal("FAILED");
+      if (this.failure || this.finished) throw new Refusal("FAILED");
       if (this.calls.has(callId)) throw new Refusal("DUPLICATE");
       if (this.calls.size >= 16) throw new Refusal("LIMIT");
       this.calls.add(callId);
       if (!isToolName(name)) throw new Refusal("UNKNOWN");
       const { result, handles } = this.invoke(name, raw);
       if (size(result) > pageBytes) throw new Refusal("TOO_LARGE");
-      locations = [...new Set(handles.map(h => this.positions.get(h)!))];
+      const positions = new Map(this.entries.map(item => [item.handle, item.index + 1]));
+      locations = [...new Set(handles.map(h => positions.get(h)!))];
       response = { isError: false, resultJson: JSON.stringify(result) };
     } catch (reason) {
       this.failure = true;
@@ -117,7 +144,7 @@ export class ToolHost {
       let remaining = pageBytes - 120;
       while (at < end && blocks.length < limit) {
         const { handle, block } = this.entries[at];
-        const address = { handle, ref: handle + "@1" };
+        const address = { handle, ref: this.draft ? this.draft.ref(handle) : handle + "@1" };
         if (block.type !== "table") {
           if (window) throw new Refusal("WINDOW");
           const item = { ...address, ...authored(block) };
@@ -125,6 +152,7 @@ export class ToolHost {
           if (bytes > remaining) break;
           remaining -= bytes;
           blocks.push(item);
+          this.draft?.observe(handle);
         } else {
           const totalRows = block.rows.length;
           const stop = rowCount === undefined ? totalRows : (rowStart ?? 1) - 1 + rowCount;
@@ -140,6 +168,7 @@ export class ToolHost {
           }
           if (!rows.length) break;
           blocks.push(item);
+          this.draft?.observe(handle);
           if (row < stop) break;
           row = 0;
         }

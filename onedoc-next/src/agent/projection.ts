@@ -1,6 +1,8 @@
+import { canWrite, type PiScope } from "../../agent-sidecar/src/tools";
 import { assertNever, type DocBlock, type Document } from "../model";
 
-export type Scope = "selection" | "document";
+export type Scope = PiScope;
+export const writing = canWrite;
 export type Range = { first: number; last: number };
 export type Readable = Exclude<DocBlock, { type: "image" }>;
 export type Entry = { handle: string; index: number; block: Readable };
@@ -9,27 +11,35 @@ export type Projection = {
   scope: Scope;
   entries: Entry[];
   summary: string;
+  first: number;
+  end: number;
 };
 
 export function project(doc: Document, scope: Scope, selected?: Range): Projection | string {
-  if (scope !== "selection" && scope !== "document") return "请选择阅读范围。";
-  if (scope === "selection" && !selected) return "请点击正文块号选择要阅读的内容。";
-  const first = scope === "selection" ? selected!.first : 0;
-  const last = scope === "selection" ? selected!.last : doc.blocks.length - 1;
-  if (!doc.blocks.length) return "文档还没有正文，请先写入内容。";
+  if (scope === "append") {
+    const end = doc.blocks.length;
+    return { scope, entries: [], summary: "仅在文末新增", first: end, end };
+  }
+  const limited = scope === "selection" || scope === "edit_selection";
+  if (!limited && scope !== "document" && scope !== "edit_document") return "请选择范围。";
+  if (limited && !selected) return "请点击正文块号选择内容。";
+  const first = limited ? selected!.first : 0;
+  const last = limited ? selected!.last : doc.blocks.length - 1;
+  if (!doc.blocks.length) return "文档还没有正文。可选择「文末新增」起草。";
   if (![first, last].every(Number.isSafeInteger) || first < 0 || last < first || last >= doc.blocks.length) {
     return "选区已失效，请重新选择。";
   }
-  if (scope === "selection" && last - first >= 80) return "一次最多选择 80 个内容块。";
+  if (limited && last - first >= 80) return "一次最多选择 80 个内容块。";
   const entries: Entry[] = [];
   for (let index = first; index <= last; index++) {
     const block = doc.blocks[index];
     if (block.type !== "image") entries.push({ index, block, handle: "b" + (entries.length + 1) });
   }
   if (!entries.length) return "范围内只有图片，无法阅读。";
-  const range = scope === "document" ? "当前文档" :
+  const range = !limited ? "当前文档" :
     first === last ? "第 " + (first + 1) + " 块" : "第 " + (first + 1) + " 至 " + (last + 1) + " 块";
-  return { scope, entries, summary: range + " · 可读 " + entries.length + " 块" };
+  const summary = range + (writing(scope) ? " · 可修改 " : " · 可读 ") + entries.length + " 块";
+  return { scope, entries, summary, first, end: last + 1 };
 }
 
 // Spell out every disclosed field. Never spread a document block into model data.

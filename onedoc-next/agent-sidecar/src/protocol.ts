@@ -1,5 +1,5 @@
 import { parseToolObject, UUID, wireText } from "./json.js";
-import { isToolName, parseToolArgs, type ToolName } from "./tools.js";
+import { isPiScope, isToolName, parseToolArgs, type PiScope, type ToolName } from "./tools.js";
 
 // Shared by the WebView and Node. The operator binding never travels on these pipes.
 export const MODEL = "deepseek-v4.1-flash";
@@ -36,7 +36,7 @@ type Identity = Run & { instanceId: string };
 export type PiCommand =
   | (Request & Revision & { type: "configure" })
   | (Request & Run & { type: "check" | "abort" })
-  | (Request & Run & { type: "prompt"; instruction: string; material: string; scope: "selection" | "document" })
+  | (Request & Run & { type: "prompt"; instruction: string; material: string; scope: PiScope })
   | (Request & Run & Call & { type: "tool_result"; isError: boolean; resultJson: string });
 
 export type PiEvent =
@@ -105,7 +105,7 @@ export function parsePiCommand(value: unknown): PiCommand {
   if (type === "prompt") {
     exact(value, ...configured, "runId", "instruction", "material", "scope");
     const { instruction, material, scope } = value;
-    if ((scope !== "selection" && scope !== "document") ||
+    if (!isPiScope(scope) ||
       !wireText(instruction, 8192) || !instruction.trim() || !wireText(material, 8192)) invalid();
     return { type, ...ids, instruction, material, scope };
   }

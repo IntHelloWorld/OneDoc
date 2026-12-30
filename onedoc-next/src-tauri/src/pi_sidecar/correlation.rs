@@ -1,17 +1,18 @@
-use super::protocol::{Action, Command, Event, Kind, StopReason, Tool, MAX_TURNS};
+use super::protocol::{Action, Command, Event, Kind, Scope, StopReason, Tool, MAX_TURNS};
 use super::{Outcome, PiCode};
 use std::collections::HashSet;
 
 const MAX_CALLS: usize = 16;
 const MAX_REQUESTS: usize = 65_536;
 
-// Only identity and disposition survive a write. Do not retain instructions,
+// Only identity, scope and disposition survive a write. Do not retain instructions,
 // material, tool arguments, results or answers in the native session.
 struct Pending {
     kind: Kind,
     request_id: String,
     revision: u64,
     run_id: Option<String>,
+    scope: Option<Scope>,
     tool: Option<(String, Tool)>,
     is_error: bool,
 }
@@ -19,7 +20,8 @@ struct Pending {
 #[derive(Default)]
 struct Run {
     id: String,
-    prompt: bool,
+    // Only an acknowledged prompt has a scope. A connection check has none.
+    scope: Option<Scope>,
     calls: HashSet<String>,
     outstanding: Option<(String, Tool)>,
     turns: u8,
@@ -32,9 +34,8 @@ struct Run {
 }
 
 impl Run {
-    fn can_advance(&self) -> Outcome<()> {
-        if !self.prompt
-            || self.outstanding.is_some()
+    fn active_scope(&self) -> Outcome<&Scope> {
+        if self.outstanding.is_some()
             || self.aborted
             || self.rejected
             || self.turns == MAX_TURNS
@@ -42,11 +43,13 @@ impl Run {
         {
             return Err(PiCode::Protocol);
         }
-        Ok(())
+        self.scope.as_ref().ok_or(PiCode::Protocol)
     }
 
     fn tool(&mut self, id: &str, name: Tool) -> Outcome<()> {
-        self.can_advance()?;
+        if !self.active_scope()?.permits(name) {
+            return Err(PiCode::Protocol);
+        }
         if self.calls.len() == MAX_CALLS {
             return Err(PiCode::Limit);
         }
@@ -59,7 +62,7 @@ impl Run {
     }
 
     fn turn(&mut self, turn: u8) -> Outcome<()> {
-        self.can_advance()?;
+        self.active_scope()?;
         if turn != self.turns + 1 {
             return Err(PiCode::Protocol);
         }
@@ -98,6 +101,7 @@ impl Correlation {
         if !matches!(action, Action::Configure {}) && revision != self.revision {
             return Err(PiCode::Stale);
         }
+        let mut scope = None;
         let mut tool = None;
         let mut error = false;
         let kind = match action {
@@ -113,10 +117,11 @@ impl Correlation {
                 if !self.runs.insert(run_id.clone().ok_or(PiCode::Protocol)?) {
                     return Err(PiCode::Stale);
                 }
-                if matches!(action, Action::Check {}) {
-                    Kind::Check
-                } else {
+                if let Action::Prompt { scope: grant, .. } = action {
+                    scope = Some(grant);
                     Kind::Prompt
+                } else {
+                    Kind::Check
                 }
             }
             Action::Abort {} => {
@@ -145,6 +150,7 @@ impl Correlation {
             request_id,
             revision,
             run_id,
+            scope,
             tool,
             is_error: error,
         });
@@ -186,6 +192,7 @@ impl Correlation {
             kind,
             revision,
             run_id,
+            scope,
             tool,
             is_error,
             ..
@@ -195,7 +202,7 @@ impl Correlation {
             Kind::Prompt | Kind::Check => {
                 self.running = Some(Run {
                     id: run_id.ok_or(PiCode::Protocol)?,
-                    prompt: kind == Kind::Prompt,
+                    scope,
                     ..Run::default()
                 });
             }
@@ -302,9 +309,10 @@ impl Correlation {
                 } else {
                     delivered
                 };
-                if *turns != run.prompt.then_some(run.turns)
-                    || (!run.prompt && (input_tokens.is_some() || output_tokens.is_some()))
-                    || answer.is_some() != (run.prompt && success)
+                let prompt = run.scope.is_some();
+                if *turns != prompt.then_some(run.turns)
+                    || (!prompt && (input_tokens.is_some() || output_tokens.is_some()))
+                    || answer.is_some() != (prompt && success)
                     || (run.aborted && *stop_reason != StopReason::Aborted)
                     || (run.had_tool_error && !*had_tool_error)
                 {
@@ -318,7 +326,7 @@ impl Correlation {
                         || run.outstanding.is_some()
                         || run.used_tool
                         || run.last_turn_used_tool
-                        || (run.prompt && run.turns == 0))
+                        || (prompt && run.turns == 0))
                 {
                     return Err(PiCode::Protocol);
                 }

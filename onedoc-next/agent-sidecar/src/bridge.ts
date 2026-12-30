@@ -4,11 +4,12 @@ import type { AgentTool, AgentToolResult, BeforeToolCallContext } from "@earendi
 import { MAX_TOOL_BYTES, parseToolObject, UUID, wireText } from "./json.js";
 import { isRecord, type PiCode, type PiCommand, type PiEvent } from "./protocol.js";
 import { containsKey, ProviderFailure, type RawCall } from "./response.js";
-import { TOOL_DEFINITIONS, type ToolName, validHandle } from "./tools.js";
+import { canWrite, toolsForScope, type PiScope, type ToolName, validHandle, validRef } from "./tools.js";
+import { unnumbered, validPlain } from "./content.js";
 
 type Reply = Extract<PiCommand, { type: "tool_result" }>;
 type Identity = Pick<Reply, "instanceId" | "runId" | "revision">;
-type Pending = Pick<Reply, "callId" | "name"> & { settle: (result: AgentToolResult) => void };
+type Pending = { call: RawCall; callId: string; settle: (result: AgentToolResult) => void };
 
 const MAX_CALLS = 16;
 const HOST_TIMEOUT = 60_000;
@@ -28,18 +29,20 @@ export class HostToolBridge {
   private pending?: Pending;
   private closed = false;
   failure?: PiCode;
+  readonly tools: AgentTool[];
 
   constructor(
     private readonly ids: Identity,
     private readonly emit: (event: PiEvent) => void,
     private readonly key: string,
     private readonly timeout: () => void,
-  ) {}
-
-  readonly tools: AgentTool[] = TOOL_DEFINITIONS.map(definition => ({
-    ...definition, executionMode: "sequential",
-    execute: (id, args, signal) => this.execute(definition.name, id, args, signal),
-  }));
+    readonly scope: PiScope,
+  ) {
+    this.tools = toolsForScope(scope).map(definition => ({
+      ...definition, executionMode: "sequential",
+      execute: (id, args, signal) => this.execute(definition.name, id, args, signal),
+    }));
+  }
 
   // Validate the entire batch before giving the response to the SDK. A bad
   // second call must not let an earlier call in the same batch execute.
@@ -48,8 +51,11 @@ export class HostToolBridge {
       throw new ProviderFailure("PROTOCOL", true);
     }
     if (this.seen.size + calls.length > MAX_CALLS) throw new ProviderFailure("LIMIT", true);
-    for (const { id } of calls) {
-      if (this.seen.has(id)) throw new ProviderFailure("PROVIDER", true);
+    for (const { id, name, args } of calls) {
+      if (this.seen.has(id) || !this.tools.some(tool => tool.name === name) ||
+        (this.scope === "append" && name === "insert_blocks" && (!isRecord(args) || args.after !== "end"))) {
+        throw new ProviderFailure("PROVIDER", true);
+      }
       this.seen.add(id);
     }
     this.expected = calls;
@@ -86,7 +92,7 @@ export class HostToolBridge {
         this.pending = undefined;
         resolve(result);
       };
-      this.pending = { name, callId, settle };
+      this.pending = { call: raw, callId, settle };
       signal?.addEventListener("abort", cancel, { once: true });
       this.emit({ type: "tool_request", ...this.ids, name, callId, argumentsJson: raw.argumentsJson });
     });
@@ -95,12 +101,12 @@ export class HostToolBridge {
   accept(reply: Reply): boolean {
     const { name, callId, resultJson, isError } = reply;
     const pending = this.pending;
-    if (this.closed || !pending || name !== pending.name || callId !== pending.callId ||
+    if (this.closed || !pending || name !== pending.call.name || callId !== pending.callId ||
       reply.instanceId !== this.ids.instanceId || reply.revision !== this.ids.revision ||
       reply.runId !== this.ids.runId) return false;
     const result = parseToolObject(resultJson);
     if (resultJson.includes(this.key) || containsKey(result, this.key)) this.failure = "ECHO";
-    else if (!validToolResult(name, result, isError)) this.failure = "PROTOCOL";
+    else if (!validToolResult(pending.call, this.scope, result, isError)) this.failure = "PROTOCOL";
     if (this.failure) {
       pending.settle(failed());
       return true;
@@ -125,7 +131,7 @@ export class HostToolBridge {
   }
 }
 
-const resultFields = { get_outline: "outline", read_blocks: "blocks", search: "matches" } satisfies Record<ToolName, string>;
+const resultFields = { get_outline: "outline", read_blocks: "blocks", search: "matches" } as const;
 const refusals = new Set(["FAILED", "DUPLICATE", "LIMIT", "UNKNOWN", "REPEATED", "TOO_LARGE", "INVALID", "CURSOR", "WINDOW", "SCOPE"]);
 
 function positive(value: unknown, limit: number): value is number {
@@ -142,8 +148,31 @@ function exactly(value: Record<string, unknown>, ...keys: string[]) {
 
 // The host owns scope and authorizations. Independently allowlist disclosed
 // fields at the provider boundary before returning a result through Pi.
-function validToolResult(name: ToolName, result: Record<string, unknown>, isError: boolean) {
+function validToolResult(call: RawCall, scope: PiScope, result: Record<string, unknown>, isError: boolean) {
   if (isError) return exactly(result, "error") && typeof result.error === "string" && refusals.has(result.error);
+  const { name, args } = call;
+  if (!isRecord(args)) return false;
+  if (name === "insert_blocks") {
+    const inserted = result.inserted;
+    if (!exactly(result, "inserted") || !Array.isArray(inserted) || !Array.isArray(args.blocks) ||
+      inserted.length !== args.blocks.length) return false;
+    const seen = new Set<string>();
+    for (const item of inserted) {
+      if (!isRecord(item) || !exactly(item, "handle", "ref") || !validHandle(item.handle) ||
+        seen.has(item.handle) || item.ref !== item.handle + "@1") return false;
+      seen.add(item.handle);
+    }
+    return true;
+  }
+  if (name === "edit_text") {
+    if (!exactly(result, "ref", "value") || !validRef(args.ref) || !validRef(result.ref) ||
+      typeof args.newText !== "string" || !text(result.value)) return false;
+    const [handle, revision] = args.ref.split("@");
+    if (result.ref !== handle + "@" + (Number(revision) + 1) || !result.value.includes(args.newText) ||
+      !validPlain(result.value)) return false;
+    return args.field === "text" ||
+      ((args.field === "item" || args.field === "caption") && unnumbered(result.value, args.field));
+  }
   const field = resultFields[name];
   const items = result[field];
   if (!Array.isArray(items) || items.length > 80) return false;
@@ -167,7 +196,8 @@ function validToolResult(name: ToolName, result: Record<string, unknown>, isErro
     }
     const outline = name === "get_outline";
     const keys = ["handle", "type", outline ? "position" : "ref"];
-    if (outline ? !positive(item.position, 10_000) : item.ref !== item.handle + "@1") return false;
+    if (outline ? !positive(item.position, 10_000) : !validRef(item.ref) ||
+      !item.ref.startsWith(item.handle + "@") || (!canWrite(scope) && item.ref !== item.handle + "@1")) return false;
     switch (item.type) {
       case "title": return exactly(item, ...keys, "text") && text(item.text);
       case "heading": return exactly(item, ...keys, "text", "level") && text(item.text) && positive(item.level, 3);

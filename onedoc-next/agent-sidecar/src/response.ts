@@ -3,6 +3,7 @@ import { MAX_TOOL_BYTES, parseJson } from "./json.js";
 import { isToolName, parseToolArgs, type ToolName } from "./tools.js";
 
 const MAX_RESPONSE = 1024 * 1024;
+const MAX_DETAIL_BYTES = 128 * 1024;
 
 export class ProviderFailure extends Error {
   constructor(readonly code: PiCode, readonly tool = false) {
@@ -92,6 +93,29 @@ function usageCounts(value: unknown): Usage {
   return usage;
 }
 
+// Pi 1.6.0 stores reasoning_details as a thinking signature and replays it on
+// later requests. Only accept the observed opaque metadata shape. Never decode it.
+function encryptedDetail(value: unknown): string {
+  if (!Array.isArray(value) || value.length !== 1 || !isRecord(value[0])) invalid();
+  const [detail] = value;
+  const { type, index, data } = detail;
+  if (Object.keys(detail).length !== 3 || type !== "reasoning.encrypted" ||
+    typeof index !== "number" || !Number.isSafeInteger(index) || index < 0 || index > 255 ||
+    // Some streams send an empty marker on an otherwise complete tool or final delta.
+    typeof data !== "string" || !/^[!-~]*$/.test(data)) invalid();
+  return data;
+}
+
+// Only a boundary suffix is needed to check for a secret split over deltas.
+function echoCheck(key: string) {
+  let suffix = "";
+  return (part: string) => {
+    const value = suffix + part;
+    if (value.includes(key)) throw new ProviderFailure("ECHO");
+    suffix = value.slice(Math.max(0, value.length - key.length + 1));
+  };
+}
+
 // The SDK accepts incomplete streams and normalizes some stop reasons. Inspect
 // the bounded raw response first. Never hand an error body or echoed key to Pi.
 function inspectEvents(raw: string, model: string, key: string, allowTools: boolean) {
@@ -104,6 +128,10 @@ function inspectEvents(raw: string, model: string, key: string, allowTools: bool
   let finished = false;
   let done = false;
   let usageOnly = false;
+  let detailBytes = 0;
+  const detailEcho = echoCheck(key);
+  const mixedEcho = echoCheck(key);
+  const sanitized: string[] = [];
   const answer: string[] = [];
   const reasoning: string[] = [];
   const combined: string[] = [];
@@ -136,6 +164,7 @@ function inspectEvents(raw: string, model: string, key: string, allowTools: bool
     if (message.choices.length === 0) {
       if (!finished || usageOnly || !isRecord(message.usage)) invalid();
       usageOnly = true;
+      sanitized.push("data: " + JSON.stringify(message) + "\n\n");
       continue;
     }
     const [choice] = message.choices;
@@ -147,7 +176,14 @@ function inspectEvents(raw: string, model: string, key: string, allowTools: bool
     if (!allowTools && (reason === "tool_calls" || delta.tool_calls != null)) invalidCall();
     if (delta.tool_calls != null) fragments.append(delta.tool_calls);
     if ("message" in choice || ("role" in delta && delta.role !== "assistant")) invalid();
-    if (delta.refusal != null || delta.reasoning_details != null) invalid();
+    if (delta.refusal != null) invalid();
+    if (delta.reasoning_details != null) {
+      const opaque = encryptedDetail(delta.reasoning_details);
+      detailBytes += opaque.length; // The allowed ASCII alphabet uses one byte per character.
+      if (detailBytes > MAX_DETAIL_BYTES) throw new ProviderFailure("LIMIT");
+      detailEcho(opaque);
+      mixedEcho(opaque);
+    }
     // Pi consumes the first non-empty reasoning alias per delta. Inspect that
     // projection as well as the raw fields so another alias cannot mask an echo.
     let selected = false;
@@ -157,6 +193,7 @@ function inspectEvents(raw: string, model: string, key: string, allowTools: bool
       if (typeof part !== "string") invalid();
       (field === "content" ? answer : reasoning).push(part);
       combined.push(part);
+      mixedEcho(part);
       if (field === "content") piCombined.push(part);
       else if (part && !selected) {
         selected = true;
@@ -164,6 +201,14 @@ function inspectEvents(raw: string, model: string, key: string, allowTools: bool
         piCombined.push(part);
       }
     }
+    // Check the original aliases first, then suppress both structured and
+    // raw thinking metadata. Pi can otherwise replay either form. Re-encoding
+    // the event envelope leaves each original function.arguments string intact.
+    delete delta.reasoning_details;
+    delete delta.reasoning_content;
+    delete delta.reasoning;
+    delete delta.reasoning_text;
+    sanitized.push("data: " + JSON.stringify(message) + "\n\n");
     if (reason != null) {
       if ((reason === "tool_calls") !== (fragments.calls.length > 0)) invalidCall();
       if (reason !== "stop" && reason !== "length" && reason !== "tool_calls") invalid();
@@ -174,7 +219,8 @@ function inspectEvents(raw: string, model: string, key: string, allowTools: bool
   if ([answer, reasoning, combined, piReasoning, piCombined].some(parts => parts.join("").includes(key))) {
     throw new ProviderFailure("ECHO");
   }
-  return { calls: fragments.complete(key), usage };
+  sanitized.push("data: [DONE]\n\n");
+  return { calls: fragments.complete(key), usage, body: sanitized.join("") };
 }
 
 export async function inspectResponse(
@@ -213,7 +259,7 @@ export async function inspectResponse(
   } catch {
     return invalid();
   }
-  const { calls, usage } = inspectEvents(raw, model, key, allowTools);
-  const stream = new Response(raw, { headers: { "content-type": "text/event-stream" } });
+  const { calls, usage, body } = inspectEvents(raw, model, key, allowTools);
+  const stream = new Response(body, { headers: { "content-type": "text/event-stream" } });
   return { stream, calls, usage };
 }

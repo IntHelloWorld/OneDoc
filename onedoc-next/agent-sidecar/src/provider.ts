@@ -8,7 +8,7 @@ import {
 import * as completions from "@earendil-works/pi-ai/api/openai-completions";
 import { approvedBase, isRecord, MODEL, type PiCode } from "./protocol.js";
 import { containsKey, inspectResponse, ProviderFailure, type RawCall, type Usage } from "./response.js";
-import { TOOL_DEFINITIONS } from "./tools.js";
+import { toolsForScope, type PiScope } from "./tools.js";
 
 const MAX_REQUEST = 64 * 1024;
 export const CHECK_TIMEOUT = 45_000;
@@ -40,7 +40,9 @@ const emptyStore: CredentialStore = {
   async delete() { throw new Error("PROFILE"); },
 };
 
-function checkRequest(profile: Profile, url: string, tools: boolean, input: RequestInfo | URL, init?: RequestInit) {
+function checkRequest(
+  profile: Profile, url: string, scope: PiScope | undefined, input: RequestInfo | URL, init?: RequestInit,
+) {
   if (input !== url || init?.method !== "POST" || typeof init.body !== "string" || !init.signal ||
     new Headers(init.headers).get("authorization") !== "Bearer " + profile.key) {
     throw new ProviderFailure("PROFILE");
@@ -51,10 +53,11 @@ function checkRequest(profile: Profile, url: string, tools: boolean, input: Requ
   if (!isRecord(payload) || payload.model !== profile.model || payload.stream !== true ||
     !Array.isArray(payload.messages) || payload.messages.length < 2) throw new ProviderFailure("PROFILE");
   if (containsKey(payload, profile.key)) throw new ProviderFailure("ECHO");
-  if (tools) {
+  if (scope) {
     const declarations = payload.tools;
-    if (!Array.isArray(declarations) || declarations.length !== TOOL_DEFINITIONS.length ||
-      declarations.some((tool, i) => tool?.type !== "function" || tool.function?.name !== TOOL_DEFINITIONS[i].name)) {
+    const tools = toolsForScope(scope);
+    if (!Array.isArray(declarations) || declarations.length !== tools.length ||
+      declarations.some((tool, i) => tool?.type !== "function" || tool.function?.name !== tools[i].name)) {
       throw new ProviderFailure("PROFILE");
     }
   } else if ("tools" in payload || payload.messages.length !== 2) throw new ProviderFailure("PROFILE");
@@ -73,7 +76,9 @@ function totalUsage(turns: Usage[], completed: number): Usage {
   return total;
 }
 
-export function bindProvider(profile: Profile, send: typeof fetch, onCalls?: (calls: RawCall[]) => void) {
+type ToolSink = { readonly scope: PiScope; receiveCalls(calls: RawCall[]): void };
+
+export function bindProvider(profile: Profile, send: typeof fetch, bridge?: ToolSink) {
   const model = Object.freeze<Model<"openai-completions">>({
     id: profile.model,
     name: profile.model,
@@ -110,8 +115,8 @@ export function bindProvider(profile: Profile, send: typeof fetch, onCalls?: (ca
   const url = profile.base + "/chat/completions";
   const guardedFetch: typeof fetch = async (input, init) => {
     try {
-      if (++sent > (onCalls ? MAX_TURNS : 1)) throw new ProviderFailure("LIMIT");
-      const { signal, body } = checkRequest(profile, url, Boolean(onCalls), input, init);
+      if (++sent > (bridge ? MAX_TURNS : 1)) throw new ProviderFailure("LIMIT");
+      const { signal, body } = checkRequest(profile, url, bridge?.scope, input, init);
       signal.throwIfAborted();
       // Rebuild the small HTTP allowlist, dropping SDK, tenant and cache headers.
       const response = await send(url, {
@@ -122,10 +127,10 @@ export function bindProvider(profile: Profile, send: typeof fetch, onCalls?: (ca
           accept: "text/event-stream",
         },
       });
-      const checked = await inspectResponse(response, url, model.id, profile.key, signal, Boolean(onCalls));
+      const checked = await inspectResponse(response, url, model.id, profile.key, signal, Boolean(bridge));
       signal.throwIfAborted();
       usage.push(checked.usage);
-      onCalls?.(checked.calls);
+      bridge?.receiveCalls(checked.calls);
       return checked.stream;
     } catch (error) {
       failure = error instanceof ProviderFailure ? error : new ProviderFailure("NETWORK");
@@ -137,7 +142,7 @@ export function bindProvider(profile: Profile, send: typeof fetch, onCalls?: (ca
     return models.streamSimple(model, context, {
       signal: options?.signal,
       fetch: guardedFetch,
-      timeoutMs: onCalls ? RUN_TIMEOUT : CHECK_TIMEOUT,
+      timeoutMs: bridge ? RUN_TIMEOUT : CHECK_TIMEOUT,
       maxRetries: 0,
       temperature: 0,
       maxTokens: model.maxTokens,

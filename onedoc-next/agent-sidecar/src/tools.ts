@@ -1,4 +1,54 @@
-import { parseToolObject, UUID, wireText } from "./json.js";
+import { validPlain, unnumbered } from "./content.js";
+import { MAX_TOOL_BYTES, parseToolObject, UUID, wireText } from "./json.js";
+
+const scopes = ["selection", "document", "append", "edit_selection", "edit_document"] as const;
+export type PiScope = (typeof scopes)[number];
+
+export function isPiScope(scope: unknown): scope is PiScope {
+  return scopes.some(s => s === scope);
+}
+
+export function canWrite(scope: PiScope) {
+  return scope === "append" || scope === "edit_selection" || scope === "edit_document";
+}
+
+export type WriteBlock =
+  | { type: "title"; text: string }
+  | { type: "heading"; level: 1 | 2 | 3; text: string }
+  | { type: "paragraph"; text: string }
+  | { type: "list"; ordered: boolean; items: string[] }
+  | { type: "table"; caption: string; rows: string[][] };
+
+const handle = /^b[1-9][0-9]{0,4}$/;
+const reference = /^b[1-9][0-9]{0,4}@(1[0-7]|[1-9])$/;
+const text = { type: "string", minLength: 1 };
+const cell = { type: "string" };
+
+function block(type: WriteBlock["type"], fields: Record<string, object>) {
+  return {
+    type: "object", additionalProperties: false, required: ["type", ...Object.keys(fields)],
+    properties: { type: { type: "string", enum: [type] }, ...fields },
+  };
+}
+
+const blocks = {
+  type: "array", minItems: 1, maxItems: 80, items: { anyOf: [
+    block("title", { text }),
+    block("heading", { text, level: { type: "integer", enum: [1, 2, 3] } }),
+    block("paragraph", { text }),
+    block("list", {
+      ordered: { type: "boolean" },
+      items: { type: "array", minItems: 1, maxItems: 1000, items: text },
+    }),
+    block("table", {
+      caption: cell,
+      rows: {
+        type: "array", minItems: 2, maxItems: 1000,
+        items: { type: "array", minItems: 1, maxItems: 63, items: cell },
+      },
+    }),
+  ] },
+};
 
 const cursor = {
   type: "string",
@@ -6,7 +56,7 @@ const cursor = {
   description: "Single-use nextCursor from the same tool. Omit on the first page.",
 };
 
-export const TOOL_DEFINITIONS = [
+const readTools = [
   {
     name: "get_outline", label: "Outline",
     description: "List eligible title and heading text with levels, positions and handles. Pass {} to begin.",
@@ -18,7 +68,7 @@ export const TOOL_DEFINITIONS = [
     parameters: {
       type: "object", additionalProperties: false,
       properties: {
-        start: { type: "string", pattern: "^b[1-9][0-9]{0,4}$", description: "First handle, omitted for scope start." },
+        start: { type: "string", pattern: handle.source, description: "First handle, omitted for scope start." },
         count: { type: "integer", minimum: 1, maximum: 80, description: "Default 20, or 1 for a row window." },
         rowStart: { type: "integer", minimum: 1, maximum: 1000, description: "First table row, one-based." },
         rowCount: { type: "integer", minimum: 1, maximum: 1000 },
@@ -36,11 +86,52 @@ export const TOOL_DEFINITIONS = [
   },
 ] as const;
 
+export const TOOL_DEFINITIONS = [
+  ...readTools,
+  {
+    name: "insert_blocks", label: "Insert",
+    description: "Stage authored blocks in order. Use plain text without generated numbering. A table has a caption and equally wide string rows starting with the header. Returns inserted handles and refs.",
+    parameters: {
+      type: "object", additionalProperties: false, required: ["after", "blocks"],
+      properties: {
+        after: {
+          type: "string", pattern: "^(start|end|b[1-9][0-9]{0,4})$",
+          description: "Use end for append. Otherwise use start or end of the scope, or the handle to insert after.",
+        },
+        blocks,
+      },
+    },
+  },
+  {
+    name: "edit_text", label: "Edit",
+    description: "Stage one exact replacement in a field observed via read_blocks. Match oldText exactly once. Supply item only for a list item. Returns the new ref and complete field value.",
+    parameters: {
+      type: "object", additionalProperties: false, required: ["ref", "field", "oldText", "newText"],
+      properties: {
+        ref: { type: "string", pattern: reference.source, description: "Current block ref, including its revision." },
+        field: { type: "string", enum: ["text", "item", "caption"] },
+        item: { type: "integer", minimum: 1, maximum: 1000, description: "One-based list index." },
+        oldText: text, newText: { type: "string" },
+      },
+    },
+  },
+] as const;
+
+export function toolsForScope(scope: PiScope) {
+  if (!isPiScope(scope)) invalid();
+  return canWrite(scope) ? TOOL_DEFINITIONS : readTools;
+}
+
 export type ToolName = (typeof TOOL_DEFINITIONS)[number]["name"];
 export type ToolInputs = {
   get_outline: { cursor?: string };
   read_blocks: { start?: string; count?: number; rowStart?: number; rowCount?: number; cursor?: string };
   search: { query: string; cursor?: string };
+  insert_blocks: { after: string; blocks: WriteBlock[] };
+  edit_text: { ref: string; oldText: string; newText: string } & (
+    | { field: "item"; item: number }
+    | { field: "text" | "caption"; item?: never }
+  );
 };
 
 export function isToolName(name: unknown): name is ToolName {
@@ -52,11 +143,42 @@ function invalid(): never {
 }
 
 export function validHandle(value: unknown): value is string {
-  return typeof value === "string" && /^b[1-9][0-9]{0,4}$/.test(value) && Number(value.slice(1)) <= 10_000;
+  // Never recycle a handle. Up to 16 calls can add 80 blocks each.
+  return typeof value === "string" && handle.test(value) && Number(value.slice(1)) <= 11_280;
+}
+
+export function validRef(value: unknown): value is string {
+  return typeof value === "string" && reference.test(value) && validHandle(value.split("@")[0]);
 }
 
 function integer(value: unknown, max: number) {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= max;
+}
+
+function plain(value: unknown, allowEmpty = false): value is string {
+  return wireText(value, MAX_TOOL_BYTES) && !/[\uFFFE\uFFFF]/.test(value) && validPlain(value, allowEmpty);
+}
+
+function validBlock(value: unknown, index: number): value is WriteBlock {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  const schema = blocks.items.anyOf.find(option => option.properties.type.enum[0] === item.type);
+  if (!schema || Object.keys(item).length !== schema.required.length ||
+    schema.required.some(key => !Object.hasOwn(item, key))) return false;
+  switch (item.type) {
+    case "title": return index === 0 && plain(item.text);
+    case "paragraph": return plain(item.text);
+    case "heading": return integer(item.level, 3) && plain(item.text) && unnumbered(item.text, "heading");
+    case "list": return typeof item.ordered === "boolean" && Array.isArray(item.items) &&
+      integer(item.items.length, 1000) && item.items.every(v => plain(v) && unnumbered(v, "item"));
+    case "table": {
+      const { caption, rows } = item;
+      return plain(caption, true) && unnumbered(caption, "caption") && Array.isArray(rows) &&
+        integer(rows.length, 1000) && rows.length >= 2 && rows.every(row => Array.isArray(row) &&
+          integer(row.length, 63) && row.length === rows[0].length && row.every(v => plain(v, true)));
+    }
+    default: return false;
+  }
 }
 
 // Validate the original JSON, without assigning defaults or accepting Pi's
@@ -78,5 +200,17 @@ export function parseToolArgs<N extends ToolName>(name: N, argumentsJson: string
     }
   }
   if (name === "search" && (!wireText(args.query, 1024) || !args.query.trim() || [...args.query].length > 256)) invalid();
+  if (name === "insert_blocks") {
+    const { after, blocks } = args;
+    if (after !== "start" && after !== "end" && !validHandle(after)) invalid();
+    if (!Array.isArray(blocks) || !integer(blocks.length, 80) || !blocks.every(validBlock)) invalid();
+  }
+  if (name === "edit_text") {
+    if (!validRef(args.ref) || !wireText(args.oldText, MAX_TOOL_BYTES) || !args.oldText ||
+      !plain(args.newText, true)) invalid();
+    if (args.field === "item") {
+      if (!integer(args.item, 1000)) invalid();
+    } else if ((args.field !== "caption" && args.field !== "text") || "item" in args) invalid();
+  }
   return args as ToolInputs[N];
 }

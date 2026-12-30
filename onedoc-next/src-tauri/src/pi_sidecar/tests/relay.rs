@@ -58,8 +58,14 @@ fn receive(ledger: &mut Correlation, value: Value) -> Outcome<()> {
 }
 
 fn active() -> Correlation {
+    with_scope("selection")
+}
+
+fn with_scope(scope: &str) -> Correlation {
     let mut ledger = configured();
-    send(&mut ledger, prompt()).unwrap();
+    let mut input = prompt();
+    input["scope"] = json!(scope);
+    send(&mut ledger, input).unwrap();
     receive(&mut ledger, ack(INSTANCE, "prompt")).unwrap();
     ledger
 }
@@ -110,7 +116,7 @@ fn prompt_and_tool_result_are_strict_and_count_utf8_bytes() {
     }
     for (field, value) in [
         ("callId", json!("old")),
-        ("name", json!("edit_text")),
+        ("name", json!("write_file")),
         ("isError", json!("false")),
         ("isError", json!(1)),
         ("isError", Value::Null),
@@ -120,6 +126,104 @@ fn prompt_and_tool_result_are_strict_and_count_utf8_bytes() {
         let mut reply = result();
         reply[field] = value;
         assert_eq!(send(&mut configured(), reply), Err(PiCode::Protocol));
+    }
+}
+
+const WRITE_TOOLS: [&str; 2] = ["insert_blocks", "edit_text"];
+
+#[test]
+fn only_acknowledged_write_prompts_can_mix_staging_and_read_tools() {
+    for scope in ["append", "edit_selection", "edit_document"] {
+        let mut ledger = configured();
+        let mut input = prompt();
+        input["scope"] = json!(scope);
+        send(&mut ledger, input).unwrap();
+        let mut early = request();
+        early["name"] = json!("insert_blocks");
+        assert_eq!(receive(&mut ledger, early), Err(PiCode::Protocol));
+        receive(&mut ledger, ack(INSTANCE, "prompt")).unwrap();
+        complete_call(&mut ledger, "insert_blocks", false);
+        receive(&mut ledger, turn(1)).unwrap();
+        complete_call(&mut ledger, "read_blocks", false);
+        receive(&mut ledger, turn(2)).unwrap();
+        complete_call(&mut ledger, "edit_text", false);
+        receive(&mut ledger, turn(3)).unwrap();
+        receive(&mut ledger, turn(4)).unwrap();
+        receive(&mut ledger, end("stop", 4)).unwrap();
+    }
+}
+
+#[test]
+fn read_only_prompts_and_checks_reject_staging_and_scope_injection() {
+    for name in WRITE_TOOLS {
+        let mut write = request();
+        write["name"] = json!(name);
+        let mut check = pending("check");
+        receive(&mut check, ack(INSTANCE, "check")).unwrap();
+        assert_eq!(receive(&mut check, write.clone()), Err(PiCode::Protocol));
+        for scope in ["selection", "document"] {
+            let mut ledger = with_scope(scope);
+            assert_eq!(receive(&mut ledger, write.clone()), Err(PiCode::Protocol));
+            receive(&mut ledger, request()).unwrap();
+            let mut forged = result();
+            forged["name"] = json!(name);
+            assert_eq!(send(&mut ledger, forged), Err(PiCode::Stale));
+        }
+    }
+    for mut forged in [ack(INSTANCE, "prompt"), request(), delivery(&result())] {
+        forged["scope"] = json!("edit_document");
+        assert_eq!(read(forged).unwrap_err(), PiCode::Protocol);
+    }
+    for mut forged in [command(INSTANCE, "check"), result()] {
+        forged["scope"] = json!("append");
+        assert_eq!(send(&mut configured(), forged), Err(PiCode::Protocol));
+    }
+}
+
+#[test]
+fn a_failed_staged_change_prevents_a_successful_terminal_after_an_insertion() {
+    let mut ledger = with_scope("edit_selection");
+    complete_call(&mut ledger, "insert_blocks", false);
+    complete_call(&mut ledger, "edit_text", true);
+    receive(&mut ledger, turn(1)).unwrap();
+    receive(&mut ledger, turn(2)).unwrap();
+    assert_eq!(receive(&mut ledger, end("stop", 2)), Err(PiCode::Protocol));
+    let mut failure = end("error", 2);
+    failure["hadToolError"] = json!(true);
+    failure["code"] = json!("PROVIDER");
+    receive(&mut ledger, failure).unwrap();
+}
+
+#[test]
+fn a_rejected_or_cancelled_write_grant_never_leaks_to_the_next_prompt() {
+    for rejected in [true, false] {
+        let mut ledger = configured();
+        let mut first = prompt();
+        first["scope"] = json!("edit_document");
+        send(&mut ledger, first.clone()).unwrap();
+        if rejected {
+            let denial = json!({"type":"error","instanceId":INSTANCE,
+                "requestId":first["requestId"],"code":"STALE"});
+            receive(&mut ledger, denial).unwrap();
+        } else {
+            receive(&mut ledger, ack(INSTANCE, "prompt")).unwrap();
+            complete_call(&mut ledger, "insert_blocks", false);
+            send(&mut ledger, command(INSTANCE, "abort")).unwrap();
+            receive(&mut ledger, ack(INSTANCE, "abort")).unwrap();
+            receive(&mut ledger, end("aborted", 0)).unwrap();
+        }
+        let mut next = prompt();
+        let mut accepted = ack(INSTANCE, "prompt");
+        for value in [&mut next, &mut accepted] {
+            value["requestId"] = json!(CALL);
+            value["runId"] = json!(ABORT_ID);
+        }
+        send(&mut ledger, next).unwrap();
+        receive(&mut ledger, accepted).unwrap();
+        let mut write = request();
+        write["runId"] = json!(ABORT_ID);
+        write["name"] = json!("edit_text");
+        assert_eq!(receive(&mut ledger, write), Err(PiCode::Protocol));
     }
 }
 

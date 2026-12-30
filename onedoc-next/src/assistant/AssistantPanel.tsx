@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { ArrowUpRight, Check, ChevronRight, LoaderCircle, Send, Settings, Sparkles, Square, X } from "lucide-react";
-import { assertNever, type DocBlock } from "../model";
+import { ProposalBody } from "../writer/ProposalBody";
 import { blockName } from "../writer/changes";
 import type { Assistant } from "./useAssistant";
 import "./assistant.css";
@@ -16,26 +16,6 @@ export function AssistantButton({ assistant: a, toggle }: { assistant: Assistant
   return <button className="assistant-toggle" data-action="assistant" aria-pressed={a.visible} onClick={toggle}>
     <Sparkles size={15} />{a.job?.state === "review" ? "审阅提案" : "AI 助手"}
   </button>;
-}
-
-function Body({ block }: { block: DocBlock }) {
-  switch (block.type) {
-    case "heading":
-    case "title":
-    case "paragraph": return <p>{block.text}</p>;
-    case "list": {
-      const List = block.ordered ? "ol" : "ul";
-      return <List>{block.items.map((text, i) => <li key={i}>{text}</li>)}</List>;
-    }
-    case "table": return <div className="proposal-table">
-      <p>{block.caption}</p>
-      <table><tbody>{block.rows.map((row, i) => <tr key={i}>{row.map((value, j) =>
-        i ? <td key={j}>{value}</td> : <th key={j}>{value}</th>,
-      )}</tr>)}</tbody></table>
-    </div>;
-    case "image": throw new Error("图片不能由助手生成或改写。");
-    default: return assertNever(block);
-  }
 }
 
 export function AssistantPanel({ assistant: a, settings, busy }: {
@@ -78,9 +58,9 @@ export function AssistantPanel({ assistant: a, settings, busy }: {
             <section className="proposal-part" key={block.id} data-role={block.type}>
               <div><span>{blockName(block)}</span>{review.proposal.labels.get(block.id)}</div>
               {review.scope.mode === "revise" &&
-                <div className="proposal-before"><strong>原文</strong><Body block={review.scope.original[i]} /></div>}
+                <div className="proposal-before"><strong>原文</strong><ProposalBody block={review.scope.original[i]} /></div>}
               <div className="proposal-after">
-                {review.scope.mode === "revise" && <strong>建议</strong>}<Body block={block} />
+                {review.scope.mode === "revise" && <strong>建议</strong>}<ProposalBody block={block} />
               </div>
             </section>,
           )}

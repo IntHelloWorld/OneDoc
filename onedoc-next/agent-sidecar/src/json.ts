@@ -13,7 +13,7 @@ function invalid(): never {
 
 // Count unquoted member separators before parsing. A duplicate (including an
 // escaped alias) collapses in JSON.parse and makes the decoded count smaller.
-export function parseJson(text: string): unknown {
+export function parseJson(text: string, tool = false): unknown {
   let depth = 0;
   let quoted = false;
   let members = 0;
@@ -23,6 +23,9 @@ export function parseJson(text: string): unknown {
     else if (ch === '"') quoted = !quoted;
     else if (!quoted) {
       if (ch === ":") members++;
+      // Tools use only unsigned decimal integers. An exponent or fraction
+      // can round to an eligible coordinate before a parsed-value check.
+      if (tool && (ch === "-" || ch === "." || ((ch === "e" || ch === "E") && /\d/.test(text[i - 1])))) invalid();
       if ((ch === "{" || ch === "[") && ++depth > 64) invalid();
       if (ch === "}" || ch === "]") depth--;
     }
@@ -31,7 +34,7 @@ export function parseJson(text: string): unknown {
   try {
     value = JSON.parse(text, (_key, part: unknown) => {
       if (part !== null && typeof part === "object" && !Array.isArray(part)) members -= Object.keys(part).length;
-      if (typeof part === "number" && !Number.isFinite(part)) invalid();
+      if (typeof part === "number" && !(tool ? Number.isSafeInteger(part) : Number.isFinite(part))) invalid();
       return part;
     });
   } catch {
@@ -43,7 +46,7 @@ export function parseJson(text: string): unknown {
 
 export function parseToolObject(text: string): Record<string, unknown> {
   if (!wireText(text, MAX_TOOL_BYTES)) invalid();
-  const value = parseJson(text);
+  const value = parseJson(text, true);
   if (value === null || typeof value !== "object" || Array.isArray(value)) invalid();
   return value as Record<string, unknown>;
 }
