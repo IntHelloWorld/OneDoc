@@ -22,16 +22,17 @@ Follow the [shared verification and exit criteria](./EPIC.md#verification-and-ex
 
 ## 接力现场（Handoff，暂停时覆盖写）
 
-- **Claimant / Session** — -
-- **Claimed At** — -
-- **Branch / Base SHA / Worktree** — main / b6588cd / E:/Projects/OneDoc
-- **Modified / Uncommitted** — None. The empty T04 branch was retired. The task and both isolated author worktrees are clean and detached.
-- **Last Green Command** — T03 passed both clean verification suites, isolated verification, independent review and Tier 1 at `cab82a2`. The ledger passed `npm run check:docs` at `b6588cd`.
-- **Blocker** — Paused at the user's request after T03. Resume on request.
-- **Next First Action** — Claim T04 from current main. Specify the before and after documents for an insertion plus edits at two non-adjacent positions, with stable IDs. Bind read and write scopes through the prompt acknowledgement and test permission reset.
-- **Decisions** — Reuse the existing plain text and numbering rules. Only the writer can commit a complete candidate in one history entry. Keep the read-only scopes available and make writing explicit.
+- **Claimant / Session** — Codex / E17
+- **Claimed At** — 2026-12-30T22:42:23.5888912+08:00
+- **Branch / Base SHA / Worktree** — main / a73fbb9 / E:/Projects/OneDoc
+- **Modified / Uncommitted** — None. Task branch retired after publication.
+- **Last Green Command** — npm run verify in both projects, followed by npm run verify -- --reuse on main and the required acceptance checks.
+- **Blocker** — None
+- **Next First Action** — Claim T05 from main and test exact cell edits and bounded deletion with the report fixture.
+- **Decisions** — Keep every proposal in a private draft. Only earlier turns may authorize dependent changes. Apply one final diff against the same writer, selection and connection. Preserve the direct assistant limits.
 
 ## 进度日志（追加写）
 
 - `2026-12-29` — Defined scope and acceptance for E17-T04. Planning only.
 - `2026-12-29` — Released the claim at the boundary after T03 (`b6588cd`). No T04 implementation, provider call or code commit was made.
+- `2026-12-30` — `a73fbb9 [feat] Review Pi insertions and text edits in one writer transaction`. Independent review, clean root and Next verification and isolated Tier 1 passed. Four earlier desktop generations stopped before a tool. The adapter now strips verified reasoning markers, including empty ones, without replay. In the isolated live run, read_blocks and insert_blocks generated seven blocks in three turns (15.9 s, 6994 input and 641 output tokens). A read and two edit_text calls changed two separated paragraphs (13.6 s, 6851 and 315). Undo and redo preserved IDs, the image, caption and template. A staged appendix (6.3 s, 4047 and 90) stayed out of the save, preview and byte-matched Word export. A development window previously lost its native event target at teardown. The separate rerun closed normally with no residual host. A transient legacy CLI lock assertion passed on the targeted and full reruns.
